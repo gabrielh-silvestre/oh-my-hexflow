@@ -586,3 +586,56 @@ fn it_should_refuse_a_second_run_with_invalid_transition_without_touching_the_cl
         .collect();
     assert!(touched.is_empty(), "{touched:?}");
 }
+
+// emenda-03: o switch nunca cria a integração local a partir de `origin`
+
+/// O trabalho no checkout principal, sem a `main` local e com `origin/main` conhecida.
+fn without_local_main() -> TidyFixture {
+    let fixture = TidyFixture::in_main_checkout(Remote::MergeCommit);
+    fixture.git(&["fetch", "-q", "origin"]);
+    fixture.git(&["branch", "-q", "-D", "main"]);
+
+    fixture
+}
+
+#[test]
+fn it_should_switch_the_main_checkout_with_no_guess() {
+    let fixture = TidyFixture::in_main_checkout(Remote::MergeCommit);
+
+    success(&fixture.merge_json(&[]));
+
+    assert!(
+        fixture.called("switch --no-guess main"),
+        "{:?}",
+        fixture.git_calls()
+    );
+}
+
+#[test]
+fn it_should_skip_the_switch_naming_main_when_only_origin_main_exists() {
+    let fixture = without_local_main();
+
+    let merged = fixture.merge_json(&[]);
+
+    let reason = reason_of(&success(&merged), "switch");
+    assert!(reason.contains("main"), "{reason}");
+}
+
+#[test]
+fn it_should_not_create_a_local_main_when_only_origin_main_exists() {
+    let fixture = without_local_main();
+
+    fixture.merge_json(&[]);
+
+    assert_eq!(fixture.rev("refs/heads/main"), None);
+}
+
+#[test]
+fn it_should_keep_the_branch_when_only_origin_main_exists() {
+    let fixture = without_local_main();
+
+    fixture.merge_json(&[]);
+
+    assert!(!fixture.called("branch -d"), "{:?}", fixture.git_calls());
+    assert!(fixture.rev(&branch_ref()).is_some());
+}

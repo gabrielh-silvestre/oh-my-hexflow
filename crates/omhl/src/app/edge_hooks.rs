@@ -146,8 +146,11 @@ fn integration_on(cwd: &Path) -> Result<bool, AppError> {
     let Some(located) = find_marker(cwd)? else {
         return Ok(false);
     };
-    let Ok(main_dir) = GitProbe::new(&located.root).main_dir() else {
-        return Ok(false);
+    // Só fora de um repositório não há integração; outra falha do git nega (falha fechada).
+    let main_dir = match GitProbe::new(&located.root).main_dir() {
+        Ok(main_dir) => main_dir,
+        Err(error) if error.message.contains("not a git repository") => return Ok(false),
+        Err(error) => return Err(AppError::probe_failed(&error.message)),
     };
 
     Ok(read_workflow(&main_dir)

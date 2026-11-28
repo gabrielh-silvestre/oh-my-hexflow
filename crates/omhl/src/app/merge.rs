@@ -16,8 +16,9 @@ use crate::ports::provider::build;
 use crate::ports::workflow::read_workflow;
 use crate::probe::ProbeError;
 use crate::provider::{
-    AttestResult, CiDecision, CiVerdict, PrState, Provider, ProviderError, PullRequest, RepoRef,
-    Strategy, ci_decision, ci_verdict, pull_request_id, repo_from_origin_url,
+    AttestResult, CheckState, CiDecision, CiVerdict, PrState, Provider, ProviderError, PullRequest,
+    RedCheck, RepoRef, Required, Strategy, ci_decision, ci_verdict, pull_request_id,
+    repo_from_origin_url,
 };
 
 const BEFORE_MERGE: &str = "before-merge";
@@ -323,11 +324,33 @@ impl Engine<'_> {
                 return Err(head_not_pushed());
             }
             let verdict = ci_verdict(&read);
-            let red = match &verdict {
-                CiVerdict::Red(_) => provider
-                    .classify_red(&repo, pr.number, &head)
-                    .map_err(failure)?,
-                _ => Vec::new(),
+            let red_names: Vec<&str> = read
+                .contexts
+                .iter()
+                .filter(|context| context.state == CheckState::NotGreen)
+                .map(|context| context.name.as_str())
+                .collect();
+            let red = match red_names.is_empty() {
+                true => Vec::new(),
+                false => {
+                    let classified = provider
+                        .classify_red(&repo, pr.number, &head)
+                        .map_err(failure)?;
+                    // Só os vermelhos; um que a leitura não classifica conta como exigido.
+                    red_names
+                        .iter()
+                        .map(|name| {
+                            classified
+                                .iter()
+                                .find(|check| check.name == *name)
+                                .cloned()
+                                .unwrap_or(RedCheck {
+                                    name: (*name).to_owned(),
+                                    required: Required::Unknown,
+                                })
+                        })
+                        .collect()
+                }
             };
             let (result, note) =
                 match ci_decision(&verdict, &red, provider_config.require_ci, force_note) {

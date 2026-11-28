@@ -125,7 +125,7 @@ pub fn session_start(
     err: &mut impl Write,
     env: &Env<'_>,
 ) -> ExitCode {
-    match context_for_session(stdin, env) {
+    match context_for_session(stdin, err, env) {
         Ok(None) => ExitCode::SUCCESS,
         Ok(Some((context, git_notice))) => {
             let mut output = json!({
@@ -320,6 +320,7 @@ fn pre_tool_use(
 
 fn context_for_session(
     stdin: &mut impl Read,
+    err: &mut impl Write,
     env: &Env<'_>,
 ) -> Result<Option<(String, Option<String>)>, AppError> {
     let cwd = absolute_path(&read_json_input(stdin)?["cwd"])?;
@@ -329,7 +330,9 @@ fn context_for_session(
         Err(error) => return Err(error),
     };
     // A rede da marca de nascimento: uma falha aqui não tira o contexto da sessão.
-    let _ = heal_branch_marks(&cwd);
+    if let Err(error) = heal_branch_marks(&cwd) {
+        let _ = writeln!(err, "{}", error.to_json());
+    }
     let mut app = runtime.app()?;
     let caller = Caller::hook();
     let mut rendered = app.dispatch(&caller, &Action::Render)?;

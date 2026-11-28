@@ -204,7 +204,7 @@ fn it_should_switch_the_main_checkout_before_the_fast_forward_and_the_branch_del
     run(&git);
 
     let positions = [
-        git.position(&format!("switch {INTEGRATION}")),
+        git.position(&format!("switch --no-guess {INTEGRATION}")),
         git.position("fetch origin"),
         git.position(&format!("branch -d {BRANCH}")),
     ];
@@ -517,6 +517,63 @@ fn it_should_skip_the_switch_and_the_branch_deletion_when_the_tree_blocks_the_sw
         result_of(&stages, TidyStage::Branch),
         StageResult::Skipped(_)
     ));
+}
+
+#[test]
+fn it_should_switch_the_main_checkout_without_guessing_a_remote_branch() {
+    let git = RecordingGit::new(&in_main_checkout());
+
+    run(&git);
+
+    assert!(
+        git.argvs()
+            .contains(&format!("switch --no-guess {INTEGRATION}")),
+        "{:?}",
+        git.argvs()
+    );
+}
+
+/// O `git switch --no-guess` recusa quando só existe `origin/<integração>`.
+fn without_local_integration() -> RecordingGit {
+    RecordingGit::new(&in_main_checkout()).answer(
+        &["switch"],
+        failed(&format!("fatal: invalid reference: {INTEGRATION}")),
+    )
+}
+
+#[test]
+fn it_should_skip_the_switch_naming_the_missing_local_integration_branch() {
+    let git = without_local_integration();
+
+    let stages = run(&git);
+
+    let reason = skipped_reason(&stages, TidyStage::Switch);
+    assert!(reason.contains(INTEGRATION), "{reason}");
+}
+
+#[test]
+fn it_should_not_create_a_local_integration_branch_when_it_is_missing() {
+    let git = without_local_integration();
+
+    run(&git);
+
+    let creating = git.argvs().into_iter().find(|argv| {
+        argv.starts_with("checkout")
+            || argv.starts_with(&format!("branch {INTEGRATION}"))
+            || (argv.starts_with("switch") && !argv.contains("--no-guess"))
+            || argv.contains(" -c ")
+            || argv.contains("--create")
+    });
+    assert_eq!(creating, None, "{:?}", git.argvs());
+}
+
+#[test]
+fn it_should_not_delete_the_branch_when_the_local_integration_branch_is_missing() {
+    let git = without_local_integration();
+
+    run(&git);
+
+    assert_eq!(git.position("branch -d"), None, "{:?}", git.argvs());
 }
 
 // CA-048: a exclusão da branch

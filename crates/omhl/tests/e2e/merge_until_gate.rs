@@ -1011,6 +1011,19 @@ fn it_should_keep_refusing_a_required_red_check_with_force() {
 }
 
 #[test]
+fn it_should_refuse_ci_running_with_force_while_a_check_runs_beside_an_unrequired_red_one() {
+    let fixture = MergeFixture::new();
+    answer_red(&fixture, &[lint_red(), check_run("e2e", "IN_PROGRESS", "")]);
+    answer_required(&fixture, &[("lint", false), ("e2e", false)]);
+
+    let merged = fixture.merge(&["--force", "--note", OWNER_NOTE]);
+
+    assert_eq!(code_of(&merged), json!("ci-running"));
+    assert!(fixture.ci_attestations().is_empty());
+    assert!(!fixture.gh.merge_called());
+}
+
+#[test]
 fn it_should_refuse_an_unrequired_red_check_without_force() {
     let fixture = MergeFixture::new();
     answer_red(&fixture, &[lint_red()]);

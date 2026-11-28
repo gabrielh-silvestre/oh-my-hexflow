@@ -179,18 +179,19 @@ pub fn ci_verdict(read: &CheckRead) -> CiVerdict {
         .filter(|context| context.state == CheckState::NotGreen)
         .map(|context| context.name.clone())
         .collect();
-    if !red.is_empty() {
-        return CiVerdict::Red(red);
-    }
-    if read.contexts.is_empty() {
-        return CiVerdict::None;
-    }
-    match read
+    // Um check em andamento recusa antes do vermelho: nenhum `--force` passa um CI que ainda roda.
+    if read
         .contexts
         .iter()
         .any(|context| context.state == CheckState::Running)
     {
-        true => CiVerdict::Running,
+        return CiVerdict::Running;
+    }
+    if !red.is_empty() {
+        return CiVerdict::Red(red);
+    }
+    match read.contexts.is_empty() {
+        true => CiVerdict::None,
         false => CiVerdict::Green,
     }
 }
@@ -238,6 +239,10 @@ pub fn ci_decision(
             result: AttestResult::PassedWithWarning,
             note: NO_CI_NOTE.to_owned(),
         },
+        // `red` traz só os contextos vermelhos: um exigido vence o andamento, porque esperar não o resolve.
+        CiVerdict::Running if red.iter().any(|check| check.required != Required::No) => {
+            CiDecision::Refuse(CI_NOT_GREEN)
+        }
         CiVerdict::Running => CiDecision::Refuse(CI_RUNNING),
         CiVerdict::Red(names) => {
             let required = |name: &String| {

@@ -125,9 +125,10 @@ pub(crate) fn tidy(
     let on_branch = own.is_none() && main_branch.as_deref() == Some(branch);
     let switch = match on_branch {
         false => StageResult::NotNeeded,
-        true => ran(&git.git(main_dir, &["switch", integration]), |reason| {
-            format!("the main checkout did not switch to {integration}: {reason}")
-        }),
+        true => ran(
+            &git.git(main_dir, &["switch", "--no-guess", integration]),
+            |reason| format!("the main checkout did not switch to {integration}: {reason}"),
+        ),
     };
     let integration_here = match on_branch {
         true => switch == StageResult::Done,

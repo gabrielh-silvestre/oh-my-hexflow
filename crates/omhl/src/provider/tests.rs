@@ -214,6 +214,37 @@ fn it_should_refuse_with_ci_running_while_a_check_runs_even_with_force() {
 }
 
 #[test]
+fn it_should_refuse_with_ci_running_for_an_unrequired_red_check_while_another_runs_even_with_force()
+{
+    let read = read_of(&[("lint", CheckState::NotGreen), ("e2e", CheckState::Running)]);
+    let checks = [red("lint", Required::No)];
+
+    let decision = ci_decision(&ci_verdict(&read), &checks, false, Some(OWNER_PHRASE));
+
+    assert_eq!(decision, CiDecision::Refuse("ci-running"));
+}
+
+#[test]
+fn it_should_refuse_with_ci_not_green_for_a_required_red_check_while_another_runs_with_force() {
+    let read = read_of(&[("lint", CheckState::NotGreen), ("e2e", CheckState::Running)]);
+    let checks = [red("lint", Required::Yes)];
+
+    let decision = ci_decision(&ci_verdict(&read), &checks, false, Some(OWNER_PHRASE));
+
+    assert_eq!(decision, CiDecision::Refuse("ci-not-green"));
+}
+
+#[test]
+fn it_should_refuse_with_ci_not_green_for_a_required_red_check_while_another_runs_without_force() {
+    let read = read_of(&[("lint", CheckState::NotGreen), ("e2e", CheckState::Running)]);
+    let checks = [red("lint", Required::Yes)];
+
+    let decision = ci_decision(&ci_verdict(&read), &checks, false, None);
+
+    assert_eq!(decision, CiDecision::Refuse("ci-not-green"));
+}
+
+#[test]
 fn it_should_refuse_with_ci_not_green_for_a_required_red_check_even_with_force() {
     let checks = [red("lint", Required::Yes)];
 

@@ -16,6 +16,7 @@ use crate::probe::{
 use crate::project::layout::EXT_FILE_MAX_BYTES;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const TIDY_TIMEOUT: Duration = Duration::from_secs(30);
 /// O total das chamadas de git de uma execução do hook `spec-lock`; menor que o `timeout` do `hooks.json`.
 pub const SPEC_LOCK_GIT_BUDGET: Duration = Duration::from_secs(6);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -472,7 +473,11 @@ impl SnapshotProbe for GitProbe {
 
 impl TidyGit for GitProbe {
     fn git(&self, dir: &Path, args: &[&str]) -> Result<GitOutput, ProbeError> {
-        let rooted = self.rooted_at(dir);
+        // A remoção da worktree e o fetch podem passar dos 10 s de uma leitura.
+        let rooted = GitProbe {
+            timeout: TIDY_TIMEOUT,
+            ..self.rooted_at(dir)
+        };
         let output = rooted.run(rooted.git(args))?;
         Ok(GitOutput {
             code: output.status.code().unwrap_or(-1),

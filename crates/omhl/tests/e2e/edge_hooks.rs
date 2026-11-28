@@ -690,6 +690,45 @@ fn it_should_write_nothing_and_report_to_stderr_when_check_ignore_fails() {
     assert_eq!(edge.exclude_text(), before);
 }
 
+/// O `session-start` com um `git check-ignore` que falha: o exclude não pode ser escrito.
+fn session_start_with_failing_check_ignore(edge: &Edge) -> Child {
+    edge.linked_under_worktrees();
+    let bin = edge.logging_git(Some(128));
+    let event = json!({
+        "hook_event_name": "SessionStart",
+        "session_id": "s1",
+        "cwd": edge.main,
+        "source": "startup",
+    });
+
+    edge.hook_cmd("session-start", &event)
+        .env("PATH", path_with(&bin))
+        .run()
+}
+
+#[test]
+fn it_should_report_worktree_exclude_unreadable_to_stderr_at_session_start() {
+    let edge = Edge::new();
+
+    let output = session_start_with_failing_check_ignore(&edge);
+
+    assert!(
+        output.stderr.contains("worktree-exclude-unreadable"),
+        "stderr: {}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_keep_the_session_start_stdout_valid_json_when_the_exclude_cannot_be_written() {
+    let edge = Edge::new();
+
+    let output = session_start_with_failing_check_ignore(&edge);
+
+    let parsed: Result<Value, _> = serde_json::from_str(output.stdout.trim());
+    assert!(parsed.is_ok(), "stdout: {}", output.stdout);
+}
+
 #[test]
 fn it_should_write_nothing_for_a_worktree_dir_outside_the_main_directory() {
     let edge = Edge::new();
@@ -1608,6 +1647,81 @@ fn it_should_decide_the_mcp_merge_without_opening_the_database() {
     assert!(denial(&output).is_some_and(|reason| reason.contains(MERGE_POINTER)));
 }
 
+/// Uma pasta com um `git` que sai com 1 em toda chamada, como um git quebrado no PATH.
+fn failing_git(edge: &Edge) -> PathBuf {
+    let bin = edge.scratch.path().join("failing-git");
+    fs::create_dir_all(&bin).expect("bin folder is created");
+    write_executable(
+        &bin.join("git"),
+        "#!/bin/sh\necho 'fatal: broken git' >&2\nexit 1\n",
+    );
+
+    bin
+}
+
+/// Recusa por erro (o wrapper sai com 2) ou por negação explícita.
+fn refused(output: &Child) -> bool {
+    output.code != Some(0) || denial(output).is_some()
+}
+
+#[test]
+fn it_should_deny_the_mcp_merge_when_git_fails_reading_the_main_directory() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+    let bin = failing_git(&edge);
+
+    let output = edge
+        .hook_cmd(
+            "mcp-merge-guard",
+            &mcp_merge_event(&edge.main, "mcp__github-official__merge_pull_request"),
+        )
+        .env("PATH", path_with(&bin))
+        .run();
+
+    assert!(
+        refused(&output),
+        "stdout: {} stderr: {}",
+        output.stdout,
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_keep_denying_gh_pr_merge_in_bash_when_git_fails_reading_the_main_directory() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+    let bin = failing_git(&edge);
+
+    let output = edge
+        .hook_cmd(
+            "command-guard",
+            &bash_event("PreToolUse", &edge.main, "gh pr merge 3"),
+        )
+        .env("PATH", path_with(&bin))
+        .run();
+
+    assert!(
+        refused(&output),
+        "stdout: {} stderr: {}",
+        output.stdout,
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_let_the_mcp_merge_pass_outside_a_git_repository() {
+    let edge = Edge::new();
+    let outside = edge.scratch.path().join("not-a-repo");
+    fs::create_dir_all(&outside).expect("the folder is created");
+
+    let output = edge.hook(
+        "mcp-merge-guard",
+        &mcp_merge_event(&outside, "mcp__github-official__merge_pull_request"),
+    );
+
+    assert_silent(&output);
+}
+
 #[test]
 fn it_should_deny_gh_pr_merge_in_bash_with_the_integration_on() {
     let edge = Edge::new();
@@ -1637,6 +1751,62 @@ fn it_should_keep_the_bash_merge_denial_when_agent_role_also_runs() {
 }
 
 // CA-060: um projeto sem `workflow.toml` age como antes do `int1` (CMP-046)
+
+const W1_CHORE: &str = "chore/wi-w1__x";
+
+#[test]
+fn it_should_pass_the_chore_branch_of_an_open_untyped_work_item_with_matrix_satisfied() {
+    let edge = Edge::new();
+    edge.work_item(None);
+
+    let gate = edge.gate_worktree(W1_CHORE);
+
+    assert_eq!(gate.code, Some(0), "stderr: {}", gate.stderr);
+    assert_eq!(gate_reason(&gate), json!("matrix-satisfied"));
+}
+
+#[test]
+fn it_should_refuse_the_chore_branch_of_a_closed_work_item_with_work_item_closed() {
+    let edge = Edge::new();
+    edge.work_item(None);
+    let closed = omhl_json(&[
+        "close",
+        W1,
+        "--abandon",
+        "--reason",
+        "the owner dropped it",
+        "--note",
+        "authorized by the owner",
+    ])
+    .cwd(&edge.main)
+    .xdg(edge.project.xdg())
+    .run();
+    assert_eq!(closed.code, Some(0), "stderr: {}", closed.stderr);
+
+    let gate = edge.gate_worktree(W1_CHORE);
+
+    assert_eq!(gate_code(&gate), json!("work-item-closed"));
+}
+
+#[test]
+fn it_should_pass_main_with_exempt_branch_without_creating_the_database() {
+    let edge = Edge::new();
+
+    let gate = edge.gate_worktree("main");
+
+    assert_eq!(gate_reason(&gate), json!("exempt-branch"));
+    assert!(!edge.project.db_path().exists());
+}
+
+#[test]
+fn it_should_refuse_develop_with_prefix_not_allowed_without_creating_the_database() {
+    let edge = Edge::new();
+
+    let gate = edge.gate_worktree("develop");
+
+    assert_eq!(gate_code(&gate), json!("prefix-not-allowed"));
+    assert!(!edge.project.db_path().exists());
+}
 
 /// Os arquivos do diretório principal fora do `.git`, relativos a ele.
 fn tree_files(root: &Path, dir: &Path) -> Vec<String> {

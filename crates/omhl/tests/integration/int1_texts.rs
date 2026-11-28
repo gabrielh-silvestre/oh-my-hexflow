@@ -385,3 +385,29 @@ fn it_should_say_on_the_commit_mark_command_that_a_local_merge_consumes_the_mark
         &["`post-merge`", "fast-forward", "`--squash`"]
     ));
 }
+
+/// O SKILL.md do fluxo e a página do `gate-worktree`, onde a criação de branch é ensinada.
+fn creation_texts() -> String {
+    [FLOW_SKILL, GATE_WORKTREE].map(read).join("\n")
+}
+
+#[test]
+fn it_should_say_an_alias_or_a_substitution_escapes_the_branch_creation_guard() {
+    assert!(has_line_with(&creation_texts(), &["alias", "substitution"]));
+}
+
+#[test]
+fn it_should_say_gh_pr_checkout_and_git_checkout_are_not_guarded() {
+    assert!(has_line_with(
+        &creation_texts(),
+        &["gh pr checkout", "git checkout", "not"]
+    ));
+}
+
+#[test]
+fn it_should_say_a_branch_created_and_deleted_between_sessions_is_seen_at_session_start() {
+    assert!(has_line_with(
+        &creation_texts(),
+        &["created and deleted", "session-start"]
+    ));
+}

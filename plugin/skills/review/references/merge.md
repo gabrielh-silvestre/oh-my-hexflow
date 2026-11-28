@@ -80,32 +80,30 @@ With `--format json` it is a JSON line with `work_item`, `pull_request` (`id`, `
 
 ## Errors
 
-An error goes to stderr, with exit 1, as text (`✘ code · message`, the hint and `Next:`; with `--format json`, as a JSON line whose `context` has `steps`, up to the step that refused, and `next`). A refusal records nothing, except the `checks.ci-green-before-merge` attestation already recorded by the `ci` step. The errors common to all commands are in [errors.md](../../directives-flow/references/errors.md), and the refusals of the gate are the ones of [close.md](close.md) (`close-refused`, `close-warnings`, `review-base-invalid`).
+An error goes to stderr, with exit 1, as text (`✘ code · message`, the hint and `Next:`; with `--format json`, as a JSON line whose context has steps, up to the step that refused, and next). A refusal records nothing, except the `checks.ci-green-before-merge` attestation already recorded by the ci step. The errors common to all commands are in [errors.md](../../directives-flow/references/errors.md), and the refusals of the gate are the ones of [close.md](close.md) (close-refused, close-warnings, review-base-invalid). The preconditions also refuse with the common codes invalid-workflow-config, work-item-not-found, invalid-transition (the work item is already closed, including after a tidy) and snapshot-dirty (a modified or untracked file).
+
+
 
 - `integration-off` (exit 1): the main-directory `workflow.toml` declares no `[provider]`. Merge on the provider and close with `omhl close`; the GitHub CLI is never started.
 - `head-detached` (exit 1): `HEAD` is detached. Check out the branch of the work item.
-- `branch-not-work-item` (exit 1): the current branch is not a branch of this work item (`main` included). Check out the branch of the work item.
-- `origin-missing` (exit 1): the repository has no `origin` remote. Add it.
-- `origin-host-mismatch` (exit 1): `origin` is not a repository on the declared host (`github.com` or `provider.host`). Fix `origin` or `provider.host`.
+- `branch-not-work-item` (exit 1): the current branch is not a branch of this work item (main included). Check out the branch of the work item.
+- `origin-missing` (exit 1): the repository has no origin remote. Add it.
+- `origin-host-mismatch` (exit 1): origin is not a repository on the declared host (`github.com` or `provider.host`). Fix origin or `provider.host`.
 - `provider-cli-missing` (exit 1): the GitHub CLI is not on the `PATH`. Install it.
 - `provider-not-authenticated` (exit 1): `gh auth status` failed. Run `gh auth login --hostname <host>`.
-- `provider-cli-too-old` (exit 1): `gh pr merge --help` does not list `--match-head-commit`. Update the GitHub CLI.
+- `provider-cli-too-old` (exit 1): `gh pr merge --help` does not list --match-head-commit. Update the GitHub CLI.
 - `pull-request-not-found` (exit 1): GitHub has no open pull request from the branch, and no merged one at `HEAD`. Open the pull request.
 - `pull-request-ambiguous` (exit 1): GitHub lists more than one candidate pull request; the error names the numbers. Close the extra ones.
-- `fork-unsupported` (exit 1): the branch has only fork pull requests, or `origin` is a fork; the error names them or the parent. The merge stays on GitHub.
+- `fork-unsupported` (exit 1): the branch has only fork pull requests, or origin is a fork; the error names them or the parent. The merge stays on GitHub.
 - `head-not-pushed` (exit 1): the local `HEAD` is not the head commit of the pull request (unpushed or rewritten commit), or it moved while the CI was read. Push and run again.
-- `pull-request-base-mismatch` (exit 1): the base of the pull request is not the integration branch; `context` has `pr_base` and `expected_base`. With the pull request `OPEN`, change its base and run again; with it already `MERGED`, stop and ask the owner: the work item stays open.
+- `pull-request-base-mismatch` (exit 1): the base of the pull request is not the integration branch; context has `pr_base` and `expected_base`. With the pull request `OPEN`, change its base and run again; with it already `MERGED`, stop and ask the owner: the work item stays open.
 - `ci-running` (exit 1): the CI of the commit is still running. Wait and run again.
 - `ci-not-green` (exit 1): a CI check is red and branch protection requires it, or it could not be classified, or `--force --note` was not given for one it does not require.
 - `ci-required-missing` (exit 1): `provider.require_ci` is on and no CI was seen at the commit. Wait for the CI to register.
 - `merge-refused` (exit 1): GitHub did not merge (the pull request is closed, or the call failed with it still open); the message carries the stderr of the GitHub CLI.
-- `merge-pending` (exit 1): the merge is pending (merge queue or auto-merge); `context.state` is `open` and the work item stays open. Run the command again after the merge.
+- `merge-pending` (exit 1): the merge is pending (merge queue or auto-merge); `context.state` is open and the work item stays open. Run the command again after the merge.
 - `pull-request-record-exists` (exit 1): a node already has the computed id of the pull request record. Nothing is overwritten; ask the owner.
 - `merge-through-omhl` (hook denial, not an exit code): with the integration on, the `command-guard` hook denies `gh pr merge` in Bash and the `mcp-merge-guard` hook denies the MCP merge tool. Run `omhl merge <work-item> [--squash|--rebase]`; the owner can still merge on GitHub.
-- `invalid-workflow-config` (exit 1): the `.omhl/workflow.toml` of the main directory is not accepted. Fix it; `omhl load --dry-run` details it.
-- `work-item-not-found` (exit 1): the work item does not exist. Check the id.
-- `invalid-transition` (exit 1): the work item is already closed, including after a tidy; nothing in the clone is touched.
-- `snapshot-dirty` (exit 1): the tree has a modified or untracked file. Commit and repeat.
 
 ## Examples
 

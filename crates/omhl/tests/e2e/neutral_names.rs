@@ -163,3 +163,161 @@ fn it_should_use_pull_request_only_as_the_prefix_of_an_error_code_of_the_merge_p
         .collect();
     assert!(misplaced.is_empty(), "{misplaced:?}");
 }
+
+/// Os nomes que já existiam antes do `int1`: comandos, hooks e eventos fora da superfície nova.
+const BEFORE_INT1: [&str; 27] = [
+    "list",
+    "get",
+    "append",
+    "attest",
+    "render",
+    "gate-delivery",
+    "gate-worktree",
+    "close",
+    "verify",
+    "load",
+    "project",
+    "check",
+    "guideline",
+    "byproduct",
+    "hooks",
+    "spec",
+    "report",
+    "hook",
+    "session-start",
+    "spec-lock",
+    "agent-role",
+    "subagent-start",
+    "version-check",
+    "install",
+    "post-commit",
+    "before-commit",
+    "before-publishing-review-comments",
+];
+
+/// Os códigos do `int1` fora da página do `omhl merge`.
+const OTHER_INT1_CODES: [&str; 5] = [
+    "protected-branch-push",
+    "merge-through-omhl",
+    "creation-gate-unavailable",
+    "worktree-exclude-unreadable",
+    "worktree-gate-refused",
+];
+
+/// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
+const ALLOWED_INT1: [&str; 34] = [
+    "merge",
+    "post-merge",
+    "branch-birth",
+    "command-guard",
+    "mcp-merge-guard",
+    "mcp-write-warning",
+    "branch-created",
+    "before-push",
+    "before-merge",
+    "delivery",
+    "integration-off",
+    "head-detached",
+    "branch-not-work-item",
+    "origin-missing",
+    "origin-host-mismatch",
+    "provider-cli-missing",
+    "provider-not-authenticated",
+    "provider-cli-too-old",
+    "head-not-pushed",
+    "pull-request-base-mismatch",
+    "pull-request-not-found",
+    "pull-request-ambiguous",
+    "pull-request-record-exists",
+    "fork-unsupported",
+    "ci-not-green",
+    "ci-running",
+    "ci-required-missing",
+    "merge-refused",
+    "merge-pending",
+    "merge-through-omhl",
+    "protected-branch-push",
+    "creation-gate-unavailable",
+    "worktree-exclude-unreadable",
+    "worktree-gate-refused",
+];
+
+/// Os eventos de check aceitos pelo catálogo do tipo `checks`.
+fn check_events() -> Vec<String> {
+    let text = fs::read_to_string(repo_root().join("crates/omhl/src/graphs/checks/catalog.json"))
+        .expect("the checks catalog is read");
+    let catalog: Value = serde_json::from_str(&text).expect("the checks catalog is JSON");
+    let mut events = Vec::new();
+    collect_event_enums(&catalog, &mut events);
+
+    events
+}
+
+fn collect_event_enums(value: &Value, events: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(names) = map.get("event").and_then(|event| event["enum"].as_array()) {
+                events.extend(names.iter().filter_map(Value::as_str).map(str::to_owned));
+            }
+            map.values()
+                .for_each(|child| collect_event_enums(child, events));
+        }
+        Value::Array(items) => items
+            .iter()
+            .for_each(|child| collect_event_enums(child, events)),
+        _ => {}
+    }
+}
+
+/// Cada nome lido da superfície: ajuda, hooks do `hooks.json`, eventos e códigos do `int1`.
+fn surface_names() -> Vec<String> {
+    let mut names: Vec<String> = [&[][..], &["hook"], &["hooks"]]
+        .iter()
+        .flat_map(|group| help_commands(group))
+        .chain(plugin_hooks())
+        .chain(check_events())
+        .chain(merge_page_codes())
+        .chain(OTHER_INT1_CODES.iter().map(|code| (*code).to_owned()))
+        .collect();
+    names.sort();
+    names.dedup();
+
+    names
+}
+
+#[test]
+fn it_should_keep_every_new_name_of_the_surface_in_the_allowed_list() {
+    let names = surface_names();
+
+    let unknown: Vec<&String> = names
+        .iter()
+        .filter(|name| !BEFORE_INT1.contains(&name.as_str()))
+        .filter(|name| !ALLOWED_INT1.contains(&name.as_str()))
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:?}");
+}
+
+#[test]
+fn it_should_name_no_new_name_of_the_surface_with_pr_or_gh() {
+    let names = surface_names();
+
+    let forbidden: Vec<&String> = names
+        .iter()
+        .filter(|name| has_forbidden_word(name))
+        .collect();
+    assert!(forbidden.is_empty(), "{forbidden:?}");
+}
+
+#[test]
+fn it_should_read_the_new_events_from_the_checks_catalog() {
+    let events = check_events();
+
+    assert!(
+        events.iter().any(|event| event == "before-push"),
+        "{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| event == "before-merge"),
+        "{events:?}"
+    );
+}
