@@ -120,7 +120,8 @@ fn it_should_name_no_plugin_hook_with_pr_or_gh() {
     assert!(forbidden.is_empty(), "{forbidden:?}");
 }
 
-/// Os códigos em crases da seção `## Errors` da página do `omhl merge` (onde a EMD-026 os põe).
+/// O código de cada item ``- `code` (exit N): ...`` da seção `## Errors` da página do `omhl merge`:
+/// só a primeira crase do item, porque o texto do item cita outras palavras em crases.
 fn merge_page_codes() -> Vec<String> {
     let text = fs::read_to_string(repo_root().join("plugin/skills/review/references/merge.md"))
         .expect("merge.md is read");
@@ -132,10 +133,9 @@ fn merge_page_codes() -> Vec<String> {
         .to_owned();
 
     errors
-        .split('`')
-        .skip(1)
-        .step_by(2)
-        .filter(|span| !span.is_empty() && span.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+        .lines()
+        .filter_map(|line| line.strip_prefix("- `"))
+        .filter_map(|rest| rest.split('`').next())
         .map(str::to_owned)
         .collect()
 }
@@ -195,17 +195,133 @@ const BEFORE_INT1: [&str; 27] = [
     "before-publishing-review-comments",
 ];
 
-/// Os códigos do `int1` fora da página do `omhl merge`.
-const OTHER_INT1_CODES: [&str; 5] = [
-    "protected-branch-push",
-    "merge-through-omhl",
-    "creation-gate-unavailable",
-    "worktree-exclude-unreadable",
+/// Os fontes de produção onde moram os códigos de erro e de aviso da superfície do `int1`.
+const CODE_SOURCES: [&str; 6] = [
+    "crates/omhl/src/app/error.rs",
+    "crates/omhl/src/app/hooks.rs",
+    "crates/omhl/src/app/edge_hooks.rs",
+    "crates/omhl/src/app/merge.rs",
+    "crates/omhl/src/app/worktree_exclude.rs",
+    "crates/omhl/src/provider.rs",
+];
+
+/// Os literais com forma de código desses fontes em dc13810, antes do `int1`.
+const CODES_BEFORE_INT1: [&str; 77] = [
+    "action-outside-engine",
+    "amendment-divergence-not-open",
+    "amendment-invalid",
+    "amendment-not-found",
+    "append-invalid",
+    "attestation-not-found",
+    "attestation-not-recorded",
+    "attestation-refused",
+    "binary-in-build-dir",
+    "binary-in-worktree",
+    "branch-name-invalid",
+    "branch-protected",
+    "byproduct-corrupt",
+    "byproduct-missing",
+    "byproduct-prune-failed",
+    "byproducts-unavailable",
+    "check-loosening-refused",
+    "check-not-found",
+    "check-not-mechanical",
+    "check-not-orphaned",
+    "check-not-run",
+    "checks-failed",
+    "close-refused",
+    "close-warnings",
+    "commit-mark-missing",
+    "commit-mark-unavailable",
+    "db-inside-project",
+    "delivery-not-integrated",
+    "delivery-not-on-work-item-branch",
+    "endpoint-not-found",
+    "extensions-invalid",
+    "failed-delivery-unneeded",
+    "freeze-mark-unwritable",
+    "guideline-not-found",
+    "guideline-not-orphaned",
+    "head-ambiguous",
+    "hooks-dir-unwritable",
+    "hooks-existing",
+    "hooks-path-conflict",
+    "hooks-path-unreachable",
+    "input-invalid-json",
+    "input-too-deep",
+    "input-too-large",
+    "input-unreadable",
+    "invalid-arguments",
+    "invalid-hook-input",
+    "invalid-project-dir",
+    "main-dir-unknown",
+    "no-marker",
+    "no-project-root",
+    "notes-folder-unwritable",
+    "path-unresolvable",
+    "post-commit",
+    "pre-commit",
+    "pre-merge-commit",
+    "pre-push",
+    "prefix-not-allowed",
+    "projection-failed",
+    "push-input-invalid",
+    "push-ref-not-checked-out",
+    "render-failed",
+    "rests-on",
+    "retention-unavailable",
+    "review-base-invalid",
+    "runner-unavailable",
+    "spec-exists",
+    "spec-invalid",
+    "spec-not-found",
+    "spec-slug-invalid",
+    "spec-store-unusable",
+    "successor-is-self",
+    "successor-not-current",
+    "supersedes-cycle",
+    "unsupported-platform",
+    "worktree-differs-from-index",
+    "worktree-dirty",
     "worktree-gate-refused",
 ];
 
+/// Um literal `"a-b"` inteiro, ou o prefixo `"a-b:` de uma mensagem que começa pelo código.
+fn code_literals(text: &str) -> Vec<String> {
+    text.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|literal| literal.split(':').next().unwrap_or_default())
+        .filter(|code| {
+            code.contains('-')
+                && !code.starts_with('-')
+                && !code.ends_with('-')
+                && !code.contains("--")
+                && code.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Os códigos que os fontes de produção trazem hoje e que não existiam antes do `int1`.
+fn new_production_codes() -> Vec<String> {
+    let mut codes: Vec<String> = CODE_SOURCES
+        .iter()
+        .flat_map(|source| {
+            code_literals(
+                &fs::read_to_string(repo_root().join(source)).expect("the source is read"),
+            )
+        })
+        .filter(|code| !CODES_BEFORE_INT1.contains(&code.as_str()))
+        .collect();
+    codes.sort();
+    codes.dedup();
+
+    codes
+}
+
 /// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
-const ALLOWED_INT1: [&str; 34] = [
+const ALLOWED_INT1: [&str; 37] = [
     "merge",
     "post-merge",
     "branch-birth",
@@ -239,6 +355,10 @@ const ALLOWED_INT1: [&str; 34] = [
     "protected-branch-push",
     "creation-gate-unavailable",
     "worktree-exclude-unreadable",
+    "git-hooks-missing",
+    "git-hooks-outdated",
+    // resultado de etapa do tidy, lido pelo mesmo formato de literal
+    "not-needed",
     "worktree-gate-refused",
 ];
 
@@ -277,7 +397,7 @@ fn surface_names() -> Vec<String> {
         .chain(plugin_hooks())
         .chain(check_events())
         .chain(merge_page_codes())
-        .chain(OTHER_INT1_CODES.iter().map(|code| (*code).to_owned()))
+        .chain(new_production_codes())
         .collect();
     names.sort();
     names.dedup();
