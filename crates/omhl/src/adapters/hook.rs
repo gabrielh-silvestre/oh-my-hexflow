@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
+use crate::app::ProcessRunner;
 use crate::app::action::{Action, Caller};
 use crate::app::error::AppError;
 use crate::app::input::{absolute_path, read_json_input};
@@ -15,8 +16,101 @@ use crate::app::{
     agent_role as check_agent_role, language_line, resolve_language, settings_language,
     spec_lock as check_spec_lock, user_settings_language,
 };
+use crate::app::{
+    BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
+    branch_birth as check_branch_birth, command_guard as check_command_guard, heal_branch_marks,
+    merge_tool_guard as check_mcp_merge_guard, write_tool_warning as check_mcp_write_warning,
+};
 use crate::app::{ExtensionKind, Group};
 use crate::project::Env;
+
+/// Nunca bloqueia: uma falha de leitura vai ao stderr, e a rede do `session-start` cobre a marca que faltou.
+pub fn branch_birth(stdin: &mut impl Read, err: &mut impl Write) -> ExitCode {
+    let result = read_json_input(stdin)
+        .and_then(|input| bash_event(&input))
+        .and_then(|event| check_branch_birth(&event));
+    if let Err(error) = result {
+        let _ = writeln!(err, "{}", error.to_json());
+    }
+
+    ExitCode::SUCCESS
+}
+
+pub fn command_guard(
+    stdin: &mut impl Read,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    env: &Env<'_>,
+) -> ExitCode {
+    let runner = ProcessRunner::new();
+    let gh = ProviderAccess {
+        runner: &runner,
+        timeout: PUSH_WARNING_TIMEOUT,
+    };
+    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
+        check_command_guard(&bash_event(input)?, &gh, env).map(|outcome| guard_output(&outcome))
+    })
+}
+
+pub fn mcp_merge_guard(
+    stdin: &mut impl Read,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> ExitCode {
+    // Falha fechada: o script troca a saída não zero por 2, que bloqueia o merge.
+    pre_tool_use(stdin, out, err, ExitCode::from(1), |input| {
+        let event = MergeToolEvent {
+            cwd: absolute_path(&input["cwd"])?,
+        };
+        check_mcp_merge_guard(&event).map(|outcome| guard_output(&outcome))
+    })
+}
+
+pub fn mcp_write_warning(
+    stdin: &mut impl Read,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> ExitCode {
+    let runner = ProcessRunner::new();
+    let gh = ProviderAccess {
+        runner: &runner,
+        timeout: PUSH_WARNING_TIMEOUT,
+    };
+    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
+        let field = |name: &str| input["tool_input"][name].as_str().map(str::to_owned);
+        let event = WriteToolEvent {
+            cwd: absolute_path(&input["cwd"])?,
+            owner: field("owner"),
+            repo: field("repo"),
+            branch: field("branch"),
+        };
+        check_mcp_write_warning(&event, &gh).map(|outcome| guard_output(&outcome))
+    })
+}
+
+fn bash_event(input: &Value) -> Result<BashEvent, AppError> {
+    Ok(BashEvent {
+        cwd: absolute_path(&input["cwd"])?,
+        command: input["tool_input"]["command"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    })
+}
+
+/// Sem negação nem aviso, nada sai no stdout.
+fn guard_output(outcome: &GuardOutcome) -> Option<Value> {
+    let mut decision = json!({});
+    if let Some(reason) = &outcome.deny {
+        decision["permissionDecision"] = json!("deny");
+        decision["permissionDecisionReason"] = json!(reason);
+    }
+    if !outcome.context.is_empty() {
+        decision["additionalContext"] = json!(outcome.context.join("\n"));
+    }
+
+    (outcome.deny.is_some() || !outcome.context.is_empty()).then_some(decision)
+}
 
 pub fn session_start(
     stdin: &mut impl Read,
@@ -24,7 +118,7 @@ pub fn session_start(
     err: &mut impl Write,
     env: &Env<'_>,
 ) -> ExitCode {
-    match context_for_session(stdin, env) {
+    match context_for_session(stdin, err, env) {
         Ok(None) => ExitCode::SUCCESS,
         Ok(Some((context, git_notice))) => {
             let mut output = json!({
@@ -103,7 +197,7 @@ fn language_output(event: &str, language: &str) -> Value {
 /// Só a recusa de `--format agent|human` sai com 2, e vem antes de o hook rodar; a negação vai no JSON, e um erro interno antes de reconhecer a spec libera a escrita, com a linha de erro no stderr; depois do reconhecimento, a falha de git ou de leitura nega com `spec-lock-unavailable`. Quem decide o código de saída que bloqueia é o `omhl-hook.sh`, cujo ramo sem o binário sai com `exit 0` fora de projeto marcado (`docs/directives-flow.md`). Além das specs, nega a mudança do `specs.dir` no `workflow.toml` principal com spec congelada (`spec-dir-frozen`), qualquer edição sob um `.git` de projeto omhl (`git-dir-protected`) e a edição que deixaria o marcador do projeto inválido (`marker-protected`).
 pub fn spec_lock(stdin: &mut impl Read, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     let mut notices = Vec::new();
-    let code = pre_tool_use(stdin, out, err, |input| {
+    let code = pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         let outcome = check_spec_lock(spec_lock_event(input)?)?;
         notices = outcome.notices;
 
@@ -179,7 +273,7 @@ pub fn agent_role(
         groups,
     };
 
-    pre_tool_use(stdin, out, err, |input| {
+    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         Ok(match check_agent_role(input, &role_env) {
             RoleVerdict::Pass => None,
             RoleVerdict::Deny { reason, .. } => {
@@ -201,6 +295,7 @@ fn pre_tool_use(
     stdin: &mut impl Read,
     out: &mut impl Write,
     err: &mut impl Write,
+    on_error: ExitCode,
     decide: impl FnOnce(&Value) -> Result<Option<Value>, AppError>,
 ) -> ExitCode {
     match read_json_input(stdin).and_then(|input| decide(&input)) {
@@ -211,6 +306,7 @@ fn pre_tool_use(
         }
         Err(error) => {
             let _ = writeln!(err, "{}", error.to_json());
+            return on_error;
         }
     }
 
@@ -219,6 +315,7 @@ fn pre_tool_use(
 
 fn context_for_session(
     stdin: &mut impl Read,
+    err: &mut impl Write,
     env: &Env<'_>,
 ) -> Result<Option<(String, Option<String>)>, AppError> {
     let cwd = absolute_path(&read_json_input(stdin)?["cwd"])?;
@@ -227,6 +324,10 @@ fn context_for_session(
         Err(error) if error.code() == "no-marker" => return Ok(None),
         Err(error) => return Err(error),
     };
+    // A rede da marca de nascimento: uma falha aqui não tira o contexto da sessão.
+    if let Err(error) = heal_branch_marks(&cwd) {
+        let _ = writeln!(err, "{}", error.to_json());
+    }
     let mut app = runtime.app()?;
     let caller = Caller::hook();
     let mut rendered = app.dispatch(&caller, &Action::Render)?;
@@ -238,10 +339,14 @@ fn context_for_session(
     if let Some(line) = extension_notice(&checked) {
         text.push_str(&format!("\n{line}\n"));
     }
-    let git_notice = runtime.git_notice();
-    if let Some(line) = &git_notice {
+    let notices: Vec<String> = [runtime.git_notice(), app.git_hooks_notice()]
+        .into_iter()
+        .flatten()
+        .collect();
+    for line in &notices {
         text.push_str(&format!("\n{line}\n"));
     }
+    let git_notice = (!notices.is_empty()).then(|| notices.join("\n"));
 
     Ok(Some((text, git_notice)))
 }

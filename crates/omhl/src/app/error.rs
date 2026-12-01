@@ -40,6 +40,10 @@ struct Detail {
     next_step: Option<String>,
 }
 
+pub(crate) const PULL_REQUEST_RECORD_EXISTS: &str = "pull-request-record-exists";
+pub(crate) const CLOSE_REFUSED: &str = "close-refused";
+pub(crate) const CLOSE_WARNINGS: &str = "close-warnings";
+
 impl Detail {
     fn new(path: &str, code: &str, message: &str) -> Detail {
         Detail {
@@ -178,6 +182,13 @@ impl AppError {
             &format!(
                 "the freeze mark of work item {work_item} could not be written; the lock decided without it"
             ),
+        )
+    }
+
+    pub(crate) fn worktree_exclude_unreadable() -> AppError {
+        AppError::plain(
+            "worktree-exclude-unreadable",
+            "git check-ignore could not tell whether the worktree folder is ignored; nothing was written to info/exclude",
         )
     }
 
@@ -612,9 +623,9 @@ impl AppError {
 
     pub(crate) fn close_refused(refusal: CloseRefusal) -> AppError {
         let (code, message, questions) = match refusal {
-            CloseRefusal::Refused(questions) => ("close-refused", CLOSE_REFUSED_MESSAGE, questions),
+            CloseRefusal::Refused(questions) => (CLOSE_REFUSED, CLOSE_REFUSED_MESSAGE, questions),
             CloseRefusal::Warnings(questions) => {
-                ("close-warnings", CLOSE_WARNINGS_MESSAGE, questions)
+                (CLOSE_WARNINGS, CLOSE_WARNINGS_MESSAGE, questions)
             }
             CloseRefusal::DeliveryUnneeded { only_warn } => {
                 return AppError::failed_delivery_unneeded(only_warn);
@@ -914,6 +925,39 @@ impl AppError {
 
         self
     }
+
+    /// Recusa do `omhl merge`: a mensagem nomeia o que o provedor leu (números, bases), nunca a entrada.
+    pub(crate) fn merge_refusal(code: &str, message: String, next_step: String) -> AppError {
+        AppError {
+            code: code.to_owned(),
+            context: None,
+            details: vec![Detail {
+                next_step: Some(next_step),
+                ..Detail::new("/work_item", code, &message)
+            }],
+            message,
+        }
+    }
+
+    pub(crate) fn next_step(&self) -> Option<&str> {
+        self.details
+            .iter()
+            .find_map(|detail| detail.next_step.as_deref())
+    }
+
+    /// Soma campos ao `context` do erro todo, mantendo os que já estavam.
+    pub(crate) fn with_error_context(mut self, fields: Value) -> AppError {
+        let mut context = match std::mem::take(&mut self.context) {
+            Some(Value::Object(existing)) => existing,
+            _ => serde_json::Map::new(),
+        };
+        if let Value::Object(fields) = fields {
+            context.extend(fields);
+        }
+        self.context = Some(Value::Object(context));
+
+        self
+    }
 }
 
 pub(crate) struct CheckDetail {
@@ -986,6 +1030,14 @@ impl From<CloseError> for AppError {
         match error {
             CloseError::Omhl(error) => AppError::from(error),
             CloseError::Refused(refusal) => AppError::close_refused(refusal),
+            CloseError::RecordExists(id) => AppError::merge_refusal(
+                PULL_REQUEST_RECORD_EXISTS,
+                format!(
+                    "a node already has the id {}, so the pull request record would overwrite it",
+                    id.as_str()
+                ),
+                "ask the owner: omhl merge never overwrites a node".to_owned(),
+            ),
         }
     }
 }

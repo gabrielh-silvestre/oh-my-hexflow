@@ -96,6 +96,8 @@ const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
     ("input.rs", 1),
     // lotes de BATCH_SIZE; nada é descartado, o resto vai no lote seguinte
     ("load.rs", 1),
+    // recusa da remoção de worktree suja mostra até STATUS_LINES (20) linhas do git status --porcelain; o resto fica na saída do git
+    ("tidy.rs", 1),
 ];
 const PARENT_PID_CALL: &str = "std::os::unix::process::parent_id()";
 const UNIT_TEST_FILE: &str = "tests.rs";
@@ -2300,4 +2302,32 @@ fn it_should_declare_every_test_file_in_its_group_main() {
         from_real.is_empty(),
         "test files missing a `mod` in their group main: {from_real:?}"
     );
+}
+
+/// Leituras do ambiente do processo (`env::var`, `env::var_os`, `env::vars`) fora de comentário e de string.
+fn env_reads(source: &str) -> Result<usize, String> {
+    Ok(occurrences(&tighten(&lex(source)?.code), "env::var", false))
+}
+
+// A camada `app` recebe o `Env` montado no `main`; ler o ambiente ali divergiria do resto (N12).
+#[test]
+fn it_should_not_read_the_process_environment_inside_the_app_layer() {
+    let mut failures = prove_both_sides(
+        env_reads,
+        &[
+            "let home = std::env::var_os(\"HOME\");",
+            "let home = env::var(\"HOME\");",
+            "let all: Vec<_> = std::env::vars().collect();",
+        ],
+        &[
+            "let home = env.home;",
+            "// let home = std::env::var_os(\"HOME\");",
+            "let text = \"std::env::var is read in main only\";",
+            "let dir = std::env::current_dir();",
+        ],
+    );
+
+    failures.extend(scan_paths(&rust_files(&src_dir().join("app")), env_reads));
+
+    assert_no_failures(&failures);
 }

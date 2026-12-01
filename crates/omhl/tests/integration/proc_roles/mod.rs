@@ -8,7 +8,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ::omhl::ports::git::GitProbe;
 use ::omhl::ports::process::ProcessRunner;
+use ::omhl::probe::TidyGit;
 use ::omhl::runner::{CommandRunner, RunErrorKind, RunReport, RunSpec};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 
@@ -125,8 +127,25 @@ fn run_role() {
         Some("runner") => runner_role(),
         Some("parent") => parent_role(),
         Some("reaper") => reaper_role(),
+        Some("tidy-fetch") => tidy_fetch_role(),
         other => panic!("unknown test role: {other:?}"),
     }
+}
+
+/// O `fetch` da arrumação pelo `GitProbe` com o programa `OMHL_TEST_CMD`; grava o stdout em `fetch-out`.
+/// Roda num processo próprio porque o `GitProbe` lê o ambiente do processo, que o teste não pode sujar.
+fn tidy_fetch_role() {
+    let dir = role_dir();
+    let program = std::env::var("OMHL_TEST_CMD").expect("OMHL_TEST_CMD is set");
+    let probe = GitProbe::new(&dir).with_program(program);
+
+    let output = TidyGit::git(&probe, &dir, &["fetch", "origin", "main"]);
+
+    let line = match output {
+        Ok(output) => output.stdout,
+        Err(error) => format!("err {}", error.message),
+    };
+    write_atomic(&dir, "fetch-out", &line);
 }
 
 fn runner_role() {

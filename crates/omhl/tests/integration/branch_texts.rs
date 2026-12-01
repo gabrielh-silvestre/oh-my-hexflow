@@ -11,6 +11,8 @@ const OLD_NAMES: [&str; 3] = [
     "develop-mark-missing",
     "develop-mark-unavailable",
 ];
+const BRN1_ENTRY_HEADING: &str =
+    "\n### A `develop` sai do binário: cada projeto declara as suas branches\n";
 const COMMIT_MARK_COMMAND: &str = "plugin/commands/omhl-commit-mark.md";
 const CHECK_RUN_PAGE: &str = "plugin/skills/review/references/check-run.md";
 const CLOSURE_PAGE: &str = "plugin/skills/review/references/fechamento.md";
@@ -56,15 +58,11 @@ fn files_under(dir: &Path, skipped: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// A entrada de aviso mais nova do README: a primeira `###` depois de `## Avisos de atualização`.
+/// A entrada de aviso do brn1, achada pelo título porque entradas mais novas entram acima dela.
 fn split_readme(readme: &str) -> (String, String) {
-    let section = readme
-        .find("\n## Avisos de atualização")
-        .expect("the README has the warnings section");
-    let entry_start = section
-        + readme[section..]
-            .find("\n### ")
-            .expect("the warnings section has an entry")
+    let entry_start = readme
+        .find(BRN1_ENTRY_HEADING)
+        .expect("the README has the brn1 warning entry")
         + 1;
     let entry_end = readme[entry_start + 1..]
         .find("\n##")

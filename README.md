@@ -22,6 +22,7 @@ O vocabulário (record, tenant, node, gate, extension, projection) está em
 ### Opcional
 
 - Worktrunk e GitHub: o `omhl` não depende de nenhum dos dois para rodar.
+- `gh` 2.48.0 ou mais novo, autenticado: só para o `omhl merge`, num projeto que declara `[provider]`.
 
 O plugin foi testado só no Linux e no WSL.
 
@@ -194,6 +195,15 @@ rode `omhl load`. Detalhes em
 ## Avisos de atualização
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
+
+### Integrações opcionais: hooks do git declarados e GitHub pelo `gh`
+
+O plugin ganha hooks novos e o `.omhl/workflow.toml` aceita as tabelas `[git]`, `[creation_gate]`, `[provider]` e `[worktree]`, todas opcionais. O que muda para quem atualiza:
+
+1. Instale o binário novo antes de atualizar o plugin. Com o binário anterior, os hooks novos dão erro de hook em todo `Bash` e o merge pelo MCP é negado até a troca do binário; o binário anterior também recusa um `workflow.toml` com as tabelas novas.
+2. Rode `omhl hooks install` de novo em cada clone: o conjunto ganha o script `post-merge`.
+3. Num `.config/wt.toml` próprio, faça o `post-start` chamar `omhl hook branch-created`. O nome antigo do hook é recusado e não tem alias.
+4. Para usar `omhl merge`, declare `[provider]` e tenha o `gh` 2.48.0 ou mais novo, autenticado no host do projeto.
 
 ### A `develop` sai do binário: cada projeto declara as suas branches
 

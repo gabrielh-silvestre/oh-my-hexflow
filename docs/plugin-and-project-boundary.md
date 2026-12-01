@@ -10,7 +10,7 @@ A project does not turn a Method behavior off. Changing one is a change of the p
 
 ## Optional default configuration
 
-What stays off until the project chooses it, and comes with an example the project can copy. The default is a suggestion of the plugin, never an obligation: a project that does not copy the example does not get the behavior.
+What the project chooses. It stays off until the project turns it on, unless its row in the table below says it is on by default; then the project can change it in its `.omhl/`. The default is a suggestion of the plugin, never an obligation: a project that does not copy the example of a behavior that is off does not get it.
 
 The example lives in `plugin/examples/` (see [its README](../plugin/examples/README.md)) or as a default inside the binary. The project's own copy lives in its `.omhl/`.
 
@@ -39,9 +39,14 @@ The directive `.omhl/guidelines/boundary-classification.toml` carries this rule 
 | The branch name format | Optional default configuration | A default of the binary that `.omhl/workflow.toml` of the project can change | `<type>/wi-<id>__<slug>` unless `branch.format` declares another template; `main` is the only fixed name, and each other branch outside the format must be declared in `[[branch.exception]]` |
 | The matrix of requirements by prefix | Optional default configuration | A default of the binary that `require` in `[prefix.<type>]` of the `.omhl/workflow.toml` of the project adds to | On in every marked project: without a `workflow.toml`, the binary applies its own matrix |
 | The commit mark | Optional default configuration | The command `plugin/commands/omhl-commit-mark.md`, used only by a project that declares a `dry-run-with-mark` exception | Required by every `before-commit` run on a branch declared with `mode = "dry-run-with-mark"`; another `mode` of the exception does without it |
-| The hooks of `wt` | Optional default configuration | The `.config/wt.toml` of the project, copied from an example in `plugin/examples/` | The file exists only in this repository and the plugin has no example of it |
-| The git hooks (`omhl hooks install`) | Optional default configuration | The command of the binary, run in each clone of a project that wants the hooks | The command installs a fixed set of git hooks: the project cannot pick one |
-| The use of GitHub | Optional default configuration | The pull request step of `plugin/skills/directives-flow/references/cycle.md` and of the skill `review`, replaceable by the project | The cycle always ends in a pull request: no key replaces that step |
+| The hooks of `wt` | Exclusive to this repository | The `.config/wt.toml` of this repository, described in `CONTRIBUTING.md`; the plugin has no example of it | none |
+| The git hooks (`omhl hooks install`) | Optional default configuration | The command of the binary, run in each clone of a project that declares `[git] hooks = true` in its `.omhl/workflow.toml`; with that key, the session start warns when the clone's hooks are missing or outdated | The command installs a fixed set of git hooks: the project cannot pick one |
+| The use of GitHub | Optional default configuration | The `[provider]` table of the `.omhl/workflow.toml` of the project, which replaces the manual merge of the pull request with `omhl merge` | none |
+| The birth mark of a branch | Method | The `branch-birth` hook of the plugin, which freezes the spec of a new work item branch in every marked project | none |
+| The warning of a push to `main` | Method | The `command-guard` and `mcp-write-warning` hooks of the plugin, in every repository where the plugin is installed, marked or not | none |
+| The creation gate of a branch | Optional default configuration | The `command-guard` hook of the plugin, on when the `.omhl/workflow.toml` of the project declares `[creation_gate] enabled = true` | none |
+| The merge guards | Optional default configuration | The `command-guard` and `mcp-merge-guard` hooks of the plugin, on when the project declares `[provider]` | none |
+| The worktree folder line in `info/exclude` | Optional default configuration | The `omhl` binary, which writes the folder of `[worktree] dir` of the project's `.omhl/workflow.toml` | On in every marked project: without `[worktree] dir`, the binary uses `.worktrees` |
 | The language of the plugin texts | Method | The skills, agents and references of the plugin, written in English | none |
 | The language and the emoji rule of the code | Exclusive to this repository | The directive `.omhl/guidelines/code-in-english-no-emoji.toml` | none |
 | The checks and the conventions of this repository | Exclusive to this repository | `.omhl/checks/`, `.omhl/guidelines/`, `AGENTS.md` and `CONTRIBUTING.md` | none |

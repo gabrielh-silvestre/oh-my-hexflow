@@ -10,14 +10,31 @@ use std::time::{Duration, Instant};
 use hexlog::{Snapshot, SnapshotKind};
 
 use crate::probe::{
-    CommitMark, GIT_TIMED_OUT, GitVersion, HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe,
-    TreeSource,
+    CommitMark, GIT_TIMED_OUT, GitOutput, GitVersion, HeadFacts, ProbeError, ProbeOutcome,
+    SnapshotProbe, TidyGit, TreeSource,
 };
 use crate::project::layout::EXT_FILE_MAX_BYTES;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const TIDY_TIMEOUT: Duration = Duration::from_secs(30);
 /// O total das chamadas de git de uma execução do hook `spec-lock`; menor que o `timeout` do `hooks.json`.
 pub const SPEC_LOCK_GIT_BUDGET: Duration = Duration::from_secs(6);
+
+const FETCH_KEPT_ENV: [&str; 13] = [
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_ASKPASS",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_PROXY_COMMAND",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_SSL_NO_VERIFY",
+    "GIT_CONFIG_COUNT",
+];
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ERROR_CHARS: usize = 200;
@@ -86,7 +103,7 @@ fn entry_fields(entry: &str) -> Vec<&str> {
         .collect()
 }
 
-struct GitOutput {
+struct RawOutput {
     status: ExitStatus,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
@@ -181,7 +198,7 @@ impl GitProbe {
         }
     }
 
-    fn run(&self, mut command: Command) -> Result<GitOutput, ProbeError> {
+    fn run(&self, mut command: Command) -> Result<RawOutput, ProbeError> {
         let deadline = self.call_deadline()?;
         let child = command.spawn().map_err(|error| ProbeError {
             message: error.to_string(),
@@ -470,6 +487,41 @@ impl SnapshotProbe for GitProbe {
     }
 }
 
+impl TidyGit for GitProbe {
+    fn git(&self, dir: &Path, args: &[&str]) -> Result<GitOutput, ProbeError> {
+        // A remoção da worktree e o fetch podem passar dos 10 s de uma leitura.
+        let rooted = GitProbe {
+            timeout: TIDY_TIMEOUT,
+            ..self.rooted_at(dir)
+        };
+        let mut command = rooted.git(args);
+        // O fetch fala com o remoto: a autenticação e o proxy da pessoa valem nele.
+        if args.first() == Some(&"fetch") {
+            for key in FETCH_KEPT_ENV {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+            for (key, value) in std::env::vars_os() {
+                let numbered = key.to_str().is_some_and(|key| {
+                    key.strip_prefix("GIT_CONFIG_KEY_")
+                        .or_else(|| key.strip_prefix("GIT_CONFIG_VALUE_"))
+                        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                });
+                if numbered {
+                    command.env(key, value);
+                }
+            }
+        }
+        let output = rooted.run(command)?;
+        Ok(GitOutput {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}
+
 impl CommitMark for GitProbe {
     fn location(&self) -> Result<PathBuf, ProbeError> {
         self.mark_path()
@@ -496,11 +548,52 @@ impl CommitMark for GitProbe {
 impl GitProbe {
     /// Diretório de trabalho principal, o mesmo de qualquer worktree ligada.
     pub fn main_dir(&self) -> Result<PathBuf, ProbeError> {
-        let common_dir = self.line(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        Path::new(&common_dir)
+        let common_dir = self.common_dir()?;
+        common_dir
             .parent()
             .map(Path::to_path_buf)
             .ok_or_else(|| error("unexpected git output"))
+    }
+
+    pub fn common_dir(&self) -> Result<PathBuf, ProbeError> {
+        self.line(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .map(PathBuf::from)
+    }
+
+    /// Raízes das worktrees ligadas, sem a principal.
+    pub fn linked_worktrees(&self) -> Result<Vec<PathBuf>, ProbeError> {
+        let stdout = self.run_ok(self.git(&["worktree", "list", "--porcelain"]))?;
+        let text = utf8_output(stdout)?;
+        Ok(text
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .skip(1)
+            .map(PathBuf::from)
+            .collect())
+    }
+
+    /// Saída 0 é ignorado, 1 não é; qualquer outra é falha de leitura.
+    pub fn is_ignored(&self, path: &str) -> Result<bool, ProbeError> {
+        let mut command = self.git(&["check-ignore", "-q", "--", path]);
+        // O arquivo global de excludes vale aqui: tirar o `GIT_CONFIG_GLOBAL` mudaria a resposta.
+        if let Some(global) = std::env::var_os("GIT_CONFIG_GLOBAL") {
+            command.env("GIT_CONFIG_GLOBAL", global);
+        }
+        let output = self.run(command)?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(git_error(&output)),
+        }
+    }
+
+    pub fn origin_url(&self) -> Result<Option<String>, ProbeError> {
+        let output = self.run(self.git(&["config", "--get", "remote.origin.url"]))?;
+        match output.status.code() {
+            Some(0) => text_line(output.stdout).map(Some),
+            Some(1) => Ok(None),
+            _ => Err(git_error(&output)),
+        }
     }
 
     /// Branches com worktree (a principal inclusive), em ordem crescente.
@@ -527,7 +620,7 @@ impl GitProbe {
     }
 }
 
-fn finish(mut child: Child, deadline: Instant) -> Result<GitOutput, ProbeError> {
+fn finish(mut child: Child, deadline: Instant) -> Result<RawOutput, ProbeError> {
     let (stdout, stderr) = match (child.stdout.take(), child.stderr.take()) {
         (Some(stdout), Some(stderr)) => (stdout, stderr),
         _ => return Err(error("git pipes are unavailable")),
@@ -536,7 +629,7 @@ fn finish(mut child: Child, deadline: Instant) -> Result<GitOutput, ProbeError> 
     let (stdout, stderr) = (spawn_reader(stdout), spawn_reader(stderr));
     let status = wait_until(&mut child, deadline)?;
 
-    Ok(GitOutput {
+    Ok(RawOutput {
         status,
         stdout: collect(&stdout, deadline)?,
         stderr: collect(&stderr, deadline)?,
@@ -553,7 +646,7 @@ fn utf8_output(stdout: Vec<u8>) -> Result<String, ProbeError> {
     String::from_utf8(stdout).map_err(|_| error("unexpected git output"))
 }
 
-fn git_error(output: &GitOutput) -> ProbeError {
+fn git_error(output: &RawOutput) -> ProbeError {
     let message = String::from_utf8_lossy(&output.stderr);
     error(
         message
