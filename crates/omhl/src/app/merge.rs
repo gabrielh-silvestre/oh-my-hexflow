@@ -4,8 +4,9 @@ use hexlog::SemanticId;
 use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};
+use super::edge_hooks::MERGE_DENIAL_CODE;
 use super::engine::{Engine, require_project_root};
-use super::error::AppError;
+use super::error::{AppError, CLOSE_REFUSED, CLOSE_WARNINGS, PULL_REQUEST_RECORD_EXISTS};
 use super::tidy::{StageResult, tidy};
 use crate::delivery_gate::{Forcing, PullRequestRecord, close_verdict};
 use crate::facade::Closing;
@@ -16,15 +17,56 @@ use crate::ports::provider::build;
 use crate::ports::workflow::read_workflow;
 use crate::probe::ProbeError;
 use crate::provider::{
-    AttestResult, CheckState, CiDecision, CiVerdict, PrState, Provider, ProviderError, PullRequest,
-    RedCheck, RepoRef, Required, Strategy, ci_decision, ci_verdict, pull_request_id,
-    repo_from_origin_url,
+    AttestResult, CI_NOT_GREEN, CI_REQUIRED_MISSING, CI_RUNNING, CheckState, CiDecision, CiVerdict,
+    PrState, Provider, ProviderError, PullRequest, RedCheck, RepoRef, Strategy, ci_decision,
+    ci_verdict, pull_request_id, repo_from_origin_url, required_of,
 };
 
 const BEFORE_MERGE: &str = "before-merge";
 const DEFAULT_HOST: &str = "github.com";
 const STAYS_ON_GITHUB: &str = "the merge stays on GitHub: omhl merge merges nothing here";
 const REPEAT: &str = "run omhl merge again";
+const INTEGRATION_OFF: &str = "integration-off";
+const HEAD_DETACHED: &str = "head-detached";
+const BRANCH_NOT_WORK_ITEM: &str = "branch-not-work-item";
+const ORIGIN_MISSING: &str = "origin-missing";
+const ORIGIN_HOST_MISMATCH: &str = "origin-host-mismatch";
+const PROVIDER_CLI_MISSING: &str = "provider-cli-missing";
+const PROVIDER_NOT_AUTHENTICATED: &str = "provider-not-authenticated";
+const PROVIDER_CLI_TOO_OLD: &str = "provider-cli-too-old";
+const HEAD_NOT_PUSHED: &str = "head-not-pushed";
+const PULL_REQUEST_BASE_MISMATCH: &str = "pull-request-base-mismatch";
+const PULL_REQUEST_NOT_FOUND: &str = "pull-request-not-found";
+const PULL_REQUEST_AMBIGUOUS: &str = "pull-request-ambiguous";
+const FORK_UNSUPPORTED: &str = "fork-unsupported";
+const MERGE_REFUSED: &str = "merge-refused";
+const MERGE_PENDING: &str = "merge-pending";
+
+/// Os códigos do `omhl merge` documentados na seção Errors da página dele; os comuns ficam em errors.md.
+pub const MERGE_CODES: &[&str] = &[
+    INTEGRATION_OFF,
+    HEAD_DETACHED,
+    BRANCH_NOT_WORK_ITEM,
+    ORIGIN_MISSING,
+    ORIGIN_HOST_MISMATCH,
+    PROVIDER_CLI_MISSING,
+    PROVIDER_NOT_AUTHENTICATED,
+    PROVIDER_CLI_TOO_OLD,
+    HEAD_NOT_PUSHED,
+    PULL_REQUEST_BASE_MISMATCH,
+    PULL_REQUEST_NOT_FOUND,
+    PULL_REQUEST_AMBIGUOUS,
+    FORK_UNSUPPORTED,
+    MERGE_REFUSED,
+    MERGE_PENDING,
+    CI_NOT_GREEN,
+    CI_RUNNING,
+    CI_REQUIRED_MISSING,
+    PULL_REQUEST_RECORD_EXISTS,
+    CLOSE_REFUSED,
+    CLOSE_WARNINGS,
+    MERGE_DENIAL_CODE,
+];
 
 /// Os passos feitos até aqui; a recusa os leva com o passo que recusou no fim.
 struct Progress {
@@ -41,8 +83,8 @@ impl Progress {
     }
 
     fn refusal(&self, error: AppError) -> AppError {
-        let next = match (self.resume, self.current) {
-            (true, "gate") => format!(
+        let next = match (self.resume, error.code()) {
+            (true, CLOSE_REFUSED | CLOSE_WARNINGS) => format!(
                 "the pull request is already merged: record the missing attestation and {REPEAT}, or close the work item with omhl close, as the owner authorizes"
             ),
             _ => error
@@ -71,19 +113,19 @@ fn probe_failed(error: &ProbeError) -> AppError {
 fn provider_failure(error: ProviderError, host: &str) -> AppError {
     match error {
         ProviderError::CliMissing => refusal(
-            "provider-cli-missing",
+            PROVIDER_CLI_MISSING,
             "the GitHub CLI gh is not on the PATH",
             format!("install the GitHub CLI (gh) and {REPEAT}"),
         ),
         ProviderError::NotAuthenticated => refusal(
-            "provider-not-authenticated",
+            PROVIDER_NOT_AUTHENTICATED,
             format!("gh is not logged in to {host}"),
             format!("run gh auth login --hostname {host}, then {REPEAT}"),
         ),
         ProviderError::CliTooOld => refusal(
-            "provider-cli-too-old",
-            "gh pr merge does not list --match-head-commit, so the merge cannot be pinned to the evaluated commit",
-            format!("update the GitHub CLI (gh) and {REPEAT}"),
+            PROVIDER_CLI_TOO_OLD,
+            "omhl merge needs --match-head-commit on gh pr merge and --slurp on gh api, and this gh lacks one of them; gh 2.48.0 or newer has both",
+            format!("update the GitHub CLI (gh) to 2.48.0 or newer and {REPEAT}"),
         ),
         ProviderError::HeadMoved { .. } => head_not_pushed(),
         ProviderError::Timeout => AppError::probe_failed("gh did not answer within the time limit"),
@@ -96,7 +138,7 @@ fn provider_failure(error: ProviderError, host: &str) -> AppError {
 
 fn head_not_pushed() -> AppError {
     refusal(
-        "head-not-pushed",
+        HEAD_NOT_PUSHED,
         "the local HEAD is not the head commit of the pull request, so an unpushed or rewritten commit would be merged without evaluation",
         format!("push the branch (or check out the pushed tip) and {REPEAT}"),
     )
@@ -111,7 +153,7 @@ fn base_mismatch(state: PrState, pr_base: &str, expected: &str) -> AppError {
     };
 
     refusal(
-        "pull-request-base-mismatch",
+        PULL_REQUEST_BASE_MISMATCH,
         format!("the pull request targets {pr_base}, but the integration branch is {expected}"),
         next,
     )
@@ -128,7 +170,7 @@ fn numbers(pull_requests: &[&PullRequest]) -> String {
 
 fn not_found() -> AppError {
     refusal(
-        "pull-request-not-found",
+        PULL_REQUEST_NOT_FOUND,
         "GitHub has no open pull request from this branch, and no merged one at HEAD",
         format!("open the pull request of this branch on GitHub and {REPEAT}"),
     )
@@ -136,7 +178,7 @@ fn not_found() -> AppError {
 
 fn fork_unsupported(what: &str, context: Value) -> AppError {
     refusal(
-        "fork-unsupported",
+        FORK_UNSUPPORTED,
         format!("{what}; forks are not supported, and {STAYS_ON_GITHUB}"),
         "merge the pull request on GitHub and close the work item with omhl close",
     )
@@ -145,11 +187,11 @@ fn fork_unsupported(what: &str, context: Value) -> AppError {
 
 fn ci_refusal(code: &'static str, verdict: &CiVerdict) -> AppError {
     let (message, next) = match code {
-        "ci-running" => (
+        CI_RUNNING => (
             "the CI of the evaluated commit is still running".to_owned(),
             format!("wait for the CI to finish and {REPEAT}"),
         ),
-        "ci-required-missing" => (
+        CI_REQUIRED_MISSING => (
             "provider.require_ci is on and no CI was seen at the evaluated commit".to_owned(),
             format!("wait for the CI to register on the pull request and {REPEAT}"),
         ),
@@ -172,7 +214,7 @@ fn ci_refusal(code: &'static str, verdict: &CiVerdict) -> AppError {
 
 fn merge_refused(reason: &str) -> AppError {
     refusal(
-        "merge-refused",
+        MERGE_REFUSED,
         format!("GitHub did not merge the pull request: {}", reason.trim()),
         format!("read the gh message, fix its cause and {REPEAT}"),
     )
@@ -220,7 +262,7 @@ impl Engine<'_> {
         let config = read_workflow(&main_dir).map_err(AppError::invalid_workflow)?;
         let Some(provider_config) = config.provider.clone() else {
             return Err(refusal(
-                "integration-off",
+                INTEGRATION_OFF,
                 "the main-directory workflow.toml declares no [provider], so omhl merge has no provider to merge through",
                 "merge the pull request on the provider, then close the work item with omhl close",
             ));
@@ -232,7 +274,7 @@ impl Engine<'_> {
             .map_err(|error| probe_failed(&error))?
             .ok_or_else(|| {
                 refusal(
-                    "head-detached",
+                    HEAD_DETACHED,
                     "HEAD is detached, so no branch names the work item",
                     format!("check out the branch of the work item and {REPEAT}"),
                 )
@@ -240,7 +282,7 @@ impl Engine<'_> {
         if !matches!(classify(&config.branch, &branch), BranchKind::WorkItem { id, .. } if id == *work_item)
         {
             return Err(refusal(
-                "branch-not-work-item",
+                BRANCH_NOT_WORK_ITEM,
                 format!("the branch {branch} is not a branch of this work item"),
                 format!("check out the branch of the work item and {REPEAT}"),
             ));
@@ -252,14 +294,14 @@ impl Engine<'_> {
             .map_err(|error| probe_failed(&error))?
             .ok_or_else(|| {
                 refusal(
-                    "origin-missing",
+                    ORIGIN_MISSING,
                     "the repository has no origin remote, so the pull request cannot be found",
                     format!("add the origin remote of the repository and {REPEAT}"),
                 )
             })?;
         let repo = repo_from_origin_url(&url, &host).ok_or_else(|| {
             refusal(
-                "origin-host-mismatch",
+                ORIGIN_HOST_MISMATCH,
                 format!(
                     "the origin remote is not a repository on {host}, the declared provider host"
                 ),
@@ -336,18 +378,11 @@ impl Engine<'_> {
                     let classified = provider
                         .classify_red(&repo, pr.number, &head)
                         .map_err(failure)?;
-                    // Só os vermelhos; um que a leitura não classifica conta como exigido.
                     red_names
                         .iter()
-                        .map(|name| {
-                            classified
-                                .iter()
-                                .find(|check| check.name == *name)
-                                .cloned()
-                                .unwrap_or(RedCheck {
-                                    name: (*name).to_owned(),
-                                    required: Required::Unknown,
-                                })
+                        .map(|name| RedCheck {
+                            name: (*name).to_owned(),
+                            required: required_of(&classified, name),
                         })
                         .collect()
                 }
@@ -444,7 +479,7 @@ impl Engine<'_> {
             repo: recorded_repo(&repo),
             number: pr.number,
             branch,
-            strategy: strategy.as_str(),
+            strategy: (!resume).then(|| strategy.as_str()),
             merge_commit: read.merge_commit.clone(),
         };
         let author = caller.author();
@@ -481,15 +516,18 @@ impl Engine<'_> {
             .collect();
         progress.finish(json!({ "step": "tidy", "result": "done", "stages": stages }));
 
+        let mut pull_request = json!({
+            "id": id,
+            "number": pr.number,
+            "repo": record.repo,
+            "merge_commit": read.merge_commit,
+        });
+        if let Some(strategy) = record.strategy {
+            pull_request["strategy"] = json!(strategy);
+        }
         Ok(json!({
             "work_item": work_item,
-            "pull_request": {
-                "id": id,
-                "number": pr.number,
-                "repo": record.repo,
-                "strategy": strategy.as_str(),
-                "merge_commit": read.merge_commit,
-            },
+            "pull_request": pull_request,
             "steps": progress.done,
             "warnings": warnings,
             "next": format!("cd {}", main_dir.display()),
@@ -543,7 +581,7 @@ impl Engine<'_> {
             }
             [] => Err(not_found()),
             many => Err(refusal(
-                "pull-request-ambiguous",
+                PULL_REQUEST_AMBIGUOUS,
                 format!(
                     "GitHub lists more than one pull request for this branch: {}",
                     numbers(many)
@@ -559,7 +597,7 @@ impl Engine<'_> {
 
 fn merge_pending() -> AppError {
     refusal(
-        "merge-pending",
+        MERGE_PENDING,
         "the merge is pending on GitHub (merge queue or auto-merge), so the work item stays open",
         format!("wait for the merge and {REPEAT} to resume and close the work item"),
     )

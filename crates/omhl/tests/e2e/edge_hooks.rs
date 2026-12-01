@@ -497,6 +497,39 @@ fn it_should_not_mark_a_branch_that_does_not_exist_yet() {
     assert!(!edge.frozen(W1_SPEC));
 }
 
+/// O evento de uma linha Bash que falhou: traz `error` e nenhum `tool_response` (EMD-050).
+fn bash_failure_event(cwd: &Path, command: &str) -> Value {
+    let mut event = bash_event("PostToolUseFailure", cwd, command);
+    event["error"] = json!("Exit code 1");
+
+    event
+}
+
+#[test]
+fn it_should_mark_the_spec_when_the_line_that_created_the_branch_fails_afterwards() {
+    let edge = Edge::new();
+    edge.seed_spec(W1_SPEC);
+    edge.git(&["switch", "-q", "-c", W1_BRANCH]);
+    let event = bash_failure_event(&edge.main, &format!("git switch -c {W1_BRANCH} && false"));
+
+    let output = edge.hook("branch-birth", &event);
+
+    assert_silent(&output);
+    assert!(edge.frozen(W1_SPEC));
+}
+
+#[test]
+fn it_should_not_mark_the_spec_when_the_failed_line_did_not_create_the_branch() {
+    let edge = Edge::new();
+    edge.seed_spec(W1_SPEC);
+    let event = bash_failure_event(&edge.main, &format!("git switch -c {W1_BRANCH}"));
+
+    let output = edge.hook("branch-birth", &event);
+
+    assert_silent(&output);
+    assert!(!edge.frozen(W1_SPEC));
+}
+
 // CA-011: a rede do `session-start` e a classificadora
 
 #[test]
@@ -1645,6 +1678,48 @@ fn it_should_decide_the_mcp_merge_without_opening_the_database() {
         .run();
 
     assert!(denial(&output).is_some_and(|reason| reason.contains(MERGE_POINTER)));
+}
+
+/// O `mcp-merge-guard` com o stdin bruto dado, com a integração ligada no projeto.
+fn mcp_merge_with_stdin(stdin: &str) -> Child {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+
+    omhl(&["hook", "mcp-merge-guard"])
+        .cwd(&edge.main)
+        .xdg(edge.project.xdg())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(stdin)
+        .run()
+}
+
+#[test]
+fn it_should_fail_the_mcp_merge_guard_on_an_empty_input() {
+    let output = mcp_merge_with_stdin("");
+
+    assert_ne!(output.code, Some(0), "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_fail_the_mcp_merge_guard_on_an_input_that_is_not_json() {
+    let output = mcp_merge_with_stdin("{\"tool_name\": ");
+
+    assert_ne!(output.code, Some(0), "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_fail_the_mcp_merge_guard_on_an_event_without_cwd() {
+    let event = json!({
+        "session_id": "s1",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__github-official__merge_pull_request",
+        "tool_input": { "owner": "acme", "repo": "widgets", "pullNumber": 3 },
+    });
+
+    let output = mcp_merge_with_stdin(&event.to_string());
+
+    assert_ne!(output.code, Some(0), "stdout: {}", output.stdout);
 }
 
 /// Uma pasta com um `git` que sai com 1 em toda chamada, como um git quebrado no PATH.

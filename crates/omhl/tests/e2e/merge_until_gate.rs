@@ -7,7 +7,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use support::gh::{HELP_WITHOUT_PIN, check_run, pr, required_pages, rollup, status_context};
+use support::gh::{
+    API_HELP_WITHOUT_SLURP, HELP_WITHOUT_PIN, check_run, pr, required_pages, rollup, status_context,
+};
 use support::merge::{
     BROKEN, CI_GREEN, MergeFixture, OWNER_NOTE, PROVIDER_ON, PROVIDER_REQUIRE_CI, RUN_TESTS, TOKEN,
     W1, W1_BRANCH, W2_BRANCH, code_of, error_of, step_names,
@@ -153,6 +155,33 @@ fn it_should_refuse_with_provider_cli_too_old_when_the_merge_help_lacks_match_he
     assert_eq!(code_of(&merged), json!("provider-cli-too-old"));
     assert_eq!(fixture.chain(), before);
     assert!(!fixture.gh.called("pr list"));
+}
+
+#[test]
+fn it_should_refuse_with_provider_cli_too_old_when_the_api_help_lacks_slurp() {
+    let fixture = MergeFixture::new();
+    fixture.gh.answer("api-help", API_HELP_WITHOUT_SLURP);
+    let before = fixture.chain();
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(code_of(&merged), json!("provider-cli-too-old"));
+    assert_eq!(fixture.chain(), before);
+    assert!(!fixture.gh.called("pr list"));
+}
+
+#[test]
+fn it_should_name_both_gh_requirements_in_the_provider_cli_too_old_message() {
+    let fixture = MergeFixture::new();
+    fixture.gh.answer("api-help", API_HELP_WITHOUT_SLURP);
+
+    let merged = fixture.merge(&[]);
+
+    let error = message_of(&merged);
+    assert!(
+        error.contains("--match-head-commit") && error.contains("--slurp"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -781,7 +810,7 @@ fn it_should_read_the_base_from_the_lookup_without_another_call() {
             .iter()
             .map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" "))
             .collect::<Vec<_>>(),
-        ["auth status", "pr merge", "pr list"]
+        ["auth status", "pr merge", "api --help", "pr list"]
     );
 }
 
@@ -1105,6 +1134,37 @@ fn it_should_refuse_with_head_not_pushed_when_the_graphql_commit_differs() {
     let merged = fixture.merge(&["--force", "--note", OWNER_NOTE]);
 
     assert_eq!(code_of(&merged), json!("head-not-pushed"));
+}
+
+#[test]
+fn it_should_refuse_with_head_not_pushed_when_the_ci_rollup_is_for_another_commit() {
+    let fixture = MergeFixture::new();
+    fixture.gh.answer_json(
+        "checks",
+        &rollup(
+            &"e".repeat(40),
+            &[check_run("build", "COMPLETED", "SUCCESS")],
+        ),
+    );
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(code_of(&merged), json!("head-not-pushed"));
+    assert!(fixture.ci_attestations().is_empty());
+    assert!(!fixture.gh.merge_called());
+    assert_eq!(fixture.work_item_status(), json!("open"));
+}
+
+#[test]
+fn it_should_keep_refusing_with_force_a_red_check_whose_namesake_is_required() {
+    let fixture = MergeFixture::new();
+    answer_red(&fixture, &[check_run("test", "COMPLETED", "FAILURE")]);
+    answer_required(&fixture, &[("test", false), ("test", true)]);
+
+    let merged = fixture.merge(&["--force", "--note", OWNER_NOTE]);
+
+    assert_eq!(code_of(&merged), json!("ci-not-green"));
+    assert!(fixture.ci_attestations().is_empty());
 }
 
 #[test]

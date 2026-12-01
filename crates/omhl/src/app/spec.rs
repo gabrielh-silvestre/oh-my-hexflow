@@ -766,6 +766,22 @@ pub fn branch_created(start: &Path, branch: &str) -> Result<Value, AppError> {
         Ok(config) => config.branch.clone(),
         Err(_) => stable_branch_policy(&probe.rooted_at(&main_dir)),
     };
+    let config = read.as_ref().cloned().unwrap_or_default();
+    // A marca vem antes do `info/exclude`: a falha do exclude não deixa a pasta sem trava.
+    let (marked, already) = match branch_work_item(&policy, branch).and_then(|id| {
+        id.as_str()
+            .strip_prefix(WORK_ITEM_ID_PREFIX)
+            .map(str::to_owned)
+    }) {
+        Some(work_item) => {
+            let store = SpecStore::new(main_dir.join(&config.specs.dir));
+            let folders = store
+                .markable_folders(&work_item)
+                .map_err(spec_store_refusal)?;
+            mark_folders(&store, folders).map_err(spec_store_refusal)?
+        }
+        None => Default::default(),
+    };
     // Com o `workflow.toml` ilegível a pasta declarada é desconhecida: nada se escreve.
     if let Ok(config) = &read {
         let common_dir = probe
@@ -773,20 +789,6 @@ pub fn branch_created(start: &Path, branch: &str) -> Result<Value, AppError> {
             .map_err(|error| AppError::probe_failed(&error.message))?;
         ensure_worktree_exclude(&main_dir, &common_dir, &config.worktree.dir)?;
     }
-    let config = read.unwrap_or_default();
-    let Some(work_item) = branch_work_item(&policy, branch).and_then(|id| {
-        id.as_str()
-            .strip_prefix(WORK_ITEM_ID_PREFIX)
-            .map(str::to_owned)
-    }) else {
-        return Ok(json!({ "marked": [], "already": [] }));
-    };
-    let store = SpecStore::new(main_dir.join(&config.specs.dir));
-
-    let folders = store
-        .markable_folders(&work_item)
-        .map_err(spec_store_refusal)?;
-    let (marked, already) = mark_folders(&store, folders).map_err(spec_store_refusal)?;
 
     Ok(json!({ "marked": marked, "already": already }))
 }

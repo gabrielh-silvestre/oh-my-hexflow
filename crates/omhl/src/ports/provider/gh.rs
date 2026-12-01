@@ -24,6 +24,7 @@ const ENTERPRISE_TOKENS: [&str; 2] = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_
 const PULL_REQUEST_FIELDS: &str =
     "number,state,headRefOid,isCrossRepository,baseRefName,autoMergeRequest";
 const MATCH_HEAD_FLAG: &str = "--match-head-commit";
+const SLURP_FLAG: &str = "--slurp";
 
 /// O `isRequired` só existe por contexto, e o commit lido vem junto para conferir a ponta.
 const REQUIRED_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name isRequired(pullRequestNumber: $number) } ... on StatusContext { context isRequired(pullRequestNumber: $number) } } } } } } } } } }";
@@ -86,6 +87,13 @@ impl<'r> GhProvider<'r> {
         }
 
         Ok(report)
+    }
+
+    fn help_lists(&self, args: &[&str], flag: &str) -> Result<bool, ProviderError> {
+        let help = self.run(args)?;
+        Ok([&help.stdout, &help.stderr]
+            .iter()
+            .any(|stream| String::from_utf8_lossy(stream).contains(flag)))
     }
 
     fn run_json(&self, args: &[&str]) -> Result<Value, ProviderError> {
@@ -175,6 +183,40 @@ fn check_context(value: &Value) -> Result<CheckContext, ProviderError> {
     }
 }
 
+/// Uma nova execução repete o check no rollup: vale a mais recente por contexto, ou por nome e workflow.
+const PENDING_RERUN: &str = "\u{10FFFF}";
+
+fn latest_runs(items: &[Value]) -> Result<Vec<CheckContext>, ProviderError> {
+    let mut latest: Vec<(String, &str, CheckContext)> = Vec::new();
+    for item in items {
+        let context = check_context(item)?;
+        let key = match item["__typename"].as_str() {
+            Some("CheckRun") => format!(
+                "run\0{}\0{}",
+                context.name,
+                item["workflowName"].as_str().unwrap_or_default()
+            ),
+            _ => format!("status\0{}", context.name),
+        };
+        let started = match item["startedAt"].as_str().unwrap_or_default() {
+            // Rerun na fila ainda sem início: é mais recente que qualquer run concluído.
+            "" | "0001-01-01T00:00:00Z"
+                if item["__typename"] == "CheckRun" && item["status"] != "COMPLETED" =>
+            {
+                PENDING_RERUN
+            }
+            started => started,
+        };
+        match latest.iter_mut().find(|(seen, _, _)| *seen == key) {
+            Some(entry) if started >= entry.1 => *entry = (key, started, context),
+            Some(_) => {}
+            None => latest.push((key, started, context)),
+        }
+    }
+
+    Ok(latest.into_iter().map(|(_, _, context)| context).collect())
+}
+
 fn red_check(node: &Value) -> Result<RedCheck, ProviderError> {
     let name = node["name"]
         .as_str()
@@ -198,11 +240,9 @@ impl Provider for GhProvider<'_> {
         if auth.exit_code != Some(0) {
             return Err(ProviderError::NotAuthenticated);
         }
-        let help = self.run(&["pr", "merge", "--help"])?;
-        let lists_flag = [&help.stdout, &help.stderr]
-            .iter()
-            .any(|stream| String::from_utf8_lossy(stream).contains(MATCH_HEAD_FLAG));
-        match lists_flag {
+        let merge_flag = self.help_lists(&["pr", "merge", "--help"], MATCH_HEAD_FLAG)?;
+        let api_flag = self.help_lists(&["api", "--help"], SLURP_FLAG)?;
+        match merge_flag && api_flag {
             true => Ok(()),
             false => Err(ProviderError::CliTooOld),
         }
@@ -259,7 +299,7 @@ impl Provider for GhProvider<'_> {
         ])?;
         let contexts = match &value["statusCheckRollup"] {
             Value::Null => Vec::new(),
-            Value::Array(items) => items.iter().map(check_context).collect::<Result<_, _>>()?,
+            Value::Array(items) => latest_runs(items)?,
             _ => return Err(ProviderError::Malformed),
         };
 
@@ -286,7 +326,7 @@ impl Provider for GhProvider<'_> {
             "api",
             "graphql",
             "--paginate",
-            "--slurp",
+            SLURP_FLAG,
             "--hostname",
             &self.host,
             "-f",

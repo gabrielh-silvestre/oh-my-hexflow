@@ -40,7 +40,7 @@ The command can be repeated from any point, and each run starts again from the p
 - Run `omhl hooks install` only when the person asks, as the warning at session start suggests.
 - Write the files git ignores (`.ignore/`, `.omhl/notes/`, `.env`) only in the main checkout, never in a work item worktree.
 - Those ignored files go away with the folder: `git worktree remove` deletes them without asking.
-- After a `--squash` or `--rebase` merge, `git branch -d` keeps the local branch while its commits are not in the integration branch: the step is skipped with a warning, and deleting the branch is the owner's decision.
+- After a `--squash` or `--rebase` merge, `git branch -d` keeps the local branch when it has no upstream, or its upstream was deleted, and its commits are not in the branch checked out: the step is skipped with a warning, and deleting the branch is the owner's decision. With the upstream still at the tip, git deletes the branch.
 
 ## Inputs
 
@@ -65,7 +65,7 @@ The order is fixed, and each step refuses the command without running the next o
 7. `merge`: `gh pr merge <n> --match-head-commit <sha>` with the strategy flag, then the pull request is read again.
 8. `close`: the work item closes and the `pull-request` node (`work-items.<work-item>.github-<number>`) is recorded in the same write.
 9. `tidy`: after the close, the clone is tidied without forcing anything, in four stages, each `done`, `skipped` with the reason, or `not-needed`:
-   - `worktree`: the worktree of the branch, found by `git worktree list --porcelain` wherever it is, is removed with `git worktree remove` (never `--force`); a dirty worktree (up to 20 lines of `git status --porcelain`) or a locked one (with the lock reason) stays, and you ask the user what to do with what is left; a stale entry is cleaned by `git worktree prune`; the main worktree is never removed. The files git ignores go away with the folder without asking.
+   - `worktree`: the worktree of the branch, found by `git worktree list --porcelain` wherever it is, is removed with `git worktree remove` (never `--force`); a dirty worktree (up to 20 lines of `git status --porcelain`) or a locked one (with the lock reason) stays, and you ask the user what to do with what is left; a stale entry is cleaned by `git worktree prune`, which covers the whole repository: it also drops the administrative files of any other unlocked worktree whose folder is missing (its commits and branch stay), so lock a worktree that lives on a removable disk; the main worktree is never removed. The files git ignores go away with the folder without asking.
    - `switch`: when the work was done in the main checkout, without a worktree, `git switch <integration>` moves it to the integration branch; a dirty tree that blocks it skips the stage.
    - `fast-forward`: the local integration branch moves with `git fetch origin <b>` and `git merge --ff-only FETCH_HEAD` where it is in use in the main checkout, or `git fetch origin <b>:<b>` where it is not; a diverged branch, or one in use by another worktree, is skipped with a warning, and a missing local branch is not created.
    - `branch`: `git branch -d <branch>` (never `-D`); after `--squash` or `--rebase` it keeps the branch while the remote tracking branch is gone, and the stage is skipped with the limit in the reason.
@@ -74,14 +74,16 @@ The order is fixed, and each step refuses the command without running the next o
 
 ## Output
 
-Text on stdout, exit 0, only with the work item closed: the header `merge · <work-item> · <pull request id> · <strategy>`, the pull request, one line per step with its result, the items passed by `--force` under the step that passed them (`forced` under `ci`, `overridden` under `gate`), the four stages under `tidy`, the warnings, and the line `Next: cd <main directory>`. Run that `cd`: the removed worktree may be your working directory, and a command run there refuses with `invalid-project-dir`.
+Text on stdout, exit 0, only with the work item closed: the header `merge · <work-item> · <pull request id> · <strategy>` (without `<strategy>` when the pull request was already merged before this run, as after `merge-pending`), the pull request, one line per step with its result, the items passed by `--force` under the step that passed them (`forced` under `ci`, `overridden` under `gate`), the four stages under `tidy`, the warnings, and the line `Next: cd <main directory>`. Run that `cd`: the removed worktree may be your working directory, and a command run there refuses with `invalid-project-dir`.
 
-With `--format json` it is a JSON line with `work_item`, `pull_request` (`id`, `number`, `repo`, `strategy`, `merge_commit`), `steps` (each with `step` and `result`; `base` also has `expected` and `actual`, `ci` has `forced`, `gate` has `overridden` and `tidy` has `stages`, each with `stage`, `result` and `reason`), `warnings` and `next` (`cd <main directory>`).
+With `--format json` it is a JSON line with `work_item`, `pull_request` (`id`, `number`, `repo`, `strategy` only when this run called the merge, `merge_commit`), `steps` (each with `step` and `result`; `base` also has `expected` and `actual`, `ci` has `forced`, `gate` has `overridden` and `tidy` has `stages`, each with `stage`, `result` and `reason`), `warnings` and `next` (`cd <main directory>`).
 
 ## Errors
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`, the hint and `Next:`; with `--format json`, as a JSON line whose `context` has `steps`, up to the step that refused, and `next`). A refusal records nothing, except the `checks.ci-green-before-merge` attestation already recorded by the `ci` step. The errors common to all commands are in [errors.md](../../directives-flow/references/errors.md), and the refusals of the gate are the ones of [close.md](close.md) (`close-refused`, `close-warnings`, `review-base-invalid`). The preconditions also refuse with the common codes `invalid-workflow-config`, `work-item-not-found`, `invalid-transition` (the work item is already closed, including after a tidy) and `snapshot-dirty` (a modified or untracked file).
 
+- `close-refused` (exit 1): the `gate` step failed; what to do is in [close.md](close.md).
+- `close-warnings` (exit 1): the `gate` step failed only by warnings; what to do is in [close.md](close.md), and here the override is `omhl merge` with `--force --note`.
 - `integration-off` (exit 1): the main-directory `workflow.toml` declares no `[provider]`. Merge on the provider and close with `omhl close`; the GitHub CLI is never started.
 - `head-detached` (exit 1): `HEAD` is detached. Check out the branch of the work item.
 - `branch-not-work-item` (exit 1): the current branch is not a branch of this work item (`main` included). Check out the branch of the work item.
@@ -89,7 +91,7 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`, the hint a
 - `origin-host-mismatch` (exit 1): `origin` is not a repository on the declared host (`github.com` or `provider.host`). Fix `origin` or `provider.host`.
 - `provider-cli-missing` (exit 1): the GitHub CLI is not on the `PATH`. Install it.
 - `provider-not-authenticated` (exit 1): `gh auth status` failed. Run `gh auth login --hostname <host>`.
-- `provider-cli-too-old` (exit 1): `gh pr merge --help` does not list `--match-head-commit`. Update the GitHub CLI.
+- `provider-cli-too-old` (exit 1): `gh pr merge --help` does not list `--match-head-commit` or `gh api --help` does not list `--slurp` (`gh` 2.48.0 or newer has both). Update the GitHub CLI.
 - `pull-request-not-found` (exit 1): GitHub has no open pull request from the branch, and no merged one at `HEAD`. Open the pull request.
 - `pull-request-ambiguous` (exit 1): GitHub lists more than one candidate pull request; the error names the numbers. Close the extra ones.
 - `fork-unsupported` (exit 1): the branch has only fork pull requests, or `origin` is a fork; the error names them or the parent. The merge stays on GitHub.

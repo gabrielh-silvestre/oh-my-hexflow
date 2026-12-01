@@ -13,6 +13,10 @@ use super::git::write_executable;
 pub const HELP_WITH_PIN: &str = "Usage: gh pr merge [<number> | <url> | <branch>] [flags]\n      --match-head-commit SHA   Commit SHA that the pull request head must match to allow merge\n";
 /// Ajuda de um `gh` antigo, sem `--match-head-commit`.
 pub const HELP_WITHOUT_PIN: &str = "Usage: gh pr merge [<number> | <url> | <branch>] [flags]\n  -s, --squash   Squash the commits into one commit and merge it into the base branch\n";
+/// Ajuda do `gh api` de um `gh` 2.48.0 ou mais novo, que junta as páginas com `--slurp`.
+pub const API_HELP_WITH_SLURP: &str = "Usage: gh api <endpoint> [flags]\n      --paginate   Make additional HTTP requests to fetch all pages of results\n      --slurp      Use with \"--paginate\" to return an array of all pages of either JSON arrays or objects\n";
+/// Ajuda do `gh api` de um `gh` anterior ao 2.48.0, sem `--slurp`.
+pub const API_HELP_WITHOUT_SLURP: &str = "Usage: gh api <endpoint> [flags]\n      --paginate   Make additional HTTP requests to fetch all pages of results\n";
 /// O `oid` do commit de merge que a releitura devolve.
 pub const MERGE_COMMIT: &str = "9999999999999999999999999999999999999999";
 
@@ -42,6 +46,7 @@ case "$*" in
   "pr view "*) answer state ;;
   "repo view "*isFork*) answer fork ;;
   "repo view "*) answer default ;;
+  "api --help"*) answer api-help ;;
   "api graphql"*) answer graphql ;;
 esac
 exit 0
@@ -97,6 +102,7 @@ impl FakeGh {
             .replace("@ORDER@", &gh.order.display().to_string());
         write_executable(&gh.bin.join("gh"), &script);
         gh.answer("help", HELP_WITH_PIN);
+        gh.answer("api-help", API_HELP_WITH_SLURP);
         gh.answer(
             "default",
             &json!({ "defaultBranchRef": { "name": "main" } }).to_string(),

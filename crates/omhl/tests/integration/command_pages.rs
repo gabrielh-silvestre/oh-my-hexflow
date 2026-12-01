@@ -179,7 +179,8 @@ fn it_should_say_close_takes_the_merge_base_that_gate_delivery_prints() {
 
 // A página do `omhl merge` (CMP-033, EMD-026, CA-041 pela EMD-027)
 
-const MERGE_CODES: [&str; 20] = [
+/// Piso: impede tirar da lista de produção um código já documentado; não prova que o comando o emite.
+const KNOWN_MERGE_CODES: [&str; 20] = [
     "integration-off",
     "head-detached",
     "branch-not-work-item",
@@ -214,14 +215,50 @@ fn errors_section(text: &str) -> &str {
 }
 
 #[test]
-fn it_should_list_every_new_merge_code_in_the_errors_section_of_the_merge_page() {
+fn it_should_keep_every_known_merge_code_in_the_list_of_codes_the_merge_command_can_refuse_with() {
+    let absent: Vec<&str> = KNOWN_MERGE_CODES
+        .iter()
+        .copied()
+        .filter(|code| !omhl::app::MERGE_CODES.contains(code))
+        .collect();
+
+    assert_eq!(absent, Vec::<&str>::new());
+}
+
+#[test]
+fn it_should_list_in_the_merge_page_every_code_the_merge_command_can_refuse_with() {
     let text = page(&format!("{REVIEW}merge.md"));
-    let anchors: Vec<String> = MERGE_CODES.iter().map(|code| format!("`{code}`")).collect();
+    let anchors: Vec<String> = omhl::app::MERGE_CODES
+        .iter()
+        .map(|code| format!("`{code}`"))
+        .collect();
     let anchors: Vec<&str> = anchors.iter().map(String::as_str).collect();
 
     let absent = missing(errors_section(&text), &anchors);
 
     assert_eq!(absent, Vec::<&str>::new());
+}
+
+#[test]
+fn it_should_describe_each_merge_code_in_the_errors_section() {
+    let text = page(&format!("{REVIEW}merge.md"));
+    let section = errors_section(&text);
+
+    let undescribed: Vec<&str> = omhl::app::MERGE_CODES
+        .iter()
+        .copied()
+        .filter(|code| {
+            let opening = format!("`{code}` (");
+            !section.lines().any(|line| {
+                line.trim_start_matches("- ")
+                    .strip_prefix(&opening)
+                    .and_then(|rest| rest.split_once("): "))
+                    .is_some_and(|(_, text)| !text.trim().is_empty())
+            })
+        })
+        .collect();
+
+    assert_eq!(undescribed, Vec::<&str>::new());
 }
 
 #[test]
@@ -261,7 +298,7 @@ fn it_should_name_each_step_of_merge_on_the_merge_page() {
 fn it_should_keep_the_common_error_page_free_of_the_merge_codes() {
     let text = page(&format!("{FLOW}errors.md"));
 
-    let present: Vec<&str> = MERGE_CODES
+    let present: Vec<&str> = omhl::app::MERGE_CODES
         .iter()
         .copied()
         .filter(|code| text.contains(&format!("`{code}`")))

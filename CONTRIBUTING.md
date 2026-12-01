@@ -123,6 +123,16 @@ O plugin não usa o Worktrunk: ele ensina `git worktree add -b` e `git switch -c
 - O `wt` guarda a aprovação de um comando de projeto pelo texto exato do comando. Depois de mudar qualquer comando do `.config/wt.toml`, o dono roda `wt config approvals add` e confere com `wt config approvals list`; sem a aprovação e sem terminal, todo `wt switch` aborta com `Cannot prompt for approval`. O agente nunca usa `-y` nem `--no-hooks` para contornar isso: ele para e pede ao dono.
 - `wt switch -c` parte da branch padrão; para partir da `develop`, passe `--base develop`.
 
+## Release
+
+Quem instala o plugin sem fixar ref recebe a `develop`, então um hook novo chega no merge do PR na `develop`, antes do binário que o atende. Essa janela, do merge do PR até a release, é aceita pelo dono. Com o binário anterior, o `omhl-hook.sh` converte o subcomando desconhecido em saída 2 no `mcp-merge-guard` (o merge pelo MCP é negado) e em saída 1 nos outros hooks (erro de hook sem bloqueio). O wrapper não trata o subcomando desconhecido como sucesso, porque isso abriria a guarda de merge; um teste de `crates/omhl/tests/integration/plugin.rs` fixa essas saídas. A ordem abaixo evita a janela para quem segue a `main`:
+
+1. Com a `develop` já com a mudança, crie a tag `v<versão>` do `Cargo.toml`.
+2. Espere o `release.yml` publicar o binário e o `.sha256`.
+3. Só então faça o merge da `develop` na `main`.
+
+O [aviso de atualização do README](README.md#avisos-de-atualização) diz a quem atualiza que o binário vem antes do plugin.
+
 ## Binário novo depois do merge
 
 Depois do merge e antes de qualquer gravação no banco real, instale o binário novo em `~/.local/bin/omhl` (`cargo install --locked --path crates/omhl --root ~/.local`), o binário que os hooks de git executam; se os hooks apontam para outro caminho, rode `omhl hooks install` com o binário novo. Nunca rode o `target/debug` ou o `target/release` de uma worktree contra o banco real. O limite que explica a regra, um binário anterior sobre um banco com sessão, está em [docs/architecture.md](docs/architecture.md).

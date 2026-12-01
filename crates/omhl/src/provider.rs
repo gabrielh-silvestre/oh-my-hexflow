@@ -222,6 +222,22 @@ pub const CI_RUNNING: &str = "ci-running";
 pub const CI_NOT_GREEN: &str = "ci-not-green";
 pub const NO_CI_NOTE: &str = "no CI seen at that SHA";
 
+/// Checks de mesmo nome valem pelo mais restritivo, e um nome que a leitura não classifica fica desconhecido.
+pub(crate) fn required_of(classified: &[RedCheck], name: &str) -> Required {
+    let seen: Vec<&Required> = classified
+        .iter()
+        .filter(|check| check.name == name)
+        .map(|check| &check.required)
+        .collect();
+    if seen.contains(&&Required::Yes) {
+        return Required::Yes;
+    }
+    if seen.is_empty() || seen.contains(&&Required::Unknown) {
+        return Required::Unknown;
+    }
+    Required::No
+}
+
 /// Um vermelho que a leitura não classifica conta como exigido: nenhum `--force` o passa.
 pub fn ci_decision(
     verdict: &CiVerdict,
@@ -245,11 +261,7 @@ pub fn ci_decision(
         }
         CiVerdict::Running => CiDecision::Refuse(CI_RUNNING),
         CiVerdict::Red(names) => {
-            let required = |name: &String| {
-                red.iter()
-                    .find(|check| &check.name == name)
-                    .is_none_or(|check| check.required != Required::No)
-            };
+            let required = |name: &String| required_of(red, name) != Required::No;
             match (names.iter().any(required), force_note) {
                 (false, Some(note)) => CiDecision::Attest {
                     result: AttestResult::PassedWithWarning,

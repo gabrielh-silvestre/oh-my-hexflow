@@ -15,7 +15,9 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Data, "id", Shape::Literal).under("pull_request"),
         Entry::new(Region::Data, "number", Shape::Literal).under("pull_request"),
         Entry::new(Region::Data, "repo", Shape::Literal).under("pull_request"),
-        Entry::new(Region::Data, "strategy", Shape::Closed).under("pull_request"),
+        Entry::new(Region::Data, "strategy", Shape::Closed)
+            .under("pull_request")
+            .optional(),
         Entry::new(Region::Data, "merge_commit", Shape::Hash(HASH_PREFIX_LEN))
             .under("pull_request")
             .optional(),
@@ -154,11 +156,12 @@ impl Specialization for Merge {
     fn summary(&self, value: &Value) -> Vec<String> {
         let pull_request = &value["pull_request"];
 
-        vec![
-            text(value, "work_item"),
-            text(pull_request, "id"),
-            text(pull_request, "strategy"),
-        ]
+        let mut parts = vec![text(value, "work_item"), text(pull_request, "id")];
+        // Na retomada o JSON não traz a estratégia.
+        if let Some(strategy) = opt_text(pull_request, "strategy") {
+            parts.push(strategy);
+        }
+        parts
     }
 
     fn detail_lines(&self, value: &Value) -> Vec<Line> {

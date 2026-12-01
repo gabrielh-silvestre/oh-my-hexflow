@@ -10,6 +10,7 @@ use support::merge::{
     json_line, node, step, step_names,
 };
 use support::omhl::pull_request_data;
+use support::project::DEVELOP_BRANCH_TABLE;
 
 const LOGGING_CHECK: &str = r#"blocking = true
 how = "Logs that it ran."
@@ -309,6 +310,24 @@ fn it_should_refuse_with_merge_refused_when_the_reread_is_closed_without_merge()
 }
 
 #[test]
+fn it_should_refuse_with_merge_refused_when_the_reread_shows_a_merge_at_another_commit() {
+    let fixture = MergeFixture::new();
+    fixture.gh.answer_json(
+        "merged",
+        &state("MERGED", &"e".repeat(40), "main", Some(MERGE_COMMIT), false),
+    );
+
+    let merged = fixture.merge(&[]);
+
+    let error = error_of(&merged);
+    assert_eq!(error["code"], json!("merge-refused"));
+    assert!(error.to_string().contains("another commit"), "{error}");
+    assert_eq!(fixture.work_item_status(), json!("open"));
+    assert_eq!(pull_request_nodes(&fixture), Vec::<Value>::new());
+    assert_eq!(fixture.ci_attestations().len(), 1);
+}
+
+#[test]
 fn it_should_refuse_with_the_gh_stderr_when_the_call_fails_and_the_pull_request_stays_open() {
     let fixture = MergeFixture::new();
     std::fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
@@ -371,6 +390,57 @@ fn it_should_record_the_pull_request_node_with_work_item_strategy_and_merge_comm
     assert_eq!(data["work_item"], json!(W1));
     assert_eq!(data["strategy"], json!("squash"));
     assert_eq!(data["merge_commit"], json!(MERGE_COMMIT));
+}
+
+#[test]
+fn it_should_record_the_pull_request_node_without_a_strategy_on_a_resume_after_merge_pending() {
+    let fixture = MergeFixture::new();
+    std::fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
+    let head = fixture.head();
+    fixture
+        .gh
+        .answer_json("state", &state("OPEN", &head, "main", None, true));
+    let first = fixture.merge(&["--squash"]);
+    assert_eq!(code_of(&first), json!("merge-pending"));
+    answer_already_merged(&fixture, "main");
+
+    let resumed = fixture.merge(&[]);
+
+    assert_eq!(resumed.code, Some(0), "stderr: {}", resumed.stderr);
+    let data = fixture
+        .node_data(PR_ID)
+        .expect("the pull request node exists");
+    assert!(data.get("strategy").is_none(), "{data}");
+}
+
+#[test]
+fn it_should_end_the_text_header_with_the_strategy_on_a_fresh_merge() {
+    let fixture = MergeFixture::new();
+
+    let merged = fixture.merge_text(&["--squash"]);
+
+    assert_eq!(merged.code, Some(0), "stderr: {}", merged.stderr);
+    let header = merged.stdout.lines().next().unwrap_or_default();
+    assert_eq!(header, format!("✔ merge · {W1} · {PR_ID} · squash"));
+}
+
+#[test]
+fn it_should_print_the_text_header_without_a_strategy_on_a_resume_after_merge_pending() {
+    let fixture = MergeFixture::new();
+    std::fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
+    let head = fixture.head();
+    fixture
+        .gh
+        .answer_json("state", &state("OPEN", &head, "main", None, true));
+    let first = fixture.merge(&["--squash"]);
+    assert_eq!(code_of(&first), json!("merge-pending"));
+    answer_already_merged(&fixture, "main");
+
+    let resumed = fixture.merge_text(&[]);
+
+    assert_eq!(resumed.code, Some(0), "stderr: {}", resumed.stderr);
+    let header = resumed.stdout.lines().next().unwrap_or_default();
+    assert_eq!(header, format!("✔ merge · {W1} · {PR_ID}"));
 }
 
 #[test]
@@ -711,6 +781,48 @@ fn it_should_refuse_a_resume_without_the_ci_attestation_like_close_does() {
     assert_eq!(error["code"], json!("close-refused"));
     assert!(error.to_string().contains("omhl close"), "{error}");
     assert_eq!(fixture.work_item_status(), json!("open"));
+}
+
+#[test]
+fn it_should_keep_the_next_step_of_a_gate_refusal_that_is_not_about_attestations_on_a_resume() {
+    let fixture =
+        MergeFixture::with_workflow(Some(&format!("{PROVIDER_ON}{DEVELOP_BRANCH_TABLE}")));
+    answer_already_merged(&fixture, "develop");
+
+    let merged = fixture.merge(&[]);
+
+    let error = error_of(&merged);
+    assert_eq!(error["code"], json!("review-base-invalid"));
+    assert_eq!(
+        step_names(&error["context"]["steps"])
+            .last()
+            .map(String::as_str),
+        Some("gate")
+    );
+    let next = error["context"]["next"].as_str().unwrap_or_default();
+    assert!(
+        next.contains("create or fetch the local branch")
+            && !next.contains("record the missing attestation"),
+        "{next}"
+    );
+}
+
+#[test]
+fn it_should_refuse_with_merge_refused_on_resume_when_the_merged_pull_request_has_another_head() {
+    let fixture = MergeFixture::new();
+    let head = fixture.head();
+    fixture.answer_pull_requests(&[pr(42, "MERGED", &head, "main", false, false)]);
+    fixture.gh.answer_json(
+        "state",
+        &state("MERGED", &"e".repeat(40), "main", Some(MERGE_COMMIT), false),
+    );
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(code_of(&merged), json!("merge-refused"));
+    assert!(!fixture.gh.merge_called());
+    assert_eq!(fixture.work_item_status(), json!("open"));
+    assert_eq!(pull_request_nodes(&fixture), Vec::<Value>::new());
 }
 
 #[test]

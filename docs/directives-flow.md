@@ -53,7 +53,7 @@ Os checks se ligam a um dos eventos abaixo; o momento de cada um está em [event
 | --- | --- |
 | `before-commit` | hooks `pre-commit` e `pre-merge-commit` do git |
 | `before-push` | hook `pre-push` do git |
-| `before-merge` | chamada manual |
+| `before-merge` | `omhl merge`, com a integração ligada; chamada manual, com ela desligada |
 | `before-publishing-review-comments` | instrução ao agente |
 
 ## 3. Confirmação humana (`confirmed_by`)
@@ -238,7 +238,7 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
 - A razão de uma retirada de `contradicts` pelo verifier não fica no grafo. A razão fica na mensagem dele e na coluna de evidência da tabela do PR.
 - O hook `agent-role` protege contra o erro do agente, não contra a má-fé.
 - A spec vive no diretório principal, fora do git. Ela não vai com um clone e some com o diretório.
-- Uma branch `wi-` criada fora do Claude Code não passa pelo `branch-birth`. Se for apagada antes do próximo `session-start` e sem nenhum evento de spec no meio, também não deixa marca: é o residual do congelamento.
+- Uma branch `wi-` criada fora do Claude Code não passa pelo `branch-birth`. Se uma branch criada fora dele for apagada antes do próximo `session-start` e sem nenhum evento de spec no meio, também não deixa marca: é o residual do congelamento. Dentro do Claude Code, o hook roda também quando a linha do `Bash` falha depois de criar a branch.
 - O hook decide no instante da checagem. Se o alvo de um link simbólico mudar depois dela e antes da escrita (TOCTOU), o hook não detecta a troca.
 - Depois de reconhecer a spec (marcador válido achado e `specs.dir` casando), uma falha de git ou de leitura (binário `git` ausente, `.git/config` com erro, pasta de spec ilegível ou com mais de 10 000 entradas) nega com `spec-lock-unavailable` em vez de liberar. As chamadas de git de uma execução dividem um orçamento de 6 segundos, menor que o `timeout` de 10 segundos do `hooks.json`; estourado, a razão diz `git timed out` e pede para tentar de novo. Antes do reconhecimento nada muda: sem marcador, sem pasta `wi-<id>__<slug>`, outra ferramenta ou stdin que não é JSON seguem liberando. Também libera o payload do hook acima de 1 MiB: o hook imprime `input-too-large` no stderr e a edição passa, sem avaliar nenhuma regra; é um limite conhecido (a trava é freio, não cofre), pois ninguém grava 1 MiB numa parte de spec por deslize.
 - O marcador inválido (conteúdo inválido, link, FIFO ou arquivo ilegível) é pulado, e a subida continua até o primeiro marcador válido; um marcador válido sob `.omhl/` também é pulado, porque não é raiz de projeto. Só libera, com a linha de erro do primeiro marcador pulado no stderr, quando nenhum marcador válido existe acima, inclusive o quebrado pelo dono fora do Claude Code (terminal, editor, `git checkout`). Um subprojeto aninhado com o marcador quebrado é julgado pelo projeto de cima. O hook não apaga nem corrige marcador; a limpeza dos já plantados é uma faxina manual única.

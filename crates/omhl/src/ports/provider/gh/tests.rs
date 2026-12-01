@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use super::{GhProvider, map_check_run, map_status_context};
 use crate::provider::{
-    CheckContext, CheckRead, CheckState, ForkParent, MergeCall, PrState, Provider, ProviderError,
-    PullRequest, RedCheck, RepoRef, Required, StateRead, Strategy,
+    CI_NOT_GREEN, CheckContext, CheckRead, CheckState, CiDecision, CiVerdict, ForkParent,
+    MergeCall, PrState, Provider, ProviderError, PullRequest, RedCheck, RepoRef, Required,
+    StateRead, Strategy, ci_decision, ci_verdict,
 };
 use crate::runner::{CommandRunner, RunError, RunErrorKind, RunReport, RunSpec};
 
@@ -165,6 +166,8 @@ const HEAD: &str = "1111111111111111111111111111111111111111";
 const MOVED: &str = "2222222222222222222222222222222222222222";
 const HELP_WITH_PIN: &str = "Usage: gh pr merge [<number> | <url> | <branch>] [flags]\n      --match-head-commit SHA   Commit SHA that the pull request head must match to allow merge\n";
 const HELP_WITHOUT_PIN: &str = "Usage: gh pr merge [<number> | <url> | <branch>] [flags]\n  -s, --squash   Squash the commits into one commit and merge it into the base branch\n";
+const API_HELP_WITH_SLURP: &str = "Usage: gh api <endpoint> [flags]\n      --paginate   Make additional HTTP requests to fetch all pages of results\n      --slurp      Use with \"--paginate\" to return an array of all pages of either JSON arrays or objects\n";
+const API_HELP_WITHOUT_SLURP: &str = "Usage: gh api <endpoint> [flags]\n      --paginate   Make additional HTTP requests to fetch all pages of results\n";
 
 /// Runner local: responde pelo primeiro prefixo de argv que casa (o resto sai 0 sem stdout) e manda cada `RunSpec` ao teste.
 struct Scripted {
@@ -314,11 +317,14 @@ fn it_should_name_the_target_explicitly_in_every_call_that_reads_a_repository() 
 }
 
 #[test]
-fn it_should_check_the_login_for_the_host_and_then_the_merge_help_in_preflight() {
-    let (runner, seen) = Scripted::new(&[(
-        &["gh", "pr", "merge", "--help"],
-        exited(0, HELP_WITH_PIN, ""),
-    )]);
+fn it_should_check_the_login_for_the_host_then_the_merge_help_and_the_api_help_in_preflight() {
+    let (runner, seen) = Scripted::new(&[
+        (
+            &["gh", "pr", "merge", "--help"],
+            exited(0, HELP_WITH_PIN, ""),
+        ),
+        (&["gh", "api", "--help"], exited(0, API_HELP_WITH_SLURP, "")),
+    ]);
 
     let checked = gh(&runner).preflight();
 
@@ -328,8 +334,27 @@ fn it_should_check_the_login_for_the_host_and_then_the_merge_help_in_preflight()
         [
             words(&["gh", "auth", "status", "--hostname", "github.com"]),
             words(&["gh", "pr", "merge", "--help"]),
+            words(&["gh", "api", "--help"]),
         ]
     );
+}
+
+#[test]
+fn it_should_answer_cli_too_old_when_the_api_help_lacks_slurp() {
+    let (runner, _seen) = Scripted::new(&[
+        (
+            &["gh", "pr", "merge", "--help"],
+            exited(0, HELP_WITH_PIN, ""),
+        ),
+        (
+            &["gh", "api", "--help"],
+            exited(0, API_HELP_WITHOUT_SLURP, ""),
+        ),
+    ]);
+
+    let checked = gh(&runner).preflight();
+
+    assert_eq!(checked, Err(ProviderError::CliTooOld));
 }
 
 #[test]
@@ -890,4 +915,178 @@ fn it_should_name_the_parent_of_a_fork_as_owner_and_repo() {
             parent: Some("upstream/widgets".to_owned()),
         })
     );
+}
+
+// Homônimos na leitura de exigidos: o mais restritivo vence, qualquer que seja a ordem da resposta
+
+fn decision_for_namesakes(nodes: &str) -> CiDecision {
+    let page = format!("[{}]\n", graphql_page(HEAD, nodes, false));
+    let (runner, _seen) = Scripted::new(&[(&["gh", "api", "graphql"], exited(0, &page, ""))]);
+    let red = gh(&runner)
+        .classify_red(&widgets(), 42, HEAD)
+        .expect("the answer is read");
+
+    ci_decision(
+        &CiVerdict::Red(vec!["test".to_owned()]),
+        &red,
+        false,
+        Some("owner approved merging with test red"),
+    )
+}
+
+#[test]
+fn it_should_refuse_with_force_when_the_required_namesake_comes_after_the_unrequired_one() {
+    let nodes = format!(
+        "{},{}",
+        check_run_node("test", "false"),
+        check_run_node("test", "true")
+    );
+
+    let decision = decision_for_namesakes(&nodes);
+
+    assert_eq!(decision, CiDecision::Refuse(CI_NOT_GREEN));
+}
+
+#[test]
+fn it_should_refuse_with_force_when_the_required_namesake_comes_before_the_unrequired_one() {
+    let nodes = format!(
+        "{},{}",
+        check_run_node("test", "true"),
+        check_run_node("test", "false")
+    );
+
+    let decision = decision_for_namesakes(&nodes);
+
+    assert_eq!(decision, CiDecision::Refuse(CI_NOT_GREEN));
+}
+
+// Execuções repetidas do mesmo check no rollup: vale só a mais recente
+
+fn run_of(name: &str, workflow: &str, conclusion: &str, started_at: &str) -> String {
+    format!(
+        "{{\"__typename\":\"CheckRun\",\"name\":\"{name}\",\"workflowName\":\"{workflow}\",\"status\":\"COMPLETED\",\"conclusion\":\"{conclusion}\",\"startedAt\":\"{started_at}\"}}"
+    )
+}
+
+fn status_of(context: &str, state: &str, started_at: &str) -> String {
+    format!(
+        "{{\"__typename\":\"StatusContext\",\"context\":\"{context}\",\"state\":\"{state}\",\"startedAt\":\"{started_at}\"}}"
+    )
+}
+
+fn verdict_of(items: &[String]) -> Result<CiVerdict, ProviderError> {
+    let rollup = rollup_json(&items.join(","));
+    let (runner, _seen) = Scripted::new(&[(&["gh", "pr", "view"], exited(0, &rollup, ""))]);
+
+    gh(&runner)
+        .checks(&widgets(), 42)
+        .map(|read| ci_verdict(&read))
+}
+
+const EARLIER: &str = "2026-11-30T10:00:00Z";
+const LATER: &str = "2026-11-30T11:00:00Z";
+
+#[test]
+fn it_should_read_green_when_a_failed_check_run_was_rerun_and_passed() {
+    let items = [
+        run_of("test", "ci", "FAILURE", EARLIER),
+        run_of("test", "ci", "SUCCESS", LATER),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Green));
+}
+
+#[test]
+fn it_should_read_red_when_a_passed_check_run_was_rerun_and_failed() {
+    let items = [
+        run_of("test", "ci", "FAILURE", LATER),
+        run_of("test", "ci", "SUCCESS", EARLIER),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Red(vec!["test".to_owned()])));
+}
+
+#[test]
+fn it_should_read_green_when_a_failed_status_context_was_reported_again_as_success() {
+    let items = [
+        status_of("ci/legacy", "FAILURE", EARLIER),
+        status_of("ci/legacy", "SUCCESS", LATER),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Green));
+}
+
+#[test]
+fn it_should_keep_check_runs_of_the_same_name_in_different_workflows_apart() {
+    let items = [
+        run_of("test", "unit", "FAILURE", EARLIER),
+        run_of("test", "e2e", "SUCCESS", LATER),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Red(vec!["test".to_owned()])));
+}
+
+fn pending_run_of(name: &str, workflow: &str, status: &str, started_at: &str) -> String {
+    format!(
+        "{{\"__typename\":\"CheckRun\",\"name\":\"{name}\",\"workflowName\":\"{workflow}\",\"status\":\"{status}\",\"conclusion\":\"\",\"startedAt\":{started_at}}}"
+    )
+}
+
+const GO_ZERO_TIME: &str = "\"0001-01-01T00:00:00Z\"";
+
+#[test]
+fn it_should_read_running_when_a_failed_check_run_has_a_queued_rerun_without_a_start_time() {
+    let items = [
+        run_of("test", "ci", "FAILURE", EARLIER),
+        pending_run_of("test", "ci", "QUEUED", "null"),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Running));
+}
+
+#[test]
+fn it_should_read_running_when_a_failed_check_run_has_a_queued_rerun_with_the_zero_start_time() {
+    let items = [
+        run_of("test", "ci", "FAILURE", EARLIER),
+        pending_run_of("test", "ci", "QUEUED", GO_ZERO_TIME),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Running));
+}
+
+#[test]
+fn it_should_read_running_when_a_failed_check_run_has_an_in_progress_rerun_with_the_zero_start_time()
+ {
+    let items = [
+        run_of("test", "ci", "FAILURE", EARLIER),
+        pending_run_of("test", "ci", "IN_PROGRESS", GO_ZERO_TIME),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Running));
+}
+
+#[test]
+fn it_should_read_running_when_a_failed_check_run_has_an_in_progress_rerun_without_a_start_time() {
+    let items = [
+        pending_run_of("test", "ci", "IN_PROGRESS", "null"),
+        run_of("test", "ci", "FAILURE", EARLIER),
+    ];
+
+    let verdict = verdict_of(&items);
+
+    assert_eq!(verdict, Ok(CiVerdict::Running));
 }

@@ -1,7 +1,11 @@
+use hexlog::SemanticId;
+
 use crate::provider::{
-    AttestResult, CheckContext, CheckRead, CheckState, CiDecision, CiVerdict, RedCheck, RepoRef,
-    Required, Strategy, ci_decision, ci_verdict, repo_from_origin_url,
+    AttestResult, CI_NOT_GREEN, CheckContext, CheckRead, CheckState, CiDecision, CiVerdict,
+    RedCheck, RepoRef, Required, Strategy, ci_decision, ci_verdict, pull_request_id,
+    repo_from_origin_url,
 };
+use crate::workflow::config::ProviderName;
 
 fn widgets() -> RepoRef {
     RepoRef {
@@ -292,4 +296,96 @@ fn it_should_count_a_red_check_the_reading_did_not_classify_as_required() {
     let decision = ci_decision(&lint_red(), &checks, false, Some(OWNER_PHRASE));
 
     assert_eq!(decision, CiDecision::Refuse("ci-not-green"));
+}
+
+// Homônimos no rollup: o mais restritivo vence, qualquer que seja a ordem da resposta
+
+fn test_red() -> CiVerdict {
+    CiVerdict::Red(vec!["test".to_owned()])
+}
+
+#[test]
+fn it_should_refuse_a_red_check_whose_namesake_listed_later_is_required() {
+    let red_checks = [red("test", Required::No), red("test", Required::Yes)];
+
+    let decision = ci_decision(&test_red(), &red_checks, false, Some(OWNER_PHRASE));
+
+    assert_eq!(decision, CiDecision::Refuse(CI_NOT_GREEN));
+}
+
+#[test]
+fn it_should_refuse_a_red_check_whose_namesake_listed_first_is_required() {
+    let red_checks = [red("test", Required::Yes), red("test", Required::No)];
+
+    let decision = ci_decision(&test_red(), &red_checks, false, Some(OWNER_PHRASE));
+
+    assert_eq!(decision, CiDecision::Refuse(CI_NOT_GREEN));
+}
+
+#[test]
+fn it_should_refuse_a_red_check_whose_namesake_has_an_unknown_requirement() {
+    let red_checks = [red("test", Required::No), red("test", Required::Unknown)];
+
+    let decision = ci_decision(&test_red(), &red_checks, false, Some(OWNER_PHRASE));
+
+    assert_eq!(decision, CiDecision::Refuse(CI_NOT_GREEN));
+}
+
+// Id do nó pull-request (CA-036)
+
+fn work_item(id: &str) -> SemanticId {
+    SemanticId::parse(id).expect("a valid work item id")
+}
+
+#[test]
+fn it_should_name_the_pull_request_id_with_the_provider_and_the_number() {
+    let id = pull_request_id(&work_item("work-items.int1"), ProviderName::Github, 42);
+
+    assert_eq!(id.as_str(), "work-items.int1.github-42");
+}
+
+#[test]
+fn it_should_give_the_same_pull_request_id_for_the_same_work_item_and_number() {
+    let first = pull_request_id(&work_item("work-items.int1"), ProviderName::Github, 42);
+
+    let second = pull_request_id(&work_item("work-items.int1"), ProviderName::Github, 42);
+
+    assert_eq!(first, second);
+}
+
+#[test]
+fn it_should_give_another_pull_request_id_for_another_number() {
+    let first = pull_request_id(&work_item("work-items.int1"), ProviderName::Github, 42);
+
+    let other = pull_request_id(&work_item("work-items.int1"), ProviderName::Github, 43);
+
+    assert_ne!(first, other);
+}
+
+#[test]
+fn it_should_keep_the_pull_request_id_within_the_id_limits_for_the_longest_segment_and_number() {
+    let longest = work_item(&format!("work-items.{}", "a".repeat(63)));
+
+    let id = pull_request_id(&longest, ProviderName::Github, u64::MAX);
+
+    assert!(id.as_str().len() <= 200, "{}", id.as_str());
+    assert!(
+        id.as_str().split('.').all(|segment| segment.len() <= 63),
+        "{}",
+        id.as_str()
+    );
+}
+
+#[test]
+fn it_should_give_the_pull_request_id_one_segment_more_than_its_work_item_id() {
+    let owner = work_item("work-items.int1");
+
+    let id = pull_request_id(&owner, ProviderName::Github, 42);
+
+    assert_eq!(
+        id.as_str().split('.').count(),
+        owner.as_str().split('.').count() + 1,
+        "{}",
+        id.as_str()
+    );
 }

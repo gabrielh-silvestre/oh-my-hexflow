@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use serde_json::{Value, json};
 use support::child::{Output, omhl};
-use support::git::git_in;
+use support::git::{git_in, git_ok, write_executable};
+use support::merge::path_with;
 use support::project::{DEVELOP_WORKFLOW, Project};
 use support::repo_checks::repo_root;
+use support::tidy::real_git;
 use tempfile::TempDir;
 
 const BRANCH: &str = "feat/wi-w1__login";
@@ -350,4 +352,58 @@ fn it_should_accept_the_post_start_command_of_the_repository_wt_config() {
 
     assert_eq!(args[..2], ["hook", "branch-created"]);
     assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+}
+
+// N1: a marca vem antes da linha do `info/exclude`
+
+/// Repo com uma worktree ligada em `.worktrees/` e um `git` no PATH que sai 128 no `check-ignore`;
+/// roda o `branch-created` da branch do work item.
+fn branch_created_with_failing_check_ignore(repo: &Repo) -> Output {
+    git_ok(
+        repo.project.dir(),
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    git_ok(
+        repo.project.dir(),
+        &["worktree", "add", "-q", "-b", "other", ".worktrees/other"],
+    );
+    let bin = TempDir::new().expect("bin directory is created");
+    write_executable(
+        &bin.path().join("git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *check-ignore*) exit 128;; esac\nexec \"{}\" \"$@\"\n",
+            real_git().display()
+        ),
+    );
+
+    omhl(&["hook", "branch-created", "--branch", BRANCH])
+        .cwd(repo.project.dir())
+        .xdg(repo.project.xdg())
+        .env("PATH", path_with(bin.path()))
+        .run()
+}
+
+#[test]
+fn it_should_exit_one_with_worktree_exclude_unreadable_when_check_ignore_fails() {
+    let repo = Repo::new();
+    repo.seed(LOGIN);
+
+    let output = branch_created_with_failing_check_ignore(&repo);
+
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+    assert!(
+        output.stderr.contains("worktree-exclude-unreadable"),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_mark_the_spec_even_when_check_ignore_fails() {
+    let repo = Repo::new();
+    repo.seed(LOGIN);
+
+    branch_created_with_failing_check_ignore(&repo);
+
+    assert!(repo.folder(LOGIN).join(MARK).is_file());
 }

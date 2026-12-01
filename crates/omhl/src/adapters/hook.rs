@@ -40,14 +40,15 @@ pub fn command_guard(
     stdin: &mut impl Read,
     out: &mut impl Write,
     err: &mut impl Write,
+    env: &Env<'_>,
 ) -> ExitCode {
     let runner = ProcessRunner::new();
     let gh = ProviderAccess {
         runner: &runner,
         timeout: PUSH_WARNING_TIMEOUT,
     };
-    pre_tool_use(stdin, out, err, |input| {
-        check_command_guard(&bash_event(input)?, &gh).map(|outcome| guard_output(&outcome))
+    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
+        check_command_guard(&bash_event(input)?, &gh, env).map(|outcome| guard_output(&outcome))
     })
 }
 
@@ -56,21 +57,13 @@ pub fn mcp_merge_guard(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> ExitCode {
-    let mut failed = false;
-    let code = pre_tool_use(stdin, out, err, |input| {
+    // Falha fechada: o script troca a saída não zero por 2, que bloqueia o merge.
+    pre_tool_use(stdin, out, err, ExitCode::from(1), |input| {
         let event = MergeToolEvent {
             cwd: absolute_path(&input["cwd"])?,
         };
-        check_mcp_merge_guard(&event)
-            .map(|outcome| guard_output(&outcome))
-            .inspect_err(|_| failed = true)
-    });
-
-    // Falha fechada: o script troca a saída não zero por 2, que bloqueia o merge.
-    match failed {
-        true => ExitCode::from(1),
-        false => code,
-    }
+        check_mcp_merge_guard(&event).map(|outcome| guard_output(&outcome))
+    })
 }
 
 pub fn mcp_write_warning(
@@ -83,7 +76,7 @@ pub fn mcp_write_warning(
         runner: &runner,
         timeout: PUSH_WARNING_TIMEOUT,
     };
-    pre_tool_use(stdin, out, err, |input| {
+    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         let field = |name: &str| input["tool_input"][name].as_str().map(str::to_owned);
         let event = WriteToolEvent {
             cwd: absolute_path(&input["cwd"])?,
@@ -204,7 +197,7 @@ fn language_output(event: &str, language: &str) -> Value {
 /// Só a recusa de `--format agent|human` sai com 2, e vem antes de o hook rodar; a negação vai no JSON, e um erro interno antes de reconhecer a spec libera a escrita, com a linha de erro no stderr; depois do reconhecimento, a falha de git ou de leitura nega com `spec-lock-unavailable`. Quem decide o código de saída que bloqueia é o `omhl-hook.sh`, cujo ramo sem o binário sai com `exit 0` fora de projeto marcado (`docs/directives-flow.md`). Além das specs, nega a mudança do `specs.dir` no `workflow.toml` principal com spec congelada (`spec-dir-frozen`), qualquer edição sob um `.git` de projeto omhl (`git-dir-protected`) e a edição que deixaria o marcador do projeto inválido (`marker-protected`).
 pub fn spec_lock(stdin: &mut impl Read, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     let mut notices = Vec::new();
-    let code = pre_tool_use(stdin, out, err, |input| {
+    let code = pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         let outcome = check_spec_lock(spec_lock_event(input)?)?;
         notices = outcome.notices;
 
@@ -280,7 +273,7 @@ pub fn agent_role(
         groups,
     };
 
-    pre_tool_use(stdin, out, err, |input| {
+    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         Ok(match check_agent_role(input, &role_env) {
             RoleVerdict::Pass => None,
             RoleVerdict::Deny { reason, .. } => {
@@ -302,6 +295,7 @@ fn pre_tool_use(
     stdin: &mut impl Read,
     out: &mut impl Write,
     err: &mut impl Write,
+    on_error: ExitCode,
     decide: impl FnOnce(&Value) -> Result<Option<Value>, AppError>,
 ) -> ExitCode {
     match read_json_input(stdin).and_then(|input| decide(&input)) {
@@ -312,6 +306,7 @@ fn pre_tool_use(
         }
         Err(error) => {
             let _ = writeln!(err, "{}", error.to_json());
+            return on_error;
         }
     }
 

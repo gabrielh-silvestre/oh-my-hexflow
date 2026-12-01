@@ -19,6 +19,22 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const TIDY_TIMEOUT: Duration = Duration::from_secs(30);
 /// O total das chamadas de git de uma execução do hook `spec-lock`; menor que o `timeout` do `hooks.json`.
 pub const SPEC_LOCK_GIT_BUDGET: Duration = Duration::from_secs(6);
+
+const FETCH_KEPT_ENV: [&str; 13] = [
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_ASKPASS",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_PROXY_COMMAND",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_SSL_NO_VERIFY",
+    "GIT_CONFIG_COUNT",
+];
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ERROR_CHARS: usize = 200;
@@ -478,7 +494,26 @@ impl TidyGit for GitProbe {
             timeout: TIDY_TIMEOUT,
             ..self.rooted_at(dir)
         };
-        let output = rooted.run(rooted.git(args))?;
+        let mut command = rooted.git(args);
+        // O fetch fala com o remoto: a autenticação e o proxy da pessoa valem nele.
+        if args.first() == Some(&"fetch") {
+            for key in FETCH_KEPT_ENV {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+            for (key, value) in std::env::vars_os() {
+                let numbered = key.to_str().is_some_and(|key| {
+                    key.strip_prefix("GIT_CONFIG_KEY_")
+                        .or_else(|| key.strip_prefix("GIT_CONFIG_VALUE_"))
+                        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                });
+                if numbered {
+                    command.env(key, value);
+                }
+            }
+        }
+        let output = rooted.run(command)?;
         Ok(GitOutput {
             code: output.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

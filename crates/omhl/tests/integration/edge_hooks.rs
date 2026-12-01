@@ -10,6 +10,7 @@ use omhl::app::{
     BashEvent, GuardOutcome, MergeToolEvent, ProviderAccess, WriteToolEvent, command_guard,
     merge_tool_guard, write_tool_warning,
 };
+use omhl::project::Env;
 use omhl::runner::{RunError, RunReport, RunSpec};
 use support::git::git_ok;
 use support::runner::FakeRunner;
@@ -94,7 +95,19 @@ fn guard(cwd: &Path, command: &str, runner: &FakeRunner) -> GuardOutcome {
         timeout: SMALL_TIMEOUT,
     };
 
-    command_guard(&event, &access).expect("the guard answers")
+    let env = Env {
+        xdg_data_home: None,
+        home: None,
+        git_index_file: None,
+        parent_pid: 1,
+        claude_code: false,
+        role: None,
+        plugin_root: None,
+        claude: Default::default(),
+        session: None,
+    };
+
+    command_guard(&event, &access, &env).expect("the guard answers")
 }
 
 fn write(cwd: &Path, owner: &str, branch: Option<&str>, runner: &FakeRunner) -> GuardOutcome {

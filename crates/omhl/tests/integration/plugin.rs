@@ -932,15 +932,22 @@ fn it_should_not_track_any_omc_path_under_the_plugin_directory() {
     assert_eq!(found, None, "tracked .omc path under plugin/");
 }
 
-// CA-006: as quatro entradas novas de hooks.json (CMP-006, EMD-019)
+// CA-006: as cinco entradas novas de hooks.json (CMP-006, EMD-019, EMD-049)
 
 const MERGE_MATCHER: &str = "^mcp__.+__merge_pull_request$";
 const WRITE_MATCHER: &str = "^mcp__.+__(push_files|create_or_update_file|delete_file)$";
-const NEW_HOOKS: [(&str, &str, &str); 4] = [
+const NEW_HOOKS: [(&str, &str, &str); 5] = [
     ("PostToolUse", "Bash", "branch-birth"),
+    ("PostToolUseFailure", "Bash", "branch-birth"),
     ("PreToolUse", "Bash", "command-guard"),
     ("PreToolUse", MERGE_MATCHER, "mcp-merge-guard"),
     ("PreToolUse", WRITE_MATCHER, "mcp-write-warning"),
+];
+const NEW_HOOK_NAMES: [&str; 4] = [
+    "branch-birth",
+    "command-guard",
+    "mcp-merge-guard",
+    "mcp-write-warning",
 ];
 
 fn group_entry<'a>(hooks: &'a Value, event: &str, matcher: &str, name: &str) -> &'a Value {
@@ -965,16 +972,18 @@ fn it_should_wire_each_new_hook_under_its_event_and_matcher_in_exec_form() {
     for (event, matcher, name) in NEW_HOOKS {
         let entry = group_entry(&hooks, event, matcher, name);
 
-        assert_eq!(
-            entry,
-            &json!({
-                "type": "command",
-                "command": "sh",
-                "args": [PLUGIN_ROOT_ARG, name],
-                "timeout": 10,
-            }),
-            "{name}"
-        );
+        let mut expected = json!({
+            "type": "command",
+            "command": "sh",
+            "args": [PLUGIN_ROOT_ARG, name],
+            "timeout": 10,
+        });
+        // Só a guarda do merge falha fechada quando o hook estoura o prazo ou não sobe.
+        if name == "mcp-merge-guard" {
+            expected["onFailure"] = json!("block");
+        }
+
+        assert_eq!(entry, &expected, "{event} {name}");
     }
 }
 
@@ -1031,7 +1040,7 @@ fn it_should_not_match_a_merge_comment_or_a_listing_with_the_write_matcher() {
 
 #[test]
 fn it_should_stay_silent_and_exit_zero_for_each_new_hook_without_omhl() {
-    for (_, _, name) in NEW_HOOKS {
+    for name in NEW_HOOK_NAMES {
         for marked in [true, false] {
             let dir = project(marked);
             let envs = [("CLAUDE_PROJECT_DIR", str_path(dir.path()))];
@@ -1070,9 +1079,29 @@ fn it_should_exit_one_without_blocking_for_the_other_new_hooks_when_omhl_fails()
     }
 }
 
+/// Um `omhl` anterior ao int1: não conhece o subcomando e sai 2, como o clap.
+const UNKNOWN_SUBCOMMAND: &str = "echo \"error: unrecognized subcommand 'x'\" >&2\nexit 2\n";
+
+#[test]
+fn it_should_block_the_mcp_merge_when_omhl_does_not_know_the_new_subcommand() {
+    let run = run_with_fake_omhl("mcp-merge-guard", UNKNOWN_SUBCOMMAND, "");
+
+    assert_eq!(run.code, Some(2));
+}
+
+#[test]
+fn it_should_exit_one_without_blocking_for_the_other_new_hooks_when_omhl_does_not_know_the_subcommand()
+ {
+    for name in ["command-guard", "branch-birth", "mcp-write-warning"] {
+        let run = run_with_fake_omhl(name, UNKNOWN_SUBCOMMAND, "");
+
+        assert_eq!(run.code, Some(1), "{name}");
+    }
+}
+
 #[test]
 fn it_should_pass_stdin_and_stdout_through_to_omhl_for_each_new_hook() {
-    for (_, _, name) in NEW_HOOKS {
+    for name in NEW_HOOK_NAMES {
         let run = run_with_fake_omhl(name, &format!("{ECHO_INPUT}exit 0\n"), "{\"a\":1}\n");
 
         assert_eq!(run.code, Some(0), "{name}");

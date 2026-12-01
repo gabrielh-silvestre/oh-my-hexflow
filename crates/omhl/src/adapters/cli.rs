@@ -303,7 +303,7 @@ pub enum HookEvent {
     AgentRole,
     /// Print the conversation language of the person as context for a plugin subagent; reads the SubagentStart event on stdin, never blocks, and prints nothing without a language.
     SubagentStart,
-    /// Write the freeze mark of every work item with a local branch after a Bash command that created a branch; reads the PostToolUse event on stdin and prints nothing.
+    /// Write the freeze mark of every work item with a local branch after a Bash command that created a branch; reads the PostToolUse or PostToolUseFailure event of Bash on stdin and prints nothing.
     BranchBirth,
     /// Run the creation gate on a Bash branch creation and warn on a push that reaches main; reads the PreToolUse event on stdin.
     CommandGuard,
@@ -369,7 +369,7 @@ pub fn run(
         } => hook::branch_birth(stdin, err),
         Command::Hook {
             event: HookEvent::CommandGuard,
-        } => hook::command_guard(stdin, out, err),
+        } => hook::command_guard(stdin, out, err, env),
         Command::Hook {
             event: HookEvent::McpMergeGuard,
         } => hook::mcp_merge_guard(stdin, out, err),

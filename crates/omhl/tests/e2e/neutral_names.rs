@@ -412,6 +412,7 @@ fn it_should_keep_every_new_name_of_the_surface_in_the_allowed_list() {
     let unknown: Vec<&String> = names
         .iter()
         .filter(|name| !BEFORE_INT1.contains(&name.as_str()))
+        .filter(|name| !CODES_BEFORE_INT1.contains(&name.as_str()))
         .filter(|name| !ALLOWED_INT1.contains(&name.as_str()))
         .collect();
     assert!(unknown.is_empty(), "{unknown:?}");

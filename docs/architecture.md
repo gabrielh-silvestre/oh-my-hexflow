@@ -77,10 +77,18 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 ### 3.22 Adapters novos de `omhl::ports`
 
 - `ports/pipes`: São `thread::spawn` soltas; assim um descendente fugido que segura o cano não prende o runner.
+- `ports/provider`: o adapter do `gh` para a porta `omhl::provider`. Cada chamada tem limite de tempo; quem usa o provedor fala só pela porta, nunca com o programa do provedor.
 
 ### 3.23 Mudanças nas caixas existentes
 
 - **`SnapshotProbe` e `CommitMark`** (`probe.rs`). A trait tinha um método, `probe`. A marca de commit das branches de exceção `dry-run-with-mark` ganhou a trait própria `CommitMark`, porque a sonda de leitura não escreve.
+- **`TidyGit`** (`probe.rs`). Trait própria do `git` da arrumação depois do `omhl merge`: roda um argv num diretório dado e devolve a saída crua. Ela escreve (remove worktree e branch), e quem decide pela recusa do `git` é `app/tidy`.
+#### Caixas novas do int1
+
+- **`omhl::provider`**. A porta do provedor de hospedagem: o `omhl merge` e os hooks de borda chamam o provedor só pelo trait.
+- **`app/edge_hooks`**. Os hooks de borda do Claude Code: marca de nascimento, portão de criação, avisos de push, guardas de merge e aviso de escrita pelo MCP.
+- **`app/tidy`**. A arrumação do clone depois de o `omhl merge` fechar o work item: nada é forçado, o que o `git` recusa vira um aviso.
+- **`app/worktree_exclude`**. Garante que a pasta das worktrees ligadas não apareça como não rastreada no diretório principal.
 
 ### 3.24 Fluxo de diretivas e premissas: `omhl::workflow` e as ports novas
 

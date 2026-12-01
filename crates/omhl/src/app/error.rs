@@ -40,6 +40,10 @@ struct Detail {
     next_step: Option<String>,
 }
 
+pub(crate) const PULL_REQUEST_RECORD_EXISTS: &str = "pull-request-record-exists";
+pub(crate) const CLOSE_REFUSED: &str = "close-refused";
+pub(crate) const CLOSE_WARNINGS: &str = "close-warnings";
+
 impl Detail {
     fn new(path: &str, code: &str, message: &str) -> Detail {
         Detail {
@@ -619,9 +623,9 @@ impl AppError {
 
     pub(crate) fn close_refused(refusal: CloseRefusal) -> AppError {
         let (code, message, questions) = match refusal {
-            CloseRefusal::Refused(questions) => ("close-refused", CLOSE_REFUSED_MESSAGE, questions),
+            CloseRefusal::Refused(questions) => (CLOSE_REFUSED, CLOSE_REFUSED_MESSAGE, questions),
             CloseRefusal::Warnings(questions) => {
-                ("close-warnings", CLOSE_WARNINGS_MESSAGE, questions)
+                (CLOSE_WARNINGS, CLOSE_WARNINGS_MESSAGE, questions)
             }
             CloseRefusal::DeliveryUnneeded { only_warn } => {
                 return AppError::failed_delivery_unneeded(only_warn);
@@ -1027,7 +1031,7 @@ impl From<CloseError> for AppError {
             CloseError::Omhl(error) => AppError::from(error),
             CloseError::Refused(refusal) => AppError::close_refused(refusal),
             CloseError::RecordExists(id) => AppError::merge_refusal(
-                "pull-request-record-exists",
+                PULL_REQUEST_RECORD_EXISTS,
                 format!(
                     "a node already has the id {}, so the pull request record would overwrite it",
                     id.as_str()

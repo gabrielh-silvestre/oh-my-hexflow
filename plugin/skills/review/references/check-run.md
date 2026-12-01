@@ -9,7 +9,7 @@
 
 ## When to use
 
-To run the mechanical checks (those with `run`) of an event, or a single check, and record the attestation of each one for the work item of the current branch. The git hooks call the command on their own (`--event before-commit` in `pre-commit`, `--event before-push --pre-push` in `pre-push`). By hand, use `--event before-merge` to record the CI status, or `--check <id>` to repeat a check. It only runs on Linux. If you touched a check, run `omhl load` first.
+To run the mechanical checks (those with `run`) of an event, or a single check, and record the attestation of each one for the work item of the current branch. The git hooks call the command on their own (`--event before-commit` in `pre-commit`, `--event before-push --pre-push` in `pre-push`). By hand, use `--event before-merge` only with the integration off (with it on, the merge command runs that event; see [merge.md](merge.md)), or `--check <id>` to repeat a check. It only runs on Linux. If you touched a check, run `omhl load` first.
 
 ## Inputs
 

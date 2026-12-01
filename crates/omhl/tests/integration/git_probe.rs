@@ -1,7 +1,8 @@
-use crate::support;
+use crate::{proc_roles, support};
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use ::omhl::ports::git::GitProbe;
 use ::omhl::probe::{CommitMark, HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 use ::omhl::workflow::branch_policy::ExceptionMode;
 use hexlog::{Snapshot, SnapshotKind};
+use proc_roles::spawn_role;
 use support::git::{GitRepo, fake_program, git_command_with_env, git_in, write_executable};
 use tempfile::TempDir;
 
@@ -1350,4 +1352,81 @@ fn it_should_classify_the_declared_develop_exception_and_still_read_its_ref() {
 
     assert_eq!(kind, BranchKind::Exception(ExceptionMode::DryRunWithMark));
     assert!(matches!(commit, Ok(Some(_))));
+}
+
+// N4: o `fetch` da arrumação mantém o ambiente de transporte do git
+
+const TRANSPORT_ENV: [&str; 15] = [
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_ASKPASS",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_PROXY_COMMAND",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_SSL_NO_VERIFY",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+];
+const REPOSITORY_ENV: [&str; 2] = ["GIT_DIR", "GIT_INDEX_FILE"];
+
+/// O ambiente que um `git` falso vê no `fetch` da arrumação, rodado num processo com `TRANSPORT_ENV`
+/// e `REPOSITORY_ENV` definidos.
+fn tidy_fetch_env() -> Vec<String> {
+    let dir = TempDir::new().expect("temp dir");
+    let program = fake_program(dir.path(), "env");
+    let program_arg = program.to_string_lossy().into_owned();
+    let extra: Vec<(&str, &str)> = TRANSPORT_ENV
+        .iter()
+        .chain(REPOSITORY_ENV.iter())
+        .map(|key| (*key, "set-by-test"))
+        .collect();
+
+    let status = spawn_role(
+        "tidy-fetch",
+        dir.path(),
+        &program_arg,
+        &extra,
+        Stdio::inherit(),
+    )
+    .wait()
+    .expect("the role is reaped");
+
+    assert!(status.success(), "the tidy-fetch role failed");
+    fs::read_to_string(dir.path().join("fetch-out"))
+        .expect("the role writes its output")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn it_should_pass_the_transport_variables_to_the_tidy_fetch() {
+    let seen = tidy_fetch_env();
+
+    let missing: Vec<&str> = TRANSPORT_ENV
+        .into_iter()
+        .filter(|key| !seen.contains(&format!("{key}=set-by-test")))
+        .collect();
+    assert!(missing.is_empty(), "missing: {missing:?}");
+}
+
+#[test]
+fn it_should_not_pass_the_repository_variables_to_the_tidy_fetch() {
+    let seen = tidy_fetch_env();
+
+    let leaked: Vec<&String> = seen
+        .iter()
+        .filter(|line| {
+            REPOSITORY_ENV
+                .iter()
+                .any(|key| line.starts_with(&format!("{key}=")))
+        })
+        .collect();
+    assert!(leaked.is_empty(), "leaked: {leaked:?}");
 }

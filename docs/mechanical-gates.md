@@ -79,7 +79,7 @@ Os eventos abaixo estão descritos em [events.md](../plugin/skills/review/refere
 | --- | --- |
 | `before-commit` | hooks `pre-commit` e `pre-merge-commit` do git |
 | `before-push` | hook `pre-push` do git |
-| `before-merge` | chamada manual |
+| `before-merge` | `omhl merge`, com a integração ligada; chamada manual, com ela desligada |
 | `before-publishing-review-comments` | instrução ao agente |
 
 ## 5. Escopo dos hooks
@@ -93,7 +93,7 @@ Regras:
 - **`binary-in-build-dir` e `binary-in-worktree`.** Um binário dentro de uma worktree ligada some com `git worktree remove` (o `omhl merge` a remove na arrumação): instale um binário fora de qualquer worktree (`cargo install` ou uma cópia em `~/.local/bin`) e rode `omhl hooks install` de novo.
 - **Sem `.omhl.toml`.** Rebaseie a branch sobre a `main`, ou use `--no-verify`.
 - **`omhl hook branch-created`.** Grava a marca de congelamento de uma branch criada fora do Claude Code; não roda check nenhum.
-- Rode `omhl check run --event before-merge` quando quiser registrar o status do CI.
+- Com a integração ligada, o `omhl merge` roda o `before-merge` e atesta o CI; com ela desligada, rode `omhl check run --event before-merge` à mão.
 
 ## 6. Comando que lê do terminal
 

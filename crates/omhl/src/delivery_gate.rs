@@ -480,7 +480,8 @@ pub struct PullRequestRecord {
     pub repo: String,
     pub number: u64,
     pub branch: String,
-    pub strategy: &'static str,
+    /// Só quando esta execução chamou o merge; na retomada a estratégia não é conhecida.
+    pub strategy: Option<&'static str>,
     pub merge_commit: Option<String>,
 }
 
@@ -517,8 +518,10 @@ fn pull_request_item(record: &PullRequestRecord, work_item: &NodeView, gate: &Va
         "number": record.number,
         "branch": record.branch,
         "work_item": work_item.id,
-        "strategy": record.strategy,
     });
+    if let Some(strategy) = record.strategy {
+        data["strategy"] = json!(strategy);
+    }
     if let Some(kind) = work_item.data.get("type") {
         data["type"] = kind.clone();
     }

@@ -47,6 +47,7 @@ pub use self::edge_hooks::{
 pub use self::language::{
     LanguageRungs, language_line, resolve_language, settings_language, user_settings_language,
 };
+pub use self::merge::MERGE_CODES;
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,
 };

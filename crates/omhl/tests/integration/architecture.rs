@@ -2303,3 +2303,31 @@ fn it_should_declare_every_test_file_in_its_group_main() {
         "test files missing a `mod` in their group main: {from_real:?}"
     );
 }
+
+/// Leituras do ambiente do processo (`env::var`, `env::var_os`, `env::vars`) fora de comentário e de string.
+fn env_reads(source: &str) -> Result<usize, String> {
+    Ok(occurrences(&tighten(&lex(source)?.code), "env::var", false))
+}
+
+// A camada `app` recebe o `Env` montado no `main`; ler o ambiente ali divergiria do resto (N12).
+#[test]
+fn it_should_not_read_the_process_environment_inside_the_app_layer() {
+    let mut failures = prove_both_sides(
+        env_reads,
+        &[
+            "let home = std::env::var_os(\"HOME\");",
+            "let home = env::var(\"HOME\");",
+            "let all: Vec<_> = std::env::vars().collect();",
+        ],
+        &[
+            "let home = env.home;",
+            "// let home = std::env::var_os(\"HOME\");",
+            "let text = \"std::env::var is read in main only\";",
+            "let dir = std::env::current_dir();",
+        ],
+    );
+
+    failures.extend(scan_paths(&rust_files(&src_dir().join("app")), env_reads));
+
+    assert_no_failures(&failures);
+}

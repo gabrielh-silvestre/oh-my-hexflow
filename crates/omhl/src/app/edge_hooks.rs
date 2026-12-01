@@ -12,8 +12,8 @@ use super::runtime::Runtime;
 use crate::ports::git::GitProbe;
 use crate::ports::provider::build_unattended;
 use crate::ports::workflow::read_workflow;
+use crate::project::Env;
 use crate::project::marker::find_marker;
-use crate::project::{ClaudeEnv, Env};
 use crate::provider::{RepoRef, repo_from_origin_url};
 use crate::runner::CommandRunner;
 use crate::workflow::config::{ProviderConfig, WorkflowConfig};
@@ -26,7 +26,7 @@ const PROTECTED: &str = "main";
 const PUSH_CODE: &str = "protected-branch-push";
 const GATE_UNAVAILABLE: &str = "creation-gate-unavailable";
 const GATE_REFUSED: &str = "worktree-gate-refused";
-const MERGE_DENIAL_CODE: &str = "merge-through-omhl";
+pub(super) const MERGE_DENIAL_CODE: &str = "merge-through-omhl";
 const MERGE_DENIAL: &str = "with the provider integration on, the agent merges only through omhl merge <work-item> [--squash|--rebase], which checks the CI and the delivery gate before the merge and closes the work item; the owner can still merge on GitHub";
 
 pub struct BashEvent {
@@ -68,12 +68,16 @@ pub fn branch_birth(event: &BashEvent) -> Result<Value, AppError> {
     Ok(json!({}))
 }
 
-pub fn command_guard(event: &BashEvent, gh: &ProviderAccess<'_>) -> Result<GuardOutcome, AppError> {
+pub fn command_guard(
+    event: &BashEvent,
+    gh: &ProviderAccess<'_>,
+    env: &Env<'_>,
+) -> Result<GuardOutcome, AppError> {
     let mut outcome = GuardOutcome::default();
     for command in recognize(&event.command) {
         match command {
             GitCommand::CreateBranch(BranchName::Literal(name)) if outcome.deny.is_none() => {
-                creation_gate(&event.cwd, &name, &mut outcome);
+                creation_gate(&event.cwd, &name, env, &mut outcome);
             }
             GitCommand::ProviderMerge if outcome.deny.is_none() => {
                 outcome.deny = match integration_on(&event.cwd) {
@@ -166,8 +170,8 @@ fn warning(line: String) -> GuardOutcome {
     }
 }
 
-fn creation_gate(cwd: &Path, branch: &str, outcome: &mut GuardOutcome) {
-    match gate_verdict(cwd, branch) {
+fn creation_gate(cwd: &Path, branch: &str, env: &Env<'_>, outcome: &mut GuardOutcome) {
+    match gate_verdict(cwd, branch, env) {
         Ok(()) => {}
         Err(error) if REFUSAL_CODES.contains(&error.code()) => {
             outcome.deny = Some(refusal_reason(branch, &error));
@@ -180,7 +184,7 @@ fn creation_gate(cwd: &Path, branch: &str, outcome: &mut GuardOutcome) {
 }
 
 /// O banco só abre aqui, com o portão ligado e um nome literal.
-fn gate_verdict(cwd: &Path, branch: &str) -> Result<(), AppError> {
+fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<(), AppError> {
     let Some(located) = find_marker(cwd)? else {
         return Ok(());
     };
@@ -193,21 +197,7 @@ fn gate_verdict(cwd: &Path, branch: &str) -> Result<(), AppError> {
     let Decision::NeedsDatabase(pending) = gate_worktree::decide(cwd, branch)? else {
         return Ok(());
     };
-    // shortcut: o hook não recebe o `Env` da borda e lê as variáveis do banco aqui; passar o `Env` se outro hook precisar.
-    let xdg_data_home = std::env::var_os("XDG_DATA_HOME");
-    let home = std::env::var_os("HOME");
-    let env = Env {
-        xdg_data_home: xdg_data_home.as_deref(),
-        home: home.as_deref(),
-        git_index_file: None,
-        parent_pid: std::os::unix::process::parent_id(),
-        claude_code: false,
-        role: None,
-        plugin_root: None,
-        session: std::env::var_os("CLAUDE_CODE_SESSION_ID"),
-        claude: ClaudeEnv::default(),
-    };
-    let runtime = Runtime::discover(cwd, None, &env)?;
+    let runtime = Runtime::discover(cwd, None, env)?;
     gate_worktree::finish(&mut runtime.app()?, pending).map(|_| ())
 }
 
