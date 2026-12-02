@@ -24,7 +24,7 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 **Profundidade.** É o maior consumidor do vocabulário de tipos (seção 5, item 1).
 
-### 3.8 Aninhada: `omhl::pr_gate`
+### 3.8 Aninhada: `omhl::delivery_gate`
 
 **Profundidade.** Média: política em forma de função. Interface e interior têm tamanho parecido; é aceitável porque é a tabela de política do plugin e muda por motivo próprio.
 
@@ -77,10 +77,18 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 ### 3.22 Adapters novos de `omhl::ports`
 
 - `ports/pipes`: São `thread::spawn` soltas; assim um descendente fugido que segura o cano não prende o runner.
+- `ports/provider`: o adapter do `gh` para a porta `omhl::provider`. Cada chamada tem limite de tempo; quem usa o provedor fala só pela porta, nunca com o programa do provedor.
 
 ### 3.23 Mudanças nas caixas existentes
 
-- **`SnapshotProbe` e `DevelopMark`** (`probe.rs`). A trait tinha um método, `probe`. A marca da `develop` ganhou a trait própria `DevelopMark`, porque a sonda de leitura não escreve.
+- **`SnapshotProbe` e `CommitMark`** (`probe.rs`). A trait tinha um método, `probe`. A marca de commit das branches de exceção `dry-run-with-mark` ganhou a trait própria `CommitMark`, porque a sonda de leitura não escreve.
+- **`TidyGit`** (`probe.rs`). Trait própria do `git` da arrumação depois do `omhl merge`: roda um argv num diretório dado e devolve a saída crua. Ela escreve (remove worktree e branch), e quem decide pela recusa do `git` é `app/tidy`.
+#### Caixas novas do int1
+
+- **`omhl::provider`**. A porta do provedor de hospedagem: o `omhl merge` e os hooks de borda chamam o provedor só pelo trait.
+- **`app/edge_hooks`**. Os hooks de borda do Claude Code: marca de nascimento, portão de criação, avisos de push, guardas de merge e aviso de escrita pelo MCP.
+- **`app/tidy`**. A arrumação do clone depois de o `omhl merge` fechar o work item: nada é forçado, o que o `git` recusa vira um aviso.
+- **`app/worktree_exclude`**. Garante que a pasta das worktrees ligadas não apareça como não rastreada no diretório principal.
 
 ### 3.24 Fluxo de diretivas e premissas: `omhl::workflow` e as ports novas
 
@@ -108,7 +116,7 @@ O `skill_examples` executa `check sweep`, que varre o `/proc` inteiro e vale par
 
 3. **Paginação e constantes duplicadas (corte).** Corte: `Omhl` expõe uma leitura de todos os nodes de um tipo reaproveitando `HexlogSource`. Trade-off: uma operação a mais na facade, em troca de um só laço.
 
-4. **A sonda do git vive em mais de uma camada (dívida).** Aceitável porque `evaluate_pr_gate(tenant, work_item, &snapshot)` recebe o snapshot explícito. Vira corte se aparecer um caso em que as duas leituras discordem.
+4. **A sonda do git vive em mais de uma camada (dívida).** Aceitável porque `evaluate_delivery_gate(tenant, work_item, &snapshot)` recebe o snapshot explícito. Vira corte se aparecer um caso em que as duas leituras discordem.
 
 5. **Nome e formato de porta dentro de `app` (corte).** Corte: o adapter traduz o payload para um struct neutro e passa o `Caller` pronto; `app` deixa de nomear a porta. Trade-off: não medido além de mover os nomes de `Caller` e o parse do payload.
 
@@ -120,4 +128,4 @@ O `skill_examples` executa `check sweep`, que varre o `/proc` inteiro e vale par
 
 9. **Helpers de teste copiados entre `src/test_support` e `tests/support` (dívida aceita).** O teste unitário de `src/**/tests.rs` não alcança `tests/support`, então os helpers existem nas duas pastas. Feature de cargo e `#[path]` foram descartados no plano da `perf3` (D4; decisão `perf3-test-support-copiado`). Custo: mudar um helper vale em dois arquivos, e nenhum teste confere que as cópias não derivam. Gatilho do corte: a primeira deriva de corpo achada, ou o fluxo de entrevista de fluxos que o plano reserva para deduplicar. Corte: um arquivo único de helper, junto com o corte do item 8.
 
-10. **Binário anterior sobre banco com sessão não é suportado (limite aceito).** O corpo do registro recusa campo desconhecido: um `omhl` que não conhece `session` falha `get` e `list` nesses registros com o detalhe `invalid-body`, e `verify` acusa cada um (`it_should_read_a_body_with_an_unknown_top_level_field_as_invalid_body`). Reverter a mudança não devolve a leitura: o caminho de volta é instalar um binário que conhece o campo, nunca apagar nem reescrever registros. Regra: depois do merge e antes de qualquer gravação no banco real, instale o binário novo em `~/.cargo/bin/omhl` (`cargo install --path crates/omhl`); se os hooks de git apontam para outro caminho, rode `omhl hooks install` com o binário novo. Nunca rode o `target/debug` ou o `target/release` de uma worktree contra o banco real.
+10. **Binário anterior sobre banco com sessão não é suportado (limite aceito).** O corpo do registro recusa campo desconhecido: um `omhl` que não conhece `session` falha `get` e `list` nesses registros com o detalhe `invalid-body`, e `verify` acusa cada um (`it_should_read_a_body_with_an_unknown_top_level_field_as_invalid_body`). Reverter a mudança não devolve a leitura: o caminho de volta é instalar um binário que conhece o campo, nunca apagar nem reescrever registros. O procedimento de instalar o binário novo depois do merge está no [CONTRIBUTING.md](../CONTRIBUTING.md#binário-novo-depois-do-merge).

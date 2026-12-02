@@ -1,11 +1,11 @@
 use crate::support;
 
 use hexlog::{FieldName, ListFilter, Scalar};
-use omhl::gate::{GateQuestion, Question};
+use omhl::gate::{GateQuestion, Question, QuestionClass};
+use support::delivery_gate::{DECISION, PREMISE, relation_item};
 use support::omhl::{
     LINT_DOCS, OmhlHarness, acme, append_ok, check_data, decision_data, node_item, premise_data,
 };
-use support::pr_gate::{DECISION, PREMISE, relation_item};
 use support::{FakeProbe, rty, sid, tname};
 
 fn of_type(type_name: &str) -> ListFilter {
@@ -57,6 +57,7 @@ fn it_should_run_a_decision_flow_with_approved_and_no_pending_questions() {
             Question::Approved {
                 of: of_type("decision"),
             },
+            QuestionClass::Warn,
         ),
         GateQuestion::new(
             "no-pending",
@@ -70,6 +71,7 @@ fn it_should_run_a_decision_flow_with_approved_and_no_pending_questions() {
                 },
                 resolved_by: rty("answers"),
             },
+            QuestionClass::Warn,
         ),
     ];
 

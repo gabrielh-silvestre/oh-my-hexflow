@@ -12,10 +12,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::child::{Cmd, omhl};
+use super::delivery_gate::ALL_NATIVE_CHECKS;
 use super::ext::ExtTree;
 use super::git::{commit_marker, git_ok};
 use super::inproc::run_inproc;
-use super::omhl::work_item_data;
+use super::omhl::typed_work_item_data;
 use super::project::Project;
 use super::sweep_lock::serialize_sweeps;
 
@@ -89,7 +90,7 @@ fn append_work_items(project: &Project, items: &[(&str, &str)]) {
         .iter()
         .map(|(id, title)| {
             json!({ "body": {
-                "kind": "node", "id": id, "type": "work-item", "data": work_item_data(title),
+                "kind": "node", "id": id, "type": "work-item", "data": typed_work_item_data(title),
             } })
         })
         .collect();
@@ -97,18 +98,29 @@ fn append_work_items(project: &Project, items: &[(&str, &str)]) {
     run_ok(project, &["append"], &json!({ "items": wires }).to_string());
 }
 
-/// TOML de um check `before-pr` bloqueante que roda `command` num shell.
+/// TOML de um check `before-push` bloqueante que roda `command` num shell.
 pub fn check_file(concern: &str, variant: &str, command: &str) -> String {
     let run = serde_json::to_string(&["sh", "-c", command]).expect("the argv serializes");
 
     format!(
-        "blocking = true\nhow = \"Guards the payroll.\"\nconcern = \"{concern}\"\nvariant = \"{variant}\"\nrun = {run}\ntimeout_secs = 60\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n\n[when]\nevent = \"before-pr\"\n"
+        "blocking = true\nhow = \"Guards the payroll.\"\nconcern = \"{concern}\"\nvariant = \"{variant}\"\nrun = {run}\ntimeout_secs = 60\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n\n[when]\nevent = \"before-push\"\n"
     )
 }
 
 /// Repositório git na branch do work item, com os checks no commit base, o work item gravado e o `load` feito.
 pub fn check_repo(checks: &[(&str, &str)]) -> Project {
+    repo_with_natives(checks, &[])
+}
+
+fn gate_repo(checks: &[(&str, &str)]) -> Project {
+    repo_with_natives(checks, &ALL_NATIVE_CHECKS)
+}
+
+fn repo_with_natives(checks: &[(&str, &str)], natives: &[&str]) -> Project {
     let project = Project::new("acme");
+    if !natives.is_empty() {
+        project.enable_natives(natives);
+    }
     let dir = project.dir();
     git_ok(dir, &["init", "-q", "-b", "main"]);
     git_ok(dir, &["config", "user.name", "Test Author"]);
@@ -123,7 +135,7 @@ pub fn check_repo(checks: &[(&str, &str)]) -> Project {
     let work_item = json!({
         "items": [{ "body": {
             "kind": "node", "id": WORK_ITEM, "type": "work-item",
-            "data": work_item_data("Payroll rollout"),
+            "data": typed_work_item_data("Payroll rollout"),
         } }]
     });
     omhl_succeeds(
@@ -243,7 +255,7 @@ pub fn byproduct_repo() -> Project {
     ]);
     omhl_succeeds(
         &project,
-        &["--format", "json", "check", "run", "--event", "before-pr"],
+        &["--format", "json", "check", "run", "--event", "before-push"],
         "",
     );
 
@@ -281,7 +293,7 @@ pub fn attest_repo() -> Project {
     check_repo(&[("ledger-review", MANUAL_CHECK_TOML)])
 }
 
-// ---------------------------------------------------------------- `gate-pr` e `close`
+// ---------------------------------------------------------------- `gate-delivery` e `close`
 
 pub const NATIVE_CHECKS: [&str; 2] = ["checks.run-tests", "checks.ci-green-before-merge"];
 pub const DECISION_UNANCHORED: &str = "decisions.ledger-split";
@@ -331,16 +343,16 @@ fn attest_natives(project: &Project) {
 
 /// Nenhum check atestado: as duas perguntas dos nativos reprovam, sem `next_step`.
 pub fn gate_unattested() -> Project {
-    check_repo(&[])
+    gate_repo(&[])
 }
 
 /// Os nativos atestados, mais um check mecânico que o `check run` gravou com o selo: sete perguntas, todas aprovadas.
 pub fn gate_approved() -> Project {
     let toml = check_file("style", "format", "exit 0");
-    let project = check_repo(&[("payroll-format", &toml)]);
+    let project = gate_repo(&[("payroll-format", &toml)]);
     omhl_succeeds(
         &project,
-        &["--format", "json", "check", "run", "--event", "before-pr"],
+        &["--format", "json", "check", "run", "--event", "before-push"],
         "",
     );
     attest_natives(&project);
@@ -351,7 +363,7 @@ pub fn gate_approved() -> Project {
 /// Os nativos atestados; uma decisão sem `rests-on` e outra apoiada numa premissa só assumida: duas perguntas
 /// reprovam, cada uma com o seu `next_step`.
 pub fn gate_failed() -> Project {
-    let project = check_repo(&[]);
+    let project = gate_repo(&[]);
     attest_natives(&project);
     let evidence = json!([{ "source": "docs", "summary": "the finance docs ask for it" }]);
     append_wires(
@@ -388,7 +400,7 @@ pub fn gate_failed() -> Project {
 
 /// Um arquivo solto na árvore: o gate recusa com `snapshot-dirty`.
 pub fn gate_dirty() -> Project {
-    let project = check_repo(&[]);
+    let project = gate_repo(&[]);
     fs::write(project.dir().join("loose-note.txt"), "not committed\n")
         .expect("the loose file is written");
 
@@ -464,7 +476,7 @@ pub fn sweep_stray() -> (Project, SweepGuard) {
 
     omhl_succeeds(
         &project,
-        &["--format", "json", "check", "run", "--event", "before-pr"],
+        &["--format", "json", "check", "run", "--event", "before-push"],
         "",
     );
 
@@ -746,7 +758,16 @@ pub fn load_full() -> Project {
 
     let checks = project.dir().join(".omhl/checks");
     fs::remove_file(checks.join("payroll-retire.toml")).expect("the file is removed");
-    run_ok(&project, &["check", "retire", "checks.payroll-retire"], "");
+    run_ok(
+        &project,
+        &[
+            "check",
+            "retire",
+            "checks.payroll-retire",
+            "--owner-override",
+        ],
+        "",
+    );
     tree.check("payroll-retire", &manual_check("Guards the retire", &[]));
     fs::remove_file(checks.join("payroll-orphan.toml")).expect("the file is removed");
     tree.check(

@@ -1,7 +1,6 @@
 use crate::support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -10,6 +9,7 @@ use support::git::git_in;
 use support::legacy::seed_legacy_confirmed_premise;
 use support::omhl::work_item_data;
 use support::project::Project;
+use support::unreadable::Unreadable;
 use tempfile::TempDir;
 
 const WORK_ITEM: &str = "work-items.w1";
@@ -347,12 +347,12 @@ fn it_should_refuse_the_skeleton_created_by_spec_init_with_one_detail_per_empty_
     assert_eq!(
         error_details(&output),
         vec![
-            "parte-01.md:1 section-empty",
-            "parte-01.md:3 section-empty",
-            "parte-01.md:3 business-premise-missing",
-            "parte-01.md:5 section-empty",
-            "parte-01.md:7 section-empty",
-            "parte-01.md:9 section-empty",
+            "part-01.md:1 section-empty",
+            "part-01.md:3 section-empty",
+            "part-01.md:3 business-premise-missing",
+            "part-01.md:5 section-empty",
+            "part-01.md:7 section-empty",
+            "part-01.md:9 section-empty",
         ]
     );
 }
@@ -486,24 +486,6 @@ fn it_should_refuse_a_work_item_without_a_spec_folder() {
 
 // Pasta de spec inutilizável
 
-/// Tira a leitura da pasta até o fim do escopo; `None` quando o processo ignora permissões (root).
-struct Unreadable(PathBuf);
-
-impl Unreadable {
-    fn new(dir: &Path) -> Option<Unreadable> {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).expect("permissions change");
-        let guard = Unreadable(dir.to_owned());
-
-        fs::read_dir(dir).is_err().then_some(guard)
-    }
-}
-
-impl Drop for Unreadable {
-    fn drop(&mut self) {
-        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
-    }
-}
-
 fn assert_spec_store_unusable(output: &Child) {
     assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
     assert!(output.stdout.is_empty(), "stdout stays empty");
@@ -570,9 +552,7 @@ fn it_should_refuse_with_spec_store_unusable_when_the_spec_folder_cannot_be_read
     let fixture = Fixture::new();
     fixture.write("parte-01.md", &valid_part());
     let folder = fixture.main_dir().join(DEFAULT_SPECS).join(PART_DIR);
-    let Some(_unreadable) = Unreadable::new(&folder) else {
-        return;
-    };
+    let _unreadable = Unreadable::new(&folder);
 
     let output = fixture.validate_from_linked();
 

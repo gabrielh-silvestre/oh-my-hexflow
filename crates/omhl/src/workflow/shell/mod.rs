@@ -1,6 +1,7 @@
 //! Puro, sem IO e sem biblioteca de shell: aspas, heredocs, separadores, redirecionamentos e embrulhos.
 
 mod cursor;
+pub mod git_command;
 mod heredoc;
 mod lexer;
 mod redirect;
@@ -37,6 +38,10 @@ pub struct SimpleCommand {
 impl SimpleCommand {
     pub fn program(&self) -> Option<&str> {
         self.resolved.program_at.map(|at| basename(&self.words[at]))
+    }
+
+    pub fn words(&self) -> &[String] {
+        &self.words
     }
 
     pub fn split(&self) -> (&[String], Option<&str>, &[String]) {

@@ -23,7 +23,7 @@ use support::omhl::{
 };
 use support::project::Project;
 use support::raw::RawHarness;
-use support::{DEFAULT_INSTANT, FakeProbe, rty, sid, snap};
+use support::{DEFAULT_INSTANT, FakeNative, FakeProbe, rty, sid, snap};
 use tempfile::TempDir;
 
 const W1: &str = "work-items.w1";
@@ -42,6 +42,7 @@ const BUSY_MESSAGE: &str =
 struct Fixture {
     raw: RawHarness,
     probe: FakeProbe,
+    native: FakeNative,
 }
 
 impl Fixture {
@@ -49,6 +50,7 @@ impl Fixture {
         Fixture {
             raw: RawHarness::new(),
             probe,
+            native: FakeNative::all_enabled(),
         }
     }
 
@@ -70,6 +72,7 @@ impl Fixture {
 
     fn try_open(&self, retry: &RetryPolicy) -> Result<App<'_>, AppError> {
         App::open(&self.raw.db_path(), &acme(), self.deps(), retry)
+            .map(|app| app.with_native_resolver(&self.native))
     }
 
     fn open_with(&self, retry: &RetryPolicy) -> App<'_> {
@@ -196,15 +199,18 @@ fn attest_action(check: &str, outcome: &str, note: Option<&str>) -> Action {
     }
 }
 
-fn gate_pr_action() -> Action {
-    Action::GatePr {
+fn gate_delivery_action() -> Action {
+    Action::GateDelivery {
         work_item: W1.to_owned(),
+        base: None,
     }
 }
 
 fn close_action() -> Action {
     Action::Close {
         work_item: W1.to_owned(),
+        note: None,
+        base: None,
     }
 }
 
@@ -246,7 +252,10 @@ fn tree_attestation_action(kind: &str) -> Action {
 }
 
 fn open_work_item(app: &mut App<'_>) {
-    let item = node_wire(W1, "work-item", &work_item_data("Ship it"));
+    // Com tipo gravado o `close` não lê o branch: a fixture não tem raiz de projeto nem repositório.
+    let mut data = work_item_data("Ship it");
+    data["type"] = json!("chore");
+    let item = node_wire(W1, "work-item", &data);
 
     run(app, &append_action(vec![item]));
 }
@@ -970,10 +979,7 @@ fn it_should_refuse_where_on_a_field_name_that_is_not_a_valid_name() {
 fn it_should_refuse_where_with_a_value_outside_the_enum() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
-    let cases = [
-        ("premise", "status", "confimed"),
-        ("check", "concern", "nope"),
-    ];
+    let cases = [("premise", "status", "confimed")];
 
     for (type_name, field, value) in cases {
         let refusal = filter_refusal(&mut app, Some(type_name), None, &[(field, value)]);
@@ -1337,26 +1343,26 @@ fn it_should_verify_a_fresh_chain() {
 // Gate, atestado e fechamento
 
 #[test]
-fn it_should_evaluate_the_pr_gate_with_the_probe_snapshot() {
+fn it_should_evaluate_the_delivery_gate_with_the_probe_snapshot() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
     open_work_item(&mut app);
 
-    let report = run(&mut app, &gate_pr_action());
+    let report = run(&mut app, &gate_delivery_action());
 
-    assert_eq!(report["gate"], json!("pull-request"));
+    assert_eq!(report["gate"], json!("delivery"));
     assert_eq!(report["passed"], json!(false));
     assert!(report["chain_head"]["seq"].is_u64());
     assert!(report["chain_head"]["hash"].is_string());
 }
 
 #[test]
-fn it_should_refuse_the_pr_gate_when_the_probe_fails() {
+fn it_should_refuse_the_delivery_gate_when_the_probe_fails() {
     let fixture = Fixture::new(FakeProbe::failing());
     let mut app = fixture.open();
     open_work_item(&mut app);
 
-    let error = refuse(&mut app, &gate_pr_action());
+    let error = refuse(&mut app, &gate_delivery_action());
 
     assert_eq!(error.code(), "probe-failed");
     assert_eq!(
@@ -1366,7 +1372,7 @@ fn it_should_refuse_the_pr_gate_when_the_probe_fails() {
 }
 
 #[test]
-fn it_should_pass_the_pr_gate_when_every_required_check_is_attested() {
+fn it_should_pass_the_delivery_gate_when_every_required_check_is_attested() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
     open_work_item(&mut app);
@@ -1376,7 +1382,7 @@ fn it_should_pass_the_pr_gate_when_every_required_check_is_attested() {
         &attest_action(CI_GREEN, "passed_with_warning", None),
     );
 
-    let report = run(&mut app, &gate_pr_action());
+    let report = run(&mut app, &gate_delivery_action());
 
     let matched: Vec<&Value> = report["questions"]
         .as_array()
@@ -1449,6 +1455,8 @@ fn it_should_refuse_to_attest_for_a_closed_work_item() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
     open_work_item(&mut app);
+    run(&mut app, &attest_action(RUN_TESTS, "passed", None));
+    run(&mut app, &attest_action(CI_GREEN, "passed", None));
     run(&mut app, &close_action());
 
     let error = refuse(&mut app, &attest_action(RUN_TESTS, "passed", None));
@@ -1474,17 +1482,17 @@ fn it_should_revise_with_the_same_outcome_and_refuse_a_different_one() {
 }
 
 #[test]
-fn it_should_close_a_work_item_even_when_the_gate_fails() {
+fn it_should_refuse_closing_a_work_item_when_the_gate_fails_without_force() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
     open_work_item(&mut app);
 
-    let closed = run(&mut app, &close_action());
+    let error = refuse(&mut app, &close_action());
     let node = node_of(&mut app, W1);
 
-    assert_eq!(closed["report"]["passed"], json!(false));
-    assert_eq!(node["data"]["status"], json!("closed"));
-    assert_eq!(node["data"]["gate"]["passed"], json!(false));
+    assert_eq!(error.code(), "close-refused");
+    assert_eq!(node["data"]["status"], json!("open"));
+    assert!(node["data"].get("gate").is_none());
 }
 
 #[test]
@@ -1545,6 +1553,8 @@ fn it_should_still_refuse_a_git_tree_snapshot_in_the_work_item_gate() {
     let fixture = Fixture::new(tree_probe(true));
     let mut app = fixture.open();
     open_work_item(&mut app);
+    run(&mut app, &attest_action(RUN_TESTS, "passed", None));
+    run(&mut app, &attest_action(CI_GREEN, "passed", None));
 
     let error = refuse(&mut app, &close_action());
     let node = node_of(&mut app, W1);
@@ -1707,6 +1717,7 @@ fn it_should_report_no_marker_when_discovering_outside_a_project() {
         claude_code: false,
         role: None,
         plugin_root: None,
+        claude: Default::default(),
         session: None,
     };
 
@@ -1731,6 +1742,7 @@ fn it_should_open_the_database_from_the_environment_default() {
         claude_code: false,
         role: None,
         plugin_root: None,
+        claude: Default::default(),
         session: None,
     };
     let runtime = match Runtime::discover(project.dir(), None, &env) {

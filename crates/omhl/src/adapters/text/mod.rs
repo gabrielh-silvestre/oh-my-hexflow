@@ -7,6 +7,7 @@ mod get;
 mod layout;
 mod list;
 mod load;
+mod merge;
 mod render;
 mod report;
 mod sessions;
@@ -41,9 +42,10 @@ pub enum CommandKey {
     Append,
     Attest,
     Render,
-    GatePr,
+    GateDelivery,
     GateWorktree,
     Close,
+    Merge,
     Verify,
     Load,
     Project,
@@ -55,6 +57,7 @@ pub enum CommandKey {
     ByproductPrune,
     HooksInstall,
     HooksPostCommit,
+    HooksPostMerge,
     SpecInit,
     SpecValidate,
     ReportAnswers,
@@ -64,19 +67,25 @@ pub enum CommandKey {
     HookSessionStart,
     HookSpecLock,
     HookAgentRole,
-    HookWtPostStart,
+    HookSubagentStart,
+    HookBranchCreated,
+    HookBranchBirth,
+    HookCommandGuard,
+    HookMcpMergeGuard,
+    HookMcpWriteWarning,
 }
 
 impl CommandKey {
-    pub const ALL: [CommandKey; 29] = [
+    pub const ALL: [CommandKey; 36] = [
         Self::List,
         Self::Get,
         Self::Append,
         Self::Attest,
         Self::Render,
-        Self::GatePr,
+        Self::GateDelivery,
         Self::GateWorktree,
         Self::Close,
+        Self::Merge,
         Self::Verify,
         Self::Load,
         Self::Project,
@@ -88,6 +97,7 @@ impl CommandKey {
         Self::ByproductPrune,
         Self::HooksInstall,
         Self::HooksPostCommit,
+        Self::HooksPostMerge,
         Self::SpecInit,
         Self::SpecValidate,
         Self::ReportAnswers,
@@ -97,7 +107,12 @@ impl CommandKey {
         Self::HookSessionStart,
         Self::HookSpecLock,
         Self::HookAgentRole,
-        Self::HookWtPostStart,
+        Self::HookSubagentStart,
+        Self::HookBranchCreated,
+        Self::HookBranchBirth,
+        Self::HookCommandGuard,
+        Self::HookMcpMergeGuard,
+        Self::HookMcpWriteWarning,
     ];
 }
 
@@ -131,14 +146,21 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
         CommandKey::Attest => Some(&BaseRenderer(simple::Attest)),
         CommandKey::Load => Some(&BaseRenderer(load::Load)),
         CommandKey::SpecValidate => Some(&BaseRenderer(spec_validate::SpecValidate)),
-        CommandKey::GatePr => Some(&BaseRenderer(gate::GatePr)),
+        CommandKey::GateDelivery => Some(&BaseRenderer(gate::GateDelivery)),
         CommandKey::Close => Some(&BaseRenderer(gate::Close)),
+        CommandKey::Merge => Some(&BaseRenderer(merge::Merge)),
         CommandKey::GateWorktree
         | CommandKey::HooksPostCommit
+        | CommandKey::HooksPostMerge
         | CommandKey::HookSessionStart
         | CommandKey::HookSpecLock
         | CommandKey::HookAgentRole
-        | CommandKey::HookWtPostStart => None,
+        | CommandKey::HookSubagentStart
+        | CommandKey::HookBranchBirth
+        | CommandKey::HookCommandGuard
+        | CommandKey::HookMcpMergeGuard
+        | CommandKey::HookMcpWriteWarning
+        | CommandKey::HookBranchCreated => None,
     }
 }
 
@@ -163,16 +185,23 @@ pub fn profile_for(key: CommandKey) -> &'static Profile {
         CommandKey::ByproductPrune => &simple::BYPRODUCT_PRUNE_PROFILE,
         CommandKey::Append => &simple::APPEND_PROFILE,
         CommandKey::Attest => &simple::ATTEST_PROFILE,
-        CommandKey::GatePr => &gate::GATE_PR_PROFILE,
+        CommandKey::GateDelivery => &gate::GATE_DELIVERY_PROFILE,
         CommandKey::Close => &gate::CLOSE_PROFILE,
+        CommandKey::Merge => &merge::PROFILE,
         CommandKey::Load => &load::PROFILE,
         CommandKey::SpecValidate => &spec_validate::PROFILE,
         CommandKey::GateWorktree
         | CommandKey::HooksPostCommit
+        | CommandKey::HooksPostMerge
         | CommandKey::HookSessionStart
         | CommandKey::HookSpecLock
         | CommandKey::HookAgentRole
-        | CommandKey::HookWtPostStart => &Profile::EMPTY,
+        | CommandKey::HookSubagentStart
+        | CommandKey::HookBranchBirth
+        | CommandKey::HookCommandGuard
+        | CommandKey::HookMcpMergeGuard
+        | CommandKey::HookMcpWriteWarning
+        | CommandKey::HookBranchCreated => &Profile::EMPTY,
     }
 }
 
@@ -209,16 +238,23 @@ pub fn deferred(key: CommandKey) -> bool {
         CommandKey::HookSessionStart
         | CommandKey::HookSpecLock
         | CommandKey::HookAgentRole
-        | CommandKey::HookWtPostStart
+        | CommandKey::HookSubagentStart
+        | CommandKey::HookBranchCreated
+        | CommandKey::HookBranchBirth
+        | CommandKey::HookCommandGuard
+        | CommandKey::HookMcpMergeGuard
+        | CommandKey::HookMcpWriteWarning
         | CommandKey::HooksPostCommit
+        | CommandKey::HooksPostMerge
         | CommandKey::GateWorktree => true,
         CommandKey::List
         | CommandKey::Get
         | CommandKey::Append
         | CommandKey::Attest
         | CommandKey::Render
-        | CommandKey::GatePr
+        | CommandKey::GateDelivery
         | CommandKey::Close
+        | CommandKey::Merge
         | CommandKey::Verify
         | CommandKey::Load
         | CommandKey::Project

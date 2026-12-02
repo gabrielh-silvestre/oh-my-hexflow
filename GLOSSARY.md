@@ -65,7 +65,7 @@ Um node que representa uma unidade de trabalho em qualquer escopo: commit, pull 
 _Avoid_: unit (não tem relação com unit test nem com o unit of work de Fowler), deliverable, change
 
 **Native**:
-O conteúdo de fábrica embutido no binário e comum a todos os projetos (checks e diretrizes).
+O conteúdo de fábrica embutido no binário: o catálogo de checks nativos, cada um desligado até o projeto ligá-lo. O binário não traz diretrizes.
 _Avoid_: built-in, base, default
 
 **Extension**:
@@ -171,6 +171,10 @@ _Avoid_: id (sozinho), target, name
 **Record id**:
 O identificador técnico de um record específico, gerado na gravação. Cada revisão de um node tem o seu.
 _Avoid_: id (sozinho), uuid
+
+**Boundary**:
+A divisão do que o plugin traz a um projeto em três classes: `Method` (o que o plugin impõe), `Optional default configuration` (desligado até o projeto escolher, com exemplo para copiar) e `Exclusive to this repository` (vive aqui e não no plugin).
+_Avoid_: scope, limit, escopo
 
 **Output format**:
 A forma em que um comando do `omhl` imprime o resultado, escolhida pela opção global `--format`.

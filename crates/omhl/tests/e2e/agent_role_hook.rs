@@ -382,7 +382,8 @@ const LEAF_SAMPLES: &[(&str, &str)] = &[
     ("attest", ATTEST),
     ("load", "omhl load --dry-run"),
     ("close", "omhl close work-items.w1"),
-    ("gate-pr", "omhl gate-pr work-items.w1"),
+    ("gate-delivery", "omhl gate-delivery work-items.w1"),
+    ("merge", "omhl merge work-items.w1"),
     ("gate-worktree", "omhl gate-worktree --branch feat/x"),
     ("project", "omhl project"),
     ("guideline retire", "omhl guideline retire guidelines.g1"),
@@ -391,12 +392,18 @@ const LEAF_SAMPLES: &[(&str, &str)] = &[
     ("check retire", "omhl check retire checks.lint"),
     ("hooks install", "omhl hooks install"),
     ("hooks post-commit", "omhl hooks post-commit"),
+    ("hooks post-merge", "omhl hooks post-merge 0"),
+    ("hook branch-birth", "omhl hook branch-birth"),
+    ("hook command-guard", "omhl hook command-guard"),
+    ("hook mcp-merge-guard", "omhl hook mcp-merge-guard"),
+    ("hook mcp-write-warning", "omhl hook mcp-write-warning"),
     ("hook session-start", "omhl hook session-start"),
     ("hook spec-lock", "omhl hook spec-lock"),
     ("hook agent-role", "omhl hook agent-role"),
+    ("hook subagent-start", "omhl hook subagent-start"),
     (
-        "hook wt-post-start",
-        "omhl hook wt-post-start --branch feat/wi-x__y",
+        "hook branch-created",
+        "omhl hook branch-created --branch feat/wi-x__y",
     ),
 ];
 
@@ -440,6 +447,61 @@ fn cases_for(samples: &[(&'static str, &'static str)]) -> Vec<Case> {
     }
 
     cases
+}
+
+/// Cada par (papel, comando) com o veredito negado escrito aqui, sem ler a matriz de referência.
+fn denied_for_every_role(samples: &[(&'static str, &'static str)]) -> Vec<Case> {
+    let mut cases = Vec::new();
+    for (reference_role, _) in ROLE_REFERENCE_COMMANDS {
+        for &(_, command) in samples {
+            cases.push(Case {
+                role: bare_role(reference_role),
+                command,
+                allowed: false,
+            });
+        }
+    }
+
+    cases
+}
+
+/// As folhas que nenhum papel pode rodar, escritas à mão.
+const FORBIDDEN_LEAVES: [&str; 24] = [
+    "merge",
+    "attest",
+    "load",
+    "close",
+    "gate-delivery",
+    "gate-worktree",
+    "project",
+    "guideline retire",
+    "check run",
+    "check sweep",
+    "check retire",
+    "report sessions",
+    "hooks install",
+    "hooks post-commit",
+    "hooks post-merge",
+    "hook branch-birth",
+    "hook branch-created",
+    "hook command-guard",
+    "hook mcp-merge-guard",
+    "hook mcp-write-warning",
+    "hook session-start",
+    "hook spec-lock",
+    "hook agent-role",
+    "hook subagent-start",
+];
+
+#[test]
+fn it_should_never_list_a_forbidden_leaf_in_the_role_reference_commands() {
+    let listed: Vec<(&str, &str)> = ROLE_REFERENCE_COMMANDS
+        .iter()
+        .flat_map(|(role, commands)| commands.iter().map(move |command| (*role, *command)))
+        .filter(|(_, command)| FORBIDDEN_LEAVES.contains(command))
+        .collect();
+
+    assert_eq!(listed, Vec::<(&str, &str)>::new());
 }
 
 fn samples_of(leaves: &[&str]) -> Vec<(&'static str, &'static str)> {
@@ -572,12 +634,12 @@ fn it_should_allow_omhl_spec_validate_only_to_the_planner_the_critic_and_the_ver
 }
 
 #[test]
-fn it_should_deny_omhl_attest_load_close_gate_pr_and_gate_worktree_to_every_role() {
-    let cases = cases_for(&samples_of(&[
+fn it_should_deny_omhl_attest_load_close_gate_delivery_and_gate_worktree_to_every_role() {
+    let cases = denied_for_every_role(&samples_of(&[
         "attest",
         "load",
         "close",
-        "gate-pr",
+        "gate-delivery",
         "gate-worktree",
     ]));
 
@@ -586,53 +648,79 @@ fn it_should_deny_omhl_attest_load_close_gate_pr_and_gate_worktree_to_every_role
 
 #[test]
 fn it_should_deny_omhl_project_and_guideline_retire_to_every_role() {
-    let cases = cases_for(&samples_of(&["project", "guideline retire"]));
+    let cases = denied_for_every_role(&samples_of(&["project", "guideline retire"]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
 fn it_should_deny_omhl_check_run_sweep_and_retire_to_every_role() {
-    let cases = cases_for(&samples_of(&["check run", "check sweep", "check retire"]));
+    let cases = denied_for_every_role(&samples_of(&["check run", "check sweep", "check retire"]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
 fn it_should_deny_omhl_report_sessions_to_every_role() {
-    let cases = cases_for(&samples_of(&["report sessions"]));
+    let cases = denied_for_every_role(&samples_of(&["report sessions"]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
-fn it_should_deny_omhl_hooks_install_and_post_commit_to_every_role() {
-    let cases = cases_for(&samples_of(&["hooks install", "hooks post-commit"]));
-
-    cases.iter().for_each(assert_case);
-}
-
-#[test]
-fn it_should_deny_every_hook_event_to_every_role() {
-    let cases = cases_for(&samples_of(&[
-        "hook session-start",
-        "hook spec-lock",
-        "hook agent-role",
+fn it_should_deny_omhl_hooks_install_post_commit_and_post_merge_to_every_role() {
+    let cases = denied_for_every_role(&samples_of(&[
+        "hooks install",
+        "hooks post-commit",
+        "hooks post-merge",
     ]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
-fn it_should_deny_hook_wt_post_start_for_every_role() {
-    let cases = cases_for(&samples_of(&["hook wt-post-start"]));
+fn it_should_deny_every_hook_event_to_every_role() {
+    let cases = denied_for_every_role(&samples_of(&[
+        "hook session-start",
+        "hook spec-lock",
+        "hook agent-role",
+        "hook subagent-start",
+        "hook branch-birth",
+        "hook command-guard",
+        "hook mcp-merge-guard",
+        "hook mcp-write-warning",
+    ]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
+fn it_should_deny_hook_branch_created_for_every_role() {
+    let cases = denied_for_every_role(&samples_of(&["hook branch-created"]));
+
+    cases.iter().for_each(assert_case);
+}
+
+#[test]
+fn it_should_deny_omhl_merge_to_every_role() {
+    let cases = denied_for_every_role(&samples_of(&["merge"]));
+
+    cases.iter().for_each(assert_case);
+}
+
+#[test]
+fn it_should_let_the_main_session_run_omhl_merge() {
+    let output = run_agent_role_in(
+        &fixtures_root(),
+        &bash_call("omhl merge work-items.w1", None),
+    );
+
+    assert_passed(&output);
+}
+
+#[test]
 fn it_should_deny_a_leaf_the_cli_does_not_have_to_every_role() {
-    let cases = cases_for(&[("frobnicate", "omhl frobnicate")]);
+    let cases = denied_for_every_role(&[("frobnicate", "omhl frobnicate")]);
 
     cases.iter().for_each(assert_case);
 }
@@ -1859,4 +1947,147 @@ fn it_should_deny_byproduct_prune_outside_the_matrix_in_every_spelling() {
 
         assert_reason_starts_with_code(&output, "command-outside-matrix", command);
     }
+}
+
+// --owner-override: negada por sintaxe, antes do teste de `agent_type`
+
+const OVERRIDE_DENIAL: &str = "--owner-override";
+const ALL_ROLES: [&str; 7] = [
+    "analyst",
+    "architect",
+    "code-reviewer",
+    "critic",
+    "planner",
+    "security-reviewer",
+    "verifier",
+];
+
+#[test]
+fn it_should_deny_owner_override_on_load_from_the_main_session() {
+    let output = run_agent_role("omhl load --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_on_check_retire_from_the_main_session() {
+    let output = run_agent_role("omhl check retire checks.gate --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_on_append_from_the_main_session() {
+    let output = run_agent_role("omhl append --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_with_an_assigned_value() {
+    let output = run_agent_role("omhl load --owner-override=x", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_for_every_role() {
+    for role in ALL_ROLES {
+        let output = run_as(role, "omhl load --owner-override");
+
+        assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+    }
+}
+
+#[test]
+fn it_should_deny_owner_override_with_an_assigned_value_for_every_role() {
+    for role in ALL_ROLES {
+        let output = run_as(role, "omhl append --owner-override=x");
+
+        assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+    }
+}
+
+#[test]
+fn it_should_deny_owner_override_in_a_command_chained_with_and() {
+    let output = run_agent_role("cd crates && omhl load --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_wrapped_in_env() {
+    let output = run_agent_role("env FOO=1 omhl load --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_wrapped_in_bash_c() {
+    let output = run_agent_role("bash -c 'omhl load --owner-override'", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_wrapped_in_env_with_an_option_that_hides_the_program() {
+    let output = run_agent_role("env -i omhl load --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_wrapped_in_env_split_string() {
+    let output = run_agent_role("env -S 'omhl load --owner-override'", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_wrapped_in_exec_with_a_clearing_option() {
+    let output = run_agent_role("exec -c omhl load --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_wrapped_in_a_wrapper_with_an_unknown_option() {
+    let output = run_agent_role("stdbuf -oL omhl load --owner-override", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_in_a_bash_c_body_with_trailing_punctuation() {
+    let output = run_agent_role("bash -c 'omhl load --owner-override;'", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_deny_owner_override_quoted_in_a_bash_c_body() {
+    let output = run_agent_role("bash -c 'omhl load \"--owner-override\"'", None);
+
+    assert_denied_mentioning(&output, OVERRIDE_DENIAL);
+}
+
+#[test]
+fn it_should_pass_omhl_load_without_owner_override_wrapped_in_env_with_an_option() {
+    let output = run_agent_role("env -i omhl load", None);
+
+    assert_passed(&output);
+}
+
+#[test]
+fn it_should_pass_omhl_load_without_owner_override_from_the_main_session() {
+    let output = run_agent_role("omhl load", None);
+
+    assert_passed(&output);
+}
+
+#[test]
+fn it_should_not_deny_omhl_close_force_from_the_main_session() {
+    let output = run_agent_role("omhl close work-items.w1 --force", None);
+
+    assert_passed(&output);
 }

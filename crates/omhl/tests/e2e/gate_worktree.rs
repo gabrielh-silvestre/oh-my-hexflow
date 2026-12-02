@@ -8,7 +8,7 @@ use support::child::{Output as Child, omhl};
 use support::git::{git_in, git_ok, write_executable};
 use support::legacy::seed_legacy_confirmed_premise;
 use support::omhl::{project_dir_refusal, work_item_data};
-use support::project::Project;
+use support::project::{DEVELOP_WORKFLOW, Project};
 use tempfile::TempDir;
 
 const W1: &str = "work-items.w1";
@@ -72,6 +72,22 @@ impl Fixture {
         fixture
     }
 
+    fn close_work_item(&self, work_item: &str) {
+        let closed = self.run_in(self.project.dir(), &["close", work_item]);
+
+        assert_eq!(closed.code, Some(0), "stderr: {}", closed.stderr);
+    }
+
+    /// Como `seeded`, com o `W1` já fechado: o `close` passa com a premissa e a spec que o tipo exige.
+    fn seeded_closed() -> Fixture {
+        let fixture = Fixture::seeded();
+        fixture.premise("premises.b1", W1, "business", true);
+        fixture.write_valid_spec(W1, "premises.b1");
+        fixture.close_work_item(W1);
+
+        fixture
+    }
+
     fn run_in(&self, cwd: &Path, args: &[&str]) -> Child {
         omhl(args).cwd(cwd).xdg(self.project.xdg()).run()
     }
@@ -124,12 +140,6 @@ impl Fixture {
         let path = self.linked.join(".omhl/workflow.toml");
         fs::create_dir_all(path.parent().expect("the file has a parent")).expect("parent");
         fs::write(path, toml).expect("workflow.toml is written");
-    }
-
-    fn close_work_item(&self, work_item: &str) {
-        let closed = self.run_in(self.project.dir(), &["close", work_item]);
-
-        assert_eq!(closed.code, Some(0), "stderr: {}", closed.stderr);
     }
 
     fn main_dir(&self) -> String {
@@ -320,8 +330,9 @@ fn it_should_not_create_the_database_when_there_is_no_marker() {
 }
 
 #[test]
-fn it_should_allow_develop_without_looking_at_the_branch_name_pattern() {
+fn it_should_allow_a_declared_develop_exception_without_looking_at_the_branch_name_pattern() {
     let fixture = Fixture::new();
+    fixture.write_workflow(DEVELOP_WORKFLOW);
 
     let output = fixture.gate_with_absent_db("develop");
 
@@ -517,6 +528,98 @@ fn it_should_answer_main_dir_unknown_when_git_cannot_find_the_main_directory() {
     assert_refused(&output, "main-dir-unknown");
 }
 
+// CA-034: a branch fora do formato de work item e a sonda de worktree
+
+const OTHER_BRANCH: &str = "scratch-notes";
+
+/// `gate-worktree` com um `git` que falha só no `worktree list`: a sonda de worktree falha.
+fn gate_with_failing_worktree_list(fixture: &Fixture, branch: &str) -> Child {
+    let fakebin = fixture.scratch.path().join("worktree-list-fails");
+    fs::create_dir_all(&fakebin).expect("fakebin is created");
+    let inherited = std::env::var_os("PATH").expect("the test process has a PATH");
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git is on the PATH");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *\"worktree list\"*) echo 'fatal: broken worktree list' >&2; exit 1 ;; esac\nexec {} \"$@\"\n",
+        real_git.display()
+    );
+    write_executable(&fakebin.join("git"), &script);
+    let path =
+        std::env::join_paths(std::iter::once(fakebin).chain(std::env::split_paths(&inherited)))
+            .expect("PATH is joined");
+
+    omhl(&["gate-worktree", "--branch", branch])
+        .cwd(fixture.project.dir())
+        .xdg(fixture.project.xdg())
+        .env("PATH", path)
+        .run()
+}
+
+#[test]
+fn it_should_allow_a_branch_outside_the_work_item_format_that_already_has_a_worktree() {
+    let fixture = Fixture::new();
+    let path = fixture.scratch.path().join("notes");
+    git_ok(
+        fixture.project.dir(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            OTHER_BRANCH,
+            &path.to_string_lossy(),
+        ],
+    );
+
+    let output = fixture.gate_with_absent_db(OTHER_BRANCH);
+
+    assert_allowed_without_db(&fixture, &output, "worktree-exists");
+}
+
+#[test]
+fn it_should_refuse_a_branch_outside_the_work_item_format_without_a_worktree() {
+    let fixture = Fixture::new();
+
+    let output = fixture.gate_with_absent_db(OTHER_BRANCH);
+
+    assert_refused(&output, "prefix-not-allowed");
+}
+
+#[test]
+fn it_should_refuse_a_branch_outside_the_work_item_format_with_probe_failed_when_the_probe_fails() {
+    let fixture = Fixture::new();
+
+    let output = gate_with_failing_worktree_list(&fixture, OTHER_BRANCH);
+
+    assert_eq!(
+        error_code(&output),
+        json!("probe-failed"),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_allow_main_without_running_the_worktree_probe() {
+    let fixture = Fixture::new();
+
+    let output = gate_with_failing_worktree_list(&fixture, "main");
+
+    assert_allowed(&output, "exempt-branch");
+}
+
+#[test]
+fn it_should_allow_a_declared_exception_without_running_the_worktree_probe() {
+    let fixture = Fixture::new();
+    fixture.write_workflow(DEVELOP_WORKFLOW);
+
+    let output = gate_with_failing_worktree_list(&fixture, "develop");
+
+    assert_allowed(&output, "exempt-branch");
+}
+
 // Matriz sobre o banco
 
 #[test]
@@ -581,10 +684,10 @@ fn it_should_name_the_main_directory_in_the_refusal_when_run_from_a_linked_workt
 fn it_should_list_every_missing_atom_in_the_order_of_the_require_list() {
     let fixture = Fixture::seeded();
     fixture.write_workflow(
-        "version = 1\n\n[prefix.feat]\nrequire = [\"agent-premise\", \"business-premise\", \"technical-premise-confirmed\"]\n",
+        "version = 1\n\n[prefix.chore]\nrequire = [\"agent-premise\", \"business-premise\", \"technical-premise-confirmed\"]\n",
     );
 
-    let output = fixture.gate("feat/wi-w1__new");
+    let output = fixture.gate("chore/wi-w1__new");
 
     assert_eq!(
         error_context(&output)["missing"],
@@ -600,11 +703,11 @@ fn it_should_list_every_missing_atom_in_the_order_of_the_require_list() {
 fn it_should_list_only_the_atoms_that_are_still_missing() {
     let fixture = Fixture::seeded();
     fixture.write_workflow(
-        "version = 1\n\n[prefix.feat]\nrequire = [\"business-premise\", \"agent-premise\"]\n",
+        "version = 1\n\n[prefix.chore]\nrequire = [\"business-premise\", \"agent-premise\"]\n",
     );
     fixture.premise("premises.b1", W1, "business", true);
 
-    let output = fixture.gate("feat/wi-w1__new");
+    let output = fixture.gate("chore/wi-w1__new");
 
     assert_eq!(error_context(&output)["missing"], json!(["agent-premise"]));
 }
@@ -741,24 +844,24 @@ fn it_should_not_count_an_autonomous_technical_premise_of_another_work_item_for_
     assert_refused(&output, "worktree-gate-refused");
 }
 
-// chore e docs: nada, e o banco nem abre
+// chore e docs: nenhuma premissa; a branch de work item vai ao banco mesmo com a matriz vazia (EMD-009)
 
 #[test]
-fn it_should_allow_chore_without_any_premise_and_without_opening_the_database() {
-    let fixture = Fixture::new();
+fn it_should_allow_chore_without_any_premise() {
+    let fixture = Fixture::seeded();
 
-    let output = fixture.gate_with_absent_db("chore/wi-w1__new");
+    let output = fixture.gate("chore/wi-w1__new");
 
-    assert_allowed_without_db(&fixture, &output, "matrix-satisfied");
+    assert_allowed(&output, "matrix-satisfied");
 }
 
 #[test]
-fn it_should_allow_docs_without_any_premise_and_without_opening_the_database() {
-    let fixture = Fixture::new();
+fn it_should_allow_docs_without_any_premise() {
+    let fixture = Fixture::seeded();
 
-    let output = fixture.gate_with_absent_db("docs/wi-w1__new");
+    let output = fixture.gate("docs/wi-w1__new");
 
-    assert_allowed_without_db(&fixture, &output, "matrix-satisfied");
+    assert_allowed(&output, "matrix-satisfied");
 }
 
 // Prefixo vindo do workflow.toml
@@ -1097,11 +1200,21 @@ fn it_should_refuse_feat_of_a_work_item_that_is_not_in_the_database_with_work_it
 }
 
 #[test]
-fn it_should_allow_chore_of_a_closed_work_item_because_its_require_never_opens_the_database() {
-    let fixture = Fixture::seeded();
-    fixture.close_work_item(W1);
+fn it_should_refuse_chore_of_a_closed_work_item_because_the_branch_goes_to_the_database() {
+    let fixture = Fixture::seeded_closed();
 
     let output = fixture.gate("chore/wi-w1__new");
 
-    assert_allowed(&output, "matrix-satisfied");
+    assert_refused(&output, "work-item-closed");
+}
+
+// `require = []` num tipo padrão não tira o átomo de negócio do `feat`
+#[test]
+fn it_should_still_refuse_feat_with_an_empty_require_list_without_a_business_premise() {
+    let fixture = Fixture::seeded();
+    fixture.write_workflow("version = 1\n\n[prefix.feat]\nrequire = []\n");
+
+    let output = fixture.gate("feat/wi-w1__new");
+
+    assert_refused(&output, "worktree-gate-refused");
 }

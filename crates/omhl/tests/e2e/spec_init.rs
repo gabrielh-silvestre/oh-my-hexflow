@@ -1,14 +1,14 @@
 use crate::support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use support::child::{Output as Child, omhl, omhl_json};
 use support::git::git_in;
-use support::omhl::work_item_data;
+use support::omhl::{decision_data, work_item_data};
 use support::project::Project;
+use support::unreadable::Unreadable;
 use tempfile::TempDir;
 
 const WORK_ITEM: &str = "work-items.w1";
@@ -16,12 +16,13 @@ const SLUG: &str = "login";
 const BRANCH: &str = "feat/wi-w1__login";
 const DEFAULT_SPECS: &str = ".omhl/specs";
 const PART_DIR: &str = "wi-w1__login";
+const PREMISE: &str = "premises.login-rule";
 const SECTIONS: [&str; 5] = [
-    "## Objetivo",
-    "## Diretivas e premissas aplicáveis",
-    "## Comportamentos",
-    "## Critérios de aceitação",
-    "## Fora de escopo",
+    "## Objective",
+    "## Applicable directives and premises",
+    "## Behaviors",
+    "## Acceptance criteria",
+    "## Out of scope",
 ];
 const CUSTOM_WORKFLOW: &str = "version = 1\n\n[specs]\ndir = \"docs/team-specs\"\n";
 const WORKFLOW_PATH: &str = ".omhl/workflow.toml";
@@ -96,6 +97,42 @@ impl Fixture {
             .run()
     }
 
+    /// A premissa confirmada e a spec válida que o gate de um `feat` exige para fechar.
+    fn append_confirmed_premise(&self) {
+        let data = json!({
+            "text": "the login rule",
+            "kind": "business",
+            "work_item": WORK_ITEM,
+            "status": "confirmed",
+            "confirmed_by": { "by": "person:ana", "question": "Is the rule right?", "answer": "Yes." },
+        });
+        let request = json!({ "items": [{ "body": { "kind": "node", "id": PREMISE, "type": "premise", "data": data } }] });
+        let appended = omhl(&["append"])
+            .cwd(self.project.dir())
+            .xdg(self.project.xdg())
+            .stdin(request.to_string())
+            .run();
+
+        assert_eq!(appended.code, Some(0), "stderr: {}", appended.stderr);
+    }
+
+    fn write_valid_spec(&self) {
+        let dir = self.project.dir().join(DEFAULT_SPECS).join(PART_DIR);
+        fs::create_dir_all(&dir).expect("spec directory is created");
+        fs::write(dir.join("part-01.md"), valid_spec()).expect("the spec part is written");
+    }
+
+    /// O `close` exige árvore limpa: o que foi escrito até aqui vai para um commit.
+    fn commit_all(&self) {
+        for args in [
+            &["add", "-A"][..],
+            &["commit", "--allow-empty", "-m", "save the work"],
+        ] {
+            let output = git_in(self.project.dir(), args);
+            assert!(output.status.success(), "git {args:?} failed");
+        }
+    }
+
     fn close_work_item(&self) {
         let closed = self.run_in(self.project.dir(), &["close", WORK_ITEM]);
 
@@ -118,14 +155,14 @@ impl Fixture {
         self.main_dir()
             .join(specs_dir)
             .join(PART_DIR)
-            .join("parte-01.md")
+            .join("part-01.md")
     }
 
     /// Pasta de spec de outro work item, já com uma parte, direto no diretório principal.
     fn seed_spec_dir(&self, name: &str) {
         let dir = self.project.dir().join(DEFAULT_SPECS).join(name);
         fs::create_dir_all(&dir).expect("spec directory is created");
-        fs::write(dir.join("parte-01.md"), "seed\n").expect("part is written");
+        fs::write(dir.join("part-01.md"), "seed\n").expect("part is written");
     }
 
     fn seed_other_work_items(&self, count: usize) {
@@ -141,24 +178,6 @@ impl Fixture {
         for n in 0..count {
             fs::write(dir.join(format!("entry-{n:05}")), "").expect("entry is written");
         }
-    }
-}
-
-/// Tira a leitura da pasta até o fim do escopo; `None` quando o processo ignora permissões (root).
-struct Unreadable(PathBuf);
-
-impl Unreadable {
-    fn new(dir: &Path) -> Option<Unreadable> {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).expect("permissions change");
-        let guard = Unreadable(dir.to_owned());
-
-        fs::read_dir(dir).is_err().then_some(guard)
-    }
-}
-
-impl Drop for Unreadable {
-    fn drop(&mut self) {
-        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
     }
 }
 
@@ -362,6 +381,9 @@ fn it_should_create_nothing_when_the_work_item_does_not_exist() {
 #[test]
 fn it_should_refuse_a_closed_work_item() {
     let fixture = Fixture::new();
+    fixture.append_confirmed_premise();
+    fixture.write_valid_spec();
+    fixture.commit_all();
     fixture.close_work_item();
 
     let output = fixture.init_from_linked(WORK_ITEM, SLUG);
@@ -496,9 +518,7 @@ fn it_should_refuse_with_spec_store_unusable_when_the_specs_dir_cannot_be_read()
     let fixture = Fixture::new();
     fixture.seed_entries(1);
     let specs = fixture.main_dir().join(DEFAULT_SPECS);
-    let Some(_unreadable) = Unreadable::new(&specs) else {
-        return;
-    };
+    let _unreadable = Unreadable::new(&specs);
 
     let output = fixture.init_from_linked(WORK_ITEM, SLUG);
 
@@ -535,4 +555,63 @@ fn it_should_keep_the_tree_clean_when_the_specs_dir_is_custom() {
 
     assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
     assert_eq!(porcelain(fixture.project.dir()), "");
+}
+
+#[test]
+fn it_should_name_the_first_part_part_01_md_in_the_json_output() {
+    let fixture = Fixture::new();
+
+    let output = fixture.init_from_linked(WORK_ITEM, SLUG);
+
+    let printed = json_line(&output.stdout)["path"].clone();
+    assert!(
+        printed
+            .as_str()
+            .is_some_and(|path| path.ends_with(&format!("{PART_DIR}/part-01.md"))),
+        "path: {printed}"
+    );
+}
+
+#[test]
+fn it_should_not_create_a_portuguese_named_part() {
+    let fixture = Fixture::new();
+
+    fixture.init_from_linked(WORK_ITEM, SLUG);
+
+    let portuguese = fixture
+        .main_dir()
+        .join(DEFAULT_SPECS)
+        .join(PART_DIR)
+        .join("parte-01.md");
+    assert!(!portuguese.exists());
+}
+
+#[test]
+fn it_should_not_create_the_notes_folder_on_append_spec_init_and_load() {
+    let fixture = Fixture::new();
+    let decision = json!({
+        "items": [{ "body": {
+            "kind": "node", "id": "decisions.use-wal", "type": "decision",
+            "data": decision_data("Use WAL", None),
+        } }]
+    });
+
+    let appended = omhl(&["append"])
+        .cwd(fixture.project.dir())
+        .xdg(fixture.project.xdg())
+        .stdin(decision.to_string())
+        .run();
+    let initialized = fixture.init_from_linked(WORK_ITEM, SLUG);
+    let loaded = fixture.run_in(&fixture.main_dir(), &["load"]);
+
+    assert_eq!(appended.code, Some(0), "stderr: {}", appended.stderr);
+    assert_eq!(initialized.code, Some(0), "stderr: {}", initialized.stderr);
+    assert_eq!(loaded.code, Some(0), "stderr: {}", loaded.stderr);
+    assert!(!fixture.main_dir().join(".omhl/notes").exists());
+}
+
+fn valid_spec() -> String {
+    format!(
+        "## Objetivo\n\nPermitir o login.\n\n## Diretivas e premissas aplicáveis\n\n- {PREMISE}\n\n## Comportamentos\n\n- CMP-001: o sistema autentica o usuário.\n\n## Critérios de aceitação\n\n- CA-001: login válido devolve sessão.\n\n## Fora de escopo\n\nLogout.\n"
+    )
 }

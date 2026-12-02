@@ -19,14 +19,21 @@ use omhl::runner::{CommandRunner, RunError, RunReport, RunSpec};
 use serde_json::{Value, json};
 use support::busy::with_write_lock;
 use support::check_run_tree::{BRANCH, W1, copy_index, node_wire, tree_json};
+use support::delivery_gate::CI_GREEN;
 use support::ext::write_check_file;
-use support::git::GitRepo;
-use support::omhl::{acme, check_data, work_item_data};
-use support::pr_gate::CI_GREEN;
+use support::git::{GitRepo, git_ok};
+use support::omhl::{RUN_TESTS, acme, check_data, work_item_data};
 use support::raw::RawHarness;
 use support::runner::FakeRunner;
-use support::{FakeProbe, snap, tenant, wi_head_facts};
+use support::{FakeNative, FakeProbe, snap, tenant, wi_head_facts};
 use tempfile::TempDir;
+
+/// Um work item com tipo sem átomo: o `close` não procura o branch, e a fixture não tem repositório.
+fn typed_work_item(title: &str) -> serde_json::Value {
+    let mut data = work_item_data(title);
+    data["type"] = serde_json::json!("chore");
+    data
+}
 
 const TREE_ID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const TREE_ATTESTATION: &str =
@@ -51,6 +58,7 @@ type Response = (Vec<String>, Result<RunReport, RunError>);
 struct Fixture {
     raw: RawHarness,
     blobs: BlobStore,
+    native: FakeNative,
 }
 
 impl Fixture {
@@ -58,7 +66,11 @@ impl Fixture {
         let raw = RawHarness::new();
         let blobs = BlobStore::new(&raw.db_path(), &acme());
 
-        Fixture { raw, blobs }
+        Fixture {
+            raw,
+            blobs,
+            native: FakeNative::all_enabled(),
+        }
     }
 
     fn app<'a>(
@@ -73,10 +85,13 @@ impl Fixture {
             probe,
             session: &crate::support::NO_SESSION,
         };
+        // A raiz de projeto é um repositório: fora dele a leitura do `workflow.toml` avaliado vira aviso.
+        git_ok(root, &["init", "-q"]);
         let app = App::open(&self.raw.db_path(), &acme(), deps, &RetryPolicy::default())
             .unwrap_or_else(|error| panic!("the app opens: {error}"));
 
         app.with_project_root(root)
+            .with_native_resolver(&self.native)
             .with_exec(runner, &self.blobs)
             .with_retry_after_run(RetryPolicy {
                 busy_timeout: Duration::from_millis(10),
@@ -137,7 +152,7 @@ fn received(specs: &Receiver<RunSpec>) -> Vec<Vec<String>> {
 /// Grava `work-items.w1` aberto pela CLI e cada check pelo loader.
 fn seed(app: &mut App<'_>, root: &Path, checks: &[(&str, Value)]) {
     let work_item = Action::Append {
-        request: node_wire(W1, "work-item", &work_item_data("t")),
+        request: node_wire(W1, "work-item", &typed_work_item("t")),
     };
     app.dispatch(&Caller::cli(), &work_item)
         .unwrap_or_else(|error| panic!("the work item is accepted: {error}"));
@@ -359,7 +374,7 @@ fn it_should_refuse_to_run_before_commit_when_an_untracked_file_exists() {
 }
 
 #[test]
-fn it_should_refuse_before_pr_when_an_untracked_file_exists() {
+fn it_should_refuse_before_push_when_an_untracked_file_exists() {
     let fx = Fixture::new();
     let repo = r1();
     let probe = GitProbe::new(repo.path());
@@ -370,12 +385,12 @@ fn it_should_refuse_before_pr_when_an_untracked_file_exists() {
         repo.path(),
         &[(
             "checks.lint",
-            mechanical_check("before-pr", &["true"], true),
+            mechanical_check("before-push", &["true"], true),
         )],
     );
     repo.write("u.txt", "u\n");
 
-    let error = run_event(&mut app, "before-pr").expect_err("an untracked file is refused");
+    let error = run_event(&mut app, "before-push").expect_err("an untracked file is refused");
 
     assert_eq!(error.code(), "worktree-dirty");
     assert_eq!(received(&specs), Vec::<Vec<String>>::new());
@@ -570,16 +585,11 @@ fn it_should_not_leak_the_hook_git_index_into_the_command() {
     assert_eq!(
         removed,
         argv(&[
-            "CARGO_BUILD_RUSTFLAGS",
-            "CARGO_ENCODED_RUSTFLAGS",
             "GIT_COMMON_DIR",
             "GIT_DIR",
             "GIT_INDEX_FILE",
             "GIT_PREFIX",
-            "GIT_WORK_TREE",
-            "RUSTC_WORKSPACE_WRAPPER",
-            "RUSTC_WRAPPER",
-            "RUSTFLAGS"
+            "GIT_WORK_TREE"
         ])
     );
 }
@@ -603,10 +613,12 @@ fn it_should_keep_inheriting_the_rest_of_the_environment() {
     let _ = run_event(&mut app, "before-commit");
 
     let spec = specs.try_recv().expect("the runner received a spec");
-    assert_eq!(spec.env_remove.len(), 10);
+    assert_eq!(spec.env_remove.len(), 5);
     for kept in [
         "PATH",
         "HOME",
+        "RUSTFLAGS",
+        "RUSTC_WRAPPER",
         "GIT_AUTHOR_NAME",
         "GIT_CONFIG_GLOBAL",
         "OMHL_RUN_ID",
@@ -709,7 +721,7 @@ fn it_should_fail_closed_when_the_database_is_busy_before_running() {
 }
 
 #[test]
-fn it_should_stop_and_report_when_a_before_pr_command_creates_an_untracked_file() {
+fn it_should_stop_and_report_when_a_before_push_command_creates_an_untracked_file() {
     let fx = Fixture::new();
     let repo = r1();
     let probe = GitProbe::new(repo.path());
@@ -721,16 +733,16 @@ fn it_should_stop_and_report_when_a_before_pr_command_creates_an_untracked_file(
         &[
             (
                 "checks.a-touch",
-                mechanical_check("before-pr", &["sh", "-c", "echo u > u.txt"], true),
+                mechanical_check("before-push", &["sh", "-c", "echo u > u.txt"], true),
             ),
             (
                 "checks.b-true",
-                mechanical_check("before-pr", &["true"], true),
+                mechanical_check("before-push", &["true"], true),
             ),
         ],
     );
 
-    let error = run_event(&mut app, "before-pr").expect_err("the new file stops the run");
+    let error = run_event(&mut app, "before-push").expect_err("the new file stops the run");
 
     assert_eq!(error.code(), "check-not-run");
     let details = details(&error);
@@ -780,7 +792,7 @@ fn it_should_not_run_the_remaining_checks_after_the_tree_changed() {
 }
 
 #[test]
-fn it_should_pass_the_pull_request_gate_when_the_executor_attested_the_before_commit_check_at_the_head_tree()
+fn it_should_pass_the_delivery_gate_when_the_executor_attested_the_before_commit_check_at_the_head_tree()
  {
     let fx = Fixture::new();
     let root = TempDir::new().expect("the project root is created");
@@ -797,20 +809,23 @@ fn it_should_pass_the_pull_request_gate_when_the_executor_attested_the_before_co
         )],
     );
     run_event(&mut app, "before-commit").expect("the executor attests checks.fmt");
-    let attest = Action::Attest {
-        check: CI_GREEN.to_owned(),
-        work_item: W1.to_owned(),
-        outcome: "passed".to_owned(),
-        note: None,
-    };
-    app.dispatch(&Caller::cli(), &attest)
-        .unwrap_or_else(|error| panic!("the native check is attested: {error}"));
+    for native in [RUN_TESTS, CI_GREEN] {
+        let attest = Action::Attest {
+            check: native.to_owned(),
+            work_item: W1.to_owned(),
+            outcome: "passed".to_owned(),
+            note: None,
+        };
+        app.dispatch(&Caller::cli(), &attest)
+            .unwrap_or_else(|error| panic!("the native check is attested: {error}"));
+    }
 
     let gate = app
         .dispatch(
             &Caller::cli(),
-            &Action::GatePr {
+            &Action::GateDelivery {
                 work_item: W1.to_owned(),
+                base: None,
             },
         )
         .unwrap_or_else(|error| panic!("the gate is evaluated: {error}"));
@@ -826,6 +841,7 @@ fn it_should_pass_the_pull_request_gate_when_the_executor_attested_the_before_co
     assert_eq!(
         labels,
         vec![
+            json!("checks.run-tests"),
             json!("checks.ci-green-before-merge"),
             json!("checks.fmt"),
             json!("spec-digest-match:checks.fmt"),

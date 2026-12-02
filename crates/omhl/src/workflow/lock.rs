@@ -1,14 +1,20 @@
 use std::path::{Component, Path, PathBuf};
 
-use super::config::parse_workflow;
-use super::names::{AMENDMENT_PREFIX, FILE_SUFFIX, FREEZE_MARK, PART_PREFIX, work_item_of_folder};
+use super::branch_policy::BranchConfig;
+use super::config::{WorkflowConfig, parse_workflow};
+use super::names::{
+    ENGLISH_AMENDMENT_PREFIX, ENGLISH_PART_PREFIX, FILE_SUFFIX, FREEZE_MARK,
+    PORTUGUESE_AMENDMENT_PREFIX, PORTUGUESE_PART_PREFIX, is_amendment_name, is_part_name,
+    work_item_of_folder,
+};
 use super::spec::amendment_number;
 use crate::probe::GIT_TIMED_OUT;
-use crate::project::layout::{DOT_GIT_DIR, EXT_FILE_MAX_BYTES, OMHL_DIR, WORKFLOW_FILE};
+use crate::project::layout::{DOT_GIT_DIR, EXT_FILE_MAX_BYTES, NOTES_DIR, OMHL_DIR, WORKFLOW_FILE};
 use crate::project::marker::MARKER_FILE;
 
 const FROZEN: &str = "spec-frozen";
 const SPEC_DIR_FROZEN: &str = "spec-dir-frozen";
+const BRANCH_FORMAT_UNMARKED: &str = "branch-format-unmarked";
 const GIT_DIR_PROTECTED: &str = "git-dir-protected";
 const MARKER_PROTECTED: &str = "marker-protected";
 const UNAVAILABLE: &str = "spec-lock-unavailable";
@@ -111,12 +117,18 @@ fn one_line(text: &str) -> String {
 
 /// O `specs.dir` efetivo de um `workflow.toml`: o que a política do hook usaria. Ausente (`None`), acima do teto, que não é UTF-8 ou que `parse_workflow` recusa vale o padrão.
 pub fn specs_dir_of(bytes: Option<&[u8]>) -> String {
+    workflow_of(bytes).specs.dir
+}
+
+pub fn branch_policy_of(bytes: Option<&[u8]>) -> BranchConfig {
+    workflow_of(bytes).branch
+}
+
+fn workflow_of(bytes: Option<&[u8]>) -> WorkflowConfig {
     bytes
         .filter(|bytes| bytes.len() as u64 <= EXT_FILE_MAX_BYTES)
         .and_then(|bytes| parse_workflow(Path::new(WORKFLOW_FILE), bytes).ok())
         .unwrap_or_default()
-        .specs
-        .dir
 }
 
 /// Os textos que o arquivo pode ter depois da edição, um por versão em que todas as trocas se aplicam.
@@ -198,6 +210,35 @@ pub fn is_marker_candidate(file_path: &Path) -> bool {
     )
 }
 
+/// Filtro barato e puro, que roda antes de achar o marcador; `is_notes_path_of` confirma depois que a pasta é a da raiz.
+pub fn is_notes_candidate(file_path: &Path) -> bool {
+    !has_parent_dir(file_path)
+        && normalized_names(file_path).is_some_and(|names| {
+            names
+                .windows(3)
+                .any(|window| window[..2] == [OMHL_DIR, NOTES_DIR])
+        })
+}
+
+/// Confirma o que `is_notes_candidate` só suspeita, com a raiz do marcador já conhecida: `src/.omhl/notes/a.md` passa o filtro e é recusado aqui.
+pub fn is_notes_path_of(file_path: &Path, root: &Path) -> bool {
+    !has_parent_dir(file_path)
+        && normalized_names(file_path)
+            .zip(normalized_names(root))
+            .is_some_and(|(names, root)| {
+                matches!(
+                    names.strip_prefix(root.as_slice()),
+                    Some([OMHL_DIR, NOTES_DIR, _, ..])
+                )
+            })
+}
+
+fn has_parent_dir(file_path: &Path) -> bool {
+    file_path
+        .components()
+        .any(|component| component == Component::ParentDir)
+}
+
 /// A razão não sugere o `Bash`: quem a lê tem `Bash`, e o dono muda o `.git` fora do Claude Code.
 pub fn git_dir_protected(file_path: &Path) -> Verdict {
     Verdict::Deny {
@@ -234,6 +275,19 @@ pub fn spec_dir_frozen(file_path: &Path, old: &str, new: &str, work_item: &str) 
             one_line(new),
             one_line(&file_path.display().to_string()),
             one_line(work_item)
+        ),
+    }
+}
+
+/// A marca vai para a branch local do work item (`wi-<id>`), pelo `branch-created`.
+pub fn branch_format_unmarked(work_item: &str, folder: &Path, branch: &str) -> Verdict {
+    Verdict::Deny {
+        code: BRANCH_FORMAT_UNMARKED,
+        reason: format!(
+            "{BRANCH_FORMAT_UNMARKED}: this edit would change branch.format while the spec folder {} of work item {} has no freeze mark, which would release the spec lock; write the mark with `omhl hook branch-created --branch '{}'` and retry the edit",
+            one_line(&folder.display().to_string()),
+            one_line(work_item),
+            one_line(branch).replace('\'', "'\\''")
         ),
     }
 }
@@ -292,10 +346,24 @@ pub fn next_amendment(folder_files: &[String]) -> String {
         .max()
         .unwrap_or(0);
 
-    format!("{AMENDMENT_PREFIX}{:02}{FILE_SUFFIX}", highest + 1)
+    let has = |prefixes: [&str; 2]| {
+        folder_files
+            .iter()
+            .any(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+    };
+    // Pasta antiga só em português segue com `emenda-`; qualquer outra nasce em inglês.
+    let prefix = if has([PORTUGUESE_PART_PREFIX, PORTUGUESE_AMENDMENT_PREFIX])
+        && !has([ENGLISH_PART_PREFIX, ENGLISH_AMENDMENT_PREFIX])
+    {
+        PORTUGUESE_AMENDMENT_PREFIX
+    } else {
+        ENGLISH_AMENDMENT_PREFIX
+    };
+
+    format!("{prefix}{:02}{FILE_SUFFIX}", highest + 1)
 }
 
-/// Ordem: worktree ligada; sem branch e sem marca libera; congelada nega qualquer arquivo em pasta que não existe e qualquer arquivo de marcador do projeto; congelada só admite `Write` de arquivo novo que não seja `parte-*` nem `emenda-*` fora de ordem.
+/// Congelada, só passa o `Write` de arquivo novo, fora da família da spec ou exatamente a próxima emenda; o resto é negado para a spec aprovada nunca ser editada.
 pub fn decide(tool: Tool, spec: &SpecPath, facts: &Facts) -> Verdict {
     if facts.linked_worktree {
         return Verdict::Deny {
@@ -358,7 +426,7 @@ fn creates_allowed_file(tool: Tool, spec: &SpecPath, facts: &Facts) -> bool {
 }
 
 fn is_spec_family(spec: &SpecPath) -> bool {
-    spec.file.starts_with(PART_PREFIX) || spec.file.starts_with(AMENDMENT_PREFIX)
+    is_part_name(&spec.file) || is_amendment_name(&spec.file)
 }
 
 fn normalized_names(path: &Path) -> Option<Vec<&str>> {

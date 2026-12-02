@@ -36,12 +36,14 @@ pub fn collect(root: &Path) -> Collected {
 
     for raw in &scanned.files {
         match parse(raw) {
-            Ok(extension) if is_native_id(&extension.id) => errors.push(ExtensionIssue {
-                path: extension.path,
-                code: "reserved-id",
-                message: "id is reserved for a native check or guideline".to_owned(),
-                next_step: None,
-            }),
+            Ok(extension) if NativeBase.find(&extension.id).is_some() => {
+                errors.push(ExtensionIssue {
+                    path: extension.path,
+                    code: "reserved-id",
+                    message: "id is reserved for a native check or guideline".to_owned(),
+                    next_step: None,
+                })
+            }
             Ok(extension) => extensions.push(extension),
             Err(issues) => errors.extend(issues),
         }
@@ -86,15 +88,6 @@ pub fn extension_file_exists(kind: ExtensionKind, root: &Path, id: &str) -> bool
 
         fs::symlink_metadata(root.join(file)).is_ok()
     })
-}
-
-fn is_native_id(id: &str) -> bool {
-    let native = NativeBase;
-    native.checks().iter().any(|check| check.id == id)
-        || native
-            .guidelines()
-            .iter()
-            .any(|guideline| guideline.id == id)
 }
 
 #[cfg(test)]

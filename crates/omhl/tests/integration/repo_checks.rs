@@ -7,13 +7,13 @@ use ::omhl::guard::{ROLE_REFERENCE_COMMANDS, ROLE_REFERENCE_MATRIX};
 use support::repo_checks::repo_root;
 
 const MARK_LINE: &str =
-    r#"printf 'omhl-develop-mark v1\n' > "$(git rev-parse --absolute-git-dir)/omhl-develop-mark""#;
+    r#"printf 'omhl-commit-mark v1\n' > "$(git rev-parse --absolute-git-dir)/omhl-commit-mark""#;
 const MECHANICAL_GATES_PAGE: &str = "docs/mechanical-gates.md";
-const DEVELOP_MARK_COMMAND: &str = "plugin/commands/omhl-develop-mark.md";
+const COMMIT_MARK_COMMAND: &str = "plugin/commands/omhl-commit-mark.md";
 const DIRECTIVES_FLOW_PAGE: &str = "docs/directives-flow.md";
 const DIRECTIVES_FLOW_SKILL: &str = "plugin/skills/directives-flow/SKILL.md";
 /// Âncoras da skill, sempre entre crases no texto; origem: bloco S13 do plano e decisões (e), (i) e (j).
-const SKILL_ANCHORS: [&str; 20] = [
+const SKILL_ANCHORS: [&str; 17] = [
     // as quatro categorias de proposta da retro
     "guideline",
     "premise",
@@ -27,10 +27,6 @@ const SKILL_ANCHORS: [&str; 20] = [
     "append",
     "omhl append",
     "omhl attest",
-    // aprovação do hook do `wt`
-    "wt config approvals add",
-    "Cannot prompt for approval",
-    "--no-hooks",
     // emenda (decisão j)
     "divergence",
     "open",
@@ -123,13 +119,13 @@ fn it_should_link_the_mechanical_gates_page_from_the_readme() {
 }
 
 #[test]
-fn it_should_provide_the_develop_mark_command_with_the_marker_line() {
-    let command = read_repo_file(DEVELOP_MARK_COMMAND);
+fn it_should_provide_the_commit_mark_command_with_the_marker_line() {
+    let command = read_repo_file(COMMIT_MARK_COMMAND);
     let page = read_repo_file(MECHANICAL_GATES_PAGE);
 
     assert!(command.lines().any(|line| line == MARK_LINE));
-    assert!(command.contains("omhl-develop-mark v1"));
-    assert!(page.contains("](../plugin/commands/omhl-develop-mark.md)"));
+    assert!(command.contains("omhl-commit-mark v1"));
+    assert!(page.contains("](../plugin/commands/omhl-commit-mark.md)"));
 }
 
 #[test]
@@ -173,6 +169,14 @@ fn it_should_link_the_directives_flow_page_from_agents_md() {
     let agents = read_repo_file("AGENTS.md");
 
     assert!(agents.contains("](docs/directives-flow.md)"));
+}
+
+#[test]
+fn it_should_link_contributing_from_agents_md_without_pointing_at_moved_text() {
+    let agents = read_repo_file("AGENTS.md");
+
+    assert!(agents.contains("](CONTRIBUTING.md)"));
+    assert!(!agents.contains("](docs/mechanical-gates.md#"));
 }
 
 #[test]
@@ -224,4 +228,47 @@ fn it_should_keep_the_matrix_table_in_docs_directives_flow_equal_to_the_compiled
     let documented = documented_role_matrix(&page);
 
     assert_eq!(documented, compiled_role_matrix());
+}
+
+// CA-057: a declaração deste repositório (CMP-043)
+
+const REPO_WORKFLOW: &str = ".omhl/workflow.toml";
+
+fn repo_workflow() -> ::omhl::workflow::config::WorkflowConfig {
+    let path = repo_root().join(REPO_WORKFLOW);
+    let bytes = fs::read(&path).expect("the workflow is readable");
+
+    ::omhl::workflow::config::parse_workflow(&path, &bytes).expect("parse_workflow accepts it")
+}
+
+fn repo_workflow_toml() -> toml::Value {
+    toml::from_str(&read_repo_file(REPO_WORKFLOW)).expect("the workflow is TOML")
+}
+
+#[test]
+fn it_should_declare_the_git_hooks_and_the_creation_gate_in_this_repository() {
+    let config = repo_workflow();
+
+    assert!(config.git.hooks);
+    assert!(config.creation_gate.enabled);
+}
+
+#[test]
+fn it_should_declare_github_with_required_ci_in_this_repository() {
+    let config = repo_workflow();
+
+    let provider = config.provider.expect("the provider is declared");
+    assert_eq!(
+        provider.name,
+        ::omhl::workflow::config::ProviderName::Github
+    );
+    assert!(provider.require_ci);
+}
+
+#[test]
+fn it_should_leave_out_the_provider_host_and_the_worktree_table_in_this_repository() {
+    let raw = repo_workflow_toml();
+
+    assert!(raw["provider"].get("host").is_none());
+    assert!(raw.get("worktree").is_none());
 }

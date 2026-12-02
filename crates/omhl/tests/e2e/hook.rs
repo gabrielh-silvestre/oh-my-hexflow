@@ -17,10 +17,6 @@ const NATIVE_CHECKS: [&str; 3] = [
     "checks.ci-green-before-merge",
     "checks.verify-review-comment-anchoring",
 ];
-const NATIVE_GUIDELINES: [&str; 2] = [
-    "guidelines.one-decision-per-turn",
-    "guidelines.commit-policy",
-];
 const CONTEXT_CEILING: usize = 10_000;
 const LINT_TOML: &str =
     "blocking = true\nhow = \"Run lint\"\n\n[when]\nevent = \"before-commit\"\n";
@@ -148,13 +144,14 @@ fn it_should_print_one_json_object_with_the_session_start_context() {
 }
 
 #[test]
-fn it_should_inject_the_native_base_and_the_project_nodes() {
-    let project = Project::new("acme");
+fn it_should_inject_the_native_checks_and_the_project_nodes() {
+    let project = Project::with_git("acme");
+    project.enable_natives(&NATIVE_CHECKS);
     append_use_wal(&project);
 
     let context = context_of(&hook_for(&project));
 
-    for id in NATIVE_CHECKS.iter().chain(&NATIVE_GUIDELINES) {
+    for id in NATIVE_CHECKS.iter() {
         assert!(context.contains(&format!("### {id}\n")), "missing {id}");
     }
     assert!(context.contains("### decisions.use-wal\n"));
@@ -279,7 +276,8 @@ fn it_should_exit_one_with_no_stdout_on_an_invalid_marker() {
 
 #[test]
 fn it_should_print_identical_output_and_write_nothing_on_a_second_run() {
-    let project = Project::new("acme");
+    let project = Project::with_git("acme");
+    project.enable_natives(&NATIVE_CHECKS);
     let total = |project: &Project| {
         json_line(&in_project(project, &["verify"]).stdout)["total_records"].clone()
     };
@@ -345,7 +343,7 @@ fn it_should_list_the_orphaned_checks_in_a_note() {
 
 #[test]
 fn it_should_not_append_anything_when_extensions_are_synced() {
-    let project = Project::new("acme");
+    let project = Project::with_git("acme");
     ExtTree::at(project.dir()).check("lint", LINT_TOML);
     let loaded = in_project(&project, &["load"]);
 
@@ -361,16 +359,16 @@ fn it_should_not_append_anything_when_extensions_are_synced() {
 
 #[test]
 fn it_should_warn_about_an_invalid_workflow_file_instead_of_swallowing_it() {
-    let project = Project::new("acme");
+    let project = Project::with_git("acme");
     ExtTree::at(project.dir()).file(
         ".omhl/workflow.toml",
         "version = 1\n\n[specs]\ndirr = \"x\"\n",
     );
 
-    let context = context_of(&hook_for(&project)).to_lowercase();
+    let context = context_of(&hook_for(&project));
 
     assert!(
-        context.contains("workflow") && context.contains("invalid"),
+        context.contains("invalid-workflow-config"),
         "context: {context}"
     );
 }
@@ -399,7 +397,7 @@ fn it_should_not_write_to_the_database_when_extensions_are_pending() {
 
 #[test]
 fn it_should_warn_with_codes_and_counts_but_never_paths() {
-    let project = Project::new("acme");
+    let project = Project::with_git("acme");
     ExtTree::at(project.dir())
         .check("alpha-check", INVALID_TOML)
         .check("beta-check", INVALID_TOML)
@@ -582,7 +580,7 @@ fn it_should_stay_silent_without_a_marker_even_with_an_old_git() {
 
 #[test]
 fn it_should_keep_the_session_start_object_unchanged_with_a_good_git() {
-    let project = Project::new("acme");
+    let project = Project::with_git("acme");
     let git = git_printing("git version 2.39.2");
 
     let output = hook_with_git_dir(&project, git.path());
@@ -832,7 +830,7 @@ fn git_project() -> Project {
 }
 
 fn append_open_work_item(project: &Project, id: &str) {
-    let data = json!({ "title": "Login", "status": "open" });
+    let data = json!({ "title": "Login", "status": "open", "type": "chore" });
 
     append_nodes(project, vec![node_item(id, "work-item", data)]);
 }
@@ -1067,5 +1065,43 @@ fn it_should_keep_the_context_within_10000_characters_with_60_marked_directives(
     let confirmed = context.matches("- confirmed: true\n").count();
     assert!(context.chars().count() <= CONTEXT_CEILING);
     assert!(shown > 0, "some directives fit");
-    assert_eq!(confirmed, NATIVE_GUIDELINES.len() + shown);
+    assert_eq!(confirmed, shown);
+}
+
+// Idioma da opção do plugin
+
+fn session_start_with_language(project: &Project) -> Child {
+    let elsewhere = TempDir::new().expect("other directory is created");
+
+    omhl(&["hook", "session-start"])
+        .cwd(elsewhere.path())
+        .xdg(project.xdg())
+        .env("CLAUDE_PLUGIN_OPTION_LANGUAGE", "pt-BR")
+        .stdin(session_start(project.dir()).to_string())
+        .run()
+}
+
+#[test]
+fn it_should_leave_the_language_to_claude_code_in_the_session_context_with_the_plugin_option() {
+    let project = Project::new("acme");
+
+    let context = context_of(&session_start_with_language(&project));
+
+    assert!(!context.contains("addressed to the person"));
+}
+
+#[test]
+fn it_should_stay_silent_without_a_marker_even_with_the_plugin_option() {
+    let bare = TempDir::new().expect("bare directory is created");
+    let xdg = TempDir::new().expect("data directory is created");
+
+    let output = omhl(&["hook", "session-start"])
+        .cwd(bare.path())
+        .xdg(xdg.path())
+        .env("CLAUDE_PLUGIN_OPTION_LANGUAGE", "pt-BR")
+        .stdin(session_start(bare.path()).to_string())
+        .run();
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert!(output.stdout.is_empty(), "stdout stays empty");
 }

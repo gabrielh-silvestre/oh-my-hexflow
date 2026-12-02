@@ -10,9 +10,9 @@ use crate::support;
 use support::scan::prove_both_sides;
 
 const MAIN_LINES_MAX: usize = 30;
-const NATIVE_FORBIDDEN_MODULES: &[&str] = &["gate", "facade", "guard", "pr_gate"];
+const NATIVE_FORBIDDEN_MODULES: &[&str] = &["gate", "facade", "guard", "delivery_gate"];
 const NATIVE_FORBIDDEN_PATHS: &[&str] = &["omhl::"];
-const GATE_FORBIDDEN_MODULES: &[&str] = &["native", "graphs", "pr_gate"];
+const GATE_FORBIDDEN_MODULES: &[&str] = &["native", "graphs", "delivery_gate"];
 const GATE_FORBIDDEN_LITERALS: &[&str] = &["check", "work-item", "work_item", "attestation"];
 const HEXLOG_PATHS: &[&str] = &["hexlog::"];
 const HEXLOG_IMPORTS: &[&str] = &["use hexlog", "extern crate hexlog"];
@@ -84,18 +84,22 @@ const ROLE_MODULE: &str = "guard/role.rs";
 const REMOVED_PORT_TERMS: &[&str] = &["mcp", "tool_call", "json-rpc"];
 const NUMERIC_CUT_NEEDLES: &[&str] = &[".min(", ".max(", ".clamp(", ".take(", "saturating_"];
 /// Cortes numéricos de `src/app` por arquivo, os únicos justificados; um corte novo entra aqui com a
-/// razão ao lado e, se for um caso mantido, com a linha em "Avaliados e mantidos" do ADR 0007, nunca sozinho.
+/// razão de uma linha em comentário junto da entrada, nunca sozinho.
 const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
     // janela da cauda: saturating_sub(wanted) devolve menos linhas que o pedido; --tail acima de 500 já recusa (I1)
     ("byproduct_tail.rs", 1),
     // output_tail do resumo da falha (20 linhas de 500 caracteres); a saída inteira fica no byproduct
     ("check_run.rs", 2),
+    // orçamento do aviso de push (PUSH_WARNING_BUDGET): o que resta do prazo e o timeout do gh limitado a ele; sem sobra, o aviso diz que não leu
+    ("edge_hooks.rs", 2),
     // listas de erros cortadas em ISSUES_MAX, sempre com omitted; o corte é avisado
     ("error.rs", 4),
     // lê 1 byte além de INPUT_MAX_BYTES para recusar a entrada grande demais; sentinela de recusa, não corte
     ("input.rs", 1),
     // lotes de BATCH_SIZE; nada é descartado, o resto vai no lote seguinte
     ("load.rs", 1),
+    // recusa da remoção de worktree suja mostra até STATUS_LINES (20) linhas do git status --porcelain; o resto fica na saída do git
+    ("tidy.rs", 1),
 ];
 const PARENT_PID_CALL: &str = "std::os::unix::process::parent_id()";
 const UNIT_TEST_FILE: &str = "tests.rs";
@@ -496,7 +500,7 @@ fn numeric_cut_mismatches(dir: &Path, allowed: &[(&str, usize)]) -> Vec<String> 
             .map_or(0, |(_, count)| *count);
         if found > expected {
             failures.push(format!(
-                "{relative}: {found} numeric cut(s), the closed list allows {expected}; refuse the option or report the cut, or record the kept case in docs/adr/0007-opcoes-da-cli-sao-respeitadas-ou-recusadas.md (\"Avaliados e mantidos\") and a one-line reason beside the entry, before raising the list"
+                "{relative}: {found} numeric cut(s), the closed list allows {expected}; refuse the option or report the cut, or record the kept case in a one-line comment beside its entry of NUMERIC_CUTS_IN_APP, before raising the list"
             ));
         } else if found < expected {
             failures.push(format!(
@@ -711,7 +715,23 @@ fn it_should_keep_main_free_of_domain_logic_and_hexlog_paths() {
 }
 
 #[test]
-fn it_should_keep_the_native_sources_free_of_gate_facade_guard_and_pr_gate_imports() {
+fn it_should_have_a_source_for_every_module_the_forbidden_lists_name() {
+    let dir = src_dir();
+    let missing: Vec<String> = NATIVE_FORBIDDEN_MODULES
+        .iter()
+        .chain(GATE_FORBIDDEN_MODULES)
+        .filter(|module| {
+            !dir.join(format!("{module}.rs")).is_file()
+                && !dir.join(module).join("mod.rs").is_file()
+        })
+        .map(|module| format!("no source file for module {module}"))
+        .collect();
+
+    assert_no_failures(&missing);
+}
+
+#[test]
+fn it_should_keep_the_native_sources_free_of_gate_facade_guard_and_delivery_gate_imports() {
     let count = |source: &str| {
         Ok(module_refs(source, NATIVE_FORBIDDEN_MODULES)?
             + path_refs(source, NATIVE_FORBIDDEN_PATHS)?)
@@ -722,7 +742,7 @@ fn it_should_keep_the_native_sources_free_of_gate_facade_guard_and_pr_gate_impor
             "use crate::gate::Question;",
             "use crate::facade::Omhl;",
             "use crate::guard::attestation_id;",
-            "let name = crate::pr_gate::GATE_NAME;",
+            "let name = crate::delivery_gate::GATE_NAME;",
             "use crate::{error::OmhlError, facade::Omhl};",
             "use crate::{error::OmhlError, gate::{GateReport, Question}};",
             "use omhl::facade::Omhl;",
@@ -753,7 +773,7 @@ fn it_should_keep_the_gate_sources_free_of_domain_names_and_native_imports() {
         &[
             "use crate::native::NativeBase;",
             "use crate::graphs::catalog;",
-            "use crate::pr_gate::GATE_NAME;",
+            "use crate::delivery_gate::GATE_NAME;",
             "use crate::{error::OmhlError, native::NativeCheck};",
             "let kind = \"check\";",
             "let kind = \"work-item\";",
@@ -2284,4 +2304,32 @@ fn it_should_declare_every_test_file_in_its_group_main() {
         from_real.is_empty(),
         "test files missing a `mod` in their group main: {from_real:?}"
     );
+}
+
+/// Leituras do ambiente do processo (`env::var`, `env::var_os`, `env::vars`) fora de comentário e de string.
+fn env_reads(source: &str) -> Result<usize, String> {
+    Ok(occurrences(&tighten(&lex(source)?.code), "env::var", false))
+}
+
+// A camada `app` recebe o `Env` montado no `main`; ler o ambiente ali divergiria do resto (N12).
+#[test]
+fn it_should_not_read_the_process_environment_inside_the_app_layer() {
+    let mut failures = prove_both_sides(
+        env_reads,
+        &[
+            "let home = std::env::var_os(\"HOME\");",
+            "let home = env::var(\"HOME\");",
+            "let all: Vec<_> = std::env::vars().collect();",
+        ],
+        &[
+            "let home = env.home;",
+            "// let home = std::env::var_os(\"HOME\");",
+            "let text = \"std::env::var is read in main only\";",
+            "let dir = std::env::current_dir();",
+        ],
+    );
+
+    failures.extend(scan_paths(&rust_files(&src_dir().join("app")), env_reads));
+
+    assert_no_failures(&failures);
 }

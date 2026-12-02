@@ -23,7 +23,7 @@ const OPUS_ROLES: [&str; 2] = ["architect", "critic"];
 const PLANNER: &str = "planner";
 const GROUNDED_ROLES: [&str; 3] = ["critic", "code-reviewer", "security-reviewer"];
 
-/// Tags de topo (filhas de `<Agent_Prompt>`) de cada agente do OMC 5.7.19, congeladas: o CI não tem o cache do OMC.
+/// Tags de topo (filhas de `<Agent_Prompt>`) de cada agente, congeladas a partir do OMC 5.7.19 com os rótulos do OMC trocados: o CI não tem o cache do OMC.
 const UPSTREAM_TOP_LEVEL_TAGS: [(&str, &[&str]); 7] = [
     (
         "analyst",
@@ -51,7 +51,7 @@ const UPSTREAM_TOP_LEVEL_TAGS: [(&str, &[&str]); 7] = [
             "Success_Criteria",
             "Constraints",
             "Investigation_Protocol",
-            "Consensus_RALPLAN_DR_Protocol",
+            "Consensus_Protocol",
             "Tool_Usage",
             "Execution_Policy",
             "Output_Format",
@@ -454,34 +454,54 @@ fn it_should_set_omit_claude_md_true_in_every_ported_agent() {
 }
 
 #[test]
-fn it_should_declare_pt_br_for_human_output_in_every_agent_prompt() {
+fn it_should_send_human_output_to_the_hook_announced_language_in_every_agent_prompt() {
     for agent in agents() {
+        let body = squash(&agent.body);
+
         assert!(
-            squash(&agent.body).contains("All output addressed to humans is written in pt-BR."),
-            "{}: pt-BR phrase",
+            body.contains("is written in the language the `SubagentStart` hook line announces"),
+            "{}: language sentence",
+            agent.role
+        );
+        assert!(
+            !body.contains("All output addressed to humans is written in pt-BR."),
+            "{}: old pt-BR sentence",
             agent.role
         );
     }
 }
 
 #[test]
-fn it_should_declare_english_for_code_identifiers_in_every_agent_prompt() {
+fn it_should_not_repeat_the_english_code_convention_in_any_agent_prompt() {
     for agent in agents() {
         assert!(
-            squash(&agent.body)
+            !squash(&agent.body)
                 .contains("Code identifiers, error messages and tests are written in English."),
-            "{}: English phrase",
+            "{}: the convention lives in the guideline",
             agent.role
         );
     }
 }
 
 #[test]
-fn it_should_declare_no_emoji_in_every_agent_prompt() {
+fn it_should_tell_every_agent_to_apply_the_listed_guidelines() {
     for agent in agents() {
         assert!(
-            squash(&agent.body).contains("Use no emoji."),
-            "{}",
+            squash(&agent.body).contains(
+                "`omhl list --type guideline` lists the guidelines of the repository; apply the listed guidelines to your work."
+            ),
+            "{}: the guidelines sentence is missing",
+            agent.role
+        );
+    }
+}
+
+#[test]
+fn it_should_not_repeat_the_no_emoji_rule_in_any_agent_prompt() {
+    for agent in agents() {
+        assert!(
+            !squash(&agent.body).contains("Use no emoji."),
+            "{}: the convention lives in the guideline",
             agent.role
         );
     }
@@ -701,7 +721,7 @@ const HANDOFF_ROLES: [&str; 6] = [
     "critic",
 ];
 const DECISION_ROLES: [&str; 4] = ["architect", "critic", "code-reviewer", "security-reviewer"];
-/// Conceitos que só existem no OMC e virariam instrução quebrada aqui (`ralplan` segue permitido; `executor` e `qa-tester` só como descrição de papel, nunca no handoff).
+/// Conceitos que só existem no OMC e virariam instrução quebrada aqui.
 const OMC_ONLY_CONCEPTS: [&str; 7] = [
     "start-work",
     "AskUserQuestion",

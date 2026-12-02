@@ -8,7 +8,8 @@ mod lock {
     use std::path::Path;
 
     use crate::workflow::lock::{
-        Cause, Facts, SpecPath, Tool, Verdict, decide, next_amendment, parse_spec_path, unavailable,
+        Cause, Facts, SpecPath, Tool, Verdict, branch_format_unmarked, decide, next_amendment,
+        parse_spec_path, unavailable,
     };
 
     use super::{CUSTOM_SPECS, DEFAULT_SPECS, FOLDER, FROZEN, IN_WORKTREE};
@@ -63,6 +64,22 @@ mod lock {
     }
 
     #[test]
+    fn it_should_quote_the_branch_for_the_shell_in_the_branch_format_unmarked_command() {
+        let verdict = branch_format_unmarked(
+            "work-items.w1",
+            Path::new(MAIN_FOLDER),
+            "feat/wi-w1__a'$(touch x)",
+        );
+
+        let (_, reason) = denial(verdict);
+
+        assert!(
+            reason.contains(r"`omhl hook branch-created --branch 'feat/wi-w1__a'\''$(touch x)'`"),
+            "{reason}"
+        );
+    }
+
+    #[test]
     fn it_should_parse_the_work_item_folder_and_file_of_a_path_under_the_default_specs_dir() {
         let parsed = parse_spec_path(
             DEFAULT_SPECS,
@@ -76,7 +93,7 @@ mod lock {
     fn it_should_parse_a_path_in_a_linked_worktree_the_same_way() {
         let parsed = parse_spec_path(
             DEFAULT_SPECS,
-            Path::new("/scratch/wt/.omhl/specs/wi-w1__login/parte-01.md"),
+            Path::new("/scratch/linked/.omhl/specs/wi-w1__login/parte-01.md"),
         );
 
         assert_eq!(parsed, Some(spec_path("w1", FOLDER, "parte-01.md")));
@@ -204,7 +221,35 @@ mod lock {
     fn it_should_name_the_first_amendment_for_an_empty_folder() {
         let next = next_amendment(&[]);
 
-        assert_eq!(next, "emenda-01.md");
+        assert_eq!(next, "amendment-01.md");
+    }
+
+    #[test]
+    fn it_should_name_the_first_amendment_in_english_when_the_folder_has_only_english_parts() {
+        let next = next_amendment(&strings(&["part-01.md", "part-02.md"]));
+
+        assert_eq!(next, "amendment-01.md");
+    }
+
+    #[test]
+    fn it_should_name_the_amendment_after_the_highest_number_across_both_families() {
+        let next = next_amendment(&strings(&["part-01.md", "amendment-01.md", "emenda-03.md"]));
+
+        assert_eq!(next, "amendment-04.md");
+    }
+
+    #[test]
+    fn it_should_name_a_portuguese_amendment_when_the_folder_has_only_portuguese_files() {
+        let next = next_amendment(&strings(&["parte-01.md", "emenda-02.md"]));
+
+        assert_eq!(next, "emenda-03.md");
+    }
+
+    #[test]
+    fn it_should_name_an_english_amendment_when_the_folder_mixes_the_families() {
+        let next = next_amendment(&strings(&["parte-01.md", "part-02.md"]));
+
+        assert_eq!(next, "amendment-01.md");
     }
 
     #[test]
@@ -475,6 +520,104 @@ mod lock {
 
         assert_eq!(code, "spec-folder-unknown");
         assert!(reason.contains(MAIN_FOLDER), "reason: {reason}");
+    }
+
+    #[test]
+    fn it_should_allow_only_the_next_english_amendment_when_the_folder_has_english_parts() {
+        let verdict = verdict(Tool::Write, "amendment-01.md", &["part-01.md"], true, false);
+
+        assert_eq!(verdict, Verdict::Allow);
+    }
+
+    #[test]
+    fn it_should_deny_a_portuguese_amendment_when_the_folder_has_english_parts() {
+        let (code, reason) = denial(verdict(
+            Tool::Write,
+            "emenda-01.md",
+            &["part-01.md"],
+            true,
+            false,
+        ));
+
+        assert_eq!(code, FROZEN);
+        assert!(
+            reason.contains(&format!("{MAIN_FOLDER}/amendment-01.md")),
+            "reason: {reason}"
+        );
+    }
+
+    #[test]
+    fn it_should_deny_a_new_english_part_when_the_folder_has_english_parts() {
+        let (code, _) = denial(verdict(
+            Tool::Write,
+            "part-02.md",
+            &["part-01.md"],
+            true,
+            false,
+        ));
+
+        assert_eq!(code, FROZEN);
+    }
+
+    #[test]
+    fn it_should_allow_only_the_next_portuguese_amendment_when_the_folder_has_portuguese_parts() {
+        let verdict = verdict(Tool::Write, "emenda-01.md", &["parte-01.md"], true, false);
+
+        assert_eq!(verdict, Verdict::Allow);
+    }
+
+    #[test]
+    fn it_should_deny_an_english_amendment_when_the_folder_has_portuguese_parts() {
+        let (code, reason) = denial(verdict(
+            Tool::Write,
+            "amendment-01.md",
+            &["parte-01.md"],
+            true,
+            false,
+        ));
+
+        assert_eq!(code, FROZEN);
+        assert!(
+            reason.contains(&format!("{MAIN_FOLDER}/emenda-01.md")),
+            "reason: {reason}"
+        );
+    }
+
+    #[test]
+    fn it_should_deny_a_new_portuguese_part_when_the_folder_has_portuguese_parts() {
+        let (code, _) = denial(verdict(
+            Tool::Write,
+            "parte-02.md",
+            &["parte-01.md"],
+            true,
+            false,
+        ));
+
+        assert_eq!(code, FROZEN);
+    }
+
+    #[test]
+    fn it_should_count_both_families_to_allow_the_next_amendment_number() {
+        let existing = ["part-01.md", "amendment-01.md", "emenda-02.md"];
+
+        let allowed = verdict(Tool::Write, "amendment-03.md", &existing, true, false);
+        let skipped = verdict(Tool::Write, "amendment-02.md", &existing, true, false);
+
+        assert_eq!(allowed, Verdict::Allow);
+        assert_eq!(denial(skipped).0, FROZEN);
+    }
+
+    #[test]
+    fn it_should_deny_a_new_file_of_the_english_family_over_an_existing_one() {
+        let (code, _) = denial(verdict(
+            Tool::Write,
+            "amendment-01.md",
+            &["part-01.md", "amendment-01.md"],
+            true,
+            false,
+        ));
+
+        assert_eq!(code, FROZEN);
     }
 
     #[test]
@@ -1169,5 +1312,45 @@ mod marker_protection {
 
         assert_eq!(reason.matches('Q').count(), 196);
         assert!(!reason.contains('\n'), "reason: {reason:?}");
+    }
+}
+
+mod notes {
+    use std::path::Path;
+
+    use crate::workflow::lock::{is_notes_candidate, is_notes_path_of};
+
+    #[test]
+    fn it_should_take_a_file_under_the_omhl_notes_folder_as_a_candidate_without_touching_the_disk()
+    {
+        let note = Path::new("/nonexistent/.omhl/notes/a.md");
+
+        assert!(is_notes_candidate(note));
+    }
+
+    #[test]
+    fn it_should_not_take_a_path_that_only_resembles_the_notes_folder_as_a_candidate() {
+        for path in [
+            "/p/.omhl/notes-x/a.md",
+            "/p/.omhl/note/a.md",
+            "/p/.omhl/notes",
+            "/p/.omhl/notes/../a.md",
+        ] {
+            assert!(!is_notes_candidate(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn it_should_take_only_the_notes_folder_of_the_marker_root() {
+        let root = Path::new("/p");
+
+        assert!(is_notes_path_of(Path::new("/p/.omhl/notes/a.md"), root));
+        assert!(is_notes_path_of(Path::new("/p/.omhl/notes/sub/a.md"), root));
+        assert!(!is_notes_path_of(
+            Path::new("/p/src/.omhl/notes/a.md"),
+            root
+        ));
+        assert!(!is_notes_path_of(Path::new("/p/.omhl/notes/../a.md"), root));
+        assert!(!is_notes_path_of(Path::new("/p/.omhl/notes"), root));
     }
 }

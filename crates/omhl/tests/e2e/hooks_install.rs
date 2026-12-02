@@ -9,16 +9,22 @@ use serde_json::{Value, json};
 use support::child::{Cmd, Output, omhl, omhl_json};
 use support::ext::ExtTree;
 use support::git::{git_in, git_ok, git_with_env, write_executable};
-use support::omhl::work_item_data;
-use support::project::Project;
+use support::omhl::{typed_work_item_data, work_item_data};
+use support::project::{DEVELOP_WORKFLOW, Project};
 use tempfile::TempDir;
 
 const W1: &str = "feat/wi-w1__x";
 const W2: &str = "feat/wi-w2__y";
 const WI_W1: &str = "work-items.w1";
 const WI_W2: &str = "work-items.w2";
-const SCRIPTS: [&str; 4] = ["pre-commit", "pre-merge-commit", "pre-push", "post-commit"];
-const MARK_BYTES: &str = "omhl-develop-mark v1\n";
+const SCRIPTS: [&str; 5] = [
+    "pre-commit",
+    "pre-merge-commit",
+    "pre-push",
+    "post-commit",
+    "post-merge",
+];
+const MARK_BYTES: &str = "omhl-commit-mark v1\n";
 const BUILD_DIR_HINT: &str = "install an omhl binary outside any worktree (cargo install or ~/.local/bin) and run omhl hooks install again; every clone shares these hooks";
 const UNWRITABLE_HINT: &str =
     "the hooks folder of the user cannot be written; check XDG_DATA_HOME and permissions";
@@ -34,8 +40,9 @@ fn script(p: &str, command: &str) -> String {
 fn script_command(name: &str) -> &'static str {
     match name {
         "pre-commit" | "pre-merge-commit" => "check run --event before-commit",
-        "pre-push" => "check run --event before-pr --pre-push",
+        "pre-push" => "check run --event before-push --pre-push",
         "post-commit" => "hooks post-commit >/dev/null",
+        "post-merge" => "hooks post-merge \"$1\" >/dev/null",
         other => panic!("unknown hook script {other}"),
     }
 }
@@ -196,14 +203,14 @@ impl HookRepo {
         let (run, event) = match slug {
             "green" => (r#"["true"]"#.to_owned(), "before-commit"),
             "touch" => (format!(r#"["touch", "{scratch}/ran"]"#), "before-commit"),
-            "green-pr" => (r#"["true"]"#.to_owned(), "before-pr"),
-            "red-pr" => (r#"["false"]"#.to_owned(), "before-pr"),
-            "count-pr" => {
+            "green-push" => (r#"["true"]"#.to_owned(), "before-push"),
+            "red-pr" => (r#"["false"]"#.to_owned(), "before-push"),
+            "count-push" => {
                 write_executable(
                     &self.scratch().join("count.sh"),
                     &format!("#!/bin/sh\necho run >> \"{scratch}/runs.log\"\n"),
                 );
-                (format!(r#"["{scratch}/count.sh"]"#), "before-pr")
+                (format!(r#"["{scratch}/count.sh"]"#), "before-push")
             }
             other => panic!("unknown check {other}"),
         };
@@ -228,6 +235,19 @@ impl HookRepo {
         let output = self
             .omhl_in(&["append"])
             .stdin(json!({ "items": items }).to_string())
+            .run();
+        assert_eq!(output.code, Some(0), "append stderr: {}", output.stderr);
+
+        self
+    }
+
+    fn chore_work_item(&self, id: &str) -> &HookRepo {
+        let item = json!({
+            "body": { "kind": "node", "id": id, "type": "work-item", "data": typed_work_item_data("t") }
+        });
+        let output = self
+            .omhl_in(&["append"])
+            .stdin(json!({ "items": [item] }).to_string())
             .run();
         assert_eq!(output.code, Some(0), "append stderr: {}", output.stderr);
 
@@ -427,8 +447,17 @@ impl HookRepo {
         self.attestations().iter().map(summary).collect()
     }
 
+    /// Declara a `develop` no `workflow.toml` do diretório principal; o arquivo fica fora do índice e do status para não mexer em árvore nem em contagem de commits.
+    fn declare_develop(&self) {
+        self.project.write_workflow(DEVELOP_WORKFLOW);
+        let exclude = self.d().join(".git/info/exclude");
+        let mut text = fs::read_to_string(&exclude).unwrap_or_default();
+        text.push_str("/.omhl/workflow.toml\n");
+        fs::write(exclude, text).expect("the exclude file is written");
+    }
+
     fn mark(&self) -> PathBuf {
-        self.d().join(".git").join("omhl-develop-mark")
+        self.d().join(".git").join("omhl-commit-mark")
     }
 
     fn put_mark(&self) {
@@ -869,6 +898,7 @@ fn it_should_run_without_recording_on_develop_and_pass_only_with_the_mark() {
     let repo = HookRepo::new();
     repo.check("green").seed();
     repo.installed();
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop"]);
 
     let without_mark = repo.commit_f();
@@ -877,7 +907,7 @@ fn it_should_run_without_recording_on_develop_and_pass_only_with_the_mark() {
 
     assert_eq!(without_mark.status.code(), Some(1));
     assert!(
-        has_code(&without_mark, "develop-mark-missing"),
+        has_code(&without_mark, "commit-mark-missing"),
         "stderr: {}",
         stderr(&without_mark)
     );
@@ -1015,10 +1045,12 @@ fn it_should_answer_work_item_closed_for_a_branch_whose_work_item_was_closed_aft
     let others: Vec<String> = (1..=60).map(|n| format!("work-items.o{n:02}")).collect();
     let others: Vec<&str> = others.iter().map(String::as_str).collect();
     repo.work_items(&others[..30]).work_items(&others[30..]);
-    repo.work_items(&[WI_W1]).check("green").seed();
+    repo.chore_work_item(WI_W1).check("green").seed();
     repo.installed();
     repo.git(&["switch", "-c", W1]);
+    repo.commit_f();
     repo.omhl_in(&["close", WI_W1]).run();
+    let attested_before = repo.attestations();
 
     let commit = repo.commit_f();
 
@@ -1033,13 +1065,13 @@ fn it_should_answer_work_item_closed_for_a_branch_whose_work_item_was_closed_aft
         "stderr: {}",
         stderr(&commit)
     );
-    assert_eq!(repo.attestations(), Vec::<Value>::new());
+    assert_eq!(repo.attestations(), attested_before);
 }
 
 #[test]
 fn it_should_bar_a_push_whose_remote_ref_is_main() {
     let repo = HookRepo::new();
-    repo.check("green-pr").work_items(&[WI_W1]).seed();
+    repo.check("green-push").work_items(&[WI_W1]).seed();
     repo.add_remote();
     repo.git(&["switch", "-c", W1]);
     repo.commit_before("g.txt", "g\n");
@@ -1133,7 +1165,7 @@ fn it_should_skip_the_checks_when_pushing_a_tag() {
 #[test]
 fn it_should_bar_deleting_main_on_the_remote() {
     let repo = HookRepo::new();
-    repo.check("green-pr").work_items(&[WI_W1]).seed();
+    repo.check("green-push").work_items(&[WI_W1]).seed();
     let seed_sha = repo.head();
     repo.add_remote();
     repo.git(&["push", "origin", "main"]);
@@ -1157,9 +1189,9 @@ fn it_should_bar_deleting_main_on_the_remote() {
 }
 
 #[test]
-fn it_should_run_before_pr_once_when_pushing_several_refs() {
+fn it_should_run_before_push_once_when_pushing_several_refs() {
     let repo = HookRepo::new();
-    repo.check("count-pr").work_items(&[WI_W1]).seed();
+    repo.check("count-push").work_items(&[WI_W1]).seed();
     repo.add_remote();
     repo.git(&["switch", "-c", W1]);
     repo.commit_before("g.txt", "g\n");
@@ -1187,7 +1219,7 @@ fn it_should_run_before_pr_once_when_pushing_several_refs() {
         head_line
     );
     assert!(repo.attestation_summaries().contains(&json!({
-        "check": "checks.count-pr",
+        "check": "checks.count-push",
         "work_item": WI_W1,
         "outcome": "passed",
         "snapshot": { "kind": "git-commit", "id": repo.head() },
@@ -1270,13 +1302,14 @@ fn it_should_refuse_a_develop_commit_without_the_mark_through_the_installed_hook
     let repo = HookRepo::new();
     repo.check("touch").seed();
     repo.installed();
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop"]);
 
     let commit = repo.commit_f();
 
     assert_eq!(commit.status.code(), Some(1));
     assert!(
-        has_code(&commit, "develop-mark-missing"),
+        has_code(&commit, "commit-mark-missing"),
         "stderr: {}",
         stderr(&commit)
     );
@@ -1285,10 +1318,11 @@ fn it_should_refuse_a_develop_commit_without_the_mark_through_the_installed_hook
 }
 
 #[test]
-fn it_should_not_require_the_develop_mark_on_a_push() {
+fn it_should_not_require_the_commit_mark_on_a_push() {
     let repo = HookRepo::new();
-    repo.check("green-pr").seed();
+    repo.check("green-push").seed();
     repo.add_remote();
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop"]);
     repo.commit_before("g.txt", "g\n");
     repo.installed();
@@ -1306,7 +1340,7 @@ fn it_should_not_require_the_develop_mark_on_a_push() {
 #[test]
 fn it_should_refuse_to_push_a_branch_that_is_not_checked_out() {
     let repo = HookRepo::new();
-    repo.check("green-pr").work_items(&[WI_W2]).seed();
+    repo.check("green-push").work_items(&[WI_W2]).seed();
     repo.add_remote();
     repo.git(&["switch", "-c", W2]);
     repo.commit_before("g.txt", "g\n");
@@ -1328,10 +1362,11 @@ fn it_should_refuse_to_push_a_branch_that_is_not_checked_out() {
 }
 
 #[test]
-fn it_should_consume_the_develop_mark_in_the_post_commit_hook_after_a_commit_on_develop() {
+fn it_should_consume_the_commit_mark_in_the_post_commit_hook_after_a_commit_on_develop() {
     let repo = HookRepo::new();
     repo.check("green").seed();
     repo.installed();
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop"]);
     repo.put_mark();
 
@@ -1342,10 +1377,11 @@ fn it_should_consume_the_develop_mark_in_the_post_commit_hook_after_a_commit_on_
 }
 
 #[test]
-fn it_should_consume_the_develop_mark_after_a_commit_made_with_no_verify() {
+fn it_should_consume_the_commit_mark_after_a_commit_made_with_no_verify() {
     let repo = HookRepo::new();
     repo.check("green").seed();
     repo.installed();
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop"]);
     repo.put_mark();
 
@@ -1356,10 +1392,11 @@ fn it_should_consume_the_develop_mark_after_a_commit_made_with_no_verify() {
 }
 
 #[test]
-fn it_should_keep_the_develop_mark_when_the_commit_is_aborted() {
+fn it_should_keep_the_commit_mark_when_the_commit_is_aborted() {
     let repo = HookRepo::new();
     repo.check("green").seed();
     repo.installed();
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop"]);
     repo.put_mark();
 
@@ -1472,11 +1509,12 @@ fn it_should_let_a_no_ff_merge_outside_main_pass_through_the_pre_merge_commit_ho
 }
 
 #[test]
-fn it_should_require_the_develop_mark_for_a_clean_merge_on_develop_and_keep_it_afterwards() {
+fn it_should_require_the_commit_mark_for_a_clean_merge_on_develop_and_consume_it_afterwards() {
     let repo = HookRepo::new();
     repo.check("green").seed();
     repo.git(&["switch", "-c", W1]);
     repo.commit_before("g.txt", "g\n");
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop", "main"]);
     repo.installed();
 
@@ -1487,7 +1525,7 @@ fn it_should_require_the_develop_mark_for_a_clean_merge_on_develop_and_keep_it_a
 
     assert_eq!(without_mark.status.code(), Some(1));
     assert!(
-        has_code(&without_mark, "develop-mark-missing"),
+        has_code(&without_mark, "commit-mark-missing"),
         "stderr: {}",
         stderr(&without_mark)
     );
@@ -1498,20 +1536,18 @@ fn it_should_require_the_develop_mark_for_a_clean_merge_on_develop_and_keep_it_a
         stderr(&with_mark)
     );
     assert_eq!(repo.head_parents_fields(), 3);
-    assert_eq!(
-        fs::read_to_string(repo.mark()).expect("the mark stays"),
-        MARK_BYTES
-    );
+    assert!(!repo.mark().exists(), "post-merge consumes the mark");
 }
 
 #[test]
-fn it_should_spend_the_develop_mark_when_a_conflicted_merge_on_develop_is_closed_by_commit() {
+fn it_should_spend_the_commit_mark_when_a_conflicted_merge_on_develop_is_closed_by_commit() {
     let repo = HookRepo::new();
     repo.check("green");
     fs::write(repo.d().join("a.txt"), "line\n").expect("a.txt is written");
     repo.seed();
     repo.git(&["switch", "-c", W1]);
     repo.commit_before("a.txt", "theirs\n");
+    repo.declare_develop();
     repo.git(&["switch", "-c", "develop", "main"]);
     repo.commit_before("a.txt", "ours\n");
     repo.installed();
@@ -1531,4 +1567,110 @@ fn it_should_spend_the_develop_mark_when_a_conflicted_merge_on_develop_is_closed
     assert_eq!(commit.status.code(), Some(0), "stderr: {}", stderr(&commit));
     assert_eq!(repo.head_parents_fields(), 3);
     assert!(!repo.mark().exists());
+}
+
+// EMD-006/EMD-007: o quinto script, `post-merge`
+
+#[test]
+fn it_should_consume_the_commit_mark_after_a_fast_forward_merge_on_develop() {
+    let repo = HookRepo::new();
+    repo.check("green").seed();
+    repo.declare_develop();
+    repo.git(&["switch", "-c", "develop"]);
+    repo.git(&["switch", "-c", W1]);
+    repo.commit_before("g.txt", "g\n");
+    repo.git(&["switch", "develop"]);
+    repo.installed();
+    repo.put_mark();
+
+    let merge = repo.git_hooked(&["merge", "--ff-only", W1]);
+
+    assert_eq!(merge.status.code(), Some(0), "stderr: {}", stderr(&merge));
+    assert!(!repo.mark().exists(), "post-merge consumes the mark");
+}
+
+#[test]
+fn it_should_keep_the_commit_mark_after_a_squash_merge_on_develop() {
+    let repo = HookRepo::new();
+    repo.check("green").seed();
+    repo.git(&["switch", "-c", W1]);
+    repo.commit_before("g.txt", "g\n");
+    repo.declare_develop();
+    repo.git(&["switch", "-c", "develop", "main"]);
+    repo.installed();
+    repo.put_mark();
+
+    let merge = repo.git_hooked(&["merge", "--squash", W1]);
+
+    assert_eq!(merge.status.code(), Some(0), "stderr: {}", stderr(&merge));
+    assert_eq!(
+        fs::read_to_string(repo.mark()).expect("the mark stays"),
+        MARK_BYTES
+    );
+}
+
+#[test]
+fn it_should_let_the_commit_after_a_squash_merge_on_develop_pass_with_the_kept_mark() {
+    let repo = HookRepo::new();
+    repo.check("green").seed();
+    repo.git(&["switch", "-c", W1]);
+    repo.commit_before("g.txt", "g\n");
+    repo.declare_develop();
+    repo.git(&["switch", "-c", "develop", "main"]);
+    repo.installed();
+    repo.put_mark();
+    repo.git_hooked(&["merge", "--squash", W1]);
+
+    let commit = repo.git_hooked(&["commit", "-m", "squashed"]);
+
+    assert_eq!(commit.status.code(), Some(0), "stderr: {}", stderr(&commit));
+    assert!(!repo.mark().exists(), "the commit consumes the mark");
+}
+
+#[test]
+fn it_should_leave_the_commit_mark_as_it_was_after_a_merge_on_a_work_item_branch() {
+    let repo = HookRepo::new();
+    repo.check("green").seed();
+    repo.git(&["switch", "-c", W1]);
+    repo.git(&["switch", "-c", W2]);
+    repo.commit_before("g.txt", "g\n");
+    repo.git(&["switch", W1]);
+    repo.installed();
+    repo.put_mark();
+
+    let merge = repo.git_hooked(&["merge", "--ff-only", W2]);
+
+    assert_eq!(merge.status.code(), Some(0), "stderr: {}", stderr(&merge));
+    assert_eq!(
+        fs::read_to_string(repo.mark()).expect("the mark stays"),
+        MARK_BYTES
+    );
+}
+
+#[test]
+fn it_should_consume_nothing_in_hooks_post_merge_with_the_squash_flag() {
+    let repo = HookRepo::new();
+    repo.seed();
+    repo.declare_develop();
+    repo.git(&["switch", "-c", "develop"]);
+    repo.put_mark();
+
+    let output = repo.omhl_in(&["hooks", "post-merge", "1"]).run();
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert!(repo.mark().exists(), "the squash flag keeps the mark");
+}
+
+#[test]
+fn it_should_consume_the_mark_in_hooks_post_merge_without_the_squash_flag() {
+    let repo = HookRepo::new();
+    repo.seed();
+    repo.declare_develop();
+    repo.git(&["switch", "-c", "develop"]);
+    repo.put_mark();
+
+    let output = repo.omhl_in(&["hooks", "post-merge", "0"]).run();
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert!(!repo.mark().exists(), "the mark is consumed");
 }

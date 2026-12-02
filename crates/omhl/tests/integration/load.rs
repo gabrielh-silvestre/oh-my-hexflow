@@ -4,7 +4,9 @@ use std::fs;
 
 use hexlog::{AppendRequest, ErrorCode};
 use omhl::error::OmhlError;
+use omhl::extensions::loosening::check_loosens;
 use omhl::mechanical::spec::{CheckSpec, SpecError};
+use omhl::mechanical::spec_digest;
 use serde_json::{Value, json};
 use support::appfx::AppFixture;
 use support::omhl::{OmhlHarness, acme, node_item};
@@ -128,7 +130,7 @@ fn retirement_request(fx: &AppFixture, id: &str) -> Value {
 }
 
 fn retire(fx: &AppFixture, id: &str) {
-    fx.append_as_user(retirement_request(fx, id))
+    fx.append_as_owner(retirement_request(fx, id))
         .expect("the retirement is accepted");
 }
 
@@ -597,7 +599,7 @@ run = ["true"]
 timeout_secs = 60
 expect = [{ exit = 0, stdout = "(unclosed", outcome = "passed" }]
 [when]
-event = "before-pr"
+event = "before-push"
 "#;
 
 type CatalogVerdict = Result<(), Vec<(String, String)>>;
@@ -699,6 +701,53 @@ fn it_should_load_a_mechanical_check_into_the_database_with_all_its_fields() {
 
     assert_eq!(report["created"], json!(["checks.lint"]));
     assert_eq!(fx.get("checks.lint")["data"], report_lint_data());
+}
+
+const MOVABLE_TOML: &str = r#"blocking = true
+how = "Run the suite"
+run = ["true"]
+timeout_secs = 60
+expect = [{ exit = 0, outcome = "passed" }]
+
+[when]
+event = "before-commit"
+"#;
+
+#[test]
+fn it_should_record_a_new_revision_when_a_check_file_moves_to_before_push() {
+    let fx = AppFixture::new();
+    fx.ext().check("suite", MOVABLE_TOML);
+    loaded(&fx, false);
+    fx.ext().check(
+        "suite",
+        &MOVABLE_TOML.replace("before-commit", "before-push"),
+    );
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(
+        (
+            report["revised"].clone(),
+            fx.get("checks.suite")["data"]["when"]["event"].clone()
+        ),
+        (json!(["checks.suite"]), json!("before-push"))
+    );
+}
+
+#[test]
+fn it_should_keep_the_spec_digest_of_a_check_that_only_changes_event() {
+    let moved = MOVABLE_TOML.replace("before-commit", "before-push");
+    let digests = |toml: &str| {
+        let fx = AppFixture::new();
+        fx.ext().check("suite", toml);
+        loaded(&fx, false);
+
+        spec_digest(&fx.get("checks.suite")["data"])
+    };
+
+    let found = (digests(MOVABLE_TOML), digests(&moved));
+
+    assert_eq!(found.0, found.1);
 }
 
 #[test]
@@ -828,4 +877,262 @@ fn it_should_agree_with_the_catalog_on_the_number_of_expect_rules() {
             )
         )
     );
+}
+
+// Afrouxamento de check já gravado
+
+const RUN_TOML: &str = r#"blocking = true
+how = "Run lint"
+run = ["true"]
+timeout_secs = 60
+expect = [{ exit = 0, outcome = "passed" }]
+[when]
+event = "before-commit"
+"#;
+const NON_BLOCKING_TOML: &str =
+    "blocking = false\nhow = \"Run A\"\n\n[when]\nevent = \"before-commit\"\n";
+const NO_RUN_TOML: &str =
+    "blocking = true\nhow = \"Run lint\"\n\n[when]\nevent = \"before-commit\"\n";
+
+fn gate_data(blocking: bool, event: &str, run: Option<Value>) -> Value {
+    let mut data = support::omhl::check_data(event, "Run A", blocking);
+    if let Some(run) = run {
+        data["run"] = run;
+    }
+
+    data
+}
+
+fn refused_code(error: &Value) -> &str {
+    error["error"]["code"]
+        .as_str()
+        .expect("the error has a code")
+}
+
+#[test]
+fn it_should_refuse_a_revision_that_turns_blocking_off() {
+    let fx = AppFixture::new();
+    fx.ext().check("a", &check_toml("Run A", &[]));
+    loaded(&fx, false);
+    fx.ext().check("a", NON_BLOCKING_TOML);
+
+    let error = refused(&fx);
+
+    assert_eq!(refused_code(&error), "check-loosening-refused");
+}
+
+#[test]
+fn it_should_refuse_a_revision_that_removes_the_run() {
+    let fx = AppFixture::new();
+    fx.ext().check("lint", RUN_TOML);
+    loaded(&fx, false);
+    fx.ext().check("lint", NO_RUN_TOML);
+
+    let error = refused(&fx);
+
+    assert_eq!(refused_code(&error), "check-loosening-refused");
+}
+
+#[test]
+fn it_should_write_nothing_of_the_batch_when_a_revision_loosens_a_check() {
+    let fx = AppFixture::new();
+    fx.ext().check("a", &check_toml("Run A", &[]));
+    loaded(&fx, false);
+    let records_before = total_records(&fx);
+    fx.ext()
+        .check("a", NON_BLOCKING_TOML)
+        .check("b", &check_toml("Run B", &[]));
+
+    refused(&fx);
+
+    assert_eq!(total_records(&fx), records_before);
+}
+
+#[test]
+fn it_should_keep_the_stored_check_when_the_loosening_is_refused() {
+    let fx = AppFixture::new();
+    fx.ext().check("a", &check_toml("Run A", &[]));
+    loaded(&fx, false);
+    fx.ext().check("a", NON_BLOCKING_TOML);
+
+    refused(&fx);
+
+    assert_eq!(fx.get("checks.a")["data"], check_data("Run A"));
+}
+
+#[test]
+fn it_should_refuse_the_loosening_on_a_dry_run_too() {
+    let fx = AppFixture::new();
+    fx.ext().check("a", &check_toml("Run A", &[]));
+    loaded(&fx, false);
+    fx.ext().check("a", NON_BLOCKING_TOML);
+
+    let error = fx.load(true).expect_err("the dry run is refused");
+
+    assert_eq!(refused_code(&error), "check-loosening-refused");
+}
+
+#[test]
+fn it_should_load_a_new_non_blocking_check() {
+    let fx = AppFixture::new();
+    fx.ext().check("a", NON_BLOCKING_TOML);
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(report["created"], json!(["checks.a"]));
+}
+
+#[test]
+fn it_should_accept_a_revision_that_turns_blocking_on() {
+    let fx = AppFixture::new();
+    fx.ext().check("a", NON_BLOCKING_TOML);
+    loaded(&fx, false);
+    fx.ext().check("a", &check_toml("Run A", &[]));
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(report["revised"], json!(["checks.a"]));
+}
+
+#[test]
+fn it_should_accept_a_revision_that_only_changes_the_run() {
+    let fx = AppFixture::new();
+    fx.ext().check("lint", RUN_TOML);
+    loaded(&fx, false);
+    fx.ext()
+        .check("lint", &RUN_TOML.replace("[\"true\"]", "[\"false\"]"));
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(report["revised"], json!(["checks.lint"]));
+}
+
+#[test]
+fn it_should_classify_blocking_turned_off_as_a_loosening() {
+    let before = gate_data(true, "before-commit", None);
+    let after = gate_data(false, "before-commit", None);
+
+    assert!(check_loosens(&before, &after));
+}
+
+#[test]
+fn it_should_classify_the_run_removal_as_a_loosening() {
+    let before = gate_data(true, "before-commit", Some(json!(["true"])));
+    let after = gate_data(true, "before-commit", None);
+
+    assert!(check_loosens(&before, &after));
+}
+
+#[test]
+fn it_should_classify_a_blocking_check_moved_out_of_the_required_events_as_a_loosening() {
+    let before = gate_data(true, "before-commit", None);
+    let after = gate_data(true, "after-merge", None);
+
+    assert!(check_loosens(&before, &after));
+}
+
+#[test]
+fn it_should_not_classify_blocking_turned_on_as_a_loosening() {
+    let before = gate_data(false, "before-commit", None);
+    let after = gate_data(true, "before-commit", None);
+
+    assert!(!check_loosens(&before, &after));
+}
+
+#[test]
+fn it_should_not_classify_a_move_between_required_events_as_a_loosening() {
+    let before = gate_data(true, "before-commit", None);
+    let after = gate_data(true, "before-push", None);
+
+    assert!(!check_loosens(&before, &after));
+}
+
+#[test]
+fn it_should_not_classify_a_non_blocking_check_moved_out_of_the_required_events_as_a_loosening() {
+    let before = gate_data(false, "before-commit", None);
+    let after = gate_data(false, "after-merge", None);
+
+    assert!(!check_loosens(&before, &after));
+}
+
+// Eventos de um check de projeto
+
+const RUNNABLE: [&str; 3] = ["before-commit", "before-push", "before-merge"];
+const INSTRUCTION: &str = "before-publishing-review-comments";
+
+fn event_toml(event: &str, blocking: bool, run: bool) -> String {
+    let run_lines = if run {
+        "run = [\"true\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n"
+    } else {
+        ""
+    };
+
+    format!("blocking = {blocking}\nhow = \"Run it\"\n{run_lines}\n[when]\nevent = \"{event}\"\n")
+}
+
+fn load_of(event: &str, blocking: bool, run: bool) -> Result<Value, Value> {
+    let fx = AppFixture::new();
+    fx.ext().check("a", &event_toml(event, blocking, run));
+
+    fx.load(false)
+}
+
+#[test]
+fn it_should_accept_a_project_check_on_each_runnable_event_with_and_without_run() {
+    let refusals: Vec<(&str, bool, bool)> = RUNNABLE
+        .iter()
+        .flat_map(|event| [(*event, true), (*event, false)])
+        .flat_map(|(event, run)| [(event, true, run), (event, false, run)])
+        .filter(|(event, blocking, run)| load_of(event, *blocking, *run).is_err())
+        .collect();
+
+    assert_eq!(refusals, vec![]);
+}
+
+#[test]
+fn it_should_accept_an_instruction_event_check_without_run_blocking_or_not() {
+    let refusals: Vec<bool> = [true, false]
+        .into_iter()
+        .filter(|blocking| load_of(INSTRUCTION, *blocking, false).is_err())
+        .collect();
+
+    assert_eq!(refusals, Vec::<bool>::new());
+}
+
+#[test]
+fn it_should_refuse_an_instruction_event_check_with_run_as_not_runnable() {
+    let codes: Vec<Vec<(String, String)>> = [true, false]
+        .into_iter()
+        .map(|blocking| detail_keys(&load_of(INSTRUCTION, blocking, true).expect_err("refused")))
+        .collect();
+
+    let expected = vec![key(A_TOML_PATH, "event-not-runnable")];
+    assert_eq!(codes, vec![expected.clone(), expected]);
+}
+
+#[test]
+fn it_should_refuse_an_invented_event_listing_the_four_event_names() {
+    let error = load_of("before-lunch", true, false).expect_err("refused");
+
+    let detail = &details_of(&error)[0];
+
+    assert_eq!(detail["code"], json!("event-unsupported"));
+    for name in ["before-commit", "before-push", "before-merge", INSTRUCTION] {
+        assert!(
+            detail["message"].as_str().is_some_and(|m| m.contains(name)),
+            "{name} is missing from {detail}"
+        );
+    }
+}
+
+#[test]
+fn it_should_refuse_moving_a_blocking_check_from_before_push_to_the_instruction_event() {
+    let fx = AppFixture::new();
+    fx.ext().check("a", &event_toml("before-push", true, false));
+    loaded(&fx, false);
+    fx.ext().check("a", &event_toml(INSTRUCTION, true, false));
+
+    let error = refused(&fx);
+
+    assert_eq!(refused_code(&error), "check-loosening-refused");
 }

@@ -1,13 +1,17 @@
-use crate::support;
+use crate::{proc_roles, support};
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use ::omhl::mechanical::branch::{BranchKind, classify};
 use ::omhl::ports::git::GitProbe;
-use ::omhl::probe::{DevelopMark, HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
+use ::omhl::probe::{CommitMark, HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
+use ::omhl::workflow::branch_policy::ExceptionMode;
 use hexlog::{Snapshot, SnapshotKind};
+use proc_roles::spawn_role;
 use support::git::{GitRepo, fake_program, git_command_with_env, git_in, write_executable};
 use tempfile::TempDir;
 
@@ -15,7 +19,8 @@ const BASE_TREE: &str = "f4b354863caa9cea99b95422c9dab70465757d87";
 const A2_TREE: &str = "52f1df20d82674a56a52d430e0fb60413718a7af";
 const IGNORED_TREE: &str = "c9f3fad2228f19ec0456dbf08e6494b22b1bc58f";
 const ALT_INDEX_TREE: &str = "c1af2f9a5066cabd6fbdb33dc829668ebe416790";
-const MARK_LINE: &str = "omhl-develop-mark v1";
+const MARK_LINE: &str = "omhl-commit-mark v1";
+const DEVELOP_BRANCH: &str = "develop";
 const FEATURE: &str = "feat/wi-w1__x";
 
 fn probe_dir(dir: &std::path::Path) -> Result<ProbeOutcome, ProbeError> {
@@ -282,7 +287,7 @@ fn tree_dirty_around(script: &str) -> (Result<bool, ProbeError>, Result<bool, Pr
 }
 
 fn mark_path(repo: &GitRepo) -> PathBuf {
-    repo.path().join(".git/omhl-develop-mark")
+    repo.path().join(".git/omhl-commit-mark")
 }
 
 // Matriz do repositório real
@@ -1040,7 +1045,7 @@ fn it_should_read_the_rebase_head_inside_a_linked_worktree() {
     );
 }
 
-// A marca da develop
+// A marca de commit
 
 #[test]
 fn it_should_report_no_mark_when_the_file_does_not_exist() {
@@ -1073,7 +1078,7 @@ fn it_should_report_no_mark_when_the_first_line_differs() {
     let repo = base();
     let probe = GitProbe::new(repo.path());
     let mut results = Vec::new();
-    for content in ["omhl-develop-mark v2\n", "x\nomhl-develop-mark v1\n", ""] {
+    for content in ["omhl-commit-mark v2\n", "x\nomhl-commit-mark v1\n", ""] {
         fs::write(mark_path(&repo), content).expect("write");
         results.push(probe.present());
     }
@@ -1090,7 +1095,7 @@ fn it_should_consume_the_mark_and_keep_the_other_files_of_the_git_dir() {
         format!("{MARK_LINE}\ncreated for the test\n"),
     )
     .expect("write");
-    let keep = repo.path().join(".git/omhl-develop-mark.keep");
+    let keep = repo.path().join(".git/omhl-commit-mark.keep");
     fs::write(&keep, "k").expect("write");
 
     let first = probe.consume();
@@ -1114,7 +1119,7 @@ fn it_should_consume_the_mark_and_keep_the_other_files_of_the_git_dir() {
 fn it_should_keep_the_mark_per_worktree() {
     let repo = base();
     let (_parent, wt) = add_worktree(&repo);
-    let wt_mark = repo.path().join(".git/worktrees/wt/omhl-develop-mark");
+    let wt_mark = repo.path().join(".git/worktrees/wt/omhl-commit-mark");
     fs::write(&wt_mark, format!("{MARK_LINE}\n")).expect("write");
     let root_probe = GitProbe::new(repo.path());
 
@@ -1202,4 +1207,226 @@ fn it_should_report_dirty_for_an_edit_hidden_by_assume_unchanged() {
             Ok(true)
         )
     );
+}
+
+// A leitura da integração: branch atual, ref de commit e ancestralidade
+
+/// `develop` com o commit base e `FEATURE` um commit à frente; o HEAD fica no branch do item.
+fn feature_ahead_of_develop() -> GitRepo {
+    let repo = GitRepo::init();
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    repo.git(&["branch", "-m", DEVELOP_BRANCH]);
+    repo.git(&["switch", "-q", "-c", FEATURE]);
+    repo.write("b.txt", "b\n");
+    repo.commit_all("feature work");
+    repo
+}
+
+fn develop_ref() -> String {
+    format!("refs/heads/{DEVELOP_BRANCH}")
+}
+
+#[test]
+fn it_should_read_the_current_branch_at_the_tip_of_the_item_branch() {
+    let repo = feature_ahead_of_develop();
+
+    let current = GitProbe::new(repo.path()).current_branch();
+
+    assert_eq!(current, Ok(Some(FEATURE.to_owned())));
+}
+
+#[test]
+fn it_should_read_the_current_branch_on_develop() {
+    let repo = feature_ahead_of_develop();
+    repo.git(&["switch", "-q", DEVELOP_BRANCH]);
+
+    let current = GitProbe::new(repo.path()).current_branch();
+
+    assert_eq!(current, Ok(Some(DEVELOP_BRANCH.to_owned())));
+}
+
+#[test]
+fn it_should_read_no_current_branch_on_a_detached_head() {
+    let repo = feature_ahead_of_develop();
+    repo.git(&["switch", "-q", "--detach", "HEAD"]);
+
+    let current = GitProbe::new(repo.path()).current_branch();
+
+    assert_eq!(current, Ok(None));
+}
+
+#[test]
+fn it_should_fail_the_current_branch_read_outside_a_repository() {
+    let dir = TempDir::new().expect("temp dir");
+
+    let current = GitProbe::new(dir.path()).current_branch();
+
+    assert!(current.is_err());
+}
+
+#[test]
+fn it_should_resolve_an_existing_ref_to_its_commit() {
+    let repo = feature_ahead_of_develop();
+    let expected = git_out(repo.path(), &["rev-parse", &develop_ref()]);
+
+    let commit = GitProbe::new(repo.path()).ref_commit(&develop_ref());
+
+    assert_eq!(commit, Ok(Some(expected)));
+}
+
+#[test]
+fn it_should_report_no_commit_when_the_ref_does_not_exist() {
+    let repo = feature_ahead_of_develop();
+    repo.git(&["branch", "-m", DEVELOP_BRANCH, "trunk"]);
+
+    let commit = GitProbe::new(repo.path()).ref_commit(&develop_ref());
+
+    assert_eq!(commit, Ok(None));
+}
+
+#[test]
+fn it_should_fail_the_ref_read_when_git_fails() {
+    let dir = TempDir::new().expect("temp dir");
+
+    let commit = GitProbe::new(dir.path()).ref_commit(&develop_ref());
+
+    assert!(commit.is_err());
+}
+
+#[test]
+fn it_should_report_not_an_ancestor_before_the_merge() {
+    let repo = feature_ahead_of_develop();
+    let feature = git_out(repo.path(), &["rev-parse", "HEAD"]);
+    let develop = git_out(repo.path(), &["rev-parse", &develop_ref()]);
+
+    let ancestor = GitProbe::new(repo.path()).is_ancestor(&feature, &develop);
+
+    assert_eq!(ancestor, Ok(false));
+}
+
+#[test]
+fn it_should_report_an_ancestor_after_a_merge_commit() {
+    let repo = feature_ahead_of_develop();
+    let feature = git_out(repo.path(), &["rev-parse", "HEAD"]);
+    repo.git(&["switch", "-q", DEVELOP_BRANCH]);
+    repo.git(&["merge", "--no-ff", "-q", "-m", "merge feature", FEATURE]);
+    let develop = git_out(repo.path(), &["rev-parse", &develop_ref()]);
+
+    let ancestor = GitProbe::new(repo.path()).is_ancestor(&feature, &develop);
+
+    assert_eq!(ancestor, Ok(true));
+}
+
+#[test]
+fn it_should_report_not_an_ancestor_after_a_squash_merge() {
+    let repo = feature_ahead_of_develop();
+    let feature = git_out(repo.path(), &["rev-parse", "HEAD"]);
+    repo.git(&["switch", "-q", DEVELOP_BRANCH]);
+    repo.git(&["merge", "--squash", "-q", FEATURE]);
+    repo.git(&["commit", "-q", "-m", "squashed feature"]);
+    let develop = git_out(repo.path(), &["rev-parse", &develop_ref()]);
+
+    let ancestor = GitProbe::new(repo.path()).is_ancestor(&feature, &develop);
+
+    assert_eq!(ancestor, Ok(false));
+}
+
+#[test]
+fn it_should_fail_the_ancestry_read_when_git_exits_with_another_status() {
+    let repo = feature_ahead_of_develop();
+    let develop = git_out(repo.path(), &["rev-parse", &develop_ref()]);
+    let missing = "0".repeat(40);
+
+    let ancestor = GitProbe::new(repo.path()).is_ancestor(&missing, &develop);
+
+    assert!(ancestor.is_err());
+}
+
+#[test]
+fn it_should_classify_the_declared_develop_exception_and_still_read_its_ref() {
+    let repo = feature_ahead_of_develop();
+
+    let kind = classify(&support::develop_policy(), DEVELOP_BRANCH);
+    let commit = GitProbe::new(repo.path()).ref_commit(&develop_ref());
+
+    assert_eq!(kind, BranchKind::Exception(ExceptionMode::DryRunWithMark));
+    assert!(matches!(commit, Ok(Some(_))));
+}
+
+// N4: o `fetch` da arrumação mantém o ambiente de transporte do git
+
+const TRANSPORT_ENV: [&str; 15] = [
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_ASKPASS",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_PROXY_COMMAND",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_SSL_NO_VERIFY",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+];
+const REPOSITORY_ENV: [&str; 2] = ["GIT_DIR", "GIT_INDEX_FILE"];
+
+/// O ambiente que um `git` falso vê no `fetch` da arrumação, rodado num processo com `TRANSPORT_ENV`
+/// e `REPOSITORY_ENV` definidos.
+fn tidy_fetch_env() -> Vec<String> {
+    let dir = TempDir::new().expect("temp dir");
+    let program = fake_program(dir.path(), "env");
+    let program_arg = program.to_string_lossy().into_owned();
+    let extra: Vec<(&str, &str)> = TRANSPORT_ENV
+        .iter()
+        .chain(REPOSITORY_ENV.iter())
+        .map(|key| (*key, "set-by-test"))
+        .collect();
+
+    let status = spawn_role(
+        "tidy-fetch",
+        dir.path(),
+        &program_arg,
+        &extra,
+        Stdio::inherit(),
+    )
+    .wait()
+    .expect("the role is reaped");
+
+    assert!(status.success(), "the tidy-fetch role failed");
+    fs::read_to_string(dir.path().join("fetch-out"))
+        .expect("the role writes its output")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn it_should_pass_the_transport_variables_to_the_tidy_fetch() {
+    let seen = tidy_fetch_env();
+
+    let missing: Vec<&str> = TRANSPORT_ENV
+        .into_iter()
+        .filter(|key| !seen.contains(&format!("{key}=set-by-test")))
+        .collect();
+    assert!(missing.is_empty(), "missing: {missing:?}");
+}
+
+#[test]
+fn it_should_not_pass_the_repository_variables_to_the_tidy_fetch() {
+    let seen = tidy_fetch_env();
+
+    let leaked: Vec<&String> = seen
+        .iter()
+        .filter(|line| {
+            REPOSITORY_ENV
+                .iter()
+                .any(|key| line.starts_with(&format!("{key}=")))
+        })
+        .collect();
+    assert!(leaked.is_empty(), "leaked: {leaked:?}");
 }

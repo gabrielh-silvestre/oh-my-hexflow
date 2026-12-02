@@ -6,21 +6,23 @@ pub mod busy;
 pub mod check_run_tree;
 pub mod child;
 pub mod cycle;
+pub mod delivery_gate;
 pub mod directives_flow_e2e;
 pub mod ext;
 pub mod fences;
 pub mod forge;
 pub mod gate;
+pub mod gh;
 pub mod git;
 pub mod guideline_retire;
 pub mod hook;
 pub mod inproc;
 pub mod legacy;
+pub mod merge;
 pub mod omhl;
 pub mod output_agent_leaves;
 pub mod output_agent_query;
 pub mod output_agent_report;
-pub mod pr_gate;
 pub mod project;
 pub mod query;
 pub mod raw;
@@ -32,13 +34,20 @@ pub mod scan;
 pub mod session;
 #[cfg(target_os = "linux")]
 pub mod sweep_lock;
+pub mod tidy;
+pub mod unreadable;
 pub mod views;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 
 use ::omhl::facade::SessionSource;
-use ::omhl::probe::{DevelopMark, HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
+use ::omhl::probe::{
+    CommitMark, HeadFacts, NativeRefusal, NativeResolver, ProbeError, ProbeOutcome, SnapshotProbe,
+    TreeSource,
+};
+use ::omhl::workflow::branch_policy::{BranchConfig, ExceptionMode, ExceptionRule};
+use ::omhl::workflow::config::NativeConfig;
 use hexlog::{
     Author, Clock, IdGenerator, NativeNode, NativeNodes, RelationTypeName, SemanticId, Snapshot,
     SnapshotKind, TenantId, TypeName,
@@ -106,7 +115,7 @@ pub struct FakeProbe {
     head_tree: Option<Result<ProbeOutcome, ProbeError>>,
     tree_dirty: Option<bool>,
     head_facts: Option<HeadFacts>,
-    develop_mark: Option<bool>,
+    commit_mark: Option<bool>,
     consume_log: Option<mpsc::Sender<()>>,
 }
 
@@ -118,7 +127,7 @@ impl FakeProbe {
             head_tree: None,
             tree_dirty: None,
             head_facts: None,
-            develop_mark: None,
+            commit_mark: None,
             consume_log: None,
         }
     }
@@ -157,8 +166,8 @@ impl FakeProbe {
         self
     }
 
-    pub fn with_develop_mark(mut self, present: bool) -> FakeProbe {
-        self.develop_mark = Some(present);
+    pub fn with_commit_mark(mut self, present: bool) -> FakeProbe {
+        self.commit_mark = Some(present);
         self
     }
 
@@ -201,10 +210,18 @@ impl SnapshotProbe for FakeProbe {
     }
 }
 
-impl DevelopMark for FakeProbe {
+pub const FAKE_MARK_PATH: &str = "/git-dir/omhl-commit-mark";
+
+impl CommitMark for FakeProbe {
     fn present(&self) -> Result<bool, ProbeError> {
-        self.develop_mark
-            .ok_or_else(|| probe_error("develop mark probe not configured"))
+        self.commit_mark
+            .ok_or_else(|| probe_error("commit mark probe not configured"))
+    }
+
+    fn location(&self) -> Result<std::path::PathBuf, ProbeError> {
+        self.commit_mark
+            .map(|_| std::path::PathBuf::from(FAKE_MARK_PATH))
+            .ok_or_else(|| probe_error("commit mark probe not configured"))
     }
 
     fn consume(&self) -> Result<(), ProbeError> {
@@ -213,6 +230,55 @@ impl DevelopMark for FakeProbe {
             let _ = log.send(());
         }
         Ok(())
+    }
+}
+
+/// O que o `.omhl/workflow.toml` deste repositório declara para a `develop`: integração e exceção com marca.
+pub fn develop_policy() -> BranchConfig {
+    BranchConfig {
+        integration: Some("develop".to_owned()),
+        exceptions: vec![ExceptionRule {
+            pattern: "develop".to_owned(),
+            mode: ExceptionMode::DryRunWithMark,
+        }],
+        ..BranchConfig::default()
+    }
+}
+
+/// Resolvedor da ativação dos checks nativos: uma resposta fixa, sem git nem arquivo.
+pub struct FakeNative {
+    result: Result<NativeConfig, NativeRefusal>,
+}
+
+impl FakeNative {
+    pub fn enabling(ids: &[&'static str]) -> FakeNative {
+        FakeNative {
+            result: Ok(delivery_gate::native_enabled(ids)),
+        }
+    }
+
+    pub fn all_enabled() -> FakeNative {
+        FakeNative::enabling(&delivery_gate::ALL_NATIVE_CHECKS)
+    }
+
+    /// Política de branches que o resolvedor devolve; numa recusa não há o que carregar.
+    pub fn with_branch_policy(mut self, policy: BranchConfig) -> FakeNative {
+        if let Ok(config) = &mut self.result {
+            config.branch = policy;
+        }
+        self
+    }
+
+    pub fn refusing(refusal: NativeRefusal) -> FakeNative {
+        FakeNative {
+            result: Err(refusal),
+        }
+    }
+}
+
+impl NativeResolver for FakeNative {
+    fn resolve(&self) -> Result<NativeConfig, NativeRefusal> {
+        self.result.clone()
     }
 }
 

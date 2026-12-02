@@ -33,7 +33,7 @@ use serde_json::Value;
 use crate::skills::coverage::{leaf_commands, read_docs, skills_dir, starts_with_path};
 use crate::support::child::omhl;
 use crate::support::git::{expect_git_success, git_command_with_env};
-use crate::support::project::Project;
+use crate::support::project::{DEVELOP_WORKFLOW, Project};
 use crate::support::repo_checks::repo_root;
 use crate::support::sweep_lock::serialize_sweeps;
 
@@ -43,17 +43,19 @@ const BRANCH: &str = "feat/wi-w1__x";
 const GIT_DATE: &str = "2026-01-01T00:00:00Z";
 const WORK_ITEM: &str = r#"{"items":[{"body":{"kind":"node","id":"work-items.w1","type":"work-item","data":{"title":"First item","status":"open"}}}]}"#;
 const PREMISE: &str = r#"{"items":[{"body":{"kind":"node","id":"premises.p1","type":"premise","data":{"text":"Money is stored in cents.","status":"confirmed","kind":"business","work_item":"work-items.w1","confirmed_by":{"by":"person:ana","question":"How is money stored?","answer":"In cents."}}}}]}"#;
-const MECHANICAL_CHECK: &str = "blocking = true\nhow = \"Always passes.\"\nrun = [\"true\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-pr\"\n";
-const FAILING_CHECK: &str = "blocking = true\nhow = \"Always fails.\"\nrun = [\"sh\", \"-c\", \"echo first; echo second; echo boom >&2; exit 1\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-pr\"\n";
-const SOFT_CHECK: &str = "blocking = false\nhow = \"Fails but does not block.\"\nrun = [\"sh\", \"-c\", \"exit 1\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-pr\"\n";
-const GHOST_CHECK: &str = "blocking = true\nhow = \"Binary does not exist.\"\nrun = [\"omhl-ghost-binary\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-pr\"\n";
+const MECHANICAL_CHECK: &str = "blocking = true\nhow = \"Always passes.\"\nrun = [\"true\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-push\"\n";
+const FAILING_CHECK: &str = "blocking = true\nhow = \"Always fails.\"\nrun = [\"sh\", \"-c\", \"echo first; echo second; echo boom >&2; exit 1\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-push\"\n";
+const SOFT_CHECK: &str = "blocking = false\nhow = \"Fails but does not block.\"\nrun = [\"sh\", \"-c\", \"exit 1\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-push\"\n";
+const GHOST_CHECK: &str = "blocking = true\nhow = \"Binary does not exist.\"\nrun = [\"omhl-ghost-binary\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-push\"\n";
 const MANUAL_CHECK: &str =
     "blocking = false\nhow = \"Review it by hand.\"\n\n[when]\nevent = \"before-merge\"\n";
 const GUIDELINE: &str = "kind = \"business\"\ntext = \"Be brief.\"\n";
 const SPEC_PART: &str = "## Objetivo\n\nGuardar o dinheiro em centavos.\n\n## Diretivas e premissas aplicáveis\n\n- premises.p1\n\n## Comportamentos\n\n- CMP-001: o sistema guarda o valor em centavos.\n\n## Critérios de aceitação\n\n- CA-001: o valor 1,50 vira 150.\n\n## Fora de escopo\n\nMoedas.\n";
 const SESSION_DECISION: &str = r#"{"items":[{"body":{"kind":"node","id":"decisions.d1","type":"decision","data":{"text":"Use integers.","evidence":[{"source":"docs","summary":"Cents are integers."}]}}},{"body":{"kind":"relation","relation_type":"supports","from":"premises.p1","to":"decisions.d1"}}]}"#;
 const SESSION_GAP: &str = r#"{"items":[{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}}]}"#;
-const DEVELOP_MARK: &str = "omhl-develop-mark v1\n";
+const NATIVE_WORKFLOW: &str = "version = 1\n\n[native]\nchecks = [\"checks.run-tests\", \"checks.ci-green-before-merge\", \"checks.verify-review-comment-anchoring\"]\n";
+const INVALID_WORKFLOW: &str = "version = 1\n\n[native]\nchecks = [\"checks.unknown\"]\n";
+const COMMIT_MARK: &str = "omhl-commit-mark v1\n";
 
 // Parser dos blocos
 
@@ -434,13 +436,31 @@ impl Fixture {
                 fixture.seed();
                 fixture.init_git();
             }
+            "git-develop-exception" => {
+                fixture.write(".omhl/workflow.toml", DEVELOP_WORKFLOW);
+                fixture.seed();
+                fixture.init_git();
+            }
+            "natives" | "invalid-workflow" => {
+                let workflow = if name == "natives" {
+                    NATIVE_WORKFLOW
+                } else {
+                    INVALID_WORKFLOW
+                };
+                fixture.write(".omhl/workflow.toml", workflow);
+                fixture.seed();
+                fixture.init_git();
+            }
             "spec" => {
                 fixture.seed();
                 fixture.init_git();
                 fixture.omhl_ok(&["spec", "init", "work-items.w1", "x"]);
-                fixture.write(".omhl/specs/wi-w1__x/parte-01.md", SPEC_PART);
+                fixture.write(".omhl/specs/wi-w1__x/part-01.md", SPEC_PART);
             }
-            "checks" | "retire-check" | "dirty-checks" => {
+            "checks" | "native-checks" | "retire-check" | "dirty-checks" => {
+                if name == "native-checks" {
+                    fixture.write(".omhl/workflow.toml", NATIVE_WORKFLOW);
+                }
                 fixture.write(".omhl/checks/ok.toml", MECHANICAL_CHECK);
                 fixture.write(".omhl/checks/review.toml", MANUAL_CHECK);
                 fixture.seed();
@@ -472,11 +492,12 @@ impl Fixture {
                 fs::remove_file(fixture.dir().join(".omhl/guidelines/brief.toml"))
                     .expect("the guideline file is removed");
             }
-            "develop-mark" => {
+            "commit-mark" => {
+                fixture.write(".omhl/workflow.toml", DEVELOP_WORKFLOW);
                 fixture.seed();
                 fixture.init_git();
                 fixture.git(&["switch", "-c", "develop"]);
-                fixture.write(".git/omhl-develop-mark", DEVELOP_MARK);
+                fixture.write(".git/omhl-commit-mark", COMMIT_MARK);
             }
             other => return Err(format!("unknown fixture `{other}`")),
         }
@@ -750,8 +771,8 @@ fn text_normalizer() -> Normalizer {
 
 #[test]
 fn it_should_match_check_run_text_durations_and_short_snapshot_against_placeholders() {
-    let expected = "✔ before-pr · work-items.w1 · recorded (git-commit <snapshot>)\n  ✘ checks.bad · blocking · exit 1 · <s>\n  ✔ checks.ok  passed  <ms>";
-    let obtained = "✔ before-pr · work-items.w1 · recorded (git-commit c43356d)\n  ✘ checks.bad · blocking · exit 1 · 2.6s\n  ✔ checks.ok  passed  12ms";
+    let expected = "✔ before-push · work-items.w1 · recorded (git-commit <snapshot>)\n  ✘ checks.bad · blocking · exit 1 · <s>\n  ✔ checks.ok  passed  <ms>";
+    let obtained = "✔ before-push · work-items.w1 · recorded (git-commit c43356d)\n  ✘ checks.bad · blocking · exit 1 · 2.6s\n  ✔ checks.ok  passed  12ms";
 
     assert!(text_normalizer().same(expected, obtained));
 }

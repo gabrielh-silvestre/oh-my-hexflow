@@ -1,8 +1,9 @@
-use hexlog::Author;
+use hexlog::{Author, SemanticId};
 use serde_json::Value;
 
 use crate::error::{OmhlError, RuleCode};
 use crate::guard::{GUIDELINE_RETIRE_CLIENT, known_role};
+use crate::provider::Strategy;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -26,14 +27,27 @@ pub enum Action {
         note: Option<String>,
     },
     Render,
-    GatePr {
+    GateDelivery {
         work_item: String,
+        base: Option<String>,
     },
     GateWorktree {
         branch: String,
     },
     Close {
         work_item: String,
+        note: Option<String>,
+        base: Option<String>,
+    },
+    CloseFailedDelivery {
+        work_item: String,
+        note: String,
+        base: Option<String>,
+    },
+    Abandon {
+        work_item: String,
+        reason: String,
+        note: String,
     },
     Verify,
     Load {
@@ -51,7 +65,7 @@ pub enum Action {
         id: String,
         by: Option<String>,
     },
-    ConsumeDevelopMark,
+    ConsumeCommitMark,
     Byproduct {
         check: String,
         work_item: String,
@@ -81,6 +95,12 @@ pub enum Action {
     ReportSessions {
         work_items: Vec<String>,
     },
+    Merge {
+        work_item: SemanticId,
+        strategy: Strategy,
+        force_note: Option<String>,
+        base: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +113,7 @@ pub enum CheckTarget {
 pub struct Caller {
     pub client: &'static str,
     pub agent: &'static str,
+    pub owner_override: bool,
 }
 
 impl Caller {
@@ -100,6 +121,7 @@ impl Caller {
         Caller {
             client: "cli",
             agent: "user",
+            owner_override: false,
         }
     }
 
@@ -110,10 +132,10 @@ impl Caller {
         Caller {
             client: "cli",
             agent: "claude",
+            owner_override: false,
         }
     }
 
-    /// (ADR 0007: ).
     pub fn cli_with_role(claude_code: bool, role: Option<&str>) -> Result<Caller, OmhlError> {
         match (claude_code, role) {
             (true, None) => Ok(Caller::cli_under_claude_code()),
@@ -132,6 +154,7 @@ impl Caller {
         Caller {
             client: "hook",
             agent: "hook",
+            owner_override: false,
         }
     }
 
@@ -139,6 +162,7 @@ impl Caller {
         Caller {
             client: "loader",
             agent: "loader",
+            owner_override: false,
         }
     }
 
@@ -146,6 +170,7 @@ impl Caller {
         Caller {
             client: GUIDELINE_RETIRE_CLIENT,
             agent,
+            owner_override: false,
         }
     }
 
@@ -153,6 +178,7 @@ impl Caller {
         Caller {
             client: "executor",
             agent: "executor",
+            owner_override: false,
         }
     }
 

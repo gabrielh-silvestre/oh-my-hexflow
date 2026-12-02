@@ -11,7 +11,7 @@ use support::git::{GitRepo, git_in};
 use support::omhl::{
     FIELD_NOT_TEXT, ID_PREFIX_RULE, LIMIT_RULE, OUTCOME_RULE, TYPE_NOT_DEFINED, WHERE_RULE,
     decision_data, divergence_wires, divergence_work_item_wires, list_refusal, project_dir_refusal,
-    work_item_data,
+    typed_work_item_data,
 };
 use support::project::Project;
 use tempfile::TempDir;
@@ -23,7 +23,15 @@ const LINT_TOML: &str =
 const RUN_TESTS: &str = "checks.run-tests";
 const CI_GREEN: &str = "checks.ci-green-before-merge";
 const COMMANDS: [&str; 9] = [
-    "list", "get", "append", "attest", "render", "gate-pr", "close", "verify", "hook",
+    "list",
+    "get",
+    "append",
+    "attest",
+    "render",
+    "gate-delivery",
+    "close",
+    "verify",
+    "hook",
 ];
 
 fn run(args: &[&str]) -> Output {
@@ -94,7 +102,7 @@ fn append_in(project: &Project, id: &str, type_name: &str, data: &Value) -> Chil
 }
 
 fn open_work_item(project: &Project) {
-    let appended = append_in(project, W1, "work-item", &work_item_data("t"));
+    let appended = append_in(project, W1, "work-item", &typed_work_item_data("t"));
 
     assert_eq!(appended.code, Some(0), "stderr: {}", appended.stderr);
 }
@@ -113,6 +121,14 @@ fn in_project_raw(project: &Project, args: &[&str]) -> Cmd {
 // Roteamento e uso
 
 #[test]
+fn it_should_list_gate_delivery_in_help() {
+    let output = omhl(&["--help"]).run();
+
+    let words = first_help_words(&output.stdout);
+    assert!(words.contains(&"gate-delivery"), "help lists gate-delivery");
+}
+
+#[test]
 fn it_should_list_the_commands_in_help() {
     let output = omhl(&["--help"]).run();
 
@@ -122,7 +138,7 @@ fn it_should_list_the_commands_in_help() {
         assert!(words.contains(&command), "help lists {command}");
     }
     assert!(!output.stdout.contains("sync"), "help does not cite sync");
-    assert!(!output.stdout.contains("mcp"), "help does not cite mcp");
+    assert!(!words.contains(&"mcp"), "help does not list an mcp command");
 }
 
 #[test]
@@ -421,27 +437,34 @@ fn it_should_print_the_render_json() {
 // Fluxo do pull request num repositório real
 
 #[test]
-fn it_should_evaluate_and_close_a_pull_request_in_a_real_repo() {
+fn it_should_evaluate_and_refuse_to_close_a_pull_request_in_a_real_repo() {
     let project = Project::new("acme");
-    let head = commit_marker(&project);
+    project.enable_natives(&[RUN_TESTS, CI_GREEN]);
+    commit_marker(&project);
     open_work_item(&project);
 
-    let gate = in_project(&project, &["gate-pr", W1]).run();
+    let gate = in_project(&project, &["gate-delivery", W1]).run();
     let close = in_project(&project, &["close", W1]).run();
     let fetched = in_project(&project, &["get", W1]).run();
 
     let node = json_line(&fetched.stdout)["node"].clone();
-    assert_eq!([gate.code, close.code, fetched.code], [Some(0); 3]);
-    assert_eq!(json_line(&gate.stdout)["gate"], json!("pull-request"));
+    assert_eq!(
+        [gate.code, close.code, fetched.code],
+        [Some(0), Some(1), Some(0)]
+    );
+    assert_eq!(json_line(&gate.stdout)["gate"], json!("delivery"));
     assert_eq!(json_line(&gate.stdout)["passed"], json!(false));
-    assert_eq!(json_line(&close.stdout)["report"]["passed"], json!(false));
-    assert_eq!(node["data"]["status"], json!("closed"));
-    assert_eq!(node["data"]["gate"]["snapshot"]["id"], json!(head));
+    assert_eq!(
+        json_line(&close.stderr)["error"]["code"],
+        json!("close-refused")
+    );
+    assert_eq!(node["data"]["status"], json!("open"));
 }
 
 #[test]
 fn it_should_attest_both_required_checks_and_pass_the_gate_in_a_real_repo() {
     let project = Project::new("acme");
+    project.enable_natives(&[RUN_TESTS, CI_GREEN]);
     let head = commit_marker(&project);
     open_work_item(&project);
 
@@ -459,7 +482,7 @@ fn it_should_attest_both_required_checks_and_pass_the_gate_in_a_real_repo() {
         ],
     )
     .run();
-    let gate = in_project(&project, &["gate-pr", W1]).run();
+    let gate = in_project(&project, &["gate-delivery", W1]).run();
     let gate_json = json_line(&gate.stdout);
     let questions: Vec<(&str, bool)> = gate_json["questions"]
         .as_array()

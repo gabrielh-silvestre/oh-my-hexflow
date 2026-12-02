@@ -16,10 +16,11 @@ use support::child::{Cmd, Output as OmhlOutput, omhl_json};
 use support::git::{
     expect_git_success, git_command_with_env, git_ok, git_with_env, write_executable,
 };
+use support::project::DEVELOP_WORKFLOW;
 use tempfile::TempDir;
 
 const BEFORE_COMMIT: &str = "before-commit";
-const BEFORE_PR: &str = "before-pr";
+const BEFORE_PR: &str = "before-push";
 const BEFORE_MERGE: &str = "before-merge";
 
 const RED_RUN: &str = r#"["sh", "-c", "exit 1"]"#;
@@ -30,7 +31,7 @@ const CI_DIRECT_RUN: &str = r#"["gh", "pr", "checks"]"#;
 
 const WORK_ITEM: &str = "work-items.w1";
 const WORK_ITEM_BRANCH: &str = "feat/wi-w1__x";
-const OPEN_WORK_ITEM: &str = r#"{"items":[{"body":{"kind":"node","id":"work-items.w1","type":"work-item","data":{"title":"t","status":"open"}}}]}"#;
+const OPEN_WORK_ITEM: &str = r#"{"items":[{"body":{"kind":"node","id":"work-items.w1","type":"work-item","data":{"title":"t","status":"open","type":"chore"}}}]}"#;
 
 const GATE: &str = "checks.gate";
 const PR: &str = "checks.pr";
@@ -41,7 +42,7 @@ const SLOW: &str = "checks.slow";
 const FAKE_GH: &str = "#!/bin/sh\necho 'all checks passed'\nexit 0\n";
 
 const BRANCH_PROTECTED_HINT: &str =
-    "main receives no direct changes; create a branch type/wi-<id>__<slug>";
+    "main receives no direct changes; create a branch <type>/wi-<id>__<slug>";
 const PUSH_TO_MAIN_HINT: &str = "main receives no direct pushes; open a pull request";
 const PUSH_REF_NOT_CHECKED_OUT_HINT: &str =
     "push refs/heads/feat/wi-w2__y from its own worktree; the pre-push hook attests only HEAD";
@@ -433,10 +434,10 @@ struct NoVerifyFlow {
     commit: Output,
     push: Output,
     merge_run: OmhlOutput,
-    gate_pr: OmhlOutput,
+    gate_delivery: OmhlOutput,
 }
 
-/// O Act do cenário de ponta a ponta: commit com `--no-verify`, push pelo hook, `before-merge` e `gate-pr`.
+/// O Act do cenário de ponta a ponta: commit com `--no-verify`, push pelo hook, `before-merge` e `gate-delivery`.
 fn no_verify_flow(e: &E2e) -> NoVerifyFlow {
     e.stage(&e.r, "n", "n\n");
     let commit = e.git(&e.r, &["commit", "--no-verify", "-m", "n"]);
@@ -444,12 +445,12 @@ fn no_verify_flow(e: &E2e) -> NoVerifyFlow {
     let merge_run = e
         .omhl(&["check", "run", "--format", "json", "--event", BEFORE_MERGE])
         .run();
-    let gate_pr = e.omhl(&["gate-pr", WORK_ITEM]).run();
+    let gate_delivery = e.omhl(&["gate-delivery", WORK_ITEM]).run();
     NoVerifyFlow {
         commit,
         push,
         merge_run,
-        gate_pr,
+        gate_delivery,
     }
 }
 
@@ -609,7 +610,7 @@ fn it_should_block_a_commit_with_a_path_while_another_tracked_file_is_modified()
 }
 
 #[test]
-fn it_should_fire_before_pr_on_push_to_a_local_remote() {
+fn it_should_fire_before_push_on_push_to_a_local_remote() {
     let e = E2e::with_remote(&[green_gate(), pr_check()]);
     e.stage(&e.r, "h", "y\n");
     e.git_ok(&e.r, &["commit", "-m", "h"]);
@@ -632,7 +633,7 @@ fn it_should_fire_before_pr_on_push_to_a_local_remote() {
 }
 
 #[test]
-fn it_should_fail_the_pull_request_gate_for_a_commit_made_with_no_verify() {
+fn it_should_fail_the_delivery_gate_for_a_commit_made_with_no_verify() {
     let e = E2e::with_remote(&[green_gate(), pr_check(), merge_check()]);
 
     let flow = no_verify_flow(&e);
@@ -656,14 +657,21 @@ fn it_should_fail_the_pull_request_gate_for_a_commit_made_with_no_verify() {
         flow.merge_run.stderr
     );
     assert_eq!(
-        flow.gate_pr.code,
+        flow.gate_delivery.code,
         Some(0),
         "stderr: {}",
-        flow.gate_pr.stderr
+        flow.gate_delivery.stderr
     );
-    let report = json_line(&flow.gate_pr.stdout);
-    assert_eq!(report["gate"], json!("pull-request"));
+    let report = json_line(&flow.gate_delivery.stdout);
+    assert_eq!(report["gate"], json!("delivery"));
     assert_eq!(report["passed"], json!(false));
+    let gate_question = report["questions"]
+        .as_array()
+        .expect("the gate has questions")
+        .iter()
+        .find(|question| question["label"] == GATE)
+        .unwrap_or_else(|| panic!("the gate asks {GATE}: {report}"));
+    assert_eq!(gate_question["passed"], json!(false), "{report}");
     let tree = e.tree_of_head(&e.r);
     assert!(
         e.attestations(GATE)
@@ -681,18 +689,23 @@ fn it_should_recover_the_missing_attestation_by_running_the_event_manually_on_a_
     let commit_run = e
         .omhl(&["check", "run", "--format", "json", "--event", BEFORE_COMMIT])
         .run();
-    let gate_pr = e.omhl(&["gate-pr", WORK_ITEM]).run();
+    let gate_delivery = e.omhl(&["gate-delivery", WORK_ITEM]).run();
 
     assert_eq!(status, "");
     assert_eq!(commit_run.code, Some(0), "stderr: {}", commit_run.stderr);
     let tree = snapshot("git-tree", &e.tree_of_head(&e.r));
     assert!(has_passed_at(&e.attestations(GATE), &tree));
-    assert_eq!(gate_pr.code, Some(0), "gate-pr: {}", gate_pr.stderr);
-    assert_eq!(json_line(&gate_pr.stdout)["passed"], json!(true));
+    assert_eq!(
+        gate_delivery.code,
+        Some(0),
+        "gate-delivery: {}",
+        gate_delivery.stderr
+    );
+    assert_eq!(json_line(&gate_delivery.stdout)["passed"], json!(true));
 }
 
 #[test]
-fn it_should_pass_the_pull_request_gate_after_the_hooks_attested_the_head_tree_and_commit() {
+fn it_should_pass_the_delivery_gate_after_the_hooks_attested_the_head_tree_and_commit() {
     let e = E2e::with_remote(&[green_gate(), pr_check(), merge_check()]);
     e.stage(&e.r, "h", "y\n");
 
@@ -701,7 +714,7 @@ fn it_should_pass_the_pull_request_gate_after_the_hooks_attested_the_head_tree_a
     let merge_run = e
         .omhl(&["check", "run", "--format", "json", "--event", BEFORE_MERGE])
         .run();
-    let gate_pr = e.omhl(&["gate-pr", WORK_ITEM]).run();
+    let gate_delivery = e.omhl(&["gate-delivery", WORK_ITEM]).run();
 
     assert_eq!(
         commit.status.code(),
@@ -716,8 +729,13 @@ fn it_should_pass_the_pull_request_gate_after_the_hooks_attested_the_head_tree_a
         text(&push.stderr)
     );
     assert_eq!(merge_run.code, Some(0), "stderr: {}", merge_run.stderr);
-    assert_eq!(gate_pr.code, Some(0), "stderr: {}", gate_pr.stderr);
-    assert_eq!(json_line(&gate_pr.stdout)["passed"], json!(true));
+    assert_eq!(
+        gate_delivery.code,
+        Some(0),
+        "stderr: {}",
+        gate_delivery.stderr
+    );
+    assert_eq!(json_line(&gate_delivery.stdout)["passed"], json!(true));
     let tree = snapshot("git-tree", &e.tree_of_head(&e.r));
     let commit_snap = snapshot("git-commit", &e.head(&e.r));
     assert!(has_passed_at(&e.attestations(GATE), &tree));
@@ -996,12 +1014,15 @@ fn it_should_leave_no_orphan_when_the_git_process_is_killed_during_the_hook() {
 }
 
 #[test]
-fn it_should_delete_the_develop_mark_only_after_the_first_commit_on_develop() {
+fn it_should_delete_the_commit_mark_only_after_the_first_commit_on_develop() {
     let e = E2e::new(&[green_gate()]);
     e.git_ok(&e.r, &["switch", "-c", "develop"]);
+    e.write(&e.r, ".omhl/workflow.toml", DEVELOP_WORKFLOW);
+    e.git_ok(&e.r, &["add", ".omhl/workflow.toml"]);
+    e.git_ok(&e.r, &["commit", "--no-verify", "-m", "declare develop"]);
     let git_dir = PathBuf::from(e.git_ok(&e.r, &["rev-parse", "--absolute-git-dir"]));
-    let mark = git_dir.join("omhl-develop-mark");
-    fs::write(&mark, "omhl-develop-mark v1\n").expect("write the develop mark");
+    let mark = git_dir.join("omhl-commit-mark");
+    fs::write(&mark, "omhl-commit-mark v1\n").expect("write the commit mark");
     e.stage(&e.r, "d", "d\n");
 
     let aborted = e.git(&e.r, &["commit", "-m", ""]);

@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use omhl::project::layout::NOTES_GITIGNORE_CONTENT;
 use serde_json::{Value, json};
 use support::child::{Output as Child, omhl, omhl_json};
 use support::git::git_in;
@@ -760,6 +761,24 @@ fn it_should_deny_a_frozen_spec_when_the_workflow_file_is_invalid_and_specs_dir_
 
     let reason = denied_reason(&output);
     assert!(reason.contains(FROZEN), "reason: {reason}");
+}
+
+#[test]
+fn it_should_deny_a_frozen_spec_under_the_custom_dir_of_head_when_the_workflow_file_on_disk_is_unreadable()
+ {
+    let repo = Repo::with_files(&[(".omhl/workflow.toml", CUSTOM_WORKFLOW)]);
+    repo.branch(BRANCH);
+    repo.seed(CUSTOM_SPECS, "parte-01.md");
+    fs::write(
+        repo.main.join(".omhl/workflow.toml"),
+        [0xff_u8, 0xfe, 0x00, 0xc3],
+    )
+    .expect("the unreadable bytes are written");
+
+    let output = repo.hook_in_main("Edit", &repo.folder(CUSTOM_SPECS).join("parte-01.md"));
+
+    let reason = denied_reason(&output);
+    assert!(reason.starts_with(FROZEN), "reason: {reason}");
 }
 
 #[test]
@@ -2815,4 +2834,336 @@ fn it_should_deny_an_edit_whose_old_text_only_fits_the_marker_after_the_crlf_is_
     );
 
     marker_reason(&output, &path);
+}
+
+// Famílias de nome: `part-`/`amendment-` e `parte-`/`emenda-`
+
+#[test]
+fn it_should_allow_the_first_english_amendment_in_a_folder_with_part_01() {
+    let repo = Repo::new();
+    repo.branch(BRANCH);
+    repo.seed(DEFAULT_SPECS, "part-01.md");
+
+    let output = repo.hook_in_main("Write", &repo.spec_file("amendment-01.md"));
+
+    assert_allowed(&output);
+}
+
+#[test]
+fn it_should_deny_a_portuguese_amendment_in_a_folder_with_part_01_and_name_the_english_one() {
+    let repo = Repo::new();
+    repo.branch(BRANCH);
+    repo.seed(DEFAULT_SPECS, "part-01.md");
+
+    let output = repo.hook_in_main("Write", &repo.spec_file("emenda-01.md"));
+
+    let reason = denied_reason(&output);
+    let expected = repo.spec_file("amendment-01.md");
+    assert!(reason.contains(FROZEN), "reason: {reason}");
+    assert!(
+        reason.contains(&expected.to_string_lossy().into_owned()),
+        "reason: {reason}"
+    );
+}
+
+#[test]
+fn it_should_deny_a_new_english_part_in_a_folder_with_part_01() {
+    let repo = Repo::new();
+    repo.branch(BRANCH);
+    repo.seed(DEFAULT_SPECS, "part-01.md");
+
+    let output = repo.hook_in_main("Write", &repo.spec_file("part-02.md"));
+
+    assert!(denied_reason(&output).contains(FROZEN));
+}
+
+#[test]
+fn it_should_deny_an_english_amendment_in_a_folder_with_parte_01_and_name_the_portuguese_one() {
+    let repo = Repo::new();
+    repo.branch(BRANCH);
+    repo.seed(DEFAULT_SPECS, "parte-01.md");
+
+    let output = repo.hook_in_main("Write", &repo.spec_file("amendment-01.md"));
+
+    let reason = denied_reason(&output);
+    let expected = repo.spec_file("emenda-01.md");
+    assert!(
+        reason.contains(&expected.to_string_lossy().into_owned()),
+        "reason: {reason}"
+    );
+}
+
+#[test]
+fn it_should_deny_a_new_portuguese_part_in_a_folder_with_parte_01() {
+    let repo = Repo::new();
+    repo.branch(BRANCH);
+    repo.seed(DEFAULT_SPECS, "parte-01.md");
+
+    let output = repo.hook_in_main("Write", &repo.spec_file("parte-02.md"));
+
+    assert!(denied_reason(&output).contains(FROZEN));
+}
+
+#[test]
+fn it_should_count_both_families_for_the_next_amendment_number() {
+    let repo = Repo::new();
+    repo.branch(BRANCH);
+    repo.seed(DEFAULT_SPECS, "part-01.md");
+    repo.seed(DEFAULT_SPECS, "amendment-01.md");
+    repo.seed(DEFAULT_SPECS, "emenda-02.md");
+
+    let output = repo.hook_in_main("Write", &repo.spec_file("amendment-03.md"));
+
+    assert_allowed(&output);
+}
+
+#[test]
+fn it_should_deny_an_english_amendment_that_reuses_a_number_of_the_other_family() {
+    let repo = Repo::new();
+    repo.branch(BRANCH);
+    repo.seed(DEFAULT_SPECS, "part-01.md");
+    repo.seed(DEFAULT_SPECS, "emenda-02.md");
+
+    let output = repo.hook_in_main("Write", &repo.spec_file("amendment-02.md"));
+
+    let reason = denied_reason(&output);
+    let expected = repo.spec_file("amendment-03.md");
+    assert!(
+        reason.contains(&expected.to_string_lossy().into_owned()),
+        "reason: {reason}"
+    );
+}
+
+// A pasta de notas nasce com o `.gitignore`, uma vez
+
+fn note_file(project: &Project) -> PathBuf {
+    project.dir().join(".omhl/notes/a.md")
+}
+
+fn notes_gitignore(project: &Project) -> PathBuf {
+    project.dir().join(".omhl/notes/.gitignore")
+}
+
+fn hook_on_note(project: &Project, tool: &str, file_path: &Path) -> Child {
+    run_spec_lock(project.xdg(), &payload(project.dir(), tool, file_path))
+}
+
+fn assert_notes_gitignore_born(project: &Project) {
+    let written = fs::read_to_string(notes_gitignore(project)).expect("the gitignore exists");
+    let lines: Vec<&str> = written.lines().collect();
+
+    assert_eq!(written, NOTES_GITIGNORE_CONTENT);
+    assert_eq!(lines.last(), Some(&"*"));
+    assert_eq!(lines.iter().filter(|line| line.starts_with('#')).count(), 2);
+    assert!(written.contains("once"), "text: {written}");
+    assert!(
+        written.contains("Edit or delete it to version the notes"),
+        "text: {written}"
+    );
+    assert!(written.contains("never recreates"), "text: {written}");
+    assert!(!written.contains("do not edit"), "text: {written}");
+}
+
+#[test]
+fn it_should_create_the_notes_gitignore_when_write_targets_a_note_in_a_new_folder() {
+    let project = Project::new("acme");
+
+    let output = hook_on_note(&project, "Write", &note_file(&project));
+
+    assert_allowed(&output);
+    assert_notes_gitignore_born(&project);
+}
+
+#[test]
+fn it_should_create_the_notes_gitignore_when_edit_targets_a_note_in_a_new_folder() {
+    let project = Project::new("acme");
+
+    let output = hook_on_note(&project, "Edit", &note_file(&project));
+
+    assert_allowed(&output);
+    assert_notes_gitignore_born(&project);
+}
+
+#[test]
+fn it_should_create_the_notes_gitignore_when_multi_edit_targets_a_note_in_a_new_folder() {
+    let project = Project::new("acme");
+
+    let output = hook_on_note(&project, "MultiEdit", &note_file(&project));
+
+    assert_allowed(&output);
+    assert_notes_gitignore_born(&project);
+}
+
+#[test]
+fn it_should_create_the_notes_gitignore_without_git_in_the_hook_path() {
+    let project = Project::new("acme");
+
+    let (output, git_called) = run_with_nothing_openable(&project, &note_file(&project));
+
+    assert_allowed(&output);
+    assert_notes_gitignore_born(&project);
+    assert!(!git_called, "git was consulted for a note path");
+}
+
+#[test]
+fn it_should_not_create_the_gitignore_when_the_notes_folder_already_exists_without_it() {
+    let project = Project::new("acme");
+    fs::create_dir_all(project.dir().join(".omhl/notes")).expect("notes folder is created");
+
+    let output = hook_on_note(&project, "Write", &note_file(&project));
+
+    assert_allowed(&output);
+    assert!(!notes_gitignore(&project).exists());
+}
+
+#[test]
+fn it_should_leave_an_edited_notes_gitignore_as_it_was() {
+    let project = Project::new("acme");
+    fs::create_dir_all(project.dir().join(".omhl/notes")).expect("notes folder is created");
+    fs::write(notes_gitignore(&project), "*.tmp\n").expect("gitignore is written");
+
+    let output = hook_on_note(&project, "Write", &note_file(&project));
+
+    assert_allowed(&output);
+    assert_eq!(
+        fs::read_to_string(notes_gitignore(&project)).expect("the gitignore exists"),
+        "*.tmp\n"
+    );
+}
+
+#[test]
+fn it_should_not_recreate_a_deleted_notes_gitignore_when_the_folder_has_other_notes() {
+    let project = Project::new("acme");
+    fs::create_dir_all(project.dir().join(".omhl/notes")).expect("notes folder is created");
+    fs::write(project.dir().join(".omhl/notes/other.md"), "note").expect("note is written");
+
+    let output = hook_on_note(&project, "Write", &note_file(&project));
+
+    assert_allowed(&output);
+    assert!(!notes_gitignore(&project).exists());
+}
+
+#[test]
+fn it_should_create_nothing_for_a_note_path_without_a_valid_marker_above() {
+    let bare = TempDir::new().expect("bare directory is created");
+    let xdg = TempDir::new().expect("data directory is created");
+
+    let output = run_spec_lock(
+        xdg.path(),
+        &payload(bare.path(), "Write", &bare.path().join(".omhl/notes/a.md")),
+    );
+
+    assert_allowed(&output);
+    assert!(!bare.path().join(".omhl").exists());
+}
+
+#[test]
+fn it_should_create_nothing_for_a_path_that_only_resembles_the_notes_folder() {
+    for note in [
+        ".omhl/notes-x/a.md",
+        ".omhl/note/a.md",
+        "src/.omhl/notes/a.md",
+        ".omhl/notes/../a.md",
+    ] {
+        let project = Project::new("acme");
+
+        let output = hook_on_note(&project, "Write", &project.dir().join(note));
+
+        assert_allowed(&output);
+        assert!(!project.dir().join(".omhl").exists(), "{note}");
+        assert!(!project.dir().join("src").exists(), "{note}");
+    }
+}
+
+#[test]
+fn it_should_warn_and_allow_the_note_when_the_notes_folder_cannot_be_created() {
+    let project = Project::new("acme");
+    fs::write(project.dir().join(".omhl"), "not a directory").expect("blocker file is written");
+
+    let output = hook_on_note(&project, "Write", &note_file(&project));
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert!(output.stdout.is_empty(), "stdout: {}", output.stdout);
+    // `.omhl` sendo arquivo também impede resolver o caminho físico, então o aviso vem depois do `path-unresolvable`.
+    let codes: Vec<Value> = output
+        .stderr
+        .lines()
+        .map(|line| json_line(line)["error"]["code"].clone())
+        .collect();
+    assert!(
+        codes.contains(&json!("notes-folder-unwritable")),
+        "stderr: {}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_print_path_unresolvable_and_allow_a_note_whose_physical_path_cannot_be_resolved() {
+    let project = Project::new("acme");
+    fs::create_dir_all(project.dir().join(".omhl/notes")).expect("notes folder is created");
+    let looping = note_file(&project);
+    link(Path::new("a.md"), &looping);
+
+    let output = hook_on_note(&project, "Write", &looping);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert!(output.stdout.is_empty(), "stdout: {}", output.stdout);
+    assert_eq!(
+        json_line(&output.stderr)["error"]["code"],
+        json!("path-unresolvable")
+    );
+}
+
+#[test]
+fn it_should_allow_a_write_of_the_main_workflow_file_that_raises_the_spec_line_limit() {
+    let repo = frozen_workflow_repo(Some(EXPLICIT_DEFAULT_WORKFLOW));
+
+    let output = hook_input(
+        &repo,
+        &repo.main,
+        "Write",
+        write_input(
+            &main_workflow(&repo),
+            "version = 1\n\n[specs]\ndir = \".omhl/specs\"\nmax_lines = 900\n",
+        ),
+    );
+
+    assert_allowed(&output);
+}
+
+#[test]
+fn it_should_allow_an_edit_of_a_check_file_that_turns_blocking_off_while_a_spec_is_frozen() {
+    let repo = Repo::with_files(&[(".omhl/checks/x.toml", "blocking = true\n")]);
+    repo.branch(BRANCH);
+
+    let output = hook_input(
+        &repo,
+        &repo.main,
+        "Edit",
+        edit_input(
+            &repo.main.join(".omhl/checks/x.toml"),
+            "blocking = true",
+            "blocking = false",
+            None,
+        ),
+    );
+
+    assert_allowed(&output);
+}
+
+// `[interview]` fica fora do freio: editar o limiar ou um peso não é recusado
+
+const INTERVIEW_BEFORE: &str = "version = 1\n\n[interview]\nthreshold = 0.2\n\n[interview.weights]\nobjective = 0.35\nconstraints = 0.25\nsuccess = 0.25\ncontext = 0.15\n";
+const INTERVIEW_AFTER: &str = "version = 1\n\n[interview]\nthreshold = 0.5\n\n[interview.weights]\nobjective = 0.45\nconstraints = 0.25\nsuccess = 0.20\ncontext = 0.10\n";
+
+#[test]
+fn it_should_allow_raising_the_interview_threshold_and_changing_a_weight_in_the_workflow_file() {
+    let repo = Repo::with_files(&[(".omhl/workflow.toml", INTERVIEW_BEFORE)]);
+    repo.branch(BRANCH);
+    let workflow = repo.main.join(".omhl/workflow.toml");
+    fs::write(&workflow, INTERVIEW_AFTER).expect("workflow.toml is edited");
+
+    let output = repo.hook_in_main("Write", &workflow);
+
+    assert_allowed(&output);
 }

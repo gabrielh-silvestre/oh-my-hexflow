@@ -1,0 +1,65 @@
+# Plugin and project boundary
+
+The plugin brings behavior to every project that installs it. This page says, for each behavior, whether it belongs to the plugin, to a choice the project makes, or to this repository alone. Terms are in [GLOSSARY.md](../GLOSSARY.md).
+
+## Method
+
+What the plugin imposes on every project that uses it: a premise confirmed by a human before anything rests on it, a decision anchored on a guideline or a premise, a spec that is frozen once approved, the history kept in a graph, and the roles of the agents.
+
+A project does not turn a Method behavior off. Changing one is a change of the plugin itself. It lives in the plugin (skills, agents, hooks) and in the `omhl` binary.
+
+## Optional default configuration
+
+What the project chooses. It stays off until the project turns it on, unless its row in the table below says it is on by default; then the project can change it in its `.omhl/`. The default is a suggestion of the plugin, never an obligation: a project that does not copy the example of a behavior that is off does not get it.
+
+The example lives in `plugin/examples/` (see [its README](../plugin/examples/README.md)) or as a default inside the binary. The project's own copy lives in its `.omhl/`.
+
+## Exclusive to this repository
+
+What only this repository needs: its checks, its conventions and the language of its code and documents. It lives here, in `.omhl/`, `AGENTS.md` and the documents of the repository, and never in the plugin. A project that installs the plugin must not notice it.
+
+## When the class is unclear
+
+The owner decides. Until the owner chooses a class, the behavior is not planned, built or reviewed as if it had one. The delivery that moves a behavior from one class to another edits the row of that behavior in the table below, in the same delivery.
+
+The directive `.omhl/guidelines/boundary-classification.toml` carries this rule into the planning, the execution and the review.
+
+## Classification
+
+`Today` says how the code differs from that, and says `none` when the behavior is already where its class puts it.
+
+| Behavior | Class | Where it lives | Today |
+|---|---|---|---|
+| The lock of the spec | Method | The `spec-lock` hook of the plugin and the `omhl` binary | none |
+| The role hook of the agents | Method | The `agent-role` hook of the plugin and the matrix in the frontmatter of `plugin/agents/` | none |
+| The context injected at session start | Method | The `session-start` hook of the plugin, with the context rendered by the `omhl` binary from the graph | none |
+| The native checks | Optional default configuration | The native catalog of the binary, off until a project turns each one on | none |
+| The refusal of `close` | Method | The `omhl` binary, with the options and codes in the page of the command `close` of the plugin | none |
+| The guidelines `one-decision-per-turn` and `commit-policy` | Exclusive to this repository | The files `.omhl/guidelines/one-decision-per-turn.toml` and `commit-policy.toml` of this repository; the binary carries no guideline | none |
+| The branch name format | Optional default configuration | A default of the binary that `.omhl/workflow.toml` of the project can change | `<type>/wi-<id>__<slug>` unless `branch.format` declares another template; `main` is the only fixed name, and each other branch outside the format must be declared in `[[branch.exception]]` |
+| The matrix of requirements by prefix | Optional default configuration | A default of the binary that `require` in `[prefix.<type>]` of the `.omhl/workflow.toml` of the project adds to | On in every marked project: without a `workflow.toml`, the binary applies its own matrix |
+| The commit mark | Optional default configuration | The command `plugin/commands/omhl-commit-mark.md`, used only by a project that declares a `dry-run-with-mark` exception | Required by every `before-commit` run on a branch declared with `mode = "dry-run-with-mark"`; another `mode` of the exception does without it |
+| The hooks of `wt` | Exclusive to this repository | The `.config/wt.toml` of this repository, described in `CONTRIBUTING.md`; the plugin has no example of it | none |
+| The git hooks (`omhl hooks install`) | Optional default configuration | The command of the binary, run in each clone of a project that declares `[git] hooks = true` in its `.omhl/workflow.toml`; with that key, the session start warns when the clone's hooks are missing or outdated | The command installs a fixed set of git hooks: the project cannot pick one |
+| The use of GitHub | Optional default configuration | The `[provider]` table of the `.omhl/workflow.toml` of the project, which replaces the manual merge of the pull request with `omhl merge` | none |
+| The birth mark of a branch | Method | The `branch-birth` hook of the plugin, which freezes the spec of a new work item branch in every marked project | none |
+| The warning of a push to `main` | Method | The `command-guard` and `mcp-write-warning` hooks of the plugin, in every repository where the plugin is installed, marked or not | none |
+| The creation gate of a branch | Optional default configuration | The `command-guard` hook of the plugin, on when the `.omhl/workflow.toml` of the project declares `[creation_gate] enabled = true` | none |
+| The merge guards | Optional default configuration | The `command-guard` and `mcp-merge-guard` hooks of the plugin, on when the project declares `[provider]` | none |
+| The worktree folder line in `info/exclude` | Optional default configuration | The `omhl` binary, which writes the folder of `[worktree] dir` of the project's `.omhl/workflow.toml` | On in every marked project: without `[worktree] dir`, the binary uses `.worktrees` |
+| The language of the plugin texts | Method | The skills, agents and references of the plugin, written in English | none |
+| The language injected into the plugin agents | Method | The `subagent-start` hook of the plugin, which passes the `language` option of the plugin, or else the `language` setting of Claude Code, to each `oh-my-hexflow:*` agent | none |
+| The language and the emoji rule of the code | Exclusive to this repository | The directive `.omhl/guidelines/code-in-english-no-emoji.toml` | none |
+| The checks and the conventions of this repository | Exclusive to this repository | `.omhl/checks/`, `.omhl/guidelines/`, `AGENTS.md` and `CONTRIBUTING.md` | none |
+
+## Where text lives
+
+Each kind of text has one home, and each fact lives in one home only. The other side links to it and does not copy it.
+
+- `plugin/skills/*/references/`: what the agent consumes while it works, such as the reference of a command or the steps of a protocol.
+- `plugin/examples/`: the files a project copies into its `.omhl/`.
+- `docs/`: what describes the plugin and the binary to whoever studies them.
+- `README.md`: what whoever uses the plugin needs, including the [update notices](../README.md#avisos-de-atualização).
+- `CONTRIBUTING.md`: what whoever develops the plugin needs.
+
+The rule covers the text the plugin brings to a project and applies to every work item that follows. An obligation that holds only for this repository is not part of it: it lives in `.omhl/guidelines/` and, described as the class Exclusive to this repository, on this page.

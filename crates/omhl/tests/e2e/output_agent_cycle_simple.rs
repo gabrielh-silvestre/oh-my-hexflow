@@ -79,7 +79,7 @@ default_formats!(
 default_formats!(
     check_retire,
     plain(cycle::retire_check()),
-    &["check", "retire", ORPHAN_CHECK],
+    &["check", "retire", ORPHAN_CHECK, "--owner-override"],
     plain(Project::new("acme")),
     &["check", "retire", "checks.ghost-one"]
 );
@@ -224,7 +224,11 @@ fn it_should_open_the_check_sweep_text_with_the_swept_and_unreadable_counts() {
 fn it_should_print_the_retired_check() {
     let state = plain(cycle::retire_check());
 
-    let text = printed(&state, None, &["check", "retire", ORPHAN_CHECK]);
+    let text = printed(
+        &state,
+        None,
+        &["check", "retire", ORPHAN_CHECK, "--owner-override"],
+    );
 
     assert_eq!(
         lines_of(&text),
@@ -326,10 +330,10 @@ fn it_should_print_the_hooks_install_paths_without_a_warning() {
     assert_eq!(
         lines_of(&text),
         [
-            "✔ hooks install · 4 scripts".to_owned(),
+            "✔ hooks install · 5 scripts".to_owned(),
             format!("  hooks path: {}", text_at(&value, "hooks_path")),
             format!("  omhl: {}", text_at(&value, "omhl")),
-            "  scripts: pre-commit, pre-merge-commit, pre-push, post-commit".to_owned(),
+            "  scripts: pre-commit, pre-merge-commit, pre-push, post-commit, post-merge".to_owned(),
         ]
     );
 }
@@ -340,7 +344,7 @@ fn it_should_open_hooks_install_with_a_warning_symbol_and_the_warning_count() {
 
     let text = printed(&state, None, &["hooks", "install"]);
 
-    assert_eq!(first_line(&text), "⚠ hooks install · 4 scripts · 1 warning");
+    assert_eq!(first_line(&text), "⚠ hooks install · 5 scripts · 1 warning");
 }
 
 #[test]
@@ -392,10 +396,11 @@ fn it_should_align_the_hooks_install_labels_in_human() {
     assert_eq!(
         lines_of(&text),
         [
-            "✔ hooks install · 4 scripts".to_owned(),
+            "✔ hooks install · 5 scripts".to_owned(),
             format!("  hooks path: {}", text_at(&value, "hooks_path")),
             format!("  omhl:       {}", text_at(&value, "omhl")),
-            "  scripts:    pre-commit, pre-merge-commit, pre-push, post-commit".to_owned(),
+            "  scripts:    pre-commit, pre-merge-commit, pre-push, post-commit, post-merge"
+                .to_owned(),
         ]
     );
 }
@@ -449,7 +454,7 @@ fn it_should_print_the_spec_folder_and_part_and_ask_to_fill_the_sections() {
         [
             "✔ spec init · work-items.payroll · export-reports".to_owned(),
             format!("  dir: {dir}"),
-            format!("  path: {dir}/parte-01.md"),
+            format!("  path: {dir}/part-01.md"),
             "Next: fill in the five sections of the part file, then run omhl spec validate work-items.payroll."
                 .to_owned(),
         ]
@@ -469,7 +474,7 @@ fn it_should_align_the_spec_init_labels_in_human() {
 
     assert!(text.contains(&format!("\n  dir:  {dir}\n")), "{text}");
     assert!(
-        text.contains(&format!("\n  path: {dir}/parte-01.md\n")),
+        text.contains(&format!("\n  path: {dir}/part-01.md\n")),
         "{text}"
     );
 }

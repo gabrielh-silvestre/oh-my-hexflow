@@ -65,6 +65,13 @@ fn it_should_omit_the_marketplace_entry_version_or_repeat_the_plugin_manifest_on
 const PLUGIN_ROOT_ARG: &str = "${CLAUDE_PLUGIN_ROOT}/hooks/omhl-hook.sh";
 const TARBALL: &str = "omhl-x86_64-unknown-linux-musl.tar.gz";
 const TARBALL_SHA256: &str = "omhl-x86_64-unknown-linux-musl.tar.gz.sha256";
+const HOOK_NAMES: [&str; 5] = [
+    "spec-lock",
+    "agent-role",
+    "session-start",
+    "version-check",
+    "subagent-start",
+];
 const NO_PROJECT_DIR: (&str, &str) = ("CLAUDE_PROJECT_DIR", "");
 
 /// A entrada de hook (de qualquer evento) cujo segundo argumento é o nome do hook.
@@ -91,10 +98,10 @@ fn event_group<'a>(hooks: &'a Value, event: &str, matcher: &str) -> &'a Value {
 }
 
 #[test]
-fn it_should_wire_the_four_hooks_in_exec_form_through_the_hook_script() {
+fn it_should_wire_the_five_hooks_in_exec_form_through_the_hook_script() {
     let hooks = plugin_file("hooks/hooks.json");
 
-    for name in ["spec-lock", "agent-role", "session-start", "version-check"] {
+    for name in HOOK_NAMES {
         let entry = entry_for(&hooks, name);
 
         assert_eq!(entry["command"], json!("sh"), "{name}");
@@ -106,7 +113,7 @@ fn it_should_wire_the_four_hooks_in_exec_form_through_the_hook_script() {
 fn it_should_not_chain_any_hook_command_with_a_shell_operator() {
     let hooks = plugin_file("hooks/hooks.json");
 
-    for name in ["spec-lock", "agent-role", "session-start", "version-check"] {
+    for name in HOOK_NAMES {
         let command = entry_for(&hooks, name)["command"].as_str().unwrap();
 
         assert!(!command.contains("||"), "{name}: {command}");
@@ -142,7 +149,8 @@ fn it_should_ship_the_hook_script_the_hooks_point_to() {
 }
 
 #[test]
-fn it_should_wire_the_agent_role_hook_on_four_tool_matchers_beside_the_spec_lock_hook() {
+fn it_should_wire_the_agent_role_hook_beside_the_spec_lock_hook_and_the_three_new_pre_tool_use_hooks()
+ {
     let hooks = plugin_file("hooks/hooks.json");
 
     let matchers: Vec<&Value> = hooks["hooks"]["PreToolUse"]
@@ -156,8 +164,45 @@ fn it_should_wire_the_agent_role_hook_on_four_tool_matchers_beside_the_spec_lock
         matchers,
         [
             &json!("Edit|Write|MultiEdit"),
-            &json!("Bash|Monitor|Agent|Task")
+            &json!("Bash|Monitor|Agent|Task"),
+            &json!("Bash"),
+            &json!(MERGE_MATCHER),
+            &json!(WRITE_MATCHER),
         ]
+    );
+}
+
+#[test]
+fn it_should_wire_the_subagent_start_hook_for_the_plugin_agents_with_a_ten_second_timeout() {
+    let hooks = plugin_file("hooks/hooks.json");
+
+    let group = event_group(&hooks, "SubagentStart", "^oh-my-hexflow:");
+
+    assert_eq!(group["hooks"][0]["args"][1], json!("subagent-start"));
+    assert_eq!(group["hooks"][0]["timeout"], json!(10));
+}
+
+#[test]
+fn it_should_declare_an_optional_text_language_option() {
+    let manifest = plugin_file(".claude-plugin/plugin.json");
+
+    let option = &manifest["userConfig"]["language"];
+
+    assert_eq!(option["type"], json!("string"));
+    assert!(
+        option["title"]
+            .as_str()
+            .is_some_and(|title| !title.is_empty())
+    );
+    assert!(
+        option["description"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    assert!(
+        option
+            .get("required")
+            .is_none_or(|required| required == &json!(false))
     );
 }
 
@@ -299,6 +344,46 @@ fn it_should_let_the_json_denial_of_omhl_through_with_exit_zero() {
 
     assert_eq!(run.code, Some(0));
     assert_eq!(run.stdout.trim_end(), denial);
+}
+
+#[test]
+fn it_should_pass_stdin_and_stdout_through_to_omhl_for_the_subagent_start_hook() {
+    let run = run_with_fake_omhl(
+        "subagent-start",
+        &format!("{ECHO_INPUT}exit 0\n"),
+        "{\"a\":1}\nsecond line\n",
+    );
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(
+        run.stdout,
+        "args:hook subagent-start\nin:{\"a\":1}\nin:second line\n"
+    );
+    assert!(run.stderr.is_empty(), "stderr stays empty");
+}
+
+#[test]
+fn it_should_stay_silent_and_exit_zero_when_omhl_does_not_know_the_subagent_start_subcommand() {
+    let run = run_with_fake_omhl(
+        "subagent-start",
+        "echo 'usage: omhl' >&2\necho junk\nexit 2\n",
+        "",
+    );
+
+    assert_eq!(run.code, Some(0));
+    assert!(run.stdout.is_empty(), "stdout stays empty");
+    assert!(run.stderr.is_empty(), "stderr stays empty");
+}
+
+#[test]
+fn it_should_stay_silent_and_exit_zero_for_the_subagent_start_hook_without_omhl() {
+    let cwd = project(true);
+
+    let run = run_without_omhl("subagent-start", cwd.path(), &[], "");
+
+    assert_eq!(run.code, Some(0));
+    assert!(run.stdout.is_empty(), "stdout stays empty");
+    assert!(run.stderr.is_empty(), "stderr stays empty");
 }
 
 /// Pasta de projeto; com `marked` ela traz o `.omhl.toml`.
@@ -648,12 +733,20 @@ fn min_version_is_valid(content: &str, cargo_version: &str) -> bool {
 }
 
 #[test]
-fn it_should_declare_the_minimum_as_one_line_equal_to_zero_two_zero_within_the_cargo_version() {
+fn it_should_declare_the_minimum_as_one_line_equal_to_zero_three_zero_within_the_cargo_version() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/hooks/min-omhl-version");
     let content = fs::read_to_string(path).expect("the minimum is readable");
 
-    assert_eq!(content, "0.2.0\n");
+    assert_eq!(content, "0.3.0\n");
     assert!(min_version_is_valid(&content, env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn it_should_keep_the_minimum_equal_to_the_workspace_version() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/hooks/min-omhl-version");
+    let content = fs::read_to_string(path).expect("the minimum is readable");
+
+    assert_eq!(content, format!("{}\n", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
@@ -837,4 +930,193 @@ fn it_should_not_track_any_omc_path_under_the_plugin_directory() {
         .find(|path| path.split('/').any(|part| part == ".omc"));
 
     assert_eq!(found, None, "tracked .omc path under plugin/");
+}
+
+// CA-006: as cinco entradas novas de hooks.json (CMP-006, EMD-019, EMD-049)
+
+const MERGE_MATCHER: &str = "^mcp__.+__merge_pull_request$";
+const WRITE_MATCHER: &str = "^mcp__.+__(push_files|create_or_update_file|delete_file)$";
+const NEW_HOOKS: [(&str, &str, &str); 5] = [
+    ("PostToolUse", "Bash", "branch-birth"),
+    ("PostToolUseFailure", "Bash", "branch-birth"),
+    ("PreToolUse", "Bash", "command-guard"),
+    ("PreToolUse", MERGE_MATCHER, "mcp-merge-guard"),
+    ("PreToolUse", WRITE_MATCHER, "mcp-write-warning"),
+];
+const NEW_HOOK_NAMES: [&str; 4] = [
+    "branch-birth",
+    "command-guard",
+    "mcp-merge-guard",
+    "mcp-write-warning",
+];
+
+fn group_entry<'a>(hooks: &'a Value, event: &str, matcher: &str, name: &str) -> &'a Value {
+    hooks["hooks"][event]
+        .as_array()
+        .unwrap_or_else(|| panic!("{event} is a list"))
+        .iter()
+        .filter(|group| group["matcher"] == json!(matcher))
+        .flat_map(|group| group["hooks"].as_array().expect("a group has hooks"))
+        .find(|entry| entry["args"][1] == json!(name))
+        .unwrap_or_else(|| panic!("{event} {matcher} has no entry for {name}"))
+}
+
+fn matcher_regex(matcher: &str) -> regex::Regex {
+    regex::Regex::new(matcher).expect("the matcher is a valid regex")
+}
+
+#[test]
+fn it_should_wire_each_new_hook_under_its_event_and_matcher_in_exec_form() {
+    let hooks = plugin_file("hooks/hooks.json");
+
+    for (event, matcher, name) in NEW_HOOKS {
+        let entry = group_entry(&hooks, event, matcher, name);
+
+        let mut expected = json!({
+            "type": "command",
+            "command": "sh",
+            "args": [PLUGIN_ROOT_ARG, name],
+            "timeout": 10,
+        });
+        // Só a guarda do merge falha fechada quando o hook estoura o prazo ou não sobe.
+        if name == "mcp-merge-guard" {
+            expected["onFailure"] = json!("block");
+        }
+
+        assert_eq!(entry, &expected, "{event} {name}");
+    }
+}
+
+#[test]
+fn it_should_keep_the_entries_of_today_beside_the_new_ones() {
+    let hooks = plugin_file("hooks/hooks.json");
+
+    for name in HOOK_NAMES {
+        let entry = entry_for(&hooks, name);
+
+        assert_eq!(entry["args"], json!([PLUGIN_ROOT_ARG, name]), "{name}");
+    }
+}
+
+#[test]
+fn it_should_match_the_merge_tool_of_any_mcp_server_name() {
+    let matcher = matcher_regex(MERGE_MATCHER);
+
+    assert!(matcher.is_match("mcp__github-official__merge_pull_request"));
+    assert!(matcher.is_match("mcp__plugin_x_github__merge_pull_request"));
+}
+
+#[test]
+fn it_should_not_match_a_merge_comment_or_a_listing_with_the_merge_matcher() {
+    let matcher = matcher_regex(MERGE_MATCHER);
+
+    assert!(!matcher.is_match("mcp__github__merge_pull_request_comment"));
+    assert!(!matcher.is_match("mcp__x__list_pull_requests"));
+}
+
+#[test]
+fn it_should_match_the_three_write_tools_of_any_mcp_server_name() {
+    let matcher = matcher_regex(WRITE_MATCHER);
+
+    for tool in ["push_files", "create_or_update_file", "delete_file"] {
+        assert!(
+            matcher.is_match(&format!("mcp__plugin_x_github__{tool}")),
+            "{tool}"
+        );
+        assert!(
+            matcher.is_match(&format!("mcp__github-official__{tool}")),
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn it_should_not_match_a_merge_comment_or_a_listing_with_the_write_matcher() {
+    let matcher = matcher_regex(WRITE_MATCHER);
+
+    assert!(!matcher.is_match("mcp__github__merge_pull_request_comment"));
+    assert!(!matcher.is_match("mcp__x__list_pull_requests"));
+}
+
+#[test]
+fn it_should_stay_silent_and_exit_zero_for_each_new_hook_without_omhl() {
+    for name in NEW_HOOK_NAMES {
+        for marked in [true, false] {
+            let dir = project(marked);
+            let envs = [("CLAUDE_PROJECT_DIR", str_path(dir.path()))];
+
+            let run = run_without_omhl(name, dir.path(), &envs, "{}\n");
+
+            assert_eq!(run.code, Some(0), "{name} marked={marked}");
+            assert_eq!(run.stdout, "", "{name} marked={marked}");
+            assert_eq!(run.stderr, "", "{name} marked={marked}");
+        }
+    }
+}
+
+// CA-007: o script com um `omhl` falso
+
+#[test]
+fn it_should_block_the_mcp_merge_when_omhl_fails() {
+    let run = run_with_fake_omhl("mcp-merge-guard", "exit 1\n", "");
+
+    assert_eq!(run.code, Some(2));
+}
+
+#[test]
+fn it_should_show_the_stderr_of_omhl_when_the_mcp_merge_guard_fails() {
+    let run = run_with_fake_omhl("mcp-merge-guard", "echo 'omhl broke' >&2\nexit 1\n", "");
+
+    assert!(run.stderr.contains("omhl broke"), "stderr: {}", run.stderr);
+}
+
+#[test]
+fn it_should_exit_one_without_blocking_for_the_other_new_hooks_when_omhl_fails() {
+    for name in ["branch-birth", "command-guard", "mcp-write-warning"] {
+        let run = run_with_fake_omhl(name, "exit 1\n", "");
+
+        assert_eq!(run.code, Some(1), "{name}");
+    }
+}
+
+/// Um `omhl` anterior ao int1: não conhece o subcomando e sai 2, como o clap.
+const UNKNOWN_SUBCOMMAND: &str = "echo \"error: unrecognized subcommand 'x'\" >&2\nexit 2\n";
+
+#[test]
+fn it_should_block_the_mcp_merge_when_omhl_does_not_know_the_new_subcommand() {
+    let run = run_with_fake_omhl("mcp-merge-guard", UNKNOWN_SUBCOMMAND, "");
+
+    assert_eq!(run.code, Some(2));
+}
+
+#[test]
+fn it_should_exit_one_without_blocking_for_the_other_new_hooks_when_omhl_does_not_know_the_subcommand()
+ {
+    for name in ["command-guard", "branch-birth", "mcp-write-warning"] {
+        let run = run_with_fake_omhl(name, UNKNOWN_SUBCOMMAND, "");
+
+        assert_eq!(run.code, Some(1), "{name}");
+    }
+}
+
+#[test]
+fn it_should_pass_stdin_and_stdout_through_to_omhl_for_each_new_hook() {
+    for name in NEW_HOOK_NAMES {
+        let run = run_with_fake_omhl(name, &format!("{ECHO_INPUT}exit 0\n"), "{\"a\":1}\n");
+
+        assert_eq!(run.code, Some(0), "{name}");
+        assert_eq!(
+            run.stdout,
+            format!("args:hook {name}\nin:{{\"a\":1}}\n"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn it_should_keep_the_exit_mappings_of_agent_role_and_spec_lock_when_omhl_fails() {
+    let agent_role = run_with_fake_omhl("agent-role", "exit 1\n", "");
+    let spec_lock = run_with_fake_omhl("spec-lock", "exit 1\n", "");
+
+    assert_eq!((agent_role.code, spec_lock.code), (Some(1), Some(2)));
 }

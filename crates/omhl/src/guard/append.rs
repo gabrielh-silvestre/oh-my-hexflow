@@ -1,18 +1,18 @@
 use std::collections::{HashMap, HashSet};
 
 use hexlog::{
-    AppendItem, AppendRequest, Author, Hexlog, ItemBody, Lineage, NativeNodes, NodeView, RecordId,
-    SemanticId, Snapshot, TenantId,
+    AppendItem, AppendRequest, Author, Hexlog, ItemBody, Lineage, NodeView, RecordId, SemanticId,
+    Snapshot, TenantId,
 };
 use serde_json::Value;
 
 use super::confirmation::check_confirmation;
 use super::rests_on::rests_on_allowed;
 use crate::error::{OmhlError, RuleCode};
+use crate::extensions::loosening::check_loosens;
 use crate::extensions::parse::GUIDELINE_KINDS;
 use crate::graphs::{WORK_ITEM_TYPES, namespace_of};
 use crate::mechanical::is_mechanical;
-use crate::native::NativeBase;
 use crate::probe::{ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 
 const LOADER_CLIENT: &str = "loader";
@@ -73,6 +73,7 @@ pub(super) struct Guard<'a, 'd> {
     pub(super) tenant: &'a TenantId,
     pub(super) author: &'a Author,
     probe: &'a dyn SnapshotProbe,
+    owner_override: bool,
     probed: Option<Result<ProbeOutcome, ProbeError>>,
     probed_index_tree: Option<Result<ProbeOutcome, ProbeError>>,
     pub(super) batch: HashMap<SemanticId, Endpoint>,
@@ -83,12 +84,14 @@ pub(crate) fn check_append(
     hexlog: &mut Hexlog<'_>,
     probe: &dyn SnapshotProbe,
     req: &AppendRequest,
+    owner_override: bool,
 ) -> Result<(), OmhlError> {
     let mut guard = Guard {
         hexlog,
         tenant: &req.tenant,
         author: &req.author,
         probe,
+        owner_override,
         probed: None,
         probed_index_tree: None,
         batch: HashMap::new(),
@@ -136,13 +139,19 @@ fn check_namespace(node: &NodeItem<'_>) -> Result<(), OmhlError> {
     }
 }
 
-fn native_guideline_endpoint(id: &SemanticId) -> Option<Endpoint> {
-    let native = NativeBase.lookup(id)?;
+fn check_check_labels(node: &NodeItem<'_>) -> Result<(), OmhlError> {
+    for key in ["concern", "variant"] {
+        let valid = node.field(key).is_none_or(|label| {
+            label
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+        });
+        if !valid {
+            return Err(node.error(RuleCode::CheckLabelInvalid, &format!("body/data/{key}")));
+        }
+    }
 
-    (native.type_name.as_str() == "guideline").then(|| Endpoint {
-        type_name: "guideline".to_owned(),
-        kind: None,
-    })
+    Ok(())
 }
 
 fn check_guideline_kind(node: &NodeItem<'_>) -> Result<(), OmhlError> {
@@ -190,6 +199,7 @@ impl Guard<'_, '_> {
                 self.check_human_confirmation(node)
             }
             "check" => {
+                check_check_labels(node)?;
                 self.check_reactivation(node)?;
                 self.check_run_author(node)
             }
@@ -225,6 +235,13 @@ impl Guard<'_, '_> {
     fn check_work_item_status(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
         if node.field("status") == Some("closed") {
             return Err(node.error(RuleCode::UseCloseWorkItem, "body/data/status"));
+        }
+        // O `close` copia os dados atuais para o registro fechado: um campo solto sobreviveria a ele.
+        if let Some(field) = ["abandonment", "delivery_failure"]
+            .into_iter()
+            .find(|field| node.has_field(field))
+        {
+            return Err(node.error(RuleCode::UseCloseWorkItem, &format!("body/data/{field}")));
         }
         if node.base.is_none() {
             return Ok(());
@@ -263,8 +280,17 @@ impl Guard<'_, '_> {
         if is_mechanical(node.data) {
             return Err(node.error(RuleCode::CheckRunAuthor, "body/data/run"));
         }
-        if node.base.is_some() && self.current_check_has_run(node.id)? {
+        if node.base.is_none() {
+            return Ok(());
+        }
+        let Some(current) = self.current_check(node.id)? else {
+            return Ok(());
+        };
+        if is_mechanical(&current.data) {
             return Err(node.error(RuleCode::CheckRunAuthor, "base"));
+        }
+        if !self.owner_override && check_loosens(&current.data, node.data) {
+            return Err(node.error(RuleCode::CheckLooseningRefused, "base"));
         }
 
         Ok(())
@@ -292,7 +318,7 @@ impl Guard<'_, '_> {
             return Ok(Some(node.clone()));
         }
         let Some(view) = self.hexlog.get(self.tenant, id)? else {
-            return Ok(native_guideline_endpoint(id));
+            return Ok(None);
         };
 
         Ok(Some(Endpoint {
@@ -319,20 +345,19 @@ impl Guard<'_, '_> {
             ));
         }
         if self.author.client != LOADER_CLIENT
+            && !self.owner_override
             && current.type_name.as_str() == "check"
-            && is_mechanical(&current.data)
         {
-            return Err(OmhlError::rule(RuleCode::CheckRunAuthor, &pointer));
+            return Err(OmhlError::rule(RuleCode::CheckLooseningRefused, &pointer));
         }
 
         Ok(())
     }
 
-    fn current_check_has_run(&mut self, id: &SemanticId) -> Result<bool, OmhlError> {
+    fn current_check(&mut self, id: &SemanticId) -> Result<Option<NodeView>, OmhlError> {
         let current = self.hexlog.get(self.tenant, id)?;
 
-        Ok(current
-            .is_some_and(|view| view.type_name.as_str() == "check" && is_mechanical(&view.data)))
+        Ok(current.filter(|view| view.type_name.as_str() == "check"))
     }
 
     /// Revision de um node retirado seria reativação, que o `hexlog` ainda não suporta.
