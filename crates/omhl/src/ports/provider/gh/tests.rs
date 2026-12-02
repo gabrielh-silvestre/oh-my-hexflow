@@ -242,30 +242,69 @@ fn check_run_node(name: &str, required: &str) -> String {
     format!("{{\"__typename\":\"CheckRun\",\"name\":\"{name}\",\"isRequired\":{required}}}")
 }
 
-fn every_call(runner: &Scripted) {
-    let provider = gh(runner);
-    let repo = widgets();
-    let _ = provider.preflight();
-    let _ = provider.default_branch(&repo);
-    let _ = provider.pull_requests(&repo, "feat/wi-w1__x");
-    let _ = provider.checks(&repo, 42);
-    let _ = provider.classify_red(&repo, 42, HEAD);
-    let _ = provider.merge(&repo, 42, HEAD, Strategy::Merge);
-    let _ = provider.state(&repo, 42);
-    let _ = provider.fork_parent(&repo);
-}
+type Method = fn(&GhProvider<'_>);
 
-#[test]
-fn it_should_isolate_the_environment_of_every_gh_call_of_the_port() {
+/// Cada método da porta, pelo nome, chamado sozinho.
+const EVERY_METHOD: [(&str, Method); 8] = [
+    ("preflight", |p| {
+        let _ = p.preflight();
+    }),
+    ("default_branch", |p| {
+        let _ = p.default_branch(&widgets());
+    }),
+    ("pull_requests", |p| {
+        let _ = p.pull_requests(&widgets(), "feat/wi-w1__x");
+    }),
+    ("checks", |p| {
+        let _ = p.checks(&widgets(), 42);
+    }),
+    ("classify_red", |p| {
+        let _ = p.classify_red(&widgets(), 42, HEAD);
+    }),
+    ("merge", |p| {
+        let _ = p.merge(&widgets(), 42, HEAD, Strategy::Merge);
+    }),
+    ("state", |p| {
+        let _ = p.state(&widgets(), 42);
+    }),
+    ("fork_parent", |p| {
+        let _ = p.fork_parent(&widgets());
+    }),
+];
+
+fn calls_of(method: Method) -> Vec<RunSpec> {
     let (runner, seen) = Scripted::new(&[(
         &["gh", "pr", "merge", "--help"],
         exited(0, HELP_WITH_PIN, ""),
     )]);
 
-    every_call(&runner);
+    method(&gh(&runner));
 
-    let specs: Vec<RunSpec> = seen.try_iter().collect();
-    assert!(specs.len() >= 8, "{} calls", specs.len());
+    seen.try_iter().collect()
+}
+
+fn every_spec() -> Vec<RunSpec> {
+    EVERY_METHOD
+        .iter()
+        .flat_map(|(_, method)| calls_of(*method))
+        .collect()
+}
+
+#[test]
+fn it_should_call_gh_from_every_method_of_the_port() {
+    let silent: Vec<&str> = EVERY_METHOD
+        .iter()
+        .filter(|(_, method)| calls_of(*method).is_empty())
+        .map(|(name, _)| *name)
+        .collect();
+
+    assert_eq!(silent, Vec::<&str>::new());
+}
+
+#[test]
+fn it_should_isolate_the_environment_of_every_gh_call_of_the_port() {
+    let specs = every_spec();
+
     for spec in &specs {
         assert_eq!(spec.argv[0], "gh");
         for name in ["GH_REPO", "GH_HOST", "GH_FORCE_TTY", "CLICOLOR_FORCE"] {
@@ -286,11 +325,9 @@ fn it_should_isolate_the_environment_of_every_gh_call_of_the_port() {
 
 #[test]
 fn it_should_never_use_the_owner_or_repo_placeholders_of_gh_api() {
-    let (runner, seen) = Scripted::new(&[]);
+    let argvs: Vec<Vec<String>> = every_spec().into_iter().map(|spec| spec.argv).collect();
 
-    every_call(&runner);
-
-    let placeholders: Vec<String> = argvs(&seen)
+    let placeholders: Vec<String> = argvs
         .concat()
         .into_iter()
         .filter(|word| word.contains("{owner}") || word.contains("{repo}"))
@@ -300,11 +337,9 @@ fn it_should_never_use_the_owner_or_repo_placeholders_of_gh_api() {
 
 #[test]
 fn it_should_name_the_target_explicitly_in_every_call_that_reads_a_repository() {
-    let (runner, seen) = Scripted::new(&[]);
+    let argvs: Vec<Vec<String>> = every_spec().into_iter().map(|spec| spec.argv).collect();
 
-    every_call(&runner);
-
-    let untargeted: Vec<Vec<String>> = argvs(&seen)
+    let untargeted: Vec<Vec<String>> = argvs
         .into_iter()
         .filter(|argv| argv[1] != "auth" && !argv.iter().any(|word| word == "--help"))
         .filter(|argv| {

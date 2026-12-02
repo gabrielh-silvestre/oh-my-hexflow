@@ -30,8 +30,9 @@ pub const TOKEN: &str = "test-token-123";
 
 pub struct MergeFixture {
     pub project: Project,
-    scratch: TempDir,
+    // Antes do `scratch`: o `Drop` do `gh` lê o registro de chamadas inesperadas que mora nele.
     pub gh: FakeGh,
+    scratch: TempDir,
 }
 
 impl MergeFixture {

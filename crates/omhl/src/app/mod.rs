@@ -69,7 +69,6 @@ use crate::byproduct::{ByproductRetention, ByproductStore};
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Omhl, OmhlDeps};
 use crate::probe::{CommitMark, NativeResolver};
-use crate::provider::Provider;
 use crate::runner::CommandRunner;
 use crate::workflow::matrix::PremiseFact;
 
@@ -106,7 +105,6 @@ impl<'d> App<'d> {
                 retry_after_run: RetryPolicy::after_run(),
                 hooks_dir: None,
                 provider_runner: None,
-                provider: None,
             },
             retry: retry.clone(),
         })
@@ -161,12 +159,6 @@ impl<'d> App<'d> {
         timeout: Duration,
     ) -> App<'d> {
         self.engine.provider_runner = Some((runner, timeout));
-        self
-    }
-
-    /// Para os testes da lógica: vale só depois de o `[provider]` ser lido.
-    pub fn with_provider(mut self, provider: &'d dyn Provider) -> App<'d> {
-        self.engine.provider = Some(provider);
         self
     }
 

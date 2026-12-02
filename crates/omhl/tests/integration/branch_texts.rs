@@ -25,7 +25,7 @@ const MARK_LIMIT_FRAGMENTS: [&str; 4] = [
     "fast-forward",
     "conflict",
 ];
-const README_ENTRY_FRAGMENTS: [&str; 11] = [
+const README_ENTRY_FRAGMENTS: [&str; 9] = [
     "omhl-commit-mark v1",
     "commit-mark-missing",
     "commit-mark-unavailable",
@@ -35,8 +35,6 @@ const README_ENTRY_FRAGMENTS: [&str; 11] = [
     "[branch]",
     "poc/*",
     "binário anterior",
-    "release",
-    "à mão",
 ];
 
 fn read_repo_file(relative: &str) -> String {
@@ -173,12 +171,12 @@ fn it_should_carry_the_mark_limit_in_the_commit_mark_command() {
 }
 
 #[test]
-fn it_should_carry_the_mark_limit_in_the_errors_section_of_check_run() {
+fn it_should_link_the_errors_section_of_check_run_to_the_mark_limit_of_the_commit_mark_command() {
     let errors = errors_section(&read_repo_file(CHECK_RUN_PAGE));
 
-    assert_eq!(
-        missing_from(&errors, &MARK_LIMIT_FRAGMENTS),
-        Vec::<&str>::new()
+    assert!(
+        errors.contains("](../../../commands/omhl-commit-mark.md#the-mark-and-a-merge)"),
+        "{errors}"
     );
 }
 

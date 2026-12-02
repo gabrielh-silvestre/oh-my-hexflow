@@ -60,7 +60,7 @@ In `[native.run]`, removing the native command loosens: the native goes back to 
 
 In `[native.run]`, changing the command goes to the reviewer, who judges whether the new one requires less than the old one.
 
-The modes of `branch.exception`, from the most demanding to the least, are `dry-run-with-mark, dry-run, skip` (premises.brn1-exception-mode-order).
+The modes of `branch.exception`, from the most demanding to the least, are `dry-run-with-mark, dry-run, skip`.
 
 - `branch.exception` loosens, and only the owner may do it, when the PR declares an exception, widens a `pattern` (from a name to a prefix, or to a shorter prefix) or moves a `mode` toward `skip`.
 - `branch.exception` tightens, and the agent may do it, when the PR moves a `mode` toward `dry-run-with-mark`, narrows a `pattern` or removes an exception.

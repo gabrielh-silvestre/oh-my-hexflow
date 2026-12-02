@@ -48,8 +48,8 @@ case "$*" in
   "repo view "*) answer default ;;
   "api --help"*) answer api-help ;;
   "api graphql"*) answer graphql ;;
+  *) printf 'gh %s\n' "$*" >> "@UNEXPECTED@"; printf 'unexpected gh call: %s\n' "$*" >&2; exit 99 ;;
 esac
-exit 0
 "#;
 
 /// Uma chamada registrada: o argv sem o `gh` e as linhas `NOME=valor` do ambiente.
@@ -81,6 +81,7 @@ pub struct FakeGh {
     answers: PathBuf,
     calls: PathBuf,
     order: PathBuf,
+    unexpected: PathBuf,
 }
 
 impl FakeGh {
@@ -92,6 +93,7 @@ impl FakeGh {
             answers: root.join("gh-answers"),
             calls: root.join("gh-calls"),
             order: root.join("order.log"),
+            unexpected: root.join("gh-unexpected.log"),
         };
         for dir in [&gh.bin, &gh.answers, &gh.calls] {
             fs::create_dir_all(dir).expect("the fake gh folder is created");
@@ -99,7 +101,8 @@ impl FakeGh {
         let script = SCRIPT
             .replace("@ANSWERS@", &gh.answers.display().to_string())
             .replace("@CALLS@", &gh.calls.display().to_string())
-            .replace("@ORDER@", &gh.order.display().to_string());
+            .replace("@ORDER@", &gh.order.display().to_string())
+            .replace("@UNEXPECTED@", &gh.unexpected.display().to_string());
         write_executable(&gh.bin.join("gh"), &script);
         gh.answer("help", HELP_WITH_PIN);
         gh.answer("api-help", API_HELP_WITH_SLURP);
@@ -195,6 +198,25 @@ impl FakeGh {
         self.lines()
             .iter()
             .any(|line| line.starts_with("pr merge ") && !line.contains("--help"))
+    }
+
+    /// As chamadas que nenhum ramo do script previa.
+    pub fn unexpected_calls(&self) -> Vec<String> {
+        fs::read_to_string(&self.unexpected)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// Uma chamada não prevista falha o teste que a fez, mesmo quando o `omhl` engole o erro do `gh`.
+impl Drop for FakeGh {
+    fn drop(&mut self) {
+        let unexpected = self.unexpected_calls();
+        if !std::thread::panicking() && !unexpected.is_empty() {
+            panic!("unexpected gh calls: {unexpected:?}");
+        }
     }
 }
 

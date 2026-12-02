@@ -203,9 +203,9 @@ impl HookRepo {
         let (run, event) = match slug {
             "green" => (r#"["true"]"#.to_owned(), "before-commit"),
             "touch" => (format!(r#"["touch", "{scratch}/ran"]"#), "before-commit"),
-            "green-pr" => (r#"["true"]"#.to_owned(), "before-push"),
+            "green-push" => (r#"["true"]"#.to_owned(), "before-push"),
             "red-pr" => (r#"["false"]"#.to_owned(), "before-push"),
-            "count-pr" => {
+            "count-push" => {
                 write_executable(
                     &self.scratch().join("count.sh"),
                     &format!("#!/bin/sh\necho run >> \"{scratch}/runs.log\"\n"),
@@ -1071,7 +1071,7 @@ fn it_should_answer_work_item_closed_for_a_branch_whose_work_item_was_closed_aft
 #[test]
 fn it_should_bar_a_push_whose_remote_ref_is_main() {
     let repo = HookRepo::new();
-    repo.check("green-pr").work_items(&[WI_W1]).seed();
+    repo.check("green-push").work_items(&[WI_W1]).seed();
     repo.add_remote();
     repo.git(&["switch", "-c", W1]);
     repo.commit_before("g.txt", "g\n");
@@ -1165,7 +1165,7 @@ fn it_should_skip_the_checks_when_pushing_a_tag() {
 #[test]
 fn it_should_bar_deleting_main_on_the_remote() {
     let repo = HookRepo::new();
-    repo.check("green-pr").work_items(&[WI_W1]).seed();
+    repo.check("green-push").work_items(&[WI_W1]).seed();
     let seed_sha = repo.head();
     repo.add_remote();
     repo.git(&["push", "origin", "main"]);
@@ -1189,9 +1189,9 @@ fn it_should_bar_deleting_main_on_the_remote() {
 }
 
 #[test]
-fn it_should_run_before_pr_once_when_pushing_several_refs() {
+fn it_should_run_before_push_once_when_pushing_several_refs() {
     let repo = HookRepo::new();
-    repo.check("count-pr").work_items(&[WI_W1]).seed();
+    repo.check("count-push").work_items(&[WI_W1]).seed();
     repo.add_remote();
     repo.git(&["switch", "-c", W1]);
     repo.commit_before("g.txt", "g\n");
@@ -1219,7 +1219,7 @@ fn it_should_run_before_pr_once_when_pushing_several_refs() {
         head_line
     );
     assert!(repo.attestation_summaries().contains(&json!({
-        "check": "checks.count-pr",
+        "check": "checks.count-push",
         "work_item": WI_W1,
         "outcome": "passed",
         "snapshot": { "kind": "git-commit", "id": repo.head() },
@@ -1320,7 +1320,7 @@ fn it_should_refuse_a_develop_commit_without_the_mark_through_the_installed_hook
 #[test]
 fn it_should_not_require_the_commit_mark_on_a_push() {
     let repo = HookRepo::new();
-    repo.check("green-pr").seed();
+    repo.check("green-push").seed();
     repo.add_remote();
     repo.declare_develop();
     repo.git(&["switch", "-c", "develop"]);
@@ -1340,7 +1340,7 @@ fn it_should_not_require_the_commit_mark_on_a_push() {
 #[test]
 fn it_should_refuse_to_push_a_branch_that_is_not_checked_out() {
     let repo = HookRepo::new();
-    repo.check("green-pr").work_items(&[WI_W2]).seed();
+    repo.check("green-push").work_items(&[WI_W2]).seed();
     repo.add_remote();
     repo.git(&["switch", "-c", W2]);
     repo.commit_before("g.txt", "g\n");

@@ -254,6 +254,16 @@ impl AppFixture {
         self.run(&Caller::cli(), &action)
     }
 
+    pub fn abandon(&self, work_item: &str, reason: &str, note: &str) -> Result<Value, Value> {
+        let action = Action::Abandon {
+            work_item: work_item.to_owned(),
+            reason: reason.to_owned(),
+            note: note.to_owned(),
+        };
+
+        self.run(&Caller::cli(), &action)
+    }
+
     /// As relations do tipo, inclusive as de extremo aposentado, como pares `(from, to)`.
     pub fn relation_edges(&self, relation_type: &str) -> Vec<(String, String)> {
         let query = RelationQuery {

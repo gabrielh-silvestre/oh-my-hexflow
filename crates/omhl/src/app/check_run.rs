@@ -278,7 +278,7 @@ impl Engine<'_> {
         match target {
             CheckTarget::Event(event) => Ok((event.clone(), plan_run(event, &nodes, &after))),
             CheckTarget::Check(id) => {
-                if let Some(native) = NativeBase.checks().iter().find(|check| check.id == id) {
+                if let Some(native) = NativeBase.find(id) {
                     return Ok((self.plan_native_target(native)?, Vec::new()));
                 }
                 let node = nodes

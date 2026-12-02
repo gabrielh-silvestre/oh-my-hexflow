@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};
 use super::edge_hooks::MERGE_DENIAL_CODE;
-use super::engine::{Engine, require_project_root};
+use super::engine::{Engine, bounded_text, require_project_root};
 use super::error::{AppError, CLOSE_REFUSED, CLOSE_WARNINGS, PULL_REQUEST_RECORD_EXISTS};
 use super::tidy::{StageResult, tidy};
 use crate::delivery_gate::{Forcing, PullRequestRecord, close_verdict};
@@ -256,6 +256,9 @@ impl Engine<'_> {
         base: Option<&str>,
         progress: &mut Progress,
     ) -> Result<Value, AppError> {
+        force_note
+            .map(|note| bounded_text(note, "/note"))
+            .transpose()?;
         let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
         let git = GitProbe::new(&root);
         let main_dir = git.main_dir().map_err(|error| probe_failed(&error))?;
@@ -310,17 +313,11 @@ impl Engine<'_> {
                 ),
             )
         })?;
-        let built;
-        let provider: &dyn Provider = match self.provider {
-            Some(provider) => provider,
-            None => {
-                let (runner, timeout) = self
-                    .provider_runner
-                    .ok_or_else(AppError::runner_unavailable)?;
-                built = build(&provider_config, runner, timeout);
-                built.as_ref()
-            }
-        };
+        let (runner, timeout) = self
+            .provider_runner
+            .ok_or_else(AppError::runner_unavailable)?;
+        let built = build(&provider_config, runner, timeout);
+        let provider: &dyn Provider = built.as_ref();
         let failure = |error: ProviderError| provider_failure(error, &host);
         provider.preflight().map_err(failure)?;
 
@@ -358,6 +355,7 @@ impl Engine<'_> {
         }
 
         progress.current = "ci";
+        let mut pending_ci = None;
         if resume {
             progress.finish(json!({ "step": "ci", "result": "skipped" }));
         } else {
@@ -398,18 +396,12 @@ impl Engine<'_> {
                     CiDecision::Attest { result, note } => (result, note),
                 };
             let note = Some(note).filter(|note| !note.is_empty());
-            self.attest(
-                caller,
-                CI_GREEN_ID,
-                work_item.as_str(),
-                result.as_str(),
-                note.as_deref(),
-            )?;
             let forced = match (&verdict, result) {
                 (CiVerdict::Red(names), AttestResult::PassedWithWarning) => names.clone(),
                 _ => Vec::new(),
             };
-            warnings.extend(note);
+            warnings.extend(note.clone());
+            pending_ci = Some((result, note));
             progress.finish(json!({ "step": "ci", "result": result.as_str(), "forced": forced }));
         }
 
@@ -424,6 +416,7 @@ impl Engine<'_> {
             &enabled,
             &requirements,
             review_required,
+            pending_ci.is_some(),
         )?;
         // Só uma pergunta `warn` reprovada leva o `--force` ao fechamento do `dlv1`.
         let forcing = close_verdict(&report, force_note)
@@ -441,6 +434,15 @@ impl Engine<'_> {
         progress.current = "merge";
         if pr.auto_merge && !resume {
             return Err(merge_pending());
+        }
+        if let Some((result, note)) = pending_ci {
+            self.attest(
+                caller,
+                CI_GREEN_ID,
+                work_item.as_str(),
+                result.as_str(),
+                note.as_deref(),
+            )?;
         }
         let call = (!resume).then(|| provider.merge(&repo, pr.number, &head, strategy));
         let read = provider.state(&repo, pr.number).map_err(failure)?;
@@ -510,6 +512,7 @@ impl Engine<'_> {
                     StageResult::Done => ("done", None),
                     StageResult::Skipped(reason) => ("skipped", Some(reason)),
                     StageResult::NotNeeded => ("not-needed", None),
+                    StageResult::Failed(reason) => ("failed", Some(reason)),
                 };
                 json!({ "stage": stage.as_str(), "result": result, "reason": reason })
             })

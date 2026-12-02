@@ -21,7 +21,7 @@ use support::busy::with_write_lock;
 use support::check_run_tree::{BRANCH, W1, copy_index, node_wire, tree_json};
 use support::delivery_gate::CI_GREEN;
 use support::ext::write_check_file;
-use support::git::GitRepo;
+use support::git::{GitRepo, git_ok};
 use support::omhl::{RUN_TESTS, acme, check_data, work_item_data};
 use support::raw::RawHarness;
 use support::runner::FakeRunner;
@@ -85,6 +85,8 @@ impl Fixture {
             probe,
             session: &crate::support::NO_SESSION,
         };
+        // A raiz de projeto é um repositório: fora dele a leitura do `workflow.toml` avaliado vira aviso.
+        git_ok(root, &["init", "-q"]);
         let app = App::open(&self.raw.db_path(), &acme(), deps, &RetryPolicy::default())
             .unwrap_or_else(|error| panic!("the app opens: {error}"));
 
@@ -372,7 +374,7 @@ fn it_should_refuse_to_run_before_commit_when_an_untracked_file_exists() {
 }
 
 #[test]
-fn it_should_refuse_before_pr_when_an_untracked_file_exists() {
+fn it_should_refuse_before_push_when_an_untracked_file_exists() {
     let fx = Fixture::new();
     let repo = r1();
     let probe = GitProbe::new(repo.path());
@@ -719,7 +721,7 @@ fn it_should_fail_closed_when_the_database_is_busy_before_running() {
 }
 
 #[test]
-fn it_should_stop_and_report_when_a_before_pr_command_creates_an_untracked_file() {
+fn it_should_stop_and_report_when_a_before_push_command_creates_an_untracked_file() {
     let fx = Fixture::new();
     let repo = r1();
     let probe = GitProbe::new(repo.path());
@@ -790,7 +792,7 @@ fn it_should_not_run_the_remaining_checks_after_the_tree_changed() {
 }
 
 #[test]
-fn it_should_pass_the_pull_request_gate_when_the_executor_attested_the_before_commit_check_at_the_head_tree()
+fn it_should_pass_the_delivery_gate_when_the_executor_attested_the_before_commit_check_at_the_head_tree()
  {
     let fx = Fixture::new();
     let root = TempDir::new().expect("the project root is created");

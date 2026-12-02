@@ -32,7 +32,7 @@ impl Engine<'_> {
                 )
             })?;
         let check_id = parse_at(SemanticId::parse, check, "/check")?;
-        if !is_native(check) && self.omhl.get(&self.tenant, &check_id)?.is_none() {
+        if NativeBase.find(check).is_none() && self.omhl.get(&self.tenant, &check_id)?.is_none() {
             return Err(OmhlError::rule(RuleCode::CheckNotFound, "/check").into());
         }
         let attestation = self
@@ -79,16 +79,12 @@ impl Engine<'_> {
 
         let nodes = nodes_matching(&mut self.omhl, &self.tenant, "attestation", where_eq)?;
 
-        if is_native(check) {
+        if NativeBase.find(check).is_some() {
             return Ok(select_native(nodes));
         }
 
         Ok(latest_per_pair(nodes).into_iter().next())
     }
-}
-
-fn is_native(check: &str) -> bool {
-    NativeBase.checks().iter().any(|native| native.id == check)
 }
 
 fn select_native(nodes: Vec<NodeView>) -> Option<NodeView> {

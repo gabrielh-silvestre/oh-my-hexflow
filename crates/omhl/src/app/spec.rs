@@ -17,7 +17,7 @@ use crate::ports::git::{GitProbe, SPEC_LOCK_GIT_BUDGET};
 use crate::ports::notes::birth_notes_folder;
 use crate::ports::paths::resolve_physical;
 use crate::ports::specs::{FreezeMarkWrite, SpecDocument, SpecFolder, SpecStore, SpecStoreError};
-use crate::ports::workflow::{read_workflow, stable_branch_policy};
+use crate::ports::workflow::{read_workflow, stable_branch_policy, stable_workflow};
 use crate::probe::{GIT_TIMED_OUT, ProbeError};
 use crate::project::layout::{EXT_FILE_MAX_BYTES, OMHL_DIR, WORKFLOW_FILE};
 use crate::project::marker::{find_marker, find_valid_marker, is_valid_marker};
@@ -431,13 +431,12 @@ fn decide_with_git(
         .map_err(git_step("checking the main directory"));
     let policy_dir = main_dir.as_ref().map_or(root, |dir| dir);
     // Arquivo inválido cai nos padrões: liberar aqui deixaria a spec congelada editável por um typo.
-    let read = read_workflow(policy_dir);
-    let policy = match (&read, &main_dir) {
-        (Ok(config), _) => config.branch.clone(),
-        (Err(_), Ok(dir)) => stable_branch_policy(&probe.rooted_at(dir)),
-        (Err(_), Err(_)) => BranchConfig::default(),
+    let config = match (read_workflow(policy_dir), &main_dir) {
+        (Ok(config), _) => config,
+        (Err(_), Ok(dir)) => stable_workflow(&probe.rooted_at(dir)),
+        (Err(_), Err(_)) => WorkflowConfig::default(),
     };
-    let config = read.unwrap_or_default();
+    let policy = config.branch.clone();
     let (verdict, healed) = match parse_spec_path(&config.specs.dir, file_path) {
         Some(spec) => decide_recognized(tool, &spec, &config.specs.dir, &probe, &main_dir, &policy)
             .unwrap_or_else(|failure| {

@@ -46,11 +46,20 @@ pub(super) fn decide(start: &Path, branch: &str) -> Result<Decision, AppError> {
     let probe = GitProbe::new(&located.root);
     let main_dir = probe.main_dir().map_err(|_| AppError::main_dir_unknown())?;
     let config = read_workflow(&main_dir)?;
+    let has_worktree = || {
+        probe
+            .worktree_branches()
+            .map(|names| names.iter().any(|name| name == branch))
+            .map_err(|error| AppError::probe_failed(&error.message))
+    };
     let (work_item, prefix) = match classify(&config.branch, branch) {
         BranchKind::Main | BranchKind::Exception(_) => {
             return Ok(Decision::Final(allowed(branch, "exempt-branch")));
         }
         BranchKind::WorkItem { id, kind } => (id, kind),
+        BranchKind::Other if has_worktree()? => {
+            return Ok(Decision::Final(allowed(branch, "worktree-exists")));
+        }
         BranchKind::Other => {
             return Err(AppError::prefix_not_allowed(
                 BRANCH_POINTER,
@@ -58,10 +67,7 @@ pub(super) fn decide(start: &Path, branch: &str) -> Result<Decision, AppError> {
             ));
         }
     };
-    let with_worktree = probe
-        .worktree_branches()
-        .map_err(|error| AppError::probe_failed(&error.message))?;
-    if with_worktree.iter().any(|name| name == branch) {
+    if has_worktree()? {
         return Ok(Decision::Final(allowed(branch, "worktree-exists")));
     }
 

@@ -909,23 +909,84 @@ fn it_should_call_the_interview_threshold_a_default_in_cycle_md_and_the_directiv
     );
 }
 
-#[test]
-fn it_should_keep_model_names_out_of_skills_and_docs() {
+fn model_name_scan() -> Vec<std::path::PathBuf> {
+    let root = repo_root();
     let mut files = Vec::new();
-    all_files(&repo_root().join("plugin/skills"), &mut files);
-    all_files(&repo_root().join("plugin/docs"), &mut files);
+    for dir in ["plugin/skills", "plugin/agents", "docs"] {
+        let dir = root.join(dir);
+        assert!(dir.is_dir(), "{} must exist", dir.display());
+        all_files(&dir, &mut files);
+    }
+    files.retain(|path| !path.starts_with(root.join("docs/adr")));
+    files
+}
 
+#[test]
+fn it_should_scan_skills_agents_and_docs_without_the_adrs_for_model_names() {
+    let files = model_name_scan();
+
+    let root = repo_root();
+    for dir in ["plugin/skills", "plugin/agents", "docs"] {
+        assert!(
+            files.iter().any(|path| path.starts_with(root.join(dir))),
+            "no file scanned under {dir}"
+        );
+    }
+    assert!(
+        !files
+            .iter()
+            .any(|path| path.starts_with(root.join("docs/adr")))
+    );
+}
+
+#[test]
+fn it_should_keep_model_names_out_of_skills_agents_and_docs() {
+    let files = model_name_scan();
+
+    let agents = repo_root().join("plugin/agents");
     let offenders: Vec<_> = files
         .iter()
         .filter(|path| {
-            fs::read_to_string(path).is_ok_and(|text| {
-                let lower = text.to_lowercase();
-                lower.contains("opus") || lower.contains("sonnet")
-            })
+            fs::read_to_string(path)
+                .is_ok_and(|text| names_a_model(&text, path.starts_with(&agents)))
         })
         .collect();
 
     assert!(offenders.is_empty(), "model names found in {offenders:?}");
+}
+
+/// A linha `model:` do frontmatter do agente é exigida pelo teste da linha quatro; só ela escapa.
+fn names_a_model(text: &str, is_agent: bool) -> bool {
+    let mut in_frontmatter = false;
+    text.lines().enumerate().any(|(index, line)| {
+        if is_agent && line == "---" && (index == 0 || in_frontmatter) {
+            in_frontmatter = index == 0;
+            return false;
+        }
+        if is_agent && in_frontmatter && line.starts_with("model:") {
+            return false;
+        }
+        let line = line.to_lowercase();
+        line.contains("opus") || line.contains("sonnet")
+    })
+}
+
+#[test]
+fn it_should_skip_the_model_line_inside_the_frontmatter_of_an_agent() {
+    assert!(!names_a_model(
+        "---\nname: a\nmodel: opus\n---\nbody\n",
+        true
+    ));
+}
+
+#[test]
+fn it_should_flag_a_model_line_after_the_frontmatter_of_an_agent() {
+    assert!(names_a_model("---\nname: a\n---\nmodel: opus\n", true));
+}
+
+#[test]
+fn it_should_flag_a_model_line_in_a_file_that_is_not_an_agent() {
+    assert!(names_a_model("---\nmodel: sonnet\n---\n", false));
 }
 
 #[test]
@@ -1012,15 +1073,4 @@ fn it_should_describe_the_child_and_aggregator_pr_flow_in_contributing() {
 
     assert!(section.contains("gate-delivery"));
     assert!(section.contains("close"));
-}
-
-#[test]
-fn it_should_leave_docs_adr_untouched_by_the_work_item() {
-    let output = std::process::Command::new("git")
-        .args(["diff", "--name-only", "develop", "--", "docs/adr/"])
-        .current_dir(repo_root())
-        .output()
-        .expect("git diff runs");
-
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "");
 }

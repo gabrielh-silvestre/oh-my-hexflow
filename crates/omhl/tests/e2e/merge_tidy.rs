@@ -177,7 +177,12 @@ fn it_should_not_tidy_after_a_merge_into_another_base() {
 
     let merged = fixture.merge_json(&[]);
 
-    assert_eq!(merged.code, Some(1), "stdout: {}", merged.stdout);
+    assert_eq!(
+        code_of(&merged),
+        json!("pull-request-base-mismatch"),
+        "stdout: {}",
+        merged.stdout
+    );
     assert!(fixture.cwd.is_dir());
     assert!(!fixture.called("worktree remove"));
 }
@@ -432,36 +437,38 @@ fn it_should_delete_the_branch_after_a_merge_commit() {
     assert_eq!(fixture.rev(&branch_ref()), None);
 }
 
-fn assert_branch_left_with_the_limit(remote: Remote, strategy: &str) {
+fn assert_branch_kept_outside_the_integration(remote: Remote, strategy: &str) {
     let fixture = TidyFixture::in_default_worktree(remote);
     fixture.delete_remote_branch();
 
     let merged = fixture.merge_json(&[strategy]);
 
-    let reason = reason_of(&success(&merged), "branch");
-    assert!(reason.contains("squash"), "{reason}");
-    assert!(reason.contains("rebase"), "{reason}");
+    let report = success(&merged);
+    assert_eq!(result_of(&report, "branch"), json!("skipped"));
+    let reason = reason_of(&report, "branch");
+    assert!(reason.contains("is not in main"), "{reason}");
+    assert!(!reason.contains("squash or rebase"), "{reason}");
     assert!(fixture.rev(&branch_ref()).is_some());
 }
 
 #[test]
-fn it_should_leave_the_branch_with_a_warning_after_squash_with_the_tracking_branch_gone() {
-    assert_branch_left_with_the_limit(Remote::Squash, "--squash");
+fn it_should_keep_the_branch_saying_it_is_not_in_the_integration_after_squash() {
+    assert_branch_kept_outside_the_integration(Remote::Squash, "--squash");
 }
 
 #[test]
-fn it_should_leave_the_branch_with_a_warning_after_rebase_with_the_tracking_branch_gone() {
-    assert_branch_left_with_the_limit(Remote::Rebase, "--rebase");
+fn it_should_keep_the_branch_saying_it_is_not_in_the_integration_after_rebase() {
+    assert_branch_kept_outside_the_integration(Remote::Rebase, "--rebase");
 }
 
 #[test]
-fn it_should_delete_the_branch_after_squash_while_the_tracking_branch_is_at_the_tip() {
+fn it_should_keep_the_branch_after_squash_even_while_the_tracking_branch_is_at_the_tip() {
     let fixture = TidyFixture::in_default_worktree(Remote::Squash);
 
     let merged = fixture.merge_json(&["--squash"]);
 
-    assert_eq!(result_of(&success(&merged), "branch"), json!("done"));
-    assert_eq!(fixture.rev(&branch_ref()), None);
+    assert_eq!(result_of(&success(&merged), "branch"), json!("skipped"));
+    assert!(fixture.rev(&branch_ref()).is_some());
 }
 
 #[test]
@@ -638,4 +645,40 @@ fn it_should_keep_the_branch_when_only_origin_main_exists() {
 
     assert!(!fixture.called("branch -d"), "{:?}", fixture.git_calls());
     assert!(fixture.rev(&branch_ref()).is_some());
+}
+
+// A integração `develop` com o checkout principal na `main`, e um nome ambíguo de branch e tag
+
+#[test]
+fn it_should_delete_the_branch_merged_into_develop_while_the_main_checkout_is_on_main() {
+    let fixture = TidyFixture::in_default_worktree_into_develop(Remote::MergeCommit);
+
+    let merged = fixture.merge_json(&[]);
+
+    assert_eq!(result_of(&success(&merged), "branch"), json!("done"));
+    assert_eq!(fixture.rev(&branch_ref()), None);
+}
+
+#[test]
+fn it_should_keep_a_branch_ahead_of_the_integration_when_a_tag_with_its_name_is_in_the_integration()
+{
+    let fixture = TidyFixture::in_default_worktree(Remote::MergeCommit);
+    // antes da remoção: a branch ganha um commit fora da integração e uma tag homônima aponta para a `main`
+    fixture.before(
+        "before-remove",
+        &format!(
+            "cd '{}' && @GIT@ commit -q --allow-empty -m ahead && @GIT@ tag '{W1_BRANCH}' main",
+            fixture.cwd.display()
+        ),
+    );
+
+    let merged = fixture.merge_json(&[]);
+
+    let report = success(&merged);
+    assert!(
+        reason_of(&report, "branch").contains("is not in"),
+        "{report}"
+    );
+    let tip = fixture.rev(&branch_ref()).expect("the branch is kept");
+    assert_eq!(fixture.git(&["log", "-1", "--format=%s", &tip]), "ahead");
 }

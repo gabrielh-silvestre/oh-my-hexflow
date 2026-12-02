@@ -144,11 +144,13 @@ fn it_should_say_a_project_binds_a_check_to_any_event_and_an_invented_one_is_ref
 }
 
 #[test]
-fn it_should_name_omhl_merge_only_in_the_review_skill_and_its_merge_page() {
-    // int1 (CMP-033, EMD-026) dá ao `omhl merge` a página própria e a citação na skill review
+fn it_should_name_omhl_merge_only_in_the_review_skill_its_merge_page_and_the_cycle() {
+    // int1 (CMP-033, EMD-026) dá ao `omhl merge` a página própria e a citação na skill review;
+    // o cycle.md descreve o fechamento com `[provider]` ligado
     let allowed = [
         repo_root().join("plugin/skills/review/SKILL.md"),
         repo_root().join("plugin/skills/review/references/merge.md"),
+        repo_root().join("plugin/skills/directives-flow/references/cycle.md"),
     ];
     let mut pages = Vec::new();
     markdown_files(&repo_root().join("plugin"), &mut pages);

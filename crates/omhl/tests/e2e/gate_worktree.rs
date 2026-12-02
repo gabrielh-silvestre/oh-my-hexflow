@@ -528,6 +528,98 @@ fn it_should_answer_main_dir_unknown_when_git_cannot_find_the_main_directory() {
     assert_refused(&output, "main-dir-unknown");
 }
 
+// CA-034: a branch fora do formato de work item e a sonda de worktree
+
+const OTHER_BRANCH: &str = "scratch-notes";
+
+/// `gate-worktree` com um `git` que falha só no `worktree list`: a sonda de worktree falha.
+fn gate_with_failing_worktree_list(fixture: &Fixture, branch: &str) -> Child {
+    let fakebin = fixture.scratch.path().join("worktree-list-fails");
+    fs::create_dir_all(&fakebin).expect("fakebin is created");
+    let inherited = std::env::var_os("PATH").expect("the test process has a PATH");
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git is on the PATH");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *\"worktree list\"*) echo 'fatal: broken worktree list' >&2; exit 1 ;; esac\nexec {} \"$@\"\n",
+        real_git.display()
+    );
+    write_executable(&fakebin.join("git"), &script);
+    let path =
+        std::env::join_paths(std::iter::once(fakebin).chain(std::env::split_paths(&inherited)))
+            .expect("PATH is joined");
+
+    omhl(&["gate-worktree", "--branch", branch])
+        .cwd(fixture.project.dir())
+        .xdg(fixture.project.xdg())
+        .env("PATH", path)
+        .run()
+}
+
+#[test]
+fn it_should_allow_a_branch_outside_the_work_item_format_that_already_has_a_worktree() {
+    let fixture = Fixture::new();
+    let path = fixture.scratch.path().join("notes");
+    git_ok(
+        fixture.project.dir(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            OTHER_BRANCH,
+            &path.to_string_lossy(),
+        ],
+    );
+
+    let output = fixture.gate_with_absent_db(OTHER_BRANCH);
+
+    assert_allowed_without_db(&fixture, &output, "worktree-exists");
+}
+
+#[test]
+fn it_should_refuse_a_branch_outside_the_work_item_format_without_a_worktree() {
+    let fixture = Fixture::new();
+
+    let output = fixture.gate_with_absent_db(OTHER_BRANCH);
+
+    assert_refused(&output, "prefix-not-allowed");
+}
+
+#[test]
+fn it_should_refuse_a_branch_outside_the_work_item_format_with_probe_failed_when_the_probe_fails() {
+    let fixture = Fixture::new();
+
+    let output = gate_with_failing_worktree_list(&fixture, OTHER_BRANCH);
+
+    assert_eq!(
+        error_code(&output),
+        json!("probe-failed"),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_allow_main_without_running_the_worktree_probe() {
+    let fixture = Fixture::new();
+
+    let output = gate_with_failing_worktree_list(&fixture, "main");
+
+    assert_allowed(&output, "exempt-branch");
+}
+
+#[test]
+fn it_should_allow_a_declared_exception_without_running_the_worktree_probe() {
+    let fixture = Fixture::new();
+    fixture.write_workflow(DEVELOP_WORKFLOW);
+
+    let output = gate_with_failing_worktree_list(&fixture, "develop");
+
+    assert_allowed(&output, "exempt-branch");
+}
+
 // Matriz sobre o banco
 
 #[test]

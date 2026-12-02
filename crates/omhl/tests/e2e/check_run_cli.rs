@@ -253,7 +253,7 @@ fn pre_push_line(local: &str, sha: &str, remote: &str) -> String {
 // Testes
 
 #[test]
-fn it_should_attest_a_before_pr_check_through_the_binary_in_a_real_repository() {
+fn it_should_attest_a_before_push_check_through_the_binary_in_a_real_repository() {
     let p = cli_repo(&[("green", GREEN)]);
 
     let output = omhl_in(
@@ -528,7 +528,7 @@ fn it_should_not_report_spec_stale_after_load_moves_a_check_to_before_push() {
 }
 
 #[test]
-fn it_should_refuse_a_before_pr_run_when_the_committed_file_differs_from_the_stored_definition() {
+fn it_should_refuse_a_before_push_run_when_the_committed_file_differs_from_the_stored_definition() {
     let p = cli_repo(&[("gate", GATE_V1)]);
     ExtTree::at(p.dir()).check("gate", GATE_V2);
     git_ok(p.dir(), &["add", "-A"]);
@@ -778,7 +778,7 @@ fn it_should_leave_omhl_verify_passing_after_a_check_run() {
 }
 
 #[test]
-fn it_should_not_let_a_git_index_file_in_the_environment_change_a_before_pr_snapshot() {
+fn it_should_not_let_a_git_index_file_in_the_environment_change_a_before_push_snapshot() {
     let p = cli_repo(&[("green", GREEN)]);
     let tmp = TempDir::new().expect("temp dir");
     let alt_index = tmp.path().join("alt-index");
@@ -1031,7 +1031,7 @@ fn it_should_read_the_pushed_refs_from_stdin_when_the_pre_push_flag_is_given() {
 }
 
 #[test]
-fn it_should_exit_two_when_the_pre_push_flag_comes_without_the_before_pr_event() {
+fn it_should_exit_two_when_the_pre_push_flag_comes_without_the_before_push_event() {
     let dir = TempDir::new().expect("temp dir");
 
     let with_commit = omhl(&["check", "run", "--event", "before-commit", "--pre-push"])

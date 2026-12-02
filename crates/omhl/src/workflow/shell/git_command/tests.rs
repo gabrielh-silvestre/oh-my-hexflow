@@ -182,8 +182,155 @@ fn it_should_not_recognize_a_creation_inside_eval() {
 }
 
 #[test]
-fn it_should_not_recognize_a_creation_after_another_git_global_option() {
-    assert_eq!(recognize("git --git-dir=/r/.git switch -c x"), vec![]);
+fn it_should_not_recognize_a_creation_after_an_unknown_git_global_option() {
+    assert_eq!(recognize("git --frobnicate switch -c x"), vec![]);
+}
+
+#[test]
+fn it_should_recognize_a_creation_after_git_no_pager() {
+    assert_eq!(recognize("git --no-pager switch -c x"), created("x"));
+}
+
+#[test]
+fn it_should_recognize_a_creation_after_git_dash_capital_p() {
+    assert_eq!(recognize("git -P switch -c x"), created("x"));
+}
+
+#[test]
+fn it_should_recognize_a_creation_after_git_paginate() {
+    assert_eq!(recognize("git -p switch -c x"), created("x"));
+}
+
+#[test]
+fn it_should_recognize_a_creation_after_git_git_dir_with_an_equals_sign() {
+    assert_eq!(recognize("git --git-dir=/r/.git switch -c x"), created("x"));
+}
+
+#[test]
+fn it_should_recognize_a_creation_after_git_work_tree_with_a_separate_value() {
+    assert_eq!(recognize("git --work-tree /r switch -c x"), created("x"));
+}
+
+#[test]
+fn it_should_recognize_a_creation_after_git_dash_capital_c_with_a_glued_path() {
+    assert_eq!(recognize("git -C/r switch -c x"), created("x"));
+}
+
+#[test]
+fn it_should_recognize_a_creation_after_git_bare() {
+    assert_eq!(recognize("git --bare branch x"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_switch_with_a_glued_c() {
+    assert_eq!(recognize("git switch -cx"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_checkout_with_a_glued_b() {
+    assert_eq!(recognize("git checkout -bx"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_checkout_with_a_glued_capital_b() {
+    assert_eq!(recognize("git checkout -Bx"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_switch_create_with_an_equals_sign() {
+    assert_eq!(recognize("git switch --create=x"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_switch_force_create_with_an_equals_sign() {
+    assert_eq!(recognize("git switch --force-create=x"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_worktree_add_with_a_glued_b() {
+    assert_eq!(recognize("git worktree add -bx ../x"), created("x"));
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_after_git_no_pager() {
+    assert_eq!(
+        recognize("git --no-pager push origin main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+// CMP-020: formas de push
+
+#[test]
+fn it_should_recognize_a_push_of_main_with_a_push_option() {
+    assert_eq!(
+        recognize("git push -o ci.skip origin main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_with_receive_pack_as_a_separate_value() {
+    assert_eq!(
+        recognize("git push --receive-pack git-receive-pack origin main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_with_receive_pack_with_an_equals_sign() {
+    assert_eq!(
+        recognize("git push --receive-pack=git-receive-pack origin main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_that_sets_the_upstream() {
+    assert_eq!(
+        recognize("git push -u origin main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_with_tags() {
+    assert_eq!(
+        recognize("git push --tags origin main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_every_destination_of_a_push_with_several_refspecs() {
+    assert_eq!(
+        recognize("git push origin feat main"),
+        pushed(vec![branch("feat"), branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_to_a_remote_given_by_url() {
+    assert_eq!(
+        recognize("git push https://example.com/o/r.git HEAD:main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_with_force_with_lease() {
+    assert_eq!(
+        recognize("git push --force-with-lease origin main"),
+        pushed(vec![branch("main")])
+    );
+}
+
+#[test]
+fn it_should_recognize_a_push_of_main_with_force_with_lease_with_an_equals_sign() {
+    assert_eq!(
+        recognize("git push --force-with-lease=main:abc origin main"),
+        pushed(vec![branch("main")])
+    );
 }
 
 // CA-009: push
@@ -321,4 +468,86 @@ fn it_should_not_recognize_gh_pr_view_as_a_merge() {
 #[test]
 fn it_should_not_recognize_gh_pr_merge_queue_as_a_merge() {
     assert_eq!(recognize("gh pr merge-queue"), vec![]);
+}
+
+#[test]
+fn it_should_recognize_gh_pr_merge_with_a_short_repo_option() {
+    assert_eq!(
+        recognize("gh pr -R o/r merge 3"),
+        vec![GitCommand::ProviderMerge]
+    );
+}
+
+#[test]
+fn it_should_recognize_gh_pr_merge_with_a_long_repo_option() {
+    assert_eq!(
+        recognize("gh pr --repo o/r merge 3"),
+        vec![GitCommand::ProviderMerge]
+    );
+}
+
+#[test]
+fn it_should_recognize_gh_pr_merge_with_a_long_repo_option_and_an_equals_sign() {
+    assert_eq!(
+        recognize("gh pr --repo=o/r merge 3"),
+        vec![GitCommand::ProviderMerge]
+    );
+}
+
+#[test]
+fn it_should_not_recognize_gh_pr_list_with_a_repo_option_as_a_merge() {
+    assert_eq!(recognize("gh pr -R o/r list"), vec![]);
+}
+
+// Opções globais do `gh` antes de `pr`
+
+#[test]
+fn it_should_recognize_gh_pr_merge_with_a_short_repo_option_before_pr() {
+    assert_eq!(
+        recognize("gh -R o/r pr merge 3"),
+        vec![GitCommand::ProviderMerge]
+    );
+}
+
+#[test]
+fn it_should_recognize_gh_pr_merge_with_a_long_repo_option_before_pr() {
+    assert_eq!(
+        recognize("gh --repo o/r pr merge 3"),
+        vec![GitCommand::ProviderMerge]
+    );
+}
+
+#[test]
+fn it_should_recognize_gh_pr_merge_with_a_joined_long_repo_option_before_pr() {
+    assert_eq!(
+        recognize("gh --repo=o/r pr merge 3"),
+        vec![GitCommand::ProviderMerge]
+    );
+}
+
+#[test]
+fn it_should_not_recognize_gh_pr_list_with_a_repo_option_before_pr_as_a_merge() {
+    assert!(!recognize("gh -R o/r pr list").contains(&GitCommand::ProviderMerge));
+}
+
+// Grupos de opções curtas
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_checkout_with_a_quiet_b_group() {
+    assert_eq!(recognize("git checkout -qb x"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_switch_with_a_quiet_c_group() {
+    assert_eq!(recognize("git switch -qc x"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_of_a_branch_created_by_worktree_add_with_a_force_b_group() {
+    assert_eq!(recognize("git worktree add -fb x ../tree"), created("x"));
+}
+
+#[test]
+fn it_should_return_the_name_glued_to_a_quiet_b_group_of_checkout() {
+    assert_eq!(recognize("git checkout -qbx"), created("x"));
 }

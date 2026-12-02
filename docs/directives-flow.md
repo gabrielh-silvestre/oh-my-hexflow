@@ -64,7 +64,7 @@ A confirmação é um rastro, não uma prova.
 
 ## 4. O arquivo `.omhl/workflow.toml`
 
-Um exemplo para copiar está em [plugin/examples/README.md](../plugin/examples/README.md).
+Um exemplo para copiar está em [plugin/examples/README.md](../plugin/examples/README.md). A referência completa das chaves é o [plugin/examples/workflow.toml](../plugin/examples/workflow.toml); a tabela abaixo lista só as chaves da spec e dos checks.
 
 | Chave | Efeito |
 |---|---|
@@ -93,8 +93,10 @@ Rode `omhl spec validate` para ver a violação da spec.
 O plugin ensina a criar a branch de um work item só com o `git`, de preferência numa worktree:
 
 ```bash
-git worktree add -b feat/wi-x__login .worktrees/feat-wi-x__login develop
+git worktree add -b feat/wi-x__login .worktrees/feat-wi-x__login <start>
 ```
+
+- `<start>` é a branch de partida: a `branch.integration` do `.omhl/workflow.toml`, quando declarada, ou a branch padrão do repositório.
 
 - O caminho é `<worktree.dir>/<branch com "/" trocado por "-">`; o `worktree.dir` vem do `.omhl/workflow.toml` e o padrão é `.worktrees`, dentro do repositório. O plugin garante a linha da pasta no `info/exclude`, então a worktree não aparece no `git status` do checkout principal.
 - Sem worktree, `git switch -c <branch>` cria a branch no checkout atual.
@@ -288,7 +290,7 @@ O ciclo abaixo é o da seção 1 com os papéis nomeados e a volta de consenso. 
 7. **Consenso.** A volta 1 são os passos 5 e 6; sem aceite, o architect (e o planner, se a spec muda) revê e o critic julga de novo, em um máximo de voltas no total (o limite está na skill `plan-consensus`). O aceite é o veredito `ACCEPT`; `ACCEPT-WITH-RESERVATIONS` vai ao dono com as reservas. Na última volta permitida sem aceite, a sessão principal para e mostra o impasse ao dono. Os `contradicts` seguem vigentes: o dono os retira num terminal fora do Claude Code, ou manda revisar e o verifier os retira. O veredito do critic circula só na mensagem entre os agentes e não vai ao grafo.
 8. **Spec e worktree.** Com o aceite, o `oh-my-hexflow:verifier` retira os `contradicts` resolvidos; um `FAIL` ou `INCOMPLETE` dele conta como volta sem aceite. Então vêm a conferência final com `omhl spec validate`, o `omhl gate-worktree`, a worktree e a implementação.
 9. **Revisão.** A sessão principal corrige o código das divergências abertas; um desvio que o dono aceita não é correção, e só a resposta dele grava `accepted`.
-10. **PR e fechamento.** O PR leva no corpo a tabela das decisões do critic; depois vêm `omhl gate-delivery` e `omhl close`, pela skill [`review`](../plugin/skills/review/SKILL.md), passo 8.
+10. **PR e fechamento.** O PR leva no corpo a tabela das decisões do critic; depois vem o `omhl gate-delivery`. Com `[provider]` ligado, o `omhl merge` faz o merge do PR e fecha o work item; sem ele, uma pessoa faz o merge e o fechamento é `omhl close`. Os dois modos seguem a skill [`review`](../plugin/skills/review/SKILL.md), passo 8.
 
 ```mermaid
 flowchart TD
@@ -311,7 +313,9 @@ flowchart TD
   V9 -- "FAIL" --> FIX0
   V9 -- "ok" --> P10["10 PR com a tabela do critic"]
   P10 --> GP["gate-delivery"]
-  GP --> CL["close"]
+  GP -- "com [provider]" --> MG["omhl merge: merge e fechamento"]
+  GP -- "sem [provider]" --> PM["merge por uma pessoa"]
+  PM --> CL["omhl close"]
 ```
 
 `ACCEPT-WITH-RESERVATIONS` fica fora do diagrama: vai ao dono com as reservas, e ele decide.

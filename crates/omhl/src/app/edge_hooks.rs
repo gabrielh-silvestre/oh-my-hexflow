@@ -1,7 +1,7 @@
 //! Os hooks de borda do Claude Code: marca de nascimento, portão de criação e avisos de push.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -12,15 +12,19 @@ use super::runtime::Runtime;
 use crate::ports::git::GitProbe;
 use crate::ports::provider::build_unattended;
 use crate::ports::workflow::read_workflow;
+use crate::probe::ProbeError;
 use crate::project::Env;
 use crate::project::marker::find_marker;
 use crate::provider::{RepoRef, repo_from_origin_url};
 use crate::runner::CommandRunner;
-use crate::workflow::config::{ProviderConfig, WorkflowConfig};
+use crate::workflow::config::ProviderConfig;
 use crate::workflow::shell::git_command::{BranchName, GitCommand, PushTarget, recognize};
 
 /// Abaixo do timeout de 10 s da entrada do `hooks.json`.
 pub const PUSH_WARNING_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Prazo somado dos avisos de push de uma linha, abaixo do timeout de 10 s do `hooks.json`.
+pub const PUSH_WARNING_BUDGET: Duration = Duration::from_secs(6);
 
 const PROTECTED: &str = "main";
 const PUSH_CODE: &str = "protected-branch-push";
@@ -74,28 +78,47 @@ pub fn command_guard(
     env: &Env<'_>,
 ) -> Result<GuardOutcome, AppError> {
     let mut outcome = GuardOutcome::default();
-    for command in recognize(&event.command) {
+    let commands = recognize(&event.command);
+    for command in &commands {
         match command {
             GitCommand::CreateBranch(BranchName::Literal(name)) if outcome.deny.is_none() => {
-                creation_gate(&event.cwd, &name, env, &mut outcome);
+                creation_gate(&event.cwd, name, env, &mut outcome);
             }
+            GitCommand::CreateBranch(BranchName::Unknown) => match gate_enabled(&event.cwd) {
+                Ok(false) => {}
+                Ok(true) => outcome.context.push(format!(
+                    "{GATE_UNAVAILABLE}: the creation gate cannot read a branch name that only the shell knows; the command goes on, and gate-delivery and close still check the work item"
+                )),
+                Err(error) => outcome.context.push(format!(
+                    "{GATE_UNAVAILABLE}: the creation gate could not decide on a branch name that only the shell knows ({}); the command goes on, and gate-delivery and close still check the work item",
+                    error.code()
+                )),
+            },
             GitCommand::ProviderMerge if outcome.deny.is_none() => {
                 outcome.deny = match integration_on(&event.cwd) {
                     Ok(true) => Some(merge_denial()),
                     Ok(false) => None,
                     Err(error) => Some(format!(
-                        "{}: {}; gh pr merge stays denied until the workflow file is fixed",
+                        "{}: {}; the integration could not be read, so gh pr merge stays denied; {}",
                         error.code(),
-                        error.message()
+                        error.message(),
+                        merge_denial()
                     )),
                 };
             }
-            GitCommand::Push(targets) => {
-                outcome
-                    .context
-                    .extend(push_warning(&event.cwd, &targets, gh));
-            }
             _ => {}
+        }
+    }
+    // Uma negação já decidida não espera pelo gh: o comando não roda.
+    if outcome.deny.is_some() {
+        return Ok(outcome);
+    }
+    let deadline = Instant::now() + PUSH_WARNING_BUDGET;
+    for command in &commands {
+        if let GitCommand::Push(targets) = command {
+            outcome
+                .context
+                .extend(push_warning(&event.cwd, targets, gh, deadline));
         }
     }
 
@@ -106,6 +129,12 @@ pub fn write_tool_warning(
     event: &WriteToolEvent,
     gh: &ProviderAccess<'_>,
 ) -> Result<GuardOutcome, AppError> {
+    let deadline = Instant::now() + PUSH_WARNING_BUDGET;
+    let (provider, origin) = match provider_and_origin(&event.cwd, deadline) {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(GuardOutcome::default()),
+        Err(()) => return Ok(warning(unread_line())),
+    };
     let Some(branch) = event.branch.as_deref() else {
         return Ok(warning(format!(
             "{PUSH_CODE}: the call names no branch, so it may write to the default branch of the repository; {PROTECTED} and the default branch receive the delivery through a pull request, and only the installed git hooks block a direct push"
@@ -114,19 +143,19 @@ pub fn write_tool_warning(
     if branch == PROTECTED {
         return Ok(warning(protected_line(PROTECTED)));
     }
-    let Some((provider, origin)) = provider_and_origin(&event.cwd) else {
-        return Ok(GuardOutcome::default());
-    };
     let same_repo = matches!(
         (&event.owner, &event.repo, &origin),
-        (Some(owner), Some(repo), Ok(origin))
+        (Some(owner), Some(repo), Ok(Some(origin)))
             if origin.path[0].eq_ignore_ascii_case(owner) && origin.path[1].eq_ignore_ascii_case(repo)
     );
+    if origin.is_err() {
+        return Ok(warning(unread_line()));
+    }
     if !same_repo {
         return Ok(GuardOutcome::default());
     }
 
-    Ok(match read_default_branch(&provider, origin, gh) {
+    Ok(match read_default_branch(&provider, origin, gh, deadline) {
         Ok(default) if default == branch => warning(protected_line(&default)),
         Ok(_) => GuardOutcome::default(),
         Err(()) => warning(unread_line()),
@@ -153,7 +182,7 @@ fn integration_on(cwd: &Path) -> Result<bool, AppError> {
     // Só fora de um repositório não há integração; outra falha do git nega (falha fechada).
     let main_dir = match GitProbe::new(&located.root).main_dir() {
         Ok(main_dir) => main_dir,
-        Err(error) if error.message.contains("not a git repository") => return Ok(false),
+        Err(error) if outside_repository(&error) => return Ok(false),
         Err(error) => return Err(AppError::probe_failed(&error.message)),
     };
 
@@ -161,6 +190,11 @@ fn integration_on(cwd: &Path) -> Result<bool, AppError> {
         .map_err(AppError::invalid_workflow)?
         .provider
         .is_some())
+}
+
+/// O git roda com LC_ALL=C, então a mensagem é estável.
+fn outside_repository(error: &ProbeError) -> bool {
+    error.message.contains("not a git repository")
 }
 
 fn warning(line: String) -> GuardOutcome {
@@ -184,14 +218,19 @@ fn creation_gate(cwd: &Path, branch: &str, env: &Env<'_>, outcome: &mut GuardOut
 }
 
 /// O banco só abre aqui, com o portão ligado e um nome literal.
-fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<(), AppError> {
+fn gate_enabled(cwd: &Path) -> Result<bool, AppError> {
     let Some(located) = find_marker(cwd)? else {
-        return Ok(());
+        return Ok(false);
     };
     let main_dir = GitProbe::new(&located.root)
         .main_dir()
         .map_err(|error| AppError::probe_failed(&error.message))?;
-    if !read_workflow(&main_dir)?.creation_gate.enabled {
+
+    Ok(read_workflow(&main_dir)?.creation_gate.enabled)
+}
+
+fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<(), AppError> {
+    if !gate_enabled(cwd)? {
         return Ok(());
     }
     let Decision::NeedsDatabase(pending) = gate_worktree::decide(cwd, branch)? else {
@@ -218,58 +257,85 @@ fn refusal_reason(branch: &str, error: &AppError) -> String {
     )
 }
 
-fn push_warning(cwd: &Path, targets: &[PushTarget], gh: &ProviderAccess<'_>) -> Option<String> {
-    let current = targets
-        .contains(&PushTarget::Current)
-        .then(|| GitProbe::new(cwd).current_branch().ok().flatten())
-        .flatten();
+fn push_warning(
+    cwd: &Path,
+    targets: &[PushTarget],
+    gh: &ProviderAccess<'_>,
+    deadline: Instant,
+) -> Option<String> {
+    // Fora de um projeto omhl com provedor nenhuma leitura avisa.
+    let (config, origin) = match provider_and_origin(cwd, deadline) {
+        Ok(found) => found?,
+        Err(()) => return Some(unread_line()),
+    };
+    if Instant::now() >= deadline {
+        return Some(unread_line());
+    }
+    let probe = GitProbe::new(cwd).with_deadline(deadline);
+    let current = match targets.contains(&PushTarget::Current) {
+        true => match probe.current_branch() {
+            Ok(branch) => branch,
+            Err(_) => return Some(unread_line()),
+        },
+        false => None,
+    };
     let reaches = |branch: &str| {
         targets.iter().any(|target| target.hits(branch)) || current.as_deref() == Some(branch)
     };
     if reaches(PROTECTED) {
         return Some(protected_line(PROTECTED));
     }
-    let main_dir = GitProbe::new(cwd).main_dir().ok()?;
-    let config = match read_workflow(&main_dir) {
-        Ok(WorkflowConfig {
-            provider: Some(provider),
-            ..
-        }) => provider,
-        Ok(_) => return None,
-        Err(_) => return Some(unread_line()),
-    };
-    let origin = origin_repo(&main_dir, &config);
-    match read_default_branch(&config, origin, gh) {
+    match read_default_branch(&config, origin, gh, deadline) {
         Ok(default) => reaches(&default).then(|| protected_line(&default)),
         Err(()) => Some(unread_line()),
     }
 }
 
-fn provider_and_origin(cwd: &Path) -> Option<(ProviderConfig, Result<RepoRef, ()>)> {
-    let main_dir = GitProbe::new(cwd).main_dir().ok()?;
-    let provider = read_workflow(&main_dir).ok()?.provider?;
-    let origin = origin_repo(&main_dir, &provider);
+type ProviderAndOrigin = (ProviderConfig, Result<Option<RepoRef>, ()>);
 
-    Some((provider, origin))
+/// `Err` vira o aviso de leitura falha; `Ok(None)` não avisa.
+fn provider_and_origin(cwd: &Path, deadline: Instant) -> Result<Option<ProviderAndOrigin>, ()> {
+    let main_dir = match GitProbe::new(cwd).with_deadline(deadline).main_dir() {
+        Ok(main_dir) => main_dir,
+        Err(error) if outside_repository(&error) => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    if find_marker(&main_dir).map_err(|_| ())?.is_none() {
+        return Ok(None);
+    }
+    let Some(provider) = read_workflow(&main_dir).map_err(|_| ())?.provider else {
+        return Ok(None);
+    };
+    let origin = origin_repo(&main_dir, &provider, deadline);
+
+    Ok(Some((provider, origin)))
 }
 
-fn origin_repo(main_dir: &Path, provider: &ProviderConfig) -> Result<RepoRef, ()> {
-    GitProbe::new(main_dir)
+fn origin_repo(
+    main_dir: &Path,
+    provider: &ProviderConfig,
+    deadline: Instant,
+) -> Result<Option<RepoRef>, ()> {
+    let url = GitProbe::new(main_dir)
+        .with_deadline(deadline)
         .origin_url()
-        .ok()
-        .flatten()
-        .and_then(|url| repo_from_origin_url(&url, &provider.host))
-        .ok_or(())
+        .map_err(|_| ())?;
+    Ok(url.and_then(|url| repo_from_origin_url(&url, &provider.host)))
 }
 
-/// Lida a cada chamada, sem estado guardado; qualquer falha vira o aviso de leitura falha.
+/// Toda falha, inclusive sem origin ou com o prazo vencido, é `Err`, e quem chama avisa que não leu.
 fn read_default_branch(
     config: &ProviderConfig,
-    origin: Result<RepoRef, ()>,
+    origin: Result<Option<RepoRef>, ()>,
     gh: &ProviderAccess<'_>,
+    deadline: Instant,
 ) -> Result<String, ()> {
-    let repo = origin?;
-    build_unattended(config, gh.runner, gh.timeout)
+    let repo = origin?.ok_or(())?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(());
+    }
+    build_unattended(config, gh.runner, gh.timeout.min(remaining))
         .default_branch(&repo)
         .map_err(|_| ())
 }

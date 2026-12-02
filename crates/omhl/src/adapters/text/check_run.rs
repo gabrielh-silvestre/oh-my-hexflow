@@ -447,6 +447,11 @@ pub(super) fn warning_line(warning: &Value, event: &str) -> Line {
             text(warning, "from"),
             text(warning, "hint")
         ),
+        "evaluated-workflow-unreadable" if text(warning, "reason") == "git-failed" => format!(
+            "{code}: git failed to read the workflow.toml from {} ({}), so only the declaration in force counts.",
+            text(warning, "from"),
+            text(warning, "message")
+        ),
         "evaluated-workflow-unreadable" => format!(
             "{code}: the workflow.toml read from {} is not valid UTF-8, so only the declaration in force counts.",
             text(warning, "from")

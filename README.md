@@ -12,7 +12,7 @@ O vocabulário (record, tenant, node, gate, extension, projection) está em
 - Um `sh` POSIX, que roda o script dos hooks do plugin.
 - `HOME` ou `XDG_DATA_HOME` definido, para o `omhl` achar o banco.
 - Linux, para os checks mecânicos.
-- Claude Code, para o plugin.
+- Claude Code 2.1.295 ou mais novo, para o plugin, porque o guarda do merge pelo MCP usa `onFailure: "block"`. Numa versão anterior o campo é ignorado, e uma falha ou um timeout desse hook deixa o merge passar.
 
 ### Só para compilar do fonte
 
@@ -227,10 +227,9 @@ O binário não trata mais a `develop` como branch embutida. Cada projeto declar
    ```
 
 2. A marca e os códigos têm nomes novos, sem alias: a primeira linha da marca é `omhl-commit-mark v1`, no arquivo `omhl-commit-mark` da pasta git da worktree, e os códigos são `commit-mark-missing` e `commit-mark-unavailable`. A marca antiga `omhl-develop-mark` é ignorada.
-3. Até a release do plugin na `main`, o command instalado ainda grava o nome antigo: grave a marca nova à mão, com a linha de `plugin/commands/omhl-commit-mark.md`, no caminho que a dica do `commit-mark-missing` mostra.
-4. O formato do nome da branch pode ser declarado em `branch.format`; trocar um formato já declarado é só do dono.
-5. A base da revisão do `gate-delivery` e do `close` vem de `branch.integration`.
-6. Um binário anterior recusa o `workflow.toml` com `[branch]`: instale o binário novo antes de o `[branch]` chegar ao diretório principal.
+3. O formato do nome da branch pode ser declarado em `branch.format`; trocar um formato já declarado é só do dono.
+4. A base da revisão do `gate-delivery` e do `close` vem de `branch.integration`.
+5. Um binário anterior recusa o `workflow.toml` com `[branch]`: instale o binário novo antes de o `[branch]` chegar ao diretório principal.
 
 ### Os checks viram a interface do projeto
 

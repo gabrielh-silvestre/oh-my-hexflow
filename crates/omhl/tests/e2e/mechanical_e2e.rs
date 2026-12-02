@@ -610,7 +610,7 @@ fn it_should_block_a_commit_with_a_path_while_another_tracked_file_is_modified()
 }
 
 #[test]
-fn it_should_fire_before_pr_on_push_to_a_local_remote() {
+fn it_should_fire_before_push_on_push_to_a_local_remote() {
     let e = E2e::with_remote(&[green_gate(), pr_check()]);
     e.stage(&e.r, "h", "y\n");
     e.git_ok(&e.r, &["commit", "-m", "h"]);
@@ -633,7 +633,7 @@ fn it_should_fire_before_pr_on_push_to_a_local_remote() {
 }
 
 #[test]
-fn it_should_fail_the_pull_request_gate_for_a_commit_made_with_no_verify() {
+fn it_should_fail_the_delivery_gate_for_a_commit_made_with_no_verify() {
     let e = E2e::with_remote(&[green_gate(), pr_check(), merge_check()]);
 
     let flow = no_verify_flow(&e);
@@ -665,6 +665,13 @@ fn it_should_fail_the_pull_request_gate_for_a_commit_made_with_no_verify() {
     let report = json_line(&flow.gate_delivery.stdout);
     assert_eq!(report["gate"], json!("delivery"));
     assert_eq!(report["passed"], json!(false));
+    let gate_question = report["questions"]
+        .as_array()
+        .expect("the gate has questions")
+        .iter()
+        .find(|question| question["label"] == GATE)
+        .unwrap_or_else(|| panic!("the gate asks {GATE}: {report}"));
+    assert_eq!(gate_question["passed"], json!(false), "{report}");
     let tree = e.tree_of_head(&e.r);
     assert!(
         e.attestations(GATE)
@@ -698,7 +705,7 @@ fn it_should_recover_the_missing_attestation_by_running_the_event_manually_on_a_
 }
 
 #[test]
-fn it_should_pass_the_pull_request_gate_after_the_hooks_attested_the_head_tree_and_commit() {
+fn it_should_pass_the_delivery_gate_after_the_hooks_attested_the_head_tree_and_commit() {
     let e = E2e::with_remote(&[green_gate(), pr_check(), merge_check()]);
     e.stage(&e.r, "h", "y\n");
 

@@ -61,12 +61,13 @@ pub struct GitBlob {
     pub content: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlobReason {
     Link,
     TooLarge,
     Absent,
     NotUtf8,
+    Unreadable(String),
 }
 
 #[derive(Clone, Copy)]
@@ -83,8 +84,14 @@ pub fn workflow_text(probe: &GitProbe, source: WorkflowSource<'_>) -> Result<Str
         WorkflowSource::Rev(rev) => probe.read_blob(rev, WORKFLOW_PATH),
         WorkflowSource::Index => probe.read_index_blob(WORKFLOW_PATH),
     };
-    let Ok(Some(blob)) = blob else {
-        return Err(BlobReason::Absent);
+    let blob = match blob {
+        Ok(Some(blob)) => blob,
+        Ok(None) => return Err(BlobReason::Absent),
+        // Só o HEAD de um repositório sem commit é ausência; qualquer outro rev que não resolve é falha.
+        Err(_) if matches!(source, WorkflowSource::Rev("HEAD")) && probe.head_unborn() => {
+            return Err(BlobReason::Absent);
+        }
+        Err(error) => return Err(BlobReason::Unreadable(error.message)),
     };
     if !matches!(blob.mode.as_str(), "100644" | "100755") {
         return Err(BlobReason::Link);
@@ -295,6 +302,13 @@ impl GitProbe {
 
     fn head_commit(&self) -> Result<Option<String>, ProbeError> {
         self.ref_commit("HEAD")
+    }
+
+    /// HEAD aponta para uma branch que ainda não tem commit.
+    fn head_unborn(&self) -> bool {
+        let symbolic = self.run(self.git(&["symbolic-ref", "-q", "HEAD"]));
+        matches!(symbolic, Ok(output) if output.status.success())
+            && matches!(self.ref_commit("HEAD"), Ok(None))
     }
 
     pub fn ref_commit(&self, refname: &str) -> Result<Option<String>, ProbeError> {
