@@ -1,7 +1,6 @@
 use crate::support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -9,6 +8,7 @@ use support::child::{Output as Child, omhl, omhl_json};
 use support::git::git_in;
 use support::omhl::{decision_data, work_item_data};
 use support::project::Project;
+use support::unreadable::Unreadable;
 use tempfile::TempDir;
 
 const WORK_ITEM: &str = "work-items.w1";
@@ -178,24 +178,6 @@ impl Fixture {
         for n in 0..count {
             fs::write(dir.join(format!("entry-{n:05}")), "").expect("entry is written");
         }
-    }
-}
-
-/// Tira a leitura da pasta até o fim do escopo; `None` quando o processo ignora permissões (root).
-struct Unreadable(PathBuf);
-
-impl Unreadable {
-    fn new(dir: &Path) -> Option<Unreadable> {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).expect("permissions change");
-        let guard = Unreadable(dir.to_owned());
-
-        fs::read_dir(dir).is_err().then_some(guard)
-    }
-}
-
-impl Drop for Unreadable {
-    fn drop(&mut self) {
-        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
     }
 }
 
@@ -536,9 +518,7 @@ fn it_should_refuse_with_spec_store_unusable_when_the_specs_dir_cannot_be_read()
     let fixture = Fixture::new();
     fixture.seed_entries(1);
     let specs = fixture.main_dir().join(DEFAULT_SPECS);
-    let Some(_unreadable) = Unreadable::new(&specs) else {
-        return;
-    };
+    let _unreadable = Unreadable::new(&specs);
 
     let output = fixture.init_from_linked(WORK_ITEM, SLUG);
 

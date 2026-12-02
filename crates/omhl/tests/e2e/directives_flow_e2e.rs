@@ -517,7 +517,7 @@ fn it_should_validate_the_spec_with_the_amendment_approved() {
 }
 
 #[test]
-fn it_should_pass_the_pull_request_gate_after_the_cycle() {
+fn it_should_pass_the_delivery_gate_after_the_cycle() {
     let flow = Flow::with_frozen_spec();
     flow.answer_a_technical_gap();
     flow.open_a_divergence();

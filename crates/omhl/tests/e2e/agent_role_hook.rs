@@ -449,6 +449,61 @@ fn cases_for(samples: &[(&'static str, &'static str)]) -> Vec<Case> {
     cases
 }
 
+/// Cada par (papel, comando) com o veredito negado escrito aqui, sem ler a matriz de referência.
+fn denied_for_every_role(samples: &[(&'static str, &'static str)]) -> Vec<Case> {
+    let mut cases = Vec::new();
+    for (reference_role, _) in ROLE_REFERENCE_COMMANDS {
+        for &(_, command) in samples {
+            cases.push(Case {
+                role: bare_role(reference_role),
+                command,
+                allowed: false,
+            });
+        }
+    }
+
+    cases
+}
+
+/// As folhas que nenhum papel pode rodar, escritas à mão.
+const FORBIDDEN_LEAVES: [&str; 24] = [
+    "merge",
+    "attest",
+    "load",
+    "close",
+    "gate-delivery",
+    "gate-worktree",
+    "project",
+    "guideline retire",
+    "check run",
+    "check sweep",
+    "check retire",
+    "report sessions",
+    "hooks install",
+    "hooks post-commit",
+    "hooks post-merge",
+    "hook branch-birth",
+    "hook branch-created",
+    "hook command-guard",
+    "hook mcp-merge-guard",
+    "hook mcp-write-warning",
+    "hook session-start",
+    "hook spec-lock",
+    "hook agent-role",
+    "hook subagent-start",
+];
+
+#[test]
+fn it_should_never_list_a_forbidden_leaf_in_the_role_reference_commands() {
+    let listed: Vec<(&str, &str)> = ROLE_REFERENCE_COMMANDS
+        .iter()
+        .flat_map(|(role, commands)| commands.iter().map(move |command| (*role, *command)))
+        .filter(|(_, command)| FORBIDDEN_LEAVES.contains(command))
+        .collect();
+
+    assert_eq!(listed, Vec::<(&str, &str)>::new());
+}
+
 fn samples_of(leaves: &[&str]) -> Vec<(&'static str, &'static str)> {
     leaves
         .iter()
@@ -580,7 +635,7 @@ fn it_should_allow_omhl_spec_validate_only_to_the_planner_the_critic_and_the_ver
 
 #[test]
 fn it_should_deny_omhl_attest_load_close_gate_delivery_and_gate_worktree_to_every_role() {
-    let cases = cases_for(&samples_of(&[
+    let cases = denied_for_every_role(&samples_of(&[
         "attest",
         "load",
         "close",
@@ -593,28 +648,28 @@ fn it_should_deny_omhl_attest_load_close_gate_delivery_and_gate_worktree_to_ever
 
 #[test]
 fn it_should_deny_omhl_project_and_guideline_retire_to_every_role() {
-    let cases = cases_for(&samples_of(&["project", "guideline retire"]));
+    let cases = denied_for_every_role(&samples_of(&["project", "guideline retire"]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
 fn it_should_deny_omhl_check_run_sweep_and_retire_to_every_role() {
-    let cases = cases_for(&samples_of(&["check run", "check sweep", "check retire"]));
+    let cases = denied_for_every_role(&samples_of(&["check run", "check sweep", "check retire"]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
 fn it_should_deny_omhl_report_sessions_to_every_role() {
-    let cases = cases_for(&samples_of(&["report sessions"]));
+    let cases = denied_for_every_role(&samples_of(&["report sessions"]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
 fn it_should_deny_omhl_hooks_install_post_commit_and_post_merge_to_every_role() {
-    let cases = cases_for(&samples_of(&[
+    let cases = denied_for_every_role(&samples_of(&[
         "hooks install",
         "hooks post-commit",
         "hooks post-merge",
@@ -625,7 +680,7 @@ fn it_should_deny_omhl_hooks_install_post_commit_and_post_merge_to_every_role() 
 
 #[test]
 fn it_should_deny_every_hook_event_to_every_role() {
-    let cases = cases_for(&samples_of(&[
+    let cases = denied_for_every_role(&samples_of(&[
         "hook session-start",
         "hook spec-lock",
         "hook agent-role",
@@ -641,19 +696,15 @@ fn it_should_deny_every_hook_event_to_every_role() {
 
 #[test]
 fn it_should_deny_hook_branch_created_for_every_role() {
-    let cases = cases_for(&samples_of(&["hook branch-created"]));
+    let cases = denied_for_every_role(&samples_of(&["hook branch-created"]));
 
     cases.iter().for_each(assert_case);
 }
 
 #[test]
 fn it_should_deny_omhl_merge_to_every_role() {
-    let cases = cases_for(&samples_of(&["merge"]));
+    let cases = denied_for_every_role(&samples_of(&["merge"]));
 
-    assert!(
-        cases.iter().all(|case| !case.allowed),
-        "no role view has merge"
-    );
     cases.iter().for_each(assert_case);
 }
 
@@ -669,7 +720,7 @@ fn it_should_let_the_main_session_run_omhl_merge() {
 
 #[test]
 fn it_should_deny_a_leaf_the_cli_does_not_have_to_every_role() {
-    let cases = cases_for(&[("frobnicate", "omhl frobnicate")]);
+    let cases = denied_for_every_role(&[("frobnicate", "omhl frobnicate")]);
 
     cases.iter().for_each(assert_case);
 }

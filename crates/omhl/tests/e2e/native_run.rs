@@ -12,7 +12,7 @@ use omhl::workflow::config::{NativeRun, native_run_digest};
 use serde_json::{Value, json};
 use support::child::{Cmd, omhl, omhl_json};
 use support::ext::ExtTree;
-use support::git::git_ok;
+use support::git::{git_ok, write_executable};
 use support::omhl::{acme, node_item, with_snapshot};
 use support::project::{DEVELOP_BRANCH_TABLE, Project};
 use support::{FakeProbe, FixedClock, SeqIds, executor_attestation_data, executor_author};
@@ -1199,6 +1199,72 @@ fn it_should_warn_the_unreadable_index_on_check_run_when_the_evaluated_workflow_
     let run = check_run_in(&p, &linked);
 
     assert_unreadable_warning(&run, "index");
+}
+
+/// Um `git` que falha só ao listar o `workflow.toml` no índice, à frente do `PATH`.
+fn path_with_failing_index_listing(p: &Project) -> String {
+    let bin = p.dir().with_extension("failing-ls-files");
+    fs::create_dir_all(&bin).expect("the folder is created");
+    let inherited = std::env::var_os("PATH").expect("the test process has a PATH");
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git is on the PATH");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *\"ls-files -s -z -- .omhl/workflow.toml\"*) echo 'fatal: index file corrupt' >&2; exit 128 ;; esac\nexec {} \"$@\"\n",
+        real_git.display()
+    );
+    write_executable(&bin.join("git"), &script);
+
+    format!("{}:{}", bin.display(), inherited.to_string_lossy())
+}
+
+#[test]
+fn it_should_warn_on_check_run_with_the_git_message_when_git_fails_reading_the_evaluated_workflow()
+{
+    let (p, linked) = repo_with_index(&workflow(Some(("exit 0", 60))), &workflow(None));
+
+    let run = omhl(&[
+        "check",
+        "run",
+        "--format",
+        "json",
+        "--event",
+        "before-commit",
+    ])
+    .cwd(&linked)
+    .xdg(p.xdg())
+    .env("PATH", path_with_failing_index_listing(&p))
+    .run();
+
+    let found = warnings_of(&run).iter().any(|w| {
+        w["code"] == json!(UNREADABLE)
+            && w["from"] == json!("index")
+            && w["reason"] == json!("git-failed")
+            && w["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("index file corrupt"))
+    });
+    assert!(found, "stdout: {} stderr: {}", run.stdout, run.stderr);
+}
+
+#[test]
+fn it_should_print_the_text_warning_on_check_run_when_git_fails_reading_the_evaluated_workflow() {
+    let (p, linked) = repo_with_index(&workflow(Some(("exit 0", 60))), &workflow(None));
+
+    let run = omhl(&["check", "run", "--event", "before-commit"])
+        .cwd(&linked)
+        .xdg(p.xdg())
+        .env("PATH", path_with_failing_index_listing(&p))
+        .run();
+
+    let printed = format!("{}{}", run.stdout, run.stderr);
+    let found = printed.lines().any(|line| {
+        line.contains(
+            "evaluated-workflow-unreadable: git failed to read the workflow.toml from index (fatal: index file corrupt), so only the declaration in force counts.",
+        )
+    });
+    assert!(found, "stdout: {} stderr: {}", run.stdout, run.stderr);
 }
 
 #[test]

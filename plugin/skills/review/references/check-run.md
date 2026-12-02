@@ -60,9 +60,9 @@ An error goes to stderr with exit 1: text by default, a JSON line with `--format
 - `head-ambiguous`: `HEAD` is detached and zero or several branches contain it. Go back to your branch with `git switch`.
 - `work-item-not-found` (exit 1): the branch's work item does not exist. Record it first.
 - `work-item-closed` (exit 1): the work item was already closed. Use another branch.
-- `commit-mark-missing`: `before-commit` on a `dry-run-with-mark` exception branch without the mark. Create the mark with the command `/oh-my-hexflow:omhl-commit-mark`; until the plugin release, write it by hand at the path the hint shows (`<git dir>/omhl-commit-mark`, first line `omhl-commit-mark v1`).
+- `commit-mark-missing`: `before-commit` on a `dry-run-with-mark` exception branch without the mark. Create the mark with the command `/oh-my-hexflow:omhl-commit-mark`.
 - `commit-mark-unavailable`: the mark cannot be read. Check the worktree git folder and write the mark again.
-- The mark and a merge (premises.brn1-merge-leaves-mark-limit, closed): on a `dry-run-with-mark` exception branch, a local merge that git completes without conflict runs `pre-merge-commit`, which requires the mark, and then the `post-merge` script consumes it; a fast-forward also consumes it through `post-merge`; a `--squash` merge does not, because git passes the squash flag to `post-merge`, so the mark stays and frees the next direct commit. With a conflict, the final commit runs `pre-commit` and `post-commit` and consumes the mark. The earlier limit, where the mark was left after a merge, is closed.
+- The mark and a merge: see [the mark and a merge](../../../commands/omhl-commit-mark.md#the-mark-and-a-merge).
 - `worktree-differs-from-index`: in `before-commit`, the tree differs from the index. Stage, ignore or delete the file.
 - `worktree-dirty`: in `before-push` or `before-merge`, the tree is dirty. Commit, ignore or delete the file.
 - `push-ref-not-checked-out` and `push-input-invalid`: `--pre-push` problems. The first appears when the `lsha` of a ref is not the checkout's `HEAD`, the second when a git line does not have four fields. Push only the checkout's branch.
@@ -187,4 +187,4 @@ EOF
 
 The native `checks.run-tests` can carry a command declared by the project in two `workflow.toml` files, the one in force and the one evaluated. `check run` reads the evaluated one from the index, runs both when they differ (one attestation per digest) and records the one of the evaluated declaration under the id `attestations.evaluated.<head>.<tail>.<check>.<work_item>`, written exactly like that; the gate questions of that declaration carry the `@head` label. The table, the warnings and the rules of the union are in [native-checks.md](../../directives-flow/references/native-checks.md); the refusal of a hand attestation is in [attest.md](attest.md); the output of the command is read with [byproduct.md](byproduct.md).
 
-A workflow.toml that is not valid UTF-8 adds no requirement and warns `evaluated-workflow-unreadable` (`from`, `reason`: `not-utf8`); `from` is `index`.
+A workflow.toml that is not valid UTF-8, or that git fails to read, adds no requirement and warns `evaluated-workflow-unreadable` (`from`, `reason`: `not-utf8` or `git-failed`, plus `message` with the git error on `git-failed`); `from` is `index`.

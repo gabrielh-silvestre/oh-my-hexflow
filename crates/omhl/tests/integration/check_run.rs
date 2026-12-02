@@ -28,6 +28,7 @@ use support::busy::{
 };
 use support::ext::write_check_file;
 use support::gate::relation_item;
+use support::git::git_ok;
 use support::omhl::{acme, check_data, node_item, with_snapshot, work_item_data};
 use support::raw::RawHarness;
 use support::runner::FakeRunner;
@@ -69,6 +70,8 @@ impl Fixture {
             root: TempDir::new().expect("the project root is created"),
             blobs,
         };
+        // A raiz de projeto é um repositório: fora dele a leitura do `workflow.toml` avaliado vira aviso.
+        git_ok(fixture.root.path(), &["init", "-q"]);
         fixture.seed_work_item(W1);
 
         fixture
@@ -1780,7 +1783,7 @@ fn it_should_carry_the_stored_outcome_when_the_outcome_is_immutable() {
 }
 
 #[test]
-fn it_should_not_require_the_commit_mark_for_a_before_pr_event() {
+fn it_should_not_require_the_commit_mark_for_a_before_push_event() {
     let fx = Fixture::new();
     fx.seed_check("checks.lint", run_data("before-push", true, LINT));
     let (runner, specs) = FakeRunner::new(vec![ok(LINT)]);

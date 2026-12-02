@@ -60,6 +60,7 @@ fn gate_outcomes(omhl: &mut Omhl<'_>, enabled: &NativeConfig) -> Outcomes {
             enabled,
             &omhl::facade::WorkRequirements::none(),
             false,
+            false,
         )
         .expect("the gate is evaluated");
 
@@ -381,6 +382,7 @@ fn it_should_pass_the_gate_with_the_three_method_questions_when_nothing_is_enabl
             &at_head(),
             &native_enabled(&[]),
             &omhl::facade::WorkRequirements::none(),
+            false,
             false,
         )
         .expect("the gate is evaluated");

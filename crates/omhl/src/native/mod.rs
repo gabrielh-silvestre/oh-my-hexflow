@@ -69,16 +69,17 @@ impl NativeBase {
     pub fn checks(&self) -> &'static [NativeCheck] {
         &CHECKS
     }
+
+    pub fn find(&self, id: &str) -> Option<&'static NativeCheck> {
+        self.checks().iter().find(|check| check.id == id)
+    }
 }
 
 impl NativeNodes for NativeBase {
     fn lookup(&self, id: &SemanticId) -> Option<NativeNode> {
         let type_name = TypeName::parse("check").ok()?;
 
-        self.checks()
-            .iter()
-            .any(|check| check.id == id.as_str())
-            .then_some(NativeNode { type_name })
+        self.find(id.as_str()).map(|_| NativeNode { type_name })
     }
 
     fn native_relations(&self, relation_type: &RelationTypeName) -> Vec<(SemanticId, SemanticId)> {

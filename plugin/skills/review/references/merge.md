@@ -32,6 +32,7 @@ The command can be repeated from any point, and each run starts again from the p
 - With the integration on, the merge is `omhl merge <work-item>`, with `--squash` or `--rebase` when the project asks for that strategy.
 - Never merge through `gh` or the MCP merge tool: with the integration on, the hook denies both.
 - Never attest `ci-green` by hand with the integration on.
+- With the integration on, the `✘` of `checks.ci-green-before-merge` in an `omhl gate-delivery` run before the merge is expected: only `omhl merge` attests the CI. Leave that line failed, never attest it by hand, and run `omhl merge`; resolve every other `✘` before it.
 - `omhl merge` ignores an earlier attestation of the CI: it reads the CI and records its own attestation.
 - `--force` on a red check that branch protection does not require only after you ask the owner, with the owner's phrase in `--note`; a required red check has no way through.
 - After the merge, run the `cd` of the `Next:` line: the removed worktree may be your working directory, and a command run there refuses with `invalid-project-dir`.
@@ -40,7 +41,7 @@ The command can be repeated from any point, and each run starts again from the p
 - Run `omhl hooks install` only when the person asks, as the warning at session start suggests.
 - Write the files git ignores (`.ignore/`, `.omhl/notes/`, `.env`) only in the main checkout, never in a work item worktree.
 - Those ignored files go away with the folder: `git worktree remove` deletes them without asking.
-- After a `--squash` or `--rebase` merge, `git branch -d` keeps the local branch when it has no upstream, or its upstream was deleted, and its commits are not in the branch checked out: the step is skipped with a warning, and deleting the branch is the owner's decision. With the upstream still at the tip, git deletes the branch.
+- The tidy deletes the local branch only when `git merge-base --is-ancestor refs/heads/<branch> refs/heads/<integration>`, run in the main directory, shows it is in the integration branch. A branch outside the integration stays, the stage says it is not in the integration, and deleting it is the owner's decision.
 
 ## Inputs
 
@@ -64,13 +65,13 @@ The order is fixed, and each step refuses the command without running the next o
 6. `gate`: the delivery gate, as in `omhl close`.
 7. `merge`: `gh pr merge <n> --match-head-commit <sha>` with the strategy flag, then the pull request is read again.
 8. `close`: the work item closes and the `pull-request` node (`work-items.<work-item>.github-<number>`) is recorded in the same write.
-9. `tidy`: after the close, the clone is tidied without forcing anything, in four stages, each `done`, `skipped` with the reason, or `not-needed`:
+9. `tidy`: after the close, the clone is tidied without forcing anything, in four stages, each `done`, `skipped` with the reason, `not-needed`, or `failed` with the reason:
    - `worktree`: the worktree of the branch, found by `git worktree list --porcelain` wherever it is, is removed with `git worktree remove` (never `--force`); a dirty worktree (up to 20 lines of `git status --porcelain`) or a locked one (with the lock reason) stays, and you ask the user what to do with what is left; a stale entry is cleaned by `git worktree prune`, which covers the whole repository: it also drops the administrative files of any other unlocked worktree whose folder is missing (its commits and branch stay), so lock a worktree that lives on a removable disk; the main worktree is never removed. The files git ignores go away with the folder without asking.
    - `switch`: when the work was done in the main checkout, without a worktree, `git switch <integration>` moves it to the integration branch; a dirty tree that blocks it skips the stage.
    - `fast-forward`: the local integration branch moves with `git fetch origin <b>` and `git merge --ff-only FETCH_HEAD` where it is in use in the main checkout, or `git fetch origin <b>:<b>` where it is not; a diverged branch, or one in use by another worktree, is skipped with a warning, and a missing local branch is not created.
-   - `branch`: `git branch -d <branch>` (never `-D`); after `--squash` or `--rebase` it keeps the branch while the remote tracking branch is gone, and the stage is skipped with the limit in the reason.
+   - `branch`: `git merge-base --is-ancestor refs/heads/<branch> refs/heads/<integration>` in the main directory decides; a branch inside the integration is deleted with `git branch -D <branch>`; a branch outside it stays, and the stage is skipped with the reason that it is not in the integration (deleting it is the owner's decision); a git error in either step (the ancestry check or `git branch -D`) leaves the stage `failed` with the reason, and the branch stays.
 
-   Every command after the removal runs with `git -C <main directory>`. A skipped stage does not change the exit code. There is no tidy-only mode: running `omhl merge` again after the close refuses with `invalid-transition`.
+   Every command after the removal runs with `git -C <main directory>`. A skipped or failed stage does not change the exit code. There is no tidy-only mode: running `omhl merge` again after the close refuses with `invalid-transition`.
 
 ## Output
 

@@ -1,6 +1,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod abandon_probe;
 mod acceptance;
 mod agent_examples;
 mod agent_role;

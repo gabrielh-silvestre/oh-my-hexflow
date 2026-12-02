@@ -1149,10 +1149,75 @@ fn it_should_refuse_force_and_note_that_do_not_come_together() {
     let force_alone = fixture.run(&["close", W1, "--force"]);
     let note_alone = fixture.run(&["close", W1, "--note", OWNER_NOTE]);
 
-    assert_ne!(force_alone.code, Some(0), "stderr: {}", force_alone.stderr);
-    assert_ne!(note_alone.code, Some(0), "stderr: {}", note_alone.stderr);
+    assert_eq!(force_alone.code, Some(2), "stderr: {}", force_alone.stderr);
+    assert!(
+        force_alone
+            .stderr
+            .contains("the following required arguments were not provided"),
+        "{}",
+        force_alone.stderr
+    );
+    assert_eq!(note_alone.code, Some(2), "stderr: {}", note_alone.stderr);
+    assert!(
+        note_alone
+            .stderr
+            .contains("the following required arguments were not provided"),
+        "{}",
+        note_alone.stderr
+    );
     assert_eq!(fixture.node_data()["status"], json!("open"));
     assert_eq!(fixture.chain(), before);
+}
+
+fn forced_close_with_note(note: &str) -> (Output, bool) {
+    let fixture = fixture_with_natives(&[RUN_TESTS]);
+    fixture.commit_all();
+    let before = fixture.chain();
+
+    let closed = fixture.run(&["close", W1, "--force", "--note", note]);
+
+    let unchanged = fixture.chain() == before;
+    (closed, unchanged)
+}
+
+#[test]
+fn it_should_refuse_a_forced_close_with_a_501_character_note_at_the_note_pointer() {
+    let (closed, _) = forced_close_with_note(&"x".repeat(501));
+
+    assert_eq!(
+        error_code(&closed),
+        json!("INVALID_INPUT"),
+        "{}",
+        closed.stderr
+    );
+    assert!(closed.stderr.contains("/note"), "{}", closed.stderr);
+}
+
+#[test]
+fn it_should_refuse_a_forced_close_with_a_whitespace_only_note_at_the_note_pointer() {
+    let (closed, _) = forced_close_with_note("   ");
+
+    assert_eq!(
+        error_code(&closed),
+        json!("INVALID_INPUT"),
+        "{}",
+        closed.stderr
+    );
+    assert!(closed.stderr.contains("/note"), "{}", closed.stderr);
+}
+
+#[test]
+fn it_should_record_nothing_when_a_forced_close_note_is_out_of_bounds() {
+    let (_, unchanged) = forced_close_with_note(&"x".repeat(501));
+
+    assert!(unchanged);
+}
+
+#[test]
+fn it_should_record_nothing_when_a_forced_close_note_is_whitespace_only() {
+    let (_, unchanged) = forced_close_with_note("   ");
+
+    assert!(unchanged);
 }
 
 #[test]
@@ -1485,9 +1550,11 @@ fn it_should_exit_two_for_the_abandon_argument_combinations_that_do_not_hold() {
 fn it_should_refuse_an_empty_or_too_long_reason_or_note_with_invalid_input() {
     let fixture = Fixture::new();
     let long = "x".repeat(501);
-    let invalid: [(&str, &str); 4] = [
+    let invalid: [(&str, &str); 6] = [
         ("", "n"),
         ("r", ""),
+        ("   ", "n"),
+        ("r", "   "),
         (long.as_str(), "n"),
         ("r", long.as_str()),
     ];

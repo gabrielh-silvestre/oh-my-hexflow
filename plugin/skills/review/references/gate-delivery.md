@@ -152,4 +152,4 @@ $ omhl gate-delivery work-items.w1
 
 A `[native.run."<id>"]` table of a native disabled in its own workflow.toml is ignored, with a `native-run-ignored` warning (`check`, `from`, `hint`). `from` is `main-directory` or `HEAD`.
 
-A workflow.toml that is not valid UTF-8 adds no requirement and warns `evaluated-workflow-unreadable` (`from`, `reason`: `not-utf8`); `from` is `HEAD`.
+A workflow.toml that is not valid UTF-8, or that git fails to read, adds no requirement and warns `evaluated-workflow-unreadable` (`from`, `reason`: `not-utf8` or `git-failed`, plus `message` with the git error on `git-failed`); `from` is `HEAD`. A repository with no commit on `HEAD` has no workflow.toml there and warns nothing.

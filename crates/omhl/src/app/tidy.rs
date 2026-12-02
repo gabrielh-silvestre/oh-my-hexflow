@@ -31,6 +31,7 @@ pub enum StageResult {
     Done,
     Skipped(String),
     NotNeeded,
+    Failed(String),
 }
 
 #[derive(Debug, Default)]
@@ -143,11 +144,7 @@ pub(crate) fn tidy(
         true => StageResult::Skipped(format!(
             "the branch {branch} is still in use, so git branch -d was not run"
         )),
-        false => ran(&git.git(main_dir, &["branch", "-d", branch]), |reason| {
-            format!(
-                "git branch -d kept {branch}: after a squash or rebase merge its commits are not in {integration}, so the branch stays (known limit; deleting it is the owner's decision): {reason}"
-            )
-        }),
+        false => delete_integrated(git, main_dir, branch, integration),
     };
 
     vec![
@@ -156,6 +153,39 @@ pub(crate) fn tidy(
         (TidyStage::FastForward, fast_forward),
         (TidyStage::Branch, branch_stage),
     ]
+}
+
+/// Só o `merge-base` prova a entrega: o `branch -d` compararia com o upstream ou com o HEAD do checkout principal.
+fn delete_integrated(
+    git: &dyn TidyGit,
+    main_dir: &Path,
+    branch: &str,
+    integration: &str,
+) -> StageResult {
+    let integration_ref = format!("refs/heads/{integration}");
+    // Qualificada, a branch não casa com uma tag ou ref remota de mesmo nome.
+    let branch_ref = format!("refs/heads/{branch}");
+    let ancestry = git.git(
+        main_dir,
+        &["merge-base", "--is-ancestor", &branch_ref, &integration_ref],
+    );
+    match &ancestry {
+        Ok(output) if output.code == 0 => {
+            match failure(&git.git(main_dir, &["branch", "-D", branch])) {
+                None => StageResult::Done,
+                Some(reason) => {
+                    StageResult::Failed(format!("git branch -D kept {branch}: {reason}"))
+                }
+            }
+        }
+        Ok(output) if output.code == 1 => StageResult::Skipped(format!(
+            "the branch {branch} is not in {integration}, so it stays; deleting it is the owner's decision"
+        )),
+        _ => StageResult::Failed(format!(
+            "git merge-base --is-ancestor failed for {branch}, so it stays: {}",
+            failure(&ancestry).unwrap_or_default()
+        )),
+    }
 }
 
 fn remove(git: &dyn TidyGit, main_dir: &Path, entry: &Entry) -> StageResult {

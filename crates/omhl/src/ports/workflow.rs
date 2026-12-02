@@ -28,12 +28,15 @@ pub fn read_workflow(root: &Path) -> Result<WorkflowConfig, ProjectError> {
 }
 
 /// Leitor estável: o blob `HEAD` do `workflow.toml` na sonda com raiz no diretório principal; qualquer falha fica no padrão.
-pub fn stable_branch_policy(main_probe: &GitProbe) -> BranchConfig {
+pub fn stable_workflow(main_probe: &GitProbe) -> WorkflowConfig {
     workflow_text(main_probe, WorkflowSource::Rev("HEAD"))
         .ok()
         .and_then(|text| parse_workflow(Path::new(WORKFLOW_FILE), text.as_bytes()).ok())
-        .map(|config| config.branch)
         .unwrap_or_default()
+}
+
+pub fn stable_branch_policy(main_probe: &GitProbe) -> BranchConfig {
+    stable_workflow(main_probe).branch
 }
 
 pub fn policy_dir(root: &Path) -> PathBuf {

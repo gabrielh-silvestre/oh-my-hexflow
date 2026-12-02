@@ -27,7 +27,6 @@ use crate::probe::{
 use crate::project::ProjectError;
 use crate::project::layout::{OMHL_DIR, PROJECTION_DIR};
 use crate::projection::{build::build, write::write};
-use crate::provider::Provider;
 use crate::runner::CommandRunner;
 use crate::workflow::branch_policy::BranchConfig;
 use crate::workflow::config::{
@@ -58,7 +57,6 @@ pub(super) struct Engine<'d> {
     pub(super) retry_after_run: RetryPolicy,
     pub(super) hooks_dir: Option<PathBuf>,
     pub(super) provider_runner: Option<(&'d dyn CommandRunner, Duration)>,
-    pub(super) provider: Option<&'d dyn Provider>,
 }
 
 pub(super) fn parse_at<T>(
@@ -69,15 +67,15 @@ pub(super) fn parse_at<T>(
     parse(text).map_err(|error| AppError::from(error.at(pointer)))
 }
 
-const ABANDON_TEXT_MAX: usize = 500;
+const NOTE_TEXT_MAX: usize = 500;
 
-fn bounded_text(text: &str, pointer: &str) -> Result<(), AppError> {
-    match (1..=ABANDON_TEXT_MAX).contains(&text.chars().count()) {
+pub(super) fn bounded_text(text: &str, pointer: &str) -> Result<(), AppError> {
+    match (1..=NOTE_TEXT_MAX).contains(&text.chars().count()) && !text.trim().is_empty() {
         true => Ok(()),
         false => Err(AppError::at_pointer(
             "INVALID_INPUT",
             pointer,
-            "must have 1 to 500 characters",
+            "must have 1 to 500 characters and not only whitespace",
         )),
     }
 }
@@ -244,6 +242,7 @@ impl Engine<'_> {
             &enabled,
             &requirements,
             review_required,
+            false,
         )?;
         let mut value = output::gate(&report);
         if !review_base.is_null() {
@@ -262,6 +261,7 @@ impl Engine<'_> {
         base: Option<&str>,
     ) -> Result<Value, AppError> {
         let work_item = parse_at(SemanticId::parse, work_item, "/work_item")?;
+        note.map(|note| bounded_text(note, "/note")).transpose()?;
         let snapshots = self.probe_gate_snapshots()?;
         let (enabled, repair) = self.resolve_native_for_pr(base)?;
         self.omhl.ensure_open(&self.tenant, &work_item)?;
@@ -491,8 +491,8 @@ impl Engine<'_> {
         let head = self
             .probe
             .head_facts()
-            .ok()
-            .and_then(|facts| facts.head)
+            .map_err(|error| AppError::probe_failed(&error.message))?
+            .head
             .and_then(|head| Snapshot::new(SnapshotKind::GitCommit, &head).ok())
             .ok_or_else(|| AppError::probe_failed("HEAD has no commit"))?;
         let abandonment = Abandonment { reason, note };
@@ -882,6 +882,15 @@ pub(super) fn read_evaluated_native(
                 "code": "evaluated-workflow-unreadable",
                 "from": from,
                 "reason": "not-utf8",
+            })),
+        ),
+        Err(BlobReason::Unreadable(message)) => (
+            None,
+            Some(json!({
+                "code": "evaluated-workflow-unreadable",
+                "from": from,
+                "reason": "git-failed",
+                "message": message,
             })),
         ),
         Err(_) => (None, None),

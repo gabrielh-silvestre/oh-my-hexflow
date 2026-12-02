@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::child::{Output, omhl};
+use super::gh::{MERGE_COMMIT, pr, state};
 use super::git::{git_ok, write_executable};
-use super::merge::{MergeFixture, W1_BRANCH, path_with};
+use super::merge::{MergeFixture, PROVIDER_ON, W1_BRANCH, path_with};
+use super::project::DEVELOP_BRANCH_TABLE;
 
 /// Como o GitHub junta o PR na `main` do remoto.
 #[derive(Clone, Copy)]
@@ -64,6 +66,23 @@ impl TidyFixture {
     }
 
     /// O trabalho numa worktree em `relative` (a partir do checkout principal; `../` cai no scratch).
+    /// Como `in_default_worktree`, com `[branch] integration = "develop"`: o PR mira a `develop`, o
+    /// GitHub junta nela, e o checkout principal fica na `main`.
+    pub fn in_default_worktree_into_develop(remote: Remote) -> TidyFixture {
+        let fixture = TidyFixture::base_into(remote, "develop");
+        fixture.merge.git(&["switch", "-q", "main"]);
+        let path = fixture.merge.dir().join(".worktrees/chore-wi-w1__x");
+        let path_arg = path.display().to_string();
+        fixture
+            .merge
+            .git(&["worktree", "add", "-q", &path_arg, W1_BRANCH]);
+        let exclude = fixture.merge.dir().join(".git/info/exclude");
+        fs::write(&exclude, ".worktrees/\n").expect("the exclude file is written");
+        let cwd = fs::canonicalize(&path).expect("the worktree exists");
+
+        TidyFixture { cwd, ..fixture }
+    }
+
     fn in_worktree(remote: Remote, relative: &Path) -> TidyFixture {
         let fixture = TidyFixture::base(remote);
         fixture.merge.git(&["switch", "-q", "main"]);
@@ -88,13 +107,33 @@ impl TidyFixture {
     }
 
     fn base(remote: Remote) -> TidyFixture {
-        let merge = MergeFixture::new();
+        TidyFixture::base_into(remote, "main")
+    }
+
+    fn base_into(remote: Remote, integration: &str) -> TidyFixture {
+        let merge = match integration {
+            "main" => MergeFixture::new(),
+            _ => MergeFixture::with_workflow(Some(&format!("{PROVIDER_ON}{DEVELOP_BRANCH_TABLE}"))),
+        };
         fs::write(merge.dir().join(".gitignore"), ".env\n.worktrees/\n")
             .expect("the gitignore is written");
         merge.git(&["add", ".gitignore"]);
         merge.git(&["commit", "-q", "-m", "ignore"]);
         merge.git(&["push", "-q", "origin", W1_BRANCH]);
         merge.answer_open_pull_request();
+        if integration != "main" {
+            merge.git(&["branch", integration, "main"]);
+            merge.git(&["push", "-q", "origin", integration]);
+            let head = merge.head();
+            merge.answer_pull_requests(&[pr(42, "OPEN", &head, integration, false, false)]);
+            merge
+                .gh
+                .answer_json("state", &state("OPEN", &head, integration, None, false));
+            merge.gh.answer_json(
+                "merged",
+                &state("MERGED", &head, integration, Some(MERGE_COMMIT), false),
+            );
+        }
         let bare = merge.bare();
         let bin = merge.scratch().join("git-bin");
         let hooks = merge.scratch().join("git-hooks");
@@ -122,13 +161,13 @@ impl TidyFixture {
             hooks,
             snapshot,
         };
-        fixture.github_merges(remote);
+        fixture.github_merges(remote, integration);
 
         fixture
     }
 
-    /// O GitHub junta a branch na `main` do nu, como a estratégia dada.
-    fn github_merges(&self, remote: Remote) {
+    /// O GitHub junta a branch na `integration` do nu, como a estratégia dada.
+    fn github_merges(&self, remote: Remote, integration: &str) {
         let clone = self.merge.scratch().join("github");
         let clone_arg = clone.display().to_string();
         let bare_arg = self.bare.display().to_string();
@@ -147,6 +186,7 @@ impl TidyFixture {
             full.extend_from_slice(args);
             git_ok(&clone, &full)
         };
+        github(&["switch", "-q", integration]);
         match remote {
             Remote::MergeCommit => {
                 github(&[
@@ -171,11 +211,11 @@ impl TidyFixture {
                     "-m",
                     "another pull request",
                 ]);
-                let range = format!("main..{tip}");
+                let range = format!("{integration}..{tip}");
                 github(&["cherry-pick", "--allow-empty", &range]);
             }
         }
-        github(&["push", "-q", "origin", "main"]);
+        github(&["push", "-q", "origin", integration]);
     }
 
     pub fn main_dir(&self) -> PathBuf {

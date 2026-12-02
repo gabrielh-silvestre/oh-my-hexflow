@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::child::{Cmd, Output as Child, omhl, omhl_json};
@@ -238,14 +239,41 @@ impl Edge {
         fs::read_to_string(self.scratch.path().join("git.log")).unwrap_or_default()
     }
 
-    /// Pasta com um `gh` falso que grava cada chamada em `gh.log` e responde `trunk`.
+    /// Pasta com um `gh` falso que grava cada chamada em `gh.log` e responde `trunk` ao `repo view`;
+    /// outro subcomando sai com 99, como o `gh` falso do support.
     fn fake_gh(&self) -> PathBuf {
         let bin = self.scratch.path().join("gh-bin");
         fs::create_dir_all(&bin).expect("gh folder is created");
         write_executable(
             &bin.join("gh"),
             &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\necho '{{\"defaultBranchRef\":{{\"name\":\"trunk\"}}}}'\n",
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\ncase \"$1 $2\" in\n  \"repo view\") echo '{{\"defaultBranchRef\":{{\"name\":\"trunk\"}}}}' ;;\n  *) echo \"unexpected gh call: $*\" >&2; exit 99 ;;\nesac\n",
+                self.scratch.path().join("gh.log").display()
+            ),
+        );
+
+        bin
+    }
+
+    fn github_origin(&self) -> &Edge {
+        self.git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/widgets.git",
+        ]);
+
+        self
+    }
+
+    /// Pasta com um `gh` falso que grava a chamada e dorme bem além do timeout do hook.
+    fn sleeping_gh(&self) -> PathBuf {
+        let bin = self.scratch.path().join("sleeping-gh-bin");
+        fs::create_dir_all(&bin).expect("gh folder is created");
+        write_executable(
+            &bin.join("gh"),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec sleep 30\n",
                 self.scratch.path().join("gh.log").display()
             ),
         );
@@ -1346,13 +1374,49 @@ fn it_should_not_open_the_database_for_a_creation_with_the_gate_off() {
 }
 
 #[test]
-fn it_should_not_decide_a_creation_whose_name_has_a_substitution() {
+fn it_should_warn_without_decision_for_a_creation_whose_name_has_a_substitution() {
     let edge = Edge::new();
     edge.workflow(GATE_ON).work_item(None);
 
     let output = edge.guard("git switch -c \"$NAME\"");
 
-    assert_eq!(denial(&output), None);
+    assert_warns_without_decision(&output, GATE_UNAVAILABLE);
+}
+
+#[test]
+fn it_should_stay_silent_for_a_creation_with_a_substitution_without_a_marker() {
+    let edge = Edge::unmarked();
+
+    let output = edge.guard("git switch -c \"$NAME\"");
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_stay_silent_for_a_creation_with_a_substitution_with_the_gate_off() {
+    let edge = Edge::new();
+    edge.workflow("version = 1\n\n[creation_gate]\nenabled = false\n");
+
+    let output = edge.guard("git switch -c \"$NAME\"");
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_warn_with_the_error_code_for_a_creation_with_a_substitution_when_the_workflow_is_unreadable()
+ {
+    let edge = Edge::new();
+    edge.workflow(GATE_ON);
+    edge.break_workflow();
+
+    let output = edge.guard("git switch -c \"$NAME\"");
+
+    assert_warns_without_decision(&output, GATE_UNAVAILABLE);
+    assert!(
+        context(&output).contains("invalid-workflow-config"),
+        "context: {}",
+        context(&output)
+    );
 }
 
 #[test]
@@ -1416,8 +1480,8 @@ fn it_should_refuse_an_undeclared_develop_with_prefix_not_allowed_in_both_caller
 // CA-016: o aviso de push para `main`
 
 #[test]
-fn it_should_warn_without_decision_for_each_push_that_hits_main_in_a_project_without_marker() {
-    let edge = Edge::unmarked();
+fn it_should_warn_without_decision_for_each_push_that_hits_main_with_the_provider_on() {
+    let (edge, gh) = with_provider();
 
     for command in [
         "git push origin main",
@@ -1430,17 +1494,56 @@ fn it_should_warn_without_decision_for_each_push_that_hits_main_in_a_project_wit
         "git push --all",
         "git push --mirror",
     ] {
-        let output = edge.guard(command);
+        let output = guard_with_gh(&edge, &gh, command);
 
         assert_warns_without_decision(&output, PUSH_WARNING);
     }
 }
 
+/// Projeto omhl com provedor e `origin` no GitHub, e o `gh` falso que responde `repo view`.
+fn with_provider() -> (Edge, PathBuf) {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.fake_gh();
+
+    (edge, gh)
+}
+
+fn guard_with_gh(edge: &Edge, gh: &Path, command: &str) -> Child {
+    edge.hook_cmd(
+        "command-guard",
+        &bash_event("PreToolUse", &edge.main, command),
+    )
+    .env("PATH", path_with(gh))
+    .run()
+}
+
 #[test]
-fn it_should_say_that_main_takes_the_delivery_by_pull_request() {
+fn it_should_not_warn_nor_call_gh_for_a_push_of_main_without_marker() {
     let edge = Edge::unmarked();
+    let gh = edge.fake_gh();
+
+    let output = guard_with_gh(&edge, &gh, "git push origin main");
+
+    assert_silent(&output);
+    assert_eq!(edge.gh_log(), "", "gh is never started");
+}
+
+#[test]
+fn it_should_not_warn_for_a_push_of_main_with_a_workflow_without_provider() {
+    let edge = Edge::new();
+    edge.workflow("version = 1\n");
 
     let output = edge.guard("git push origin main");
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_say_that_main_takes_the_delivery_by_pull_request() {
+    let (edge, gh) = with_provider();
+
+    let output = guard_with_gh(&edge, &gh, "git push origin main");
 
     assert!(
         context(&output).contains("pull request"),
@@ -1469,9 +1572,9 @@ fn it_should_not_warn_for_a_dry_run_push_of_main() {
 
 #[test]
 fn it_should_warn_for_a_push_without_refspec_on_main() {
-    let edge = Edge::unmarked();
+    let (edge, gh) = with_provider();
 
-    let output = edge.guard("git push");
+    let output = guard_with_gh(&edge, &gh, "git push");
 
     assert_warns_without_decision(&output, PUSH_WARNING);
 }
@@ -1530,27 +1633,482 @@ fn it_should_read_the_default_branch_with_the_fake_gh_on_the_path() {
     assert_warns_without_decision(&output, PUSH_WARNING);
 }
 
+#[test]
+fn it_should_warn_for_a_push_of_main_after_git_no_pager() {
+    let (edge, gh) = with_provider();
+
+    let output = guard_with_gh(&edge, &gh, "git --no-pager push origin main");
+
+    assert_warns_without_decision(&output, PUSH_WARNING);
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_when_the_workflow_is_unreadable_on_push()
+ {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+    edge.break_workflow();
+
+    let output = edge.guard("git push origin feat/x");
+
+    assert_warns_without_decision(&output, PUSH_WARNING);
+    assert!(
+        context(&output).contains("could not be read"),
+        "context: {}",
+        context(&output)
+    );
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_on_a_push_without_refspec_when_git_cannot_read_the_current_branch()
+ {
+    let (edge, gh) = with_provider();
+    let path = path_with_git_failing_on(&edge, &gh, "branch --show-current");
+    let event = bash_event("PreToolUse", &edge.main, "git push");
+
+    let output = hook_on_path(&edge, "command-guard", &event, &path);
+
+    assert_unread(&output);
+}
+
+/// Um `git` que falha só quando o argv contém `needle`, com uma mensagem que não é "not a git
+/// repository"; o resto vai ao git real, e o `gh` falso vem logo depois no `PATH`.
+fn path_with_git_failing_on(edge: &Edge, gh: &Path, needle: &str) -> String {
+    let bin = edge.scratch.path().join("partly-failing-git");
+    fs::create_dir_all(&bin).expect("bin folder is created");
+    write_executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *\"{needle}\"*) echo 'fatal: broken' >&2; exit 128 ;; esac\nexec {} \"$@\"\n",
+            real_git().display()
+        ),
+    );
+
+    format!("{}:{}", bin.display(), path_with(gh))
+}
+
+fn hook_on_path(edge: &Edge, name: &str, event: &Value, path: &str) -> Child {
+    edge.hook_cmd(name, event).env("PATH", path).run()
+}
+
+fn assert_unread(output: &Child) {
+    assert_warns_without_decision(output, PUSH_WARNING);
+    assert!(
+        context(output).contains("could not be read"),
+        "context: {}",
+        context(output)
+    );
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_on_push_when_git_fails_finding_the_main_dir()
+ {
+    let (edge, gh) = with_provider();
+    let path = path_with_git_failing_on(&edge, &gh, "--git-common-dir");
+    let event = bash_event("PreToolUse", &edge.main, "git push origin feat/x");
+
+    let output = hook_on_path(&edge, "command-guard", &event, &path);
+
+    assert_unread(&output);
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_for_a_write_tool_when_git_fails_finding_the_main_dir()
+ {
+    let (edge, gh) = with_provider();
+    let path = path_with_git_failing_on(&edge, &gh, "--git-common-dir");
+    let event = mcp_write(&edge.main, "push_files", "main");
+
+    let output = hook_on_path(&edge, "mcp-write-warning", &event, &path);
+
+    assert_unread(&output);
+}
+
+#[test]
+fn it_should_deny_gh_pr_merge_when_git_fails_finding_the_main_dir() {
+    let (edge, gh) = with_provider();
+    let path = path_with_git_failing_on(&edge, &gh, "--git-common-dir");
+    let event = bash_event("PreToolUse", &edge.main, "gh pr merge 3");
+
+    let output = hook_on_path(&edge, "command-guard", &event, &path);
+
+    assert!(denial(&output).is_some(), "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_for_a_write_tool_when_git_fails_reading_the_origin()
+ {
+    let (edge, gh) = with_provider();
+    let path = path_with_git_failing_on(&edge, &gh, "remote.origin.url");
+    // `main` responde antes de ler o origin; `trunk` é a branch padrão que o gh falso devolve.
+    let event = mcp_write(&edge.main, "push_files", "trunk");
+
+    let output = hook_on_path(&edge, "mcp-write-warning", &event, &path);
+
+    assert_unread(&output);
+}
+
+#[test]
+fn it_should_stay_silent_on_a_push_without_refspec_outside_a_git_repository_when_git_cannot_read_the_current_branch()
+ {
+    let edge = Edge::unmarked();
+    let gh = edge.fake_gh();
+    let path = path_with_git_failing_on(&edge, &gh, "branch --show-current");
+    let outside = edge.scratch.path().join("outside");
+    fs::create_dir_all(&outside).expect("the folder is created");
+    let event = bash_event("PreToolUse", &outside, "git push");
+
+    let output = hook_on_path(&edge, "command-guard", &event, &path);
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_stay_silent_on_a_push_without_refspec_without_marker_when_git_cannot_read_the_current_branch()
+ {
+    let edge = Edge::unmarked();
+    let gh = edge.fake_gh();
+    let path = path_with_git_failing_on(&edge, &gh, "branch --show-current");
+    let event = bash_event("PreToolUse", &edge.main, "git push");
+
+    let output = hook_on_path(&edge, "command-guard", &event, &path);
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_not_warn_for_a_write_tool_with_the_provider_on_and_no_origin() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+    let gh = edge.fake_gh();
+    let event = mcp_write(&edge.main, "push_files", "trunk");
+
+    let output = hook_on_path(&edge, "mcp-write-warning", &event, &path_with(&gh));
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_on_push_when_the_marker_is_unreadable()
+{
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let marker = edge.main.join(".omhl.toml");
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o000)).expect("chmod");
+    fs::read(&marker).expect_err("the marker must be unreadable (not running as root)");
+
+    let output = edge.guard("git push origin feat/x");
+
+    assert_warns_without_decision(&output, PUSH_WARNING);
+    assert!(
+        context(&output).contains("could not be read"),
+        "context: {}",
+        context(&output)
+    );
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_for_a_write_tool_when_the_workflow_is_broken()
+ {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    edge.break_workflow();
+
+    let output = edge.hook(
+        "mcp-write-warning",
+        &mcp_write(&edge.main, "push_files", "trunk"),
+    );
+
+    assert_warns_without_decision(&output, PUSH_WARNING);
+    assert!(
+        context(&output).contains("could not be read"),
+        "context: {}",
+        context(&output)
+    );
+}
+
+#[test]
+fn it_should_finish_two_push_warnings_within_the_hook_timeout_when_gh_hangs() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.sleeping_gh();
+    let started = Instant::now();
+
+    let output = edge
+        .hook_cmd(
+            "command-guard",
+            &bash_event(
+                "PreToolUse",
+                &edge.main,
+                "git push origin feat/a && git push origin feat/b",
+            ),
+        )
+        .env("PATH", path_with(&gh))
+        .run();
+
+    assert!(
+        edge.gh_log().contains("repo view"),
+        "gh log: {}",
+        edge.gh_log()
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        context(&output).matches(PUSH_WARNING).count(),
+        2,
+        "{}",
+        context(&output)
+    );
+}
+
+#[test]
+fn it_should_give_each_of_three_pushes_a_warning_within_the_hook_timeout_when_gh_hangs() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.sleeping_gh();
+    let started = Instant::now();
+
+    let output = edge
+        .hook_cmd(
+            "command-guard",
+            &bash_event(
+                "PreToolUse",
+                &edge.main,
+                "git push origin feat/a && git push origin feat/b && git push origin feat/c",
+            ),
+        )
+        .env("PATH", path_with(&gh))
+        .run();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        context(&output).matches("could not be read").count(),
+        3,
+        "{}",
+        context(&output)
+    );
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_when_git_hangs_on_push() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let bin = edge.scratch.path().join("hanging-git");
+    fs::create_dir_all(&bin).expect("bin folder is created");
+    write_executable(&bin.join("git"), "#!/bin/sh\nexec sleep 30\n");
+    let started = Instant::now();
+
+    let output = edge
+        .hook_cmd(
+            "command-guard",
+            &bash_event("PreToolUse", &edge.main, "git push origin feat/x"),
+        )
+        .env("PATH", path_with(&bin))
+        .run();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_warns_without_decision(&output, PUSH_WARNING);
+    assert!(
+        context(&output).contains("could not be read"),
+        "context: {}",
+        context(&output)
+    );
+}
+
+#[test]
+fn it_should_warn_that_the_default_branch_could_not_be_read_for_a_write_tool_when_gh_hangs() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.sleeping_gh();
+    let started = Instant::now();
+
+    let output = edge
+        .hook_cmd(
+            "mcp-write-warning",
+            &mcp_write(&edge.main, "push_files", "trunk"),
+        )
+        .env("PATH", path_with(&gh))
+        .run();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_warns_without_decision(&output, PUSH_WARNING);
+    assert!(
+        context(&output).contains("could not be read"),
+        "context: {}",
+        context(&output)
+    );
+}
+
+#[test]
+fn it_should_deny_the_merge_after_two_pushes_within_the_hook_timeout_when_gh_hangs() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.sleeping_gh();
+    let started = Instant::now();
+
+    let output = edge
+        .hook_cmd(
+            "command-guard",
+            &bash_event(
+                "PreToolUse",
+                &edge.main,
+                "git push origin feat/a && git push origin feat/b && gh pr merge 3",
+            ),
+        )
+        .env("PATH", path_with(&gh))
+        .run();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(denial(&output).is_some_and(|reason| reason.contains(MERGE_POINTER)));
+}
+
+#[test]
+fn it_should_not_call_gh_for_the_push_warnings_once_the_merge_is_denied() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.fake_gh();
+
+    let output = edge
+        .hook_cmd(
+            "command-guard",
+            &bash_event(
+                "PreToolUse",
+                &edge.main,
+                "git push origin feat/a && git push origin feat/b && gh pr merge 3",
+            ),
+        )
+        .env("PATH", path_with(&gh))
+        .run();
+
+    assert!(denial(&output).is_some());
+    assert_eq!(edge.gh_log(), "", "gh is never started");
+}
+
+#[test]
+fn it_should_deny_with_the_creation_refusal_first_in_a_line_with_a_creation_and_a_merge() {
+    let edge = Edge::new();
+    edge.workflow(&format!("{GATE_ON}\n[provider]\nname = \"github\"\n"))
+        .work_item(None);
+
+    let output = edge.guard(&format!("git switch -c {W1_BRANCH} && gh pr merge 3"));
+
+    let reason = denial(&output).expect("the line is denied");
+    assert!(
+        reason.starts_with("worktree-gate-refused"),
+        "reason: {reason}"
+    );
+}
+
+#[test]
+fn it_should_give_a_single_denial_for_two_merges_in_one_line() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+
+    let output = edge.guard("gh pr merge 3 && gh pr merge 4");
+
+    let reason = denial(&output).expect("the line is denied");
+    assert_eq!(reason.matches(MERGE_POINTER).count(), 1, "reason: {reason}");
+}
+
 // CA-018: o `mcp-write-warning`, uma chamada por ferramenta
 
 fn mcp_write(cwd: &Path, tool: &str, branch: &str) -> Value {
+    mcp_write_to(
+        cwd,
+        tool,
+        &json!({ "owner": "acme", "repo": "widgets", "branch": branch }),
+    )
+}
+
+fn mcp_write_to(cwd: &Path, tool: &str, input: &Value) -> Value {
     json!({
         "session_id": "s1",
         "hook_event_name": "PreToolUse",
         "cwd": cwd,
         "tool_name": format!("mcp__github-official__{tool}"),
-        "tool_input": { "owner": "acme", "repo": "widgets", "branch": branch },
+        "tool_input": input,
     })
 }
 
 #[test]
-fn it_should_warn_without_decision_for_each_write_tool_aimed_at_main() {
-    let edge = Edge::unmarked();
+fn it_should_warn_without_decision_for_each_write_tool_aimed_at_main_with_the_provider_on() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.fake_gh();
 
     for tool in ["push_files", "create_or_update_file", "delete_file"] {
-        let output = edge.hook("mcp-write-warning", &mcp_write(&edge.main, tool, "main"));
+        let output = edge
+            .hook_cmd("mcp-write-warning", &mcp_write(&edge.main, tool, "main"))
+            .env("PATH", path_with(&gh))
+            .run();
 
         assert_warns_without_decision(&output, PUSH_WARNING);
     }
+}
+
+#[test]
+fn it_should_not_warn_for_a_write_tool_aimed_at_main_without_an_omhl_project() {
+    let edge = Edge::unmarked();
+
+    let output = edge.hook(
+        "mcp-write-warning",
+        &mcp_write(&edge.main, "push_files", "main"),
+    );
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_not_warn_for_a_write_tool_without_branch_without_an_omhl_project() {
+    let edge = Edge::unmarked();
+    let event = mcp_write_to(
+        &edge.main,
+        "push_files",
+        &json!({ "owner": "acme", "repo": "widgets" }),
+    );
+
+    let output = edge.hook("mcp-write-warning", &event);
+
+    assert_silent(&output);
+}
+
+#[test]
+fn it_should_not_warn_nor_call_gh_for_a_write_tool_of_another_repository_with_the_provider_on() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+    let gh = edge.fake_gh();
+    let event = mcp_write_to(
+        &edge.main,
+        "push_files",
+        &json!({ "owner": "other", "repo": "tools", "branch": "trunk" }),
+    );
+
+    let output = edge
+        .hook_cmd("mcp-write-warning", &event)
+        .env("PATH", path_with(&gh))
+        .run();
+
+    assert_silent(&output);
+    assert_eq!(edge.gh_log(), "", "gh is never started");
 }
 
 #[test]
@@ -1654,7 +2212,7 @@ fn it_should_fail_the_mcp_merge_guard_showing_the_error_of_an_unreadable_workflo
 
     let output = edge.mcp_merge("mcp__github-official__merge_pull_request");
 
-    assert_ne!(output.code, Some(0), "stdout: {}", output.stdout);
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
     assert!(
         output.stderr.contains("invalid-workflow-config"),
         "{}",
@@ -1698,14 +2256,14 @@ fn mcp_merge_with_stdin(stdin: &str) -> Child {
 fn it_should_fail_the_mcp_merge_guard_on_an_empty_input() {
     let output = mcp_merge_with_stdin("");
 
-    assert_ne!(output.code, Some(0), "stdout: {}", output.stdout);
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
 }
 
 #[test]
 fn it_should_fail_the_mcp_merge_guard_on_an_input_that_is_not_json() {
     let output = mcp_merge_with_stdin("{\"tool_name\": ");
 
-    assert_ne!(output.code, Some(0), "stdout: {}", output.stdout);
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
 }
 
 #[test]
@@ -1719,7 +2277,7 @@ fn it_should_fail_the_mcp_merge_guard_on_an_event_without_cwd() {
 
     let output = mcp_merge_with_stdin(&event.to_string());
 
-    assert_ne!(output.code, Some(0), "stdout: {}", output.stdout);
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
 }
 
 /// Uma pasta com um `git` que sai com 1 em toda chamada, como um git quebrado no PATH.
@@ -1734,13 +2292,31 @@ fn failing_git(edge: &Edge) -> PathBuf {
     bin
 }
 
-/// Recusa por erro (o wrapper sai com 2) ou por negação explícita.
-fn refused(output: &Child) -> bool {
-    output.code != Some(0) || denial(output).is_some()
+/// `plugin/hooks/omhl-hook.sh <name>`, com o `omhl` do cargo no `PATH` depois de `first`.
+fn wrapped_hook(edge: &Edge, name: &str, stdin: &str, first: &Path) -> Child {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/hooks/omhl-hook.sh");
+    let omhl_dir = Path::new(env!("CARGO_BIN_EXE_omhl"))
+        .parent()
+        .expect("the omhl binary has a folder");
+    let script = script.to_str().expect("the script path is UTF-8");
+
+    omhl(&[script, name])
+        .program(Path::new("/bin/sh"))
+        .cwd(edge.scratch.path())
+        .xdg(edge.project.xdg())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "PATH",
+            format!("{}:{}", first.display(), path_with(omhl_dir)),
+        )
+        .stdin(stdin)
+        .run()
 }
 
 #[test]
-fn it_should_deny_the_mcp_merge_when_git_fails_reading_the_main_directory() {
+fn it_should_fail_the_mcp_merge_guard_binary_with_exit_one_when_git_fails_reading_the_main_directory()
+ {
     let edge = Edge::new();
     edge.workflow(PROVIDER_ON);
     let bin = failing_git(&edge);
@@ -1753,12 +2329,31 @@ fn it_should_deny_the_mcp_merge_when_git_fails_reading_the_main_directory() {
         .env("PATH", path_with(&bin))
         .run();
 
-    assert!(
-        refused(&output),
-        "stdout: {} stderr: {}",
-        output.stdout,
-        output.stderr
-    );
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+}
+
+#[test]
+fn it_should_block_the_mcp_merge_with_exit_two_through_the_wrapper_when_git_fails() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+    let bin = failing_git(&edge);
+    let event = mcp_merge_event(&edge.main, "mcp__github-official__merge_pull_request");
+
+    let output = wrapped_hook(&edge, "mcp-merge-guard", &event.to_string(), &bin);
+
+    assert_eq!(output.code, Some(2), "stderr: {}", output.stderr);
+}
+
+#[test]
+fn it_should_block_the_mcp_merge_with_exit_two_through_the_wrapper_on_an_empty_input() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+    let no_extra = edge.scratch.path().join("no-extra-bin");
+    fs::create_dir_all(&no_extra).expect("the folder is created");
+
+    let output = wrapped_hook(&edge, "mcp-merge-guard", "", &no_extra);
+
+    assert_eq!(output.code, Some(2), "stderr: {}", output.stderr);
 }
 
 #[test]
@@ -1776,7 +2371,7 @@ fn it_should_keep_denying_gh_pr_merge_in_bash_when_git_fails_reading_the_main_di
         .run();
 
     assert!(
-        refused(&output),
+        denial(&output).is_some_and(|reason| reason.contains(MERGE_POINTER)),
         "stdout: {} stderr: {}",
         output.stdout,
         output.stderr
@@ -1803,6 +2398,16 @@ fn it_should_deny_gh_pr_merge_in_bash_with_the_integration_on() {
     edge.workflow(PROVIDER_ON);
 
     let output = edge.guard("gh pr merge 3");
+
+    assert!(denial(&output).is_some_and(|reason| reason.contains(MERGE_POINTER)));
+}
+
+#[test]
+fn it_should_deny_gh_pr_merge_with_the_repo_option_before_pr_with_the_integration_on() {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON);
+
+    let output = edge.guard("gh --repo o/r pr merge 3");
 
     assert!(denial(&output).is_some_and(|reason| reason.contains(MERGE_POINTER)));
 }

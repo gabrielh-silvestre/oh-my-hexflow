@@ -17,7 +17,7 @@ const CLASSES: [&str; 3] = [
     "Exclusive to this repository",
 ];
 const COLUMNS: [&str; 4] = ["Behavior", "Class", "Where it lives", "Today"];
-const NAMED_BEHAVIORS: [&str; 13] = [
+const NAMED_BEHAVIORS: [&str; 14] = [
     "lock of the spec",
     "role hook",
     "session start",
@@ -30,6 +30,7 @@ const NAMED_BEHAVIORS: [&str; 13] = [
     "git hooks",
     "github",
     "language",
+    "language injected",
     "conventions of this repository",
 ];
 const TEXT_HOMES: [&str; 5] = [
@@ -72,7 +73,7 @@ const README_ENTRY_ANCHORS: [&str; 5] = [
 /// A quantidade dos nativos escrita por extenso ou em dígito, em inglês ou português.
 fn names_a_native_quantity(line: &str) -> bool {
     Regex::new(
-        r"(?i)\b(?:one|two|three|four|five|um|dois|duas|três|tres|quatro|cinco|\d+)\s+(?:\w+\s+)?nativ(?:e|o|a)s?\b",
+        r"(?i)\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|um|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|\d+)\s+(?:\w+\s+)?nativ(?:e|o|a)s?\b",
     )
     .expect("the quantity pattern is valid")
     .is_match(line)
@@ -106,7 +107,7 @@ fn readme_update_entry() -> String {
     blocks
         .into_iter()
         .find(|block| block.contains(README_ENTRY_ANCHORS[0]))
-        .unwrap_or_default()
+        .expect("the README has the update entry")
 }
 
 fn read_repo_file(relative: &str) -> String {
@@ -116,6 +117,10 @@ fn read_repo_file(relative: &str) -> String {
 
 fn section(page: &str, heading: &str) -> String {
     let start = format!("## {heading}");
+    assert!(
+        page.lines().any(|line| line == start),
+        "the page lacks the section {start:?}"
+    );
 
     page.lines()
         .skip_while(|line| *line != start)
@@ -123,6 +128,45 @@ fn section(page: &str, heading: &str) -> String {
         .take_while(|line| !line.starts_with("## "))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn it_should_recognize_every_spelled_quantity_up_to_twelve_as_a_native_count() {
+    let counted = [
+        "six native checks",
+        "seven native checks",
+        "eight native checks",
+        "nine native checks",
+        "ten native checks",
+        "eleven native checks",
+        "twelve native checks",
+        "seis checks nativos",
+        "sete checks nativos",
+        "oito checks nativos",
+        "nove checks nativos",
+        "dez checks nativos",
+        "onze checks nativos",
+        "doze nativos",
+        "12 native checks",
+    ];
+
+    let missed: Vec<&str> = counted
+        .into_iter()
+        .filter(|line| !names_a_native_quantity(line))
+        .collect();
+
+    assert_eq!(missed, Vec::<&str>::new());
+}
+
+#[test]
+fn it_should_not_count_a_native_mention_without_a_quantity() {
+    assert!(!names_a_native_quantity("the native checks"));
+}
+
+#[test]
+#[should_panic(expected = "the page lacks the section")]
+fn it_should_fail_reading_a_section_whose_title_is_missing() {
+    section("## Present\nbody\n", "Absent");
 }
 
 fn cells(row: &str) -> Vec<String> {

@@ -764,6 +764,24 @@ fn it_should_deny_a_frozen_spec_when_the_workflow_file_is_invalid_and_specs_dir_
 }
 
 #[test]
+fn it_should_deny_a_frozen_spec_under_the_custom_dir_of_head_when_the_workflow_file_on_disk_is_unreadable()
+ {
+    let repo = Repo::with_files(&[(".omhl/workflow.toml", CUSTOM_WORKFLOW)]);
+    repo.branch(BRANCH);
+    repo.seed(CUSTOM_SPECS, "parte-01.md");
+    fs::write(
+        repo.main.join(".omhl/workflow.toml"),
+        [0xff_u8, 0xfe, 0x00, 0xc3],
+    )
+    .expect("the unreadable bytes are written");
+
+    let output = repo.hook_in_main("Edit", &repo.folder(CUSTOM_SPECS).join("parte-01.md"));
+
+    let reason = denied_reason(&output);
+    assert!(reason.starts_with(FROZEN), "reason: {reason}");
+}
+
+#[test]
 fn it_should_deny_a_frozen_spec_when_the_session_cwd_has_no_marker_but_the_file_is_inside_a_project()
  {
     let repo = Repo::new();

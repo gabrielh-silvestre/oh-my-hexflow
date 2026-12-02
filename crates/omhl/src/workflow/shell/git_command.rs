@@ -56,14 +56,53 @@ fn recognize_simple(command: &SimpleCommand) -> Option<GitCommand> {
     }
 }
 
-/// Só `-C <caminho>` e `-c <chave=valor>` passam; outra opção global fica sem reconhecer.
+/// Opções globais do git cujo valor pode vir na palavra seguinte.
+const GIT_VALUED_GLOBALS: [&str; 8] = [
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--super-prefix",
+    "--config-env",
+    "--attr-source",
+];
+
+const GIT_FLAG_GLOBALS: [&str; 14] = [
+    "-p",
+    "--paginate",
+    "-P",
+    "--no-pager",
+    "--bare",
+    "--no-replace-objects",
+    "--literal-pathspecs",
+    "--glob-pathspecs",
+    "--noglob-pathspecs",
+    "--icase-pathspecs",
+    "--no-optional-locks",
+    "--no-advice",
+    "--no-lazy-fetch",
+    "--exec-path",
+];
+
+/// Uma opção global desconhecida pode esconder o subcomando, então o comando fica sem reconhecer.
 fn git_subcommand(args: &[String]) -> Option<&[String]> {
     let mut at = 0;
     while let Some(word) = args.get(at) {
-        match word.as_str() {
-            "-C" | "-c" => at += 2,
-            option if option.starts_with('-') => return None,
-            _ => return Some(&args[at..]),
+        let word = word.as_str();
+        if GIT_VALUED_GLOBALS.contains(&word) {
+            at += 2;
+        } else if GIT_FLAG_GLOBALS.contains(&word)
+            || glued_value(word, "--exec-path").is_some()
+            || GIT_VALUED_GLOBALS
+                .iter()
+                .any(|option| glued_value(word, option).is_some())
+        {
+            at += 1;
+        } else if word.starts_with('-') {
+            return None;
+        } else {
+            return Some(&args[at..]);
         }
     }
     None
@@ -84,11 +123,29 @@ fn recognize_git(words: &[String]) -> Option<GitCommand> {
     }
 }
 
+/// `-R`/`--repo` e outras opções podem vir antes do `pr` e antes do subcomando.
 fn recognize_gh(args: &[String]) -> Option<GitCommand> {
-    match args {
-        [pr, merge, ..] if pr == "pr" && merge == "merge" => Some(GitCommand::ProviderMerge),
+    let rest = &args[skip_gh_options(args, 0)..];
+    let (pr, rest) = rest.split_first()?;
+    if pr != "pr" {
+        return None;
+    }
+    let at = skip_gh_options(rest, 0);
+    match rest.get(at).map(String::as_str) {
+        Some("merge") => Some(GitCommand::ProviderMerge),
         _ => None,
     }
+}
+
+fn skip_gh_options(args: &[String], mut at: usize) -> usize {
+    while let Some(word) = args.get(at) {
+        match word.as_str() {
+            "-R" | "--repo" => at += 2,
+            option if option.starts_with('-') => at += 1,
+            _ => break,
+        }
+    }
+    at
 }
 
 fn create(name: &str) -> GitCommand {
@@ -101,10 +158,45 @@ fn create(name: &str) -> GitCommand {
 }
 
 fn value_after<'a>(args: &'a [String], options: &[&str]) -> Option<&'a str> {
-    let at = args
-        .iter()
-        .position(|word| options.contains(&word.as_str()))?;
-    args.get(at + 1).map(String::as_str)
+    for (at, word) in args.iter().enumerate() {
+        let glued = match word.strip_prefix('-') {
+            Some(group) if !group.starts_with('-') => short_group_value(group, options),
+            _ => options.iter().find_map(|option| {
+                (word == option)
+                    .then_some("")
+                    .or_else(|| glued_value(word, option))
+            }),
+        };
+        match glued {
+            Some("") => return args.get(at + 1).map(String::as_str),
+            Some(value) => return Some(value),
+            None => {}
+        }
+    }
+    None
+}
+
+/// Num grupo curto (`-qb`, `-qbx`), a primeira letra de criação leva o resto do grupo; vazio, a próxima palavra.
+fn short_group_value<'a>(group: &'a str, options: &[&str]) -> Option<&'a str> {
+    let (index, letter) = group.char_indices().find(|(_, letter)| {
+        options.iter().any(|option| {
+            option
+                .strip_prefix('-')
+                .and_then(|rest| rest.strip_prefix(*letter))
+                == Some("")
+        })
+    })?;
+    Some(&group[index + letter.len_utf8()..])
+}
+
+fn glued_value<'a>(word: &'a str, option: &str) -> Option<&'a str> {
+    let rest = word.strip_prefix(option)?;
+    let value = if option.starts_with("--") {
+        rest.strip_prefix('=')?
+    } else {
+        rest
+    };
+    (!value.is_empty()).then_some(value)
 }
 
 /// Opções que não tiram o `git branch <nome>` da criação; qualquer outra lista, apaga, renomeia ou mostra.

@@ -14,10 +14,12 @@ use crate::delivery_gate::{
     required_checks, requirement_questions, spec_digests,
 };
 use crate::error::{OmhlError, RuleCode};
-use crate::gate::{self, GateQuestion, GateReport, GateSource, HexlogSource, read_consistent};
+use crate::gate::{
+    self, GateQuestion, GateReport, GateSource, HexlogSource, QuestionReport, read_consistent,
+};
 use crate::graphs::WORK_ITEM_TYPES;
 use crate::mechanical::plan::CheckNode;
-use crate::native::NativeBase;
+use crate::native::{CI_GREEN_ID, NativeBase};
 use crate::probe::{SnapshotProbe, TreeSource};
 use crate::projection::ProjectionState;
 use crate::workflow::config::{NativeConfig, RequireAtom};
@@ -257,6 +259,7 @@ impl<'d> Omhl<'d> {
         Ok(GateReport::assemble(gate, head, reports))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_delivery_gate(
         &mut self,
         tenant: &TenantId,
@@ -265,17 +268,41 @@ impl<'d> Omhl<'d> {
         enabled: &NativeConfig,
         requirements: &WorkRequirements,
         review_required: bool,
+        ci_attest_pending: bool,
     ) -> Result<GateReport, OmhlError> {
         self.find_work_item(tenant, work_item)?;
-
-        self.gate_report(
+        let report = self.gate_report(
             tenant,
             work_item,
             snapshots,
             enabled,
             requirements,
             review_required,
-        )
+        )?;
+        if !ci_attest_pending {
+            return Ok(report);
+        }
+        // O `omhl merge` só grava a attestation do CI depois do gate: a decisão pendente responde por ela.
+        let questions = report
+            .questions
+            .into_iter()
+            .map(|question| match question.label == CI_GREEN_ID {
+                true => QuestionReport {
+                    passed: true,
+                    matched: 1,
+                    failing: Vec::new(),
+                    next_step: None,
+                    ..question
+                },
+                false => question,
+            })
+            .collect();
+
+        Ok(GateReport::assemble(
+            &report.gate,
+            report.chain_head,
+            questions,
+        ))
     }
 
     pub fn read_projection_state(

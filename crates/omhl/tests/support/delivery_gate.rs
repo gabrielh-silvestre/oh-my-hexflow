@@ -307,6 +307,7 @@ pub fn gate_with(
         enabled,
         &omhl::facade::WorkRequirements::none(),
         false,
+        false,
     )
     .expect("the gate is evaluated")
 }
@@ -324,6 +325,7 @@ pub fn gate_with_review(
         &native_enabled(&[CONFIG_LOOSENING_REVIEW]),
         &omhl::facade::WorkRequirements::none(),
         review_required,
+        false,
     )
     .expect("the gate is evaluated")
 }

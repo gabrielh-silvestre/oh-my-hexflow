@@ -90,6 +90,8 @@ const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
     ("byproduct_tail.rs", 1),
     // output_tail do resumo da falha (20 linhas de 500 caracteres); a saída inteira fica no byproduct
     ("check_run.rs", 2),
+    // orçamento do aviso de push (PUSH_WARNING_BUDGET): o que resta do prazo e o timeout do gh limitado a ele; sem sobra, o aviso diz que não leu
+    ("edge_hooks.rs", 2),
     // listas de erros cortadas em ISSUES_MAX, sempre com omitted; o corte é avisado
     ("error.rs", 4),
     // lê 1 byte além de INPUT_MAX_BYTES para recusar a entrada grande demais; sentinela de recusa, não corte

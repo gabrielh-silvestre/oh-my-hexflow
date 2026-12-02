@@ -277,8 +277,8 @@ fn it_should_disable_the_gh_prompts() {
 // CA-018: as três ferramentas do GitHub MCP que escrevem
 
 #[test]
-fn it_should_warn_without_decision_for_a_write_to_main_in_any_project() {
-    let dir = repo(None);
+fn it_should_warn_without_decision_for_a_write_to_main_with_the_integration_on() {
+    let dir = repo(Some(PROVIDER_ON));
     let (runner, _received) = gh_answering(trunk());
 
     let outcome = write(dir.path(), "acme", Some("main"), &runner);
@@ -288,8 +288,18 @@ fn it_should_warn_without_decision_for_a_write_to_main_in_any_project() {
 }
 
 #[test]
-fn it_should_not_warn_for_a_write_to_another_branch() {
+fn it_should_not_warn_for_a_write_to_main_without_the_integration() {
     let dir = repo(None);
+    let (runner, _received) = gh_answering(trunk());
+
+    let outcome = write(dir.path(), "acme", Some("main"), &runner);
+
+    assert!(!warned(&outcome));
+}
+
+#[test]
+fn it_should_not_warn_for_a_write_to_another_branch_with_the_integration_on() {
+    let dir = repo(Some(PROVIDER_ON));
     let (runner, _received) = gh_answering(trunk());
 
     let outcome = write(dir.path(), "acme", Some("feat/x"), &runner);
@@ -299,7 +309,7 @@ fn it_should_not_warn_for_a_write_to_another_branch() {
 
 #[test]
 fn it_should_warn_for_a_write_without_branch_as_a_possible_default_branch_target() {
-    let dir = repo(None);
+    let dir = repo(Some(PROVIDER_ON));
     let (runner, _received) = gh_answering(trunk());
 
     let outcome = write(dir.path(), "acme", None, &runner);

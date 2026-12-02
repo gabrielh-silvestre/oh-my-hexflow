@@ -11,8 +11,6 @@ use support::repo_checks::repo_root;
 
 const FLOW_SKILL: &str = "plugin/skills/directives-flow/SKILL.md";
 const GATE_WORKTREE: &str = "plugin/skills/directives-flow/references/gate-worktree.md";
-const REVIEW_SKILL: &str = "plugin/skills/review/SKILL.md";
-const CLOSING: &str = "plugin/skills/review/references/fechamento.md";
 const MERGE: &str = "plugin/skills/review/references/merge.md";
 const HOOKS_INSTALL: &str = "plugin/skills/review/references/hooks-install.md";
 const CHECK_RUN: &str = "plugin/skills/review/references/check-run.md";
@@ -23,19 +21,23 @@ fn read(relative: &str) -> String {
         .unwrap_or_else(|error| panic!("{relative} is readable: {error}"))
 }
 
-/// As páginas do fechamento juntas: a skill `review`, o `fechamento.md` e o `merge.md`.
-fn closing_text() -> String {
-    [REVIEW_SKILL, CLOSING, MERGE].map(read).join("\n")
-}
-
-/// Uma linha que contém todas as agulhas, sem olhar a caixa.
+/// Uma linha que contém as agulhas nessa ordem, sem olhar a caixa.
 fn has_line_with(text: &str, needles: &[&str]) -> bool {
     text.lines().any(|line| {
         let line = line.to_lowercase();
-        needles
-            .iter()
-            .all(|needle| line.contains(&needle.to_lowercase()))
+        let mut rest = line.as_str();
+        needles.iter().all(|needle| {
+            let needle = needle.to_lowercase();
+            rest.find(&needle)
+                .map(|at| rest = &rest[at + needle.len()..])
+                .is_some()
+        })
     })
+}
+
+#[test]
+fn it_should_not_match_needles_that_appear_out_of_order_in_the_line() {
+    assert!(!has_line_with("the hook denies `gh`", &["`gh`", "denies"]));
 }
 
 fn files_under(dir: &Path) -> Vec<PathBuf> {
@@ -86,7 +88,7 @@ fn lines_matching(roots: &[&str], pattern: &str) -> Vec<String> {
 
 #[test]
 fn it_should_tell_the_agent_to_write_ignored_files_only_in_the_main_checkout() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(
         &text,
@@ -96,7 +98,7 @@ fn it_should_tell_the_agent_to_write_ignored_files_only_in_the_main_checkout() {
 
 #[test]
 fn it_should_say_the_worktree_removal_deletes_ignored_files_without_asking() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(
         &text,
@@ -105,13 +107,34 @@ fn it_should_say_the_worktree_removal_deletes_ignored_files_without_asking() {
 }
 
 #[test]
-fn it_should_state_the_branch_left_after_a_squash_or_rebase_merge() {
-    let text = closing_text();
+fn it_should_state_that_the_tidy_deletes_the_branch_only_when_it_is_in_the_integration() {
+    let text = read(MERGE);
 
     assert!(has_line_with(
         &text,
+        &[
+            "`git merge-base --is-ancestor refs/heads/<branch> refs/heads/<integration>`",
+            "main directory",
+            "`git branch -D <branch>`",
+            "stays",
+            "not in the integration",
+            "owner's decision",
+            "git error",
+            "`failed`",
+            "the branch stays",
+        ]
+    ));
+}
+
+#[test]
+fn it_should_no_longer_say_the_branch_is_left_after_a_squash_or_rebase_merge() {
+    let text = read(MERGE);
+
+    assert!(!has_line_with(
+        &text,
         &["`--squash`", "`--rebase`", "`git branch -d`"]
     ));
+    assert!(!text.contains("git branch -d"), "the lowercase -d is gone");
 }
 
 // CA-054: nem o binário nem o plugin nomeiam o Worktrunk; os docs falam do comando novo
@@ -250,7 +273,7 @@ fn it_should_drop_the_cannot_prompt_for_approval_section_from_the_plugin() {
 
 #[test]
 fn it_should_tell_the_merge_command_with_its_strategies() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(
         &text,
@@ -260,28 +283,29 @@ fn it_should_tell_the_merge_command_with_its_strategies() {
 
 #[test]
 fn it_should_forbid_merging_through_gh_or_the_mcp_and_say_the_hook_denies_it() {
-    let text = closing_text();
+    let text = read(MERGE);
 
-    assert!(has_line_with(&text, &["`gh`", "MCP", "hook", "den"]));
+    assert!(has_line_with(&text, &["`gh`", "MCP", "hook", "denies"]));
+    assert!(!has_line_with(&text, &["gh", "may merge"]));
 }
 
 #[test]
 fn it_should_ask_the_owner_before_force_with_the_sentence_in_the_note() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(&text, &["`--force`", "owner", "`--note`"]));
 }
 
 #[test]
 fn it_should_tell_the_agent_to_run_the_cd_of_the_next_line_after_the_merge() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(&text, &["`cd`", "`Next:`"]));
 }
 
 #[test]
 fn it_should_close_with_omhl_close_when_the_integration_is_off() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(
         &text,
@@ -291,14 +315,17 @@ fn it_should_close_with_omhl_close_when_the_integration_is_off() {
 
 #[test]
 fn it_should_say_the_pull_request_base_is_set_by_instruction_when_the_integration_is_off() {
-    let text = closing_text();
+    let text = read(MERGE);
 
-    assert!(has_line_with(&text, &["base", "by instruction"]));
+    assert!(has_line_with(
+        &text,
+        &["integration is off", "base", "by instruction"]
+    ));
 }
 
 #[test]
 fn it_should_run_hooks_install_only_when_the_person_asks() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(
         &text,
@@ -308,14 +335,17 @@ fn it_should_run_hooks_install_only_when_the_person_asks() {
 
 #[test]
 fn it_should_never_attest_ci_green_by_hand_with_the_integration_on() {
-    let text = closing_text();
+    let text = read(MERGE);
 
-    assert!(has_line_with(&text, &["never", "`ci-green`", "by hand"]));
+    assert!(has_line_with(
+        &text,
+        &["never", "`ci-green`", "by hand", "integration on"]
+    ));
 }
 
 #[test]
 fn it_should_say_merge_ignores_a_previous_ci_attestation() {
-    let text = closing_text();
+    let text = read(MERGE);
 
     assert!(has_line_with(
         &text,
@@ -355,7 +385,7 @@ fn it_should_cite_branch_created_on_the_gate_worktree_page() {
 fn it_should_cite_the_session_start_warning_on_the_hooks_install_page() {
     let text = read(HOOKS_INSTALL);
 
-    assert!(has_line_with(&text, &["session", "warning"]));
+    assert!(has_line_with(&text, &["warning", "session start"]));
 }
 
 #[test]
@@ -366,13 +396,10 @@ fn it_should_say_hooks_install_writes_five_scripts_with_post_merge() {
 }
 
 #[test]
-fn it_should_say_on_the_check_run_page_that_a_local_merge_consumes_the_mark_but_squash_does_not() {
+fn it_should_point_the_check_run_page_to_the_mark_and_merge_rule_of_the_commit_mark_command() {
     let text = read(CHECK_RUN);
 
-    assert!(has_line_with(
-        &text,
-        &["`post-merge`", "fast-forward", "`--squash`"]
-    ));
+    assert!(text.contains("](../../../commands/omhl-commit-mark.md#the-mark-and-a-merge)"));
 }
 
 #[test]

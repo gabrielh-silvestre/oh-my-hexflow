@@ -48,6 +48,7 @@ The directive `.omhl/guidelines/boundary-classification.toml` carries this rule 
 | The merge guards | Optional default configuration | The `command-guard` and `mcp-merge-guard` hooks of the plugin, on when the project declares `[provider]` | none |
 | The worktree folder line in `info/exclude` | Optional default configuration | The `omhl` binary, which writes the folder of `[worktree] dir` of the project's `.omhl/workflow.toml` | On in every marked project: without `[worktree] dir`, the binary uses `.worktrees` |
 | The language of the plugin texts | Method | The skills, agents and references of the plugin, written in English | none |
+| The language injected into the plugin agents | Method | The `subagent-start` hook of the plugin, which passes the `language` option of the plugin, or else the `language` setting of Claude Code, to each `oh-my-hexflow:*` agent | none |
 | The language and the emoji rule of the code | Exclusive to this repository | The directive `.omhl/guidelines/code-in-english-no-emoji.toml` | none |
 | The checks and the conventions of this repository | Exclusive to this repository | `.omhl/checks/`, `.omhl/guidelines/`, `AGENTS.md` and `CONTRIBUTING.md` | none |
 

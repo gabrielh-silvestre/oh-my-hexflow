@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use support::gh::{
-    API_HELP_WITHOUT_SLURP, HELP_WITHOUT_PIN, check_run, pr, required_pages, rollup, status_context,
+    API_HELP_WITHOUT_SLURP, HELP_WITHOUT_PIN, MERGE_COMMIT, check_run, pr, required_pages, rollup,
+    state, status_context,
 };
 use support::merge::{
     BROKEN, CI_GREEN, MergeFixture, OWNER_NOTE, PROVIDER_ON, PROVIDER_REQUIRE_CI, RUN_TESTS, TOKEN,
@@ -891,7 +892,12 @@ fn it_should_refuse_a_failing_before_merge_check_before_reading_the_ci() {
 
     let merged = fixture.merge(&[]);
 
-    assert_eq!(merged.code, Some(1), "stderr: {}", merged.stderr);
+    assert_eq!(
+        code_of(&merged),
+        json!("checks-failed"),
+        "stderr: {}",
+        merged.stderr
+    );
     assert!(!ci_read(&fixture));
     assert_eq!(fixture.ci_attestations(), Vec::<Value>::new());
 }
@@ -918,7 +924,12 @@ fn it_should_leave_the_merge_unrun_when_the_gate_refuses() {
 
     let merged = fixture.merge(&[]);
 
-    assert_eq!(merged.code, Some(1), "stderr: {}", merged.stderr);
+    assert_eq!(
+        code_of(&merged),
+        json!("close-warnings"),
+        "stderr: {}",
+        merged.stderr
+    );
     assert!(!fixture.gh.merge_called());
 }
 
@@ -1203,11 +1214,22 @@ fn gate_question_passed(fixture: &MergeFixture, label: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Integração ligada com os nativos `run-tests` e `ci-green` ligados: o `run-tests` sem attestation
-/// faz o gate recusar, e o merge para logo depois de gravar a attestation do CI.
+/// Integração ligada com o nativo `ci-green` ligado: o gate passa, a attestation do CI é gravada e
+/// o PR segue aberto na releitura, então o merge para em `merge-pending` com o work item aberto.
 fn stopped_at_gate() -> MergeFixture {
-    let fixture = MergeFixture::with_workflow(Some(&with_natives(&[RUN_TESTS, CI_GREEN])));
-    let _ = fixture.merge(&[]);
+    let fixture = MergeFixture::with_workflow(Some(&with_natives(&[CI_GREEN])));
+    fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
+    let head = fixture.head();
+    fixture
+        .gh
+        .answer_json("state", &state("OPEN", &head, "main", None, false));
+    let merged = fixture.merge(&[]);
+    assert_eq!(
+        code_of(&merged),
+        json!("merge-pending"),
+        "{}",
+        merged.stderr
+    );
 
     fixture
 }
@@ -1237,6 +1259,23 @@ fn it_should_record_the_attestation_where_the_native_is_off() {
 
     let _ = fixture.merge(&[]);
 
+    assert_eq!(fixture.ci_attestations().len(), 1);
+}
+
+#[test]
+fn it_should_let_the_resume_gate_read_the_attestation_the_first_run_recorded_without_a_second_one()
+{
+    let fixture = stopped_at_gate();
+    let head = fixture.head();
+    fixture.answer_pull_requests(&[pr(42, "MERGED", &head, "main", false, false)]);
+    fixture.gh.answer_json(
+        "state",
+        &state("MERGED", &head, "main", Some(MERGE_COMMIT), false),
+    );
+
+    let resumed = fixture.merge(&[]);
+
+    assert_eq!(resumed.code, Some(0), "stderr: {}", resumed.stderr);
     assert_eq!(fixture.ci_attestations().len(), 1);
 }
 

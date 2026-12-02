@@ -376,6 +376,180 @@ fn it_should_refuse_without_closing_when_github_refuses_a_moved_head() {
     assert_eq!(fixture.work_item_status(), json!("open"));
 }
 
+/// A releitura sai com 1 e sem JSON: o adaptador só olha o código quando o stdout não é JSON.
+fn failing_state_reread() -> MergeFixture {
+    let fixture = MergeFixture::new();
+    let answers = fixture.scratch().join("gh-answers");
+    for name in ["merged", "state"] {
+        let _ = std::fs::remove_file(answers.join(name));
+    }
+    fixture.gh.exit("state", 1);
+    fixture.gh.stderr("state", "error: boom\n");
+    fixture
+}
+
+fn real_merge_calls(fixture: &MergeFixture) -> usize {
+    fixture
+        .gh
+        .lines()
+        .iter()
+        .filter(|line| line.starts_with("pr merge ") && !line.contains("--help"))
+        .count()
+}
+
+#[test]
+fn it_should_refuse_with_probe_failed_when_the_state_reread_fails_after_the_merge_call() {
+    let fixture = failing_state_reread();
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(code_of(&merged), json!("probe-failed"));
+    assert!(fixture.gh.merge_called());
+}
+
+#[test]
+fn it_should_keep_the_work_item_open_without_a_node_when_the_state_reread_fails() {
+    let fixture = failing_state_reread();
+
+    let _ = fixture.merge(&[]);
+
+    assert_eq!(fixture.work_item_status(), json!("open"));
+    assert_eq!(pull_request_nodes(&fixture), Vec::<Value>::new());
+}
+
+#[test]
+fn it_should_close_on_resume_without_merging_again_after_the_state_reread_failed_once() {
+    let fixture = failing_state_reread();
+    let first = fixture.merge(&[]);
+    assert_eq!(code_of(&first), json!("probe-failed"));
+    fixture.gh.exit("state", 0);
+    fixture.gh.stderr("state", "");
+    answer_already_merged(&fixture, "main");
+
+    let resumed = fixture.merge(&[]);
+
+    assert_eq!(resumed.code, Some(0), "stderr: {}", resumed.stderr);
+    assert_eq!(fixture.work_item_status(), json!("closed"));
+    assert_eq!(real_merge_calls(&fixture), 1);
+}
+
+// CA-026: a nota do `--force` fora do limite
+
+#[test]
+fn it_should_refuse_a_forced_merge_with_a_501_character_note_before_calling_gh_merge() {
+    let fixture = MergeFixture::with_workflow(Some(&with_natives(&[RUN_TESTS])));
+    let before = fixture.chain();
+
+    let merged = fixture.merge(&["--force", "--note", &"x".repeat(501)]);
+
+    let error = error_of(&merged);
+    assert_eq!(error["code"], json!("INVALID_INPUT"), "{error}");
+    assert!(error.to_string().contains("/note"), "{error}");
+    assert!(!fixture.gh.merge_called());
+    assert_eq!(fixture.chain(), before);
+}
+
+#[test]
+fn it_should_refuse_a_forced_merge_with_a_whitespace_only_note_before_calling_gh_merge() {
+    let fixture = MergeFixture::with_workflow(Some(&with_natives(&[RUN_TESTS])));
+    let before = fixture.chain();
+
+    let merged = fixture.merge(&["--force", "--note", "   "]);
+
+    let error = error_of(&merged);
+    assert_eq!(error["code"], json!("INVALID_INPUT"), "{error}");
+    assert!(error.to_string().contains("/note"), "{error}");
+    assert!(!fixture.gh.merge_called());
+    assert_eq!(fixture.chain(), before);
+}
+
+// CA-035 e CA-036: a attestation do CI depois do gate, gravada uma vez
+
+#[test]
+fn it_should_record_the_ci_attestation_once_without_a_prior_one_when_the_ci_is_green() {
+    let fixture = MergeFixture::new();
+    assert_eq!(fixture.ci_attestations(), Vec::<Value>::new());
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(merged.code, Some(0), "stderr: {}", merged.stderr);
+    assert_eq!(fixture.ci_attestations().len(), 1);
+}
+
+#[test]
+fn it_should_record_no_ci_attestation_when_the_gate_refuses() {
+    let fixture = MergeFixture::with_workflow(Some(&with_natives(&[RUN_TESTS])));
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(code_of(&merged), json!("close-warnings"));
+    assert_eq!(fixture.ci_attestations(), Vec::<Value>::new());
+}
+
+#[test]
+fn it_should_not_record_a_second_ci_attestation_on_a_resume_after_merge_pending() {
+    let fixture = MergeFixture::new();
+    std::fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
+    let head = fixture.head();
+    fixture
+        .gh
+        .answer_json("state", &state("OPEN", &head, "main", None, true));
+    let first = fixture.merge(&[]);
+    assert_eq!(code_of(&first), json!("merge-pending"));
+    assert_eq!(fixture.ci_attestations().len(), 1);
+    answer_already_merged(&fixture, "main");
+
+    let resumed = fixture.merge(&[]);
+
+    assert_eq!(resumed.code, Some(0), "stderr: {}", resumed.stderr);
+    assert_eq!(fixture.ci_attestations().len(), 1);
+}
+
+#[test]
+fn it_should_run_the_gate_on_a_resume_after_merge_pending() {
+    let fixture = MergeFixture::new();
+    std::fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
+    let head = fixture.head();
+    fixture
+        .gh
+        .answer_json("state", &state("OPEN", &head, "main", None, true));
+    let _ = fixture.merge(&[]);
+    answer_already_merged(&fixture, "main");
+
+    let resumed = fixture.merge(&[]);
+
+    let steps = success(&resumed)["steps"].clone();
+    assert!(step_names(&steps).contains(&"gate".to_owned()), "{steps}");
+}
+
+// CA-048: o `gh` falso estrito
+
+#[test]
+fn it_should_exit_with_an_error_from_the_fake_gh_for_a_subcommand_without_an_answer() {
+    let fixture = MergeFixture::new();
+
+    let output = std::process::Command::new(fixture.gh.bin().join("gh"))
+        .args(["totally", "unknown"])
+        .output()
+        .expect("the fake gh runs");
+
+    assert_eq!(output.status.code(), Some(99));
+    assert_eq!(fixture.gh.unexpected_calls(), ["gh totally unknown"]);
+    std::fs::remove_file(fixture.scratch().join("gh-unexpected.log"))
+        .expect("the record is cleared so the fixture drops cleanly");
+}
+
+#[test]
+#[should_panic(expected = "unexpected gh calls")]
+fn it_should_fail_a_test_that_made_an_unexpected_gh_call() {
+    let fixture = MergeFixture::new();
+
+    let _ = std::process::Command::new(fixture.gh.bin().join("gh"))
+        .args(["issue", "list"])
+        .output()
+        .expect("the fake gh runs");
+}
+
 // CA-035: a gravação única
 
 #[test]
@@ -454,7 +628,12 @@ fn it_should_record_neither_the_close_nor_the_node_when_the_write_fails_inside()
 
     let merged = fixture.merge(&[]);
 
-    assert_eq!(merged.code, Some(1), "stderr: {}", merged.stderr);
+    assert_eq!(
+        code_of(&merged),
+        json!("INVALID_RECORD"),
+        "stderr: {}",
+        merged.stderr
+    );
     assert_eq!(fixture.work_item_status(), json!("open"));
     assert_eq!(pull_request_nodes(&fixture), Vec::<Value>::new());
 }
@@ -702,7 +881,7 @@ fn it_should_not_reread_the_ci_nor_rerun_the_checks_on_a_resume_after_the_merge(
 }
 
 #[test]
-fn it_should_skip_only_the_merge_call_with_auto_merge_on_and_leave_the_ci_attestation() {
+fn it_should_skip_the_merge_call_with_auto_merge_on_and_record_no_ci_attestation() {
     let fixture = MergeFixture::with_checks(Some(PROVIDER_ON), &[("order", LOGGING_CHECK)]);
     let head = fixture.head();
     fixture.answer_pull_requests(&[pr(42, "OPEN", &head, "main", false, true)]);
@@ -714,7 +893,7 @@ fn it_should_skip_only_the_merge_call_with_auto_merge_on_and_leave_the_ci_attest
 
     assert_eq!(code_of(&merged), json!("merge-pending"));
     assert!(!fixture.gh.merge_called());
-    assert_eq!(fixture.ci_attestations().len(), 1);
+    assert_eq!(fixture.ci_attestations(), Vec::<Value>::new());
     assert!(
         fixture
             .list("attestation")

@@ -120,6 +120,21 @@ fn it_should_return_the_absent_reason_for_a_missing_file_in_the_index() {
 }
 
 #[test]
+fn it_should_return_the_unreadable_reason_with_the_git_message_for_a_rev_that_does_not_exist() {
+    let repo = repo_with_base();
+    repo.write(PATH, "version = 1\n");
+    stage(&repo, true);
+    let probe = GitProbe::new(repo.path());
+
+    let read = workflow_text(&probe, WorkflowSource::Rev("no-such-rev"));
+
+    match read {
+        Err(BlobReason::Unreadable(message)) => assert!(!message.is_empty()),
+        other => panic!("expected the unreadable reason, got {other:?}"),
+    }
+}
+
+#[test]
 fn it_should_return_the_not_utf8_reason_for_a_binary_file_at_head() {
     assert_eq!(reason_of_a_non_utf8_file(true), Err(BlobReason::NotUtf8));
 }
@@ -173,4 +188,13 @@ fn it_should_answer_none_for_a_path_that_is_not_in_the_index() {
     let blob = GitProbe::new(repo.path()).read_index_blob(PATH);
 
     assert_eq!(blob, Ok(None));
+}
+
+#[test]
+fn it_should_return_the_absent_reason_at_head_in_a_repository_without_a_commit() {
+    let repo = GitRepo::init();
+
+    let read = workflow_text(&GitProbe::new(repo.path()), WorkflowSource::Rev("HEAD"));
+
+    assert_eq!(read, Err(BlobReason::Absent));
 }

@@ -16,7 +16,7 @@ const INTEGRATION: &str = "main";
 struct RecordingGit {
     sent: Sender<(PathBuf, Vec<String>)>,
     seen: Receiver<(PathBuf, Vec<String>)>,
-    answers: Vec<(Vec<&'static str>, GitOutput)>,
+    answers: Vec<(Vec<&'static str>, Result<GitOutput, ProbeError>)>,
 }
 
 fn ok(stdout: &str) -> GitOutput {
@@ -41,11 +41,19 @@ impl RecordingGit {
         RecordingGit {
             sent,
             seen,
-            answers: vec![(vec!["worktree", "list"], ok(porcelain))],
+            answers: vec![(vec!["worktree", "list"], Ok(ok(porcelain)))],
         }
     }
 
-    fn answer(mut self, prefix: &[&'static str], output: GitOutput) -> RecordingGit {
+    fn answer(self, prefix: &[&'static str], output: GitOutput) -> RecordingGit {
+        self.reply(prefix, Ok(output))
+    }
+
+    fn reply(
+        mut self,
+        prefix: &[&'static str],
+        output: Result<GitOutput, ProbeError>,
+    ) -> RecordingGit {
         self.answers.insert(0, (prefix.to_vec(), output));
         self
     }
@@ -83,14 +91,11 @@ impl TidyGit for RecordingGit {
                 args.iter().map(|arg| (*arg).to_owned()).collect(),
             ))
             .expect("the receiver is alive");
-        let answer = self
-            .answers
+        self.answers
             .iter()
             .find(|(prefix, _)| args.starts_with(prefix))
             .map(|(_, output)| output.clone())
-            .unwrap_or_else(|| ok(""));
-
-        Ok(answer)
+            .unwrap_or_else(|| Ok(ok("")))
     }
 }
 
@@ -133,8 +138,12 @@ fn skipped_reason(stages: &[(TidyStage, StageResult)], stage: TidyStage) -> Stri
     }
 }
 
+/// O `-D` só vale na exclusão da branch, que roda depois de o `merge-base` provar a entrega.
 fn assert_no_forcing_flag(git: &RecordingGit) {
     for argv in git.argvs() {
+        if argv == format!("branch -D {BRANCH}") {
+            continue;
+        }
         let words: Vec<&str> = argv.split(' ').collect();
         assert!(
             !words
@@ -187,7 +196,7 @@ fn it_should_remove_the_worktree_then_fast_forward_then_delete_the_branch() {
     let positions = [
         git.position("worktree remove"),
         git.position("fetch origin"),
-        git.position(&format!("branch -d {BRANCH}")),
+        git.position(&format!("branch -D {BRANCH}")),
     ];
     assert!(positions.iter().all(Option::is_some), "{:?}", git.argvs());
     assert!(
@@ -206,7 +215,7 @@ fn it_should_switch_the_main_checkout_before_the_fast_forward_and_the_branch_del
     let positions = [
         git.position(&format!("switch --no-guess {INTEGRATION}")),
         git.position("fetch origin"),
-        git.position(&format!("branch -d {BRANCH}")),
+        git.position(&format!("branch -D {BRANCH}")),
     ];
     assert!(positions.iter().all(Option::is_some), "{:?}", git.argvs());
     assert!(
@@ -331,7 +340,7 @@ fn it_should_skip_the_branch_deletion_when_the_worktree_stays() {
         result_of(&stages, TidyStage::Branch),
         StageResult::Skipped(_)
     ));
-    assert_eq!(git.position("branch -d"), None, "{:?}", git.argvs());
+    assert_eq!(git.position("branch -D"), None, "{:?}", git.argvs());
 }
 
 #[test]
@@ -451,7 +460,7 @@ fn it_should_fetch_into_the_local_integration_when_no_checkout_uses_it() {
         "{:?}",
         git.argvs()
     );
-    assert_eq!(git.position("merge"), None, "{:?}", git.argvs());
+    assert_eq!(git.position("merge --ff-only"), None, "{:?}", git.argvs());
 }
 
 #[test]
@@ -573,31 +582,174 @@ fn it_should_not_delete_the_branch_when_the_local_integration_branch_is_missing(
 
     run(&git);
 
-    assert_eq!(git.position("branch -d"), None, "{:?}", git.argvs());
+    assert_eq!(git.position("branch -D"), None, "{:?}", git.argvs());
 }
 
-// CA-048: a exclusão da branch
+// CA-037 e CA-050: a exclusão da branch só depois de o `merge-base` provar a entrega
+
+const SQUASH_GUESS: &str = "squash or rebase";
+
+fn not_ancestor() -> GitOutput {
+    GitOutput {
+        code: 1,
+        stdout: String::new(),
+        stderr: String::new(),
+    }
+}
+
+fn failed_reason(stages: &[(TidyStage, StageResult)], stage: TidyStage) -> String {
+    match result_of(stages, stage) {
+        StageResult::Failed(reason) => reason,
+        other => panic!("{stage:?} should have failed, got {other:?}"),
+    }
+}
 
 #[test]
-fn it_should_delete_the_branch_with_lowercase_d() {
+fn it_should_check_the_ancestry_against_the_local_integration_ref_in_the_main_directory() {
+    let git = RecordingGit::new(&with_linked_worktree());
+
+    run(&git);
+
+    let expected = (
+        PathBuf::from(MAIN),
+        vec![
+            "merge-base".to_owned(),
+            "--is-ancestor".to_owned(),
+            format!("refs/heads/{BRANCH}"),
+            "refs/heads/main".to_owned(),
+        ],
+    );
+    assert!(git.calls().contains(&expected), "{:?}", git.argvs());
+}
+
+#[test]
+fn it_should_delete_the_branch_with_uppercase_d_once_it_is_in_the_integration() {
     let git = RecordingGit::new(&with_linked_worktree());
 
     let stages = run(&git);
 
-    assert!(git.argvs().contains(&format!("branch -d {BRANCH}")));
+    assert!(git.argvs().contains(&format!("branch -D {BRANCH}")));
     assert_eq!(result_of(&stages, TidyStage::Branch), StageResult::Done);
 }
 
 #[test]
-fn it_should_skip_the_branch_with_the_squash_and_rebase_limit_when_git_refuses_lowercase_d() {
-    let git = RecordingGit::new(&with_linked_worktree()).answer(
-        &["branch", "-d"],
-        failed("error: the branch 'feat/wi-w1__x' is not fully merged"),
+fn it_should_prove_the_ancestry_before_deleting_the_branch() {
+    let git = RecordingGit::new(&with_linked_worktree());
+
+    run(&git);
+
+    let ancestry = git
+        .position("merge-base --is-ancestor")
+        .expect("the ancestry is checked");
+    let deletion = git.position("branch -D").expect("the branch is deleted");
+    assert!(ancestry < deletion, "{:?}", git.argvs());
+}
+
+#[test]
+fn it_should_delete_a_branch_merged_into_develop_while_the_main_checkout_is_on_main() {
+    let git = RecordingGit::new(&format!(
+        "{}{}",
+        entry(MAIN, "main", ""),
+        entry(LINKED, BRANCH, "")
+    ));
+
+    let stages = tidy(&git, Path::new(MAIN), BRANCH, "develop", false);
+
+    assert!(
+        git.argvs().contains(&format!(
+            "merge-base --is-ancestor refs/heads/{BRANCH} refs/heads/develop"
+        )),
+        "{:?}",
+        git.argvs()
     );
+    assert_eq!(result_of(&stages, TidyStage::Branch), StageResult::Done);
+}
+
+#[test]
+fn it_should_keep_the_branch_when_it_is_not_in_the_integration() {
+    let git = RecordingGit::new(&with_linked_worktree())
+        .answer(&["merge-base", "--is-ancestor"], not_ancestor());
+
+    run(&git);
+
+    assert_eq!(git.position("branch -D"), None, "{:?}", git.argvs());
+}
+
+#[test]
+fn it_should_skip_the_branch_saying_it_is_not_in_the_integration_without_guessing_the_cause() {
+    let git = RecordingGit::new(&with_linked_worktree())
+        .answer(&["merge-base", "--is-ancestor"], not_ancestor());
 
     let stages = run(&git);
 
     let reason = skipped_reason(&stages, TidyStage::Branch);
-    assert!(reason.contains("squash"), "{reason}");
-    assert!(reason.contains("rebase"), "{reason}");
+    assert!(
+        reason.contains(&format!("is not in {INTEGRATION}")),
+        "{reason}"
+    );
+    assert!(!reason.contains(SQUASH_GUESS), "{reason}");
+}
+
+#[test]
+fn it_should_fail_the_branch_stage_and_keep_the_branch_when_the_integration_ref_is_missing() {
+    let git = RecordingGit::new(&with_linked_worktree()).answer(
+        &["merge-base", "--is-ancestor"],
+        failed("fatal: Not a valid object name refs/heads/main"),
+    );
+
+    let stages = run(&git);
+
+    let reason = failed_reason(&stages, TidyStage::Branch);
+    assert!(reason.contains("Not a valid object name"), "{reason}");
+    assert!(!reason.contains(SQUASH_GUESS), "{reason}");
+    assert_eq!(git.position("branch -D"), None, "{:?}", git.argvs());
+}
+
+#[test]
+fn it_should_fail_the_branch_stage_and_keep_the_branch_when_git_cannot_run() {
+    let git = RecordingGit::new(&with_linked_worktree()).reply(
+        &["merge-base", "--is-ancestor"],
+        Err(ProbeError {
+            message: "git could not start".to_owned(),
+        }),
+    );
+
+    let stages = run(&git);
+
+    let reason = failed_reason(&stages, TidyStage::Branch);
+    assert!(reason.contains("git could not start"), "{reason}");
+    assert!(!reason.contains(SQUASH_GUESS), "{reason}");
+    assert_eq!(git.position("branch -D"), None, "{:?}", git.argvs());
+}
+
+#[test]
+fn it_should_fail_the_branch_stage_with_the_reason_when_git_refuses_the_deletion() {
+    let git = RecordingGit::new(&with_linked_worktree())
+        .answer(&["branch", "-D"], failed("error: cannot lock ref"));
+
+    let stages = run(&git);
+
+    assert_eq!(
+        result_of(&stages, TidyStage::Branch),
+        StageResult::Failed(format!(
+            "git branch -D kept {BRANCH}: error: cannot lock ref"
+        ))
+    );
+}
+
+#[test]
+fn it_should_fail_the_branch_stage_with_the_reason_when_the_deletion_cannot_run() {
+    let git = RecordingGit::new(&with_linked_worktree()).reply(
+        &["branch", "-D"],
+        Err(ProbeError {
+            message: "git could not start".to_owned(),
+        }),
+    );
+
+    let stages = run(&git);
+
+    assert_eq!(
+        result_of(&stages, TidyStage::Branch),
+        StageResult::Failed(format!("git branch -D kept {BRANCH}: git could not start"))
+    );
 }

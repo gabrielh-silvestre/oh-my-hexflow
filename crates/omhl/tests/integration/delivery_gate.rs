@@ -311,6 +311,7 @@ fn it_should_refuse_evaluating_the_gate_for_an_unknown_work_item() {
         &all_native_enabled(),
         &omhl::facade::WorkRequirements::none(),
         false,
+        false,
     );
 
     assert_eq!(
@@ -396,6 +397,7 @@ fn it_should_refuse_the_gate_when_the_head_changed_after_the_requirements_were_r
             atoms: Vec::new(),
             evaluated: NativeConfig::default(),
         },
+        false,
         false,
     );
 
@@ -713,7 +715,7 @@ fn it_should_record_the_caller_author_on_the_closing_revision() {
 // Um snapshot por check
 
 #[test]
-fn it_should_require_the_three_events_in_the_pull_request_gate() {
+fn it_should_require_the_three_events_in_the_delivery_gate() {
     let notes = project_check("checks.review-notes", "before-push", true, false);
 
     let required = required_checks(
