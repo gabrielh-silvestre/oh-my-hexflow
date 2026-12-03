@@ -176,6 +176,7 @@ mod platform {
             return Err(error(RunErrorKind::Spawn, "the argv is empty".to_owned()));
         };
         if let Some(parent) = parent_pid {
+            // O sinal segue a thread que criou este processo, não o processo pai inteiro.
             set_pdeathsig(Signal::SIGKILL)
                 .map_err(|e| error(RunErrorKind::Io, format!("set_pdeathsig failed: {e}")))?;
             if std::os::unix::process::parent_id() != parent {
