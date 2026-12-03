@@ -292,7 +292,7 @@ fn on_small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 #[test]
 fn it_should_emit_noncharacters_raw_like_the_ts_oracle() {
     // Reproduz o hash esperado com o Hexlog TS (commit 5d1e22b, sem npm install):
-    // node -e "const c=require('/home/gabriel/personal/hexlog/node_modules/canonicalize');const f=c.default??c;const k='a'+String.fromCodePoint(0xFFFE,0xFFFF)+'b'+String.fromCodePoint(0xFDD0,0xFDEF,0x1FFFE,0x10FFFF)+'z';console.log(require('crypto').createHash('sha256').update(f({k})).digest('hex'))"
+    // node -e "const c=require('<HEXLOG_TS_DIR>/node_modules/canonicalize');const f=c.default??c;const k='a'+String.fromCodePoint(0xFFFE,0xFFFF)+'b'+String.fromCodePoint(0xFDD0,0xFDEF,0x1FFFE,0x10FFFF)+'z';console.log(require('crypto').createHash('sha256').update(f({k})).digest('hex'))"
     let raw = "a\u{FFFE}\u{FFFF}b\u{FDD0}\u{FDEF}\u{1FFFE}\u{10FFFF}z";
     let value = json!({ "k": raw });
 

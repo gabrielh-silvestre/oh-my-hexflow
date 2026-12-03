@@ -6,10 +6,14 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Uso, da raiz do workspace: node crates/hexlog/tests/fixtures/generate_golden.mjs
-// Requer o repositório do Hexlog TS (commit 5d1e22b) com node_modules instalado; HEXLOG_TS_DIR muda o caminho.
+// Requer o repositório do Hexlog TS (commit 5d1e22b) com node_modules instalado; HEXLOG_TS_DIR (obrigatória) aponta para ele.
 // Gera golden_records.json, golden_bodies.json e golden_fingerprints.json. rfc8785_vectors.json é fixture estática
 // (RFC 8785 e cyberphone/json-canonicalization) e este script não a toca.
-const HEXLOG_TS = process.env.HEXLOG_TS_DIR ?? '/home/gabriel/personal/hexlog';
+const HEXLOG_TS = process.env.HEXLOG_TS_DIR;
+if (!HEXLOG_TS) {
+  console.error('HEXLOG_TS_DIR is required: point it at the hexlog TS repository (read only, commit 5d1e22b) with node_modules installed.');
+  process.exit(1);
+}
 const require = createRequire(`${HEXLOG_TS}/`);
 const canonicalize = require('canonicalize').default ?? require('canonicalize');
 const canonVersion = JSON.parse(readFileSync(`${HEXLOG_TS}/node_modules/canonicalize/package.json`, 'utf8')).version;
@@ -18,7 +22,7 @@ const OUT = dirname(fileURLToPath(import.meta.url));
 const provenance = (extra) => ({
   generated_with: 'node crates/hexlog/tests/fixtures/generate_golden.mjs (from the workspace root)',
   hexlog_ts_commit: '5d1e22b',
-  hexlog_ts_repo: 'hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, default ~/personal/hexlog)',
+  hexlog_ts_repo: 'hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, required)',
   canonicalize_npm: canonVersion,
   ...extra,
 });
