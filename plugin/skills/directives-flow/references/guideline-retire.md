@@ -2,11 +2,11 @@
 
 ## When to use
 
-To retire a guideline (`guideline`) whose file `.omhl/guidelines/<name>.toml` was deleted from the working tree. It leaves the session context and the next `omhl load` does not recreate it. The retirement is definitive for all clones and branches, because the database belongs to the user and is append-only: retire only after the file removal is merged, and ask the human first. On a branch older than the guideline, rebase instead of retiring.
+To retire a guideline (`guideline`) whose file `.omhl/guidelines/<name>.toml` was deleted from the working tree and whose removal is in the local `origin/main`. It leaves the session context and the next `omhl load` does not recreate it. The retirement is definitive for all clones and branches, because the database belongs to the user and is append-only: retire only after the file removal is merged, and ask the human first. On a branch older than the guideline, rebase instead of retiring.
 
 ## Inputs
 
-- `<ID>`: the guideline id, like `guidelines.brief`. It must be a current guideline of the repository, not native, with the file already deleted.
+- `<ID>`: the guideline id, like `guidelines.brief`. It must be a current guideline whose file lived in `.omhl/guidelines/`, with the file already absent from the working tree and from the local `origin/main`.
 - `--by <id>`: the guideline that replaces the retired one. Optional; with it the command records in the same request the `supersedes` relation (from the new to the old) and the retirement. The successor must be current and different from the retired one.
 - `--db <path>` and `--project-dir <dir>`: as in the other commands. `--project-dir` must exist.
 - `--format <agent|human|json>`: global option, valid before or after the subcommand. The default is `agent`; `human` shows the same facts in blocks; `json` is the output for machines.
@@ -19,8 +19,9 @@ Text on stdout, exit 0: `✔ guideline retire · retired <id>`, with `· superse
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). Each refusal carries the cause in `message` and the next step in `next_step` (in the text, the `Next:` line), without repeating the input value. A missing `<ID>` is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](errors.md).
 
-- `guideline-not-found` (exit 1): the id is not a current guideline of the repository (it does not exist, was already retired, is native or is of another type). Check the id.
-- `guideline-not-orphaned` (exit 1): the guideline file still exists in the tree. Delete the file, merge the removal and repeat.
+- `guideline-not-found` (exit 1): the id is not a current guideline of the repository (it does not exist, was already retired, is not stored in `.omhl/guidelines/` or is of another type). Check the id.
+- `guideline-not-orphaned` (exit 1): the guideline file still exists in the working tree or in the local `origin/main` (`refs/remotes/origin/main`, read without fetch); the working tree is checked first. Delete the file, merge the removal into `main`, run `git fetch` and repeat.
+- `origin-main-unreadable` (exit 1): the local `origin/main` could not be read (no `origin` remote, no `refs/remotes/origin/main`, a git error or a timeout). Nothing is recorded and the file is never taken as absent. Add the remote or run `git fetch origin`, then repeat.
 - `successor-not-current` (exit 1): the id of `--by` is not a current guideline. Load the successor with `omhl load` first, or retire without `--by`.
 - `successor-is-self` (exit 1): `--by` is the retired guideline itself. Pass another, or retire without `--by`.
 - `supersedes-cycle` (exit 1): the successor is already superseded by the retired one, directly or through others. Choose another successor.
@@ -39,7 +40,7 @@ $ omhl guideline retire guidelines.brief
 $ omhl guideline retire guidelines.brief
 2> ✘ guideline-not-found · the id is not a current guideline stored in the repository
 2>   - /id
-2> Next: pass the id of a current guideline that is not native.
+2> Next: pass the id of a current guideline whose file lived in .omhl/guidelines.
 # exit 1
 ```
 
@@ -76,6 +77,6 @@ Refusal: the guideline does not exist:
 $ omhl guideline retire guidelines.nope
 2> ✘ guideline-not-found · the id is not a current guideline stored in the repository
 2>   - /id
-2> Next: pass the id of a current guideline that is not native.
+2> Next: pass the id of a current guideline whose file lived in .omhl/guidelines.
 # exit 1
 ```

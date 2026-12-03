@@ -302,7 +302,7 @@ fn it_should_close_the_guideline_refusal_with_the_next_step() {
         [
             "✘ guideline-not-found · the id is not a current guideline stored in the repository",
             "  - /id",
-            "Next: pass the id of a current guideline that is not native.",
+            "Next: pass the id of a current guideline whose file lived in .omhl/guidelines.",
         ]
     );
 }

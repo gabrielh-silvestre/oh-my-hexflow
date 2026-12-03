@@ -33,7 +33,7 @@ use serde_json::Value;
 use crate::skills::coverage::{leaf_commands, read_docs, skills_dir, starts_with_path};
 use crate::support::child::omhl;
 use crate::support::cycle::{Program, write_cargo_tag};
-use crate::support::git::{expect_git_success, git_command_with_env};
+use crate::support::git::{expect_git_success, git_command_with_env, publish_origin_main};
 use crate::support::project::{DEVELOP_WORKFLOW, Project};
 use crate::support::repo_checks::repo_root;
 use crate::support::sweep_lock::serialize_sweeps;
@@ -462,12 +462,13 @@ impl Fixture {
                 fixture.seed();
                 fixture.init_git();
                 fixture.omhl_ok(&["load"]);
-                if name == "dirty-checks" {
-                    fixture.write("notes.txt", "not committed\n");
-                }
                 if name == "retire-check" {
                     fs::remove_file(fixture.dir().join(".omhl/checks/ok.toml"))
                         .expect("the check file is removed");
+                }
+                publish_origin_main(fixture.dir());
+                if name == "dirty-checks" {
+                    fixture.write("notes.txt", "not committed\n");
                 }
             }
             "failing-check" | "soft-check" | "missing-binary" => {
@@ -487,6 +488,7 @@ impl Fixture {
                 fixture.omhl_ok(&["load"]);
                 fs::remove_file(fixture.dir().join(".omhl/guidelines/brief.toml"))
                     .expect("the guideline file is removed");
+                publish_origin_main(fixture.dir());
             }
             "commit-mark" => {
                 fixture.write(".omhl/workflow.toml", DEVELOP_WORKFLOW);

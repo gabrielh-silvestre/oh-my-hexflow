@@ -677,6 +677,30 @@ fn it_should_dry_run_without_writing_through_the_cli() {
 }
 
 #[test]
+fn it_should_refuse_an_empty_run_argument_with_the_same_invalid_record_code_in_dry_run_and_load() {
+    let project = Project::new("acme");
+    ExtTree::at(project.dir()).check(
+        "lint",
+        "blocking = true\nhow = \"Run lint\"\nrun = [\"\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-commit\"\n",
+    );
+    let verdict = |output: &Child| {
+        let code = serde_json::from_str::<Value>(output.stderr.trim_end())
+            .map(|error| error["error"]["code"].clone())
+            .unwrap_or(Value::Null);
+        (output.code, code)
+    };
+
+    let dry_run = in_project(&project, &["load", "--dry-run"]).run();
+    let load = in_project(&project, &["load"]).run();
+
+    let refused = (Some(1), json!("INVALID_RECORD"));
+    assert_eq!(
+        (verdict(&dry_run), verdict(&load)),
+        (refused.clone(), refused)
+    );
+}
+
+#[test]
 fn it_should_project_through_the_cli() {
     let project = Project::new("acme");
     open_work_item(&project);

@@ -20,6 +20,7 @@ use support::delivery_gate::{
     all_native_enabled, attest_required, mechanical_check_data, snapshots,
 };
 use support::ext::ExtTree;
+use support::git::publish_origin_main;
 use support::omhl::{
     PR_7, acme, decision_data, node_item, premise_data, request, seed_pull_request, work_item_data,
 };
@@ -239,6 +240,7 @@ impl Fixture {
         self.dispatch(&no_session, &Action::Load { dry_run: false });
         fs::remove_file(self.root.root().join(".omhl/guidelines/be-brief.toml"))
             .expect("the guideline file is removed");
+        publish_origin_main(self.root.root());
     }
 }
 
@@ -281,6 +283,7 @@ fn it_should_record_the_session_on_a_check_retirement() {
     fx.omhl(&no_session)
         .append(&request)
         .expect("the check is accepted");
+    publish_origin_main(fx.root.root());
     let retire = Action::CheckRetire {
         check: CHECK.to_owned(),
     };

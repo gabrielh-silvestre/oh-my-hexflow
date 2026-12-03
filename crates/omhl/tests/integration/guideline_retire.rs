@@ -3,6 +3,7 @@ use crate::support;
 use hexlog::{Author, Lineage};
 use serde_json::{Value, json};
 use support::appfx::{AppFixture, RETIRE_SLUG_MARK};
+use support::git::git_ok;
 use support::guideline_retire::{BRIEF, TONE};
 use support::omhl::{acme, decision_data, work_item_data};
 use support::sid;
@@ -67,10 +68,11 @@ fn node_wire(id: &str, type_name: &str, data: &Value) -> Value {
 // Recusas de pré-condição
 
 #[test]
-fn it_should_refuse_while_the_toml_file_exists() {
+fn it_should_refuse_while_the_toml_file_exists_in_origin_main() {
     let fx = AppFixture::new();
     fx.write_guideline_file("tone");
     fx.load(false).expect("the guideline loads");
+    fx.publish_origin_main();
 
     let error = refused(fx.guideline_retire(TONE, None));
 
@@ -81,10 +83,103 @@ fn it_should_refuse_while_the_toml_file_exists() {
 }
 
 #[test]
+fn it_should_refuse_when_the_file_is_in_origin_main_but_deleted_from_the_working_tree() {
+    let fx = AppFixture::new();
+    fx.write_guideline_file("tone");
+    fx.load(false).expect("the guideline loads");
+    fx.publish_origin_main();
+    fx.remove_guideline_file("tone");
+
+    let error = refused(fx.guideline_retire(TONE, None));
+
+    assert_eq!(
+        code_and_pointer(&error),
+        (json!("guideline-not-orphaned"), json!("/id"))
+    );
+}
+
+#[test]
+fn it_should_refuse_when_the_file_is_absent_from_origin_main_but_present_in_the_working_tree() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    fx.write_guideline_file("tone");
+
+    let error = refused(fx.guideline_retire(TONE, None));
+
+    assert_eq!(
+        code_and_pointer(&error),
+        (json!("guideline-not-orphaned"), json!("/id"))
+    );
+}
+
+#[test]
+fn it_should_refuse_as_not_orphaned_when_the_file_is_local_in_a_repository_without_origin() {
+    let fx = AppFixture::new();
+    fx.write_guideline_file("tone");
+    fx.load(false).expect("the guideline loads");
+    git_ok(fx.ext().root(), &["init", "-q", "-b", "main"]);
+
+    let error = refused(fx.guideline_retire(TONE, None));
+
+    assert_eq!(
+        code_and_pointer(&error),
+        (json!("guideline-not-orphaned"), json!("/id"))
+    );
+}
+
+#[test]
+fn it_should_refuse_with_origin_main_unreadable_in_a_folder_without_git() {
+    let fx = AppFixture::new();
+    fx.write_guideline_file("tone");
+    fx.load(false).expect("the guideline loads");
+    fx.remove_guideline_file("tone");
+
+    let error = refused(fx.guideline_retire(TONE, None));
+
+    assert_eq!(
+        code_and_pointer(&error),
+        (json!("origin-main-unreadable"), json!("/id"))
+    );
+}
+
+#[test]
+fn it_should_refuse_with_origin_main_unreadable_in_a_repository_without_the_origin_main_ref() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    git_ok(
+        fx.ext().root(),
+        &["update-ref", "-d", "refs/remotes/origin/main"],
+    );
+
+    let error = refused(fx.guideline_retire(TONE, None));
+
+    assert_eq!(
+        code_and_pointer(&error),
+        (json!("origin-main-unreadable"), json!("/id"))
+    );
+}
+
+#[test]
+fn it_should_record_nothing_when_origin_main_is_unreadable() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    git_ok(
+        fx.ext().root(),
+        &["update-ref", "-d", "refs/remotes/origin/main"],
+    );
+    let before = total_records(&fx);
+
+    let _ = fx.guideline_retire(TONE, None);
+
+    assert_eq!(total_records(&fx), before);
+}
+
+#[test]
 fn it_should_keep_the_guideline_current_when_the_toml_file_exists() {
     let fx = AppFixture::new();
     fx.write_guideline_file("tone");
     fx.load(false).expect("the guideline loads");
+    fx.publish_origin_main();
     let before = total_records(&fx);
 
     let _ = fx.guideline_retire(TONE, None);
@@ -425,4 +520,28 @@ fn it_should_retire_a_guideline_that_decisions_rest_on_and_then_fail_the_anchor(
     let anchored_after = question_passed(&fx.gate_delivery(W1), DECISIONS_ANCHORED);
 
     assert_eq!((anchored_before, anchored_after), (true, false));
+}
+
+#[test]
+fn it_should_refuse_with_origin_main_unreadable_when_origin_is_declared_but_never_fetched() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    let root = fx.ext().root();
+    git_ok(root, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    git_ok(
+        root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/acme.git",
+        ],
+    );
+
+    let error = refused(fx.guideline_retire(TONE, None));
+
+    assert_eq!(
+        code_and_pointer(&error),
+        (json!("origin-main-unreadable"), json!("/id"))
+    );
 }

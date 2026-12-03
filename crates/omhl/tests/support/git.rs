@@ -44,6 +44,46 @@ pub fn git_ok(dir: &Path, args: &[&str]) -> String {
     expect_git_success(&git_in(dir, args), args)
 }
 
+/// Aponta `refs/remotes/origin/main` para um commit com a árvore atual da pasta (o que está em
+/// disco, rastreado ou não), sem remote real e sem mexer no HEAD nem no índice: o `retire` lê só
+/// esse ref. Pasta fora de um repositório vira um repositório antes.
+pub fn publish_origin_main(dir: &Path) {
+    if !dir.join(".git").exists() {
+        git_ok(dir, &["init", "-q", "-b", "main"]);
+    }
+    let scratch = TempDir::new().expect("the scratch index directory is created");
+    let index = scratch.path().join("index");
+    let with_index = |args: &[&str]| {
+        let mut command = Command::new("git");
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(&key);
+            }
+        }
+        let output = command
+            .env("GIT_INDEX_FILE", &index)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Test Author")
+            .env("GIT_AUTHOR_EMAIL", "author@example.com")
+            .env("GIT_COMMITTER_NAME", "Test Committer")
+            .env("GIT_COMMITTER_EMAIL", "committer@example.com")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("the git executable must be on the PATH to run these tests");
+
+        expect_git_success(&output, args).trim().to_owned()
+    };
+    with_index(&["add", "-A"]);
+    let tree = with_index(&["write-tree"]);
+    let commit = with_index(&["commit-tree", &tree, "-m", "publish origin/main"]);
+
+    git_ok(dir, &["update-ref", "refs/remotes/origin/main", &commit]);
+}
+
 /// Transforma a pasta de um projeto de teste num repositório git limpo, com o marcador commitado
 /// (o que o `close` exige).
 pub fn commit_marker(dir: &Path) {

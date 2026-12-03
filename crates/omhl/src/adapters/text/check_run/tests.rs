@@ -21,7 +21,7 @@ fn result(check: &str, outcome: &str, blocking: bool, exit_code: i64, ms: u64) -
 
 fn success(event: &str, results: Vec<Value>) -> Value {
     json!({
-        "blocked": [], "event": event, "recorded": true, "results": Value::Array(results),
+        "blocked": [], "checks_planned": results.len(), "event": event, "recorded": true, "results": Value::Array(results),
         "snapshot": { "id": COMMIT, "kind": "git-commit" }, "work_item": "work-items.w1"
     })
 }
@@ -155,7 +155,7 @@ fn refusals() -> Vec<Value> {
             "a verdict was computed but its attestation was not recorded",
             vec![json!({
                 "code": "not-run", "message": "the attestation was not recorded", "path": "checks.ok",
-                "context": { "kind": "busy", "hint": "the database stayed locked for about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends" }
+                "context": { "kind": "busy", "hint": "the database stayed locked for up to about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends" }
             })],
         ),
     ]
@@ -194,7 +194,7 @@ fn it_should_open_the_success_text_with_event_work_item_and_snapshot_prefix() {
     assert_eq!(
         rendered.lines().next(),
         Some(
-            format!("{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d)")
+            format!("{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d) · 1 planned")
                 .as_str()
         )
     );
@@ -215,7 +215,7 @@ fn it_should_render_one_line_per_check_in_json_order_telling_passed_from_passed_
     assert_eq!(
         rendered,
         format!(
-            "{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d)\n  {SYMBOL_OK} checks.fmt passed 12ms\n  {SYMBOL_WARNING} checks.lint passed_with_warning 1500ms (exit 2)\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the push."
+            "{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d) · 2 planned\n  {SYMBOL_OK} checks.fmt passed 12ms\n  {SYMBOL_WARNING} checks.lint passed_with_warning 1500ms (exit 2)\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the push."
         )
     );
 }
@@ -276,7 +276,7 @@ fn it_should_warn_with_an_action_when_the_event_has_no_check() {
     assert_eq!(
         rendered,
         format!(
-            "{SYMBOL_OK} before-merge · work-items.w1 · recorded\n{SYMBOL_WARNING} no-checks-for-event: no check is planned for before-merge, so nothing ran and this is not a pass. {NEXT_LABEL} add a mechanical check for this event if one is expected.\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the merge."
+            "{SYMBOL_OK} before-merge · work-items.w1 · recorded · 0 planned\n{SYMBOL_WARNING} no-checks-for-event: no check is planned for before-merge, so nothing ran and this is not a pass. {NEXT_LABEL} add a mechanical check for this event if one is expected.\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the merge."
         )
     );
 }

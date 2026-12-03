@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use support::child::{Cmd, Output, omhl_json};
 use support::directives_flow_e2e::BRANCH;
-use support::git::git_in;
+use support::git::{git_in, publish_origin_main};
 use support::project::Project;
 use tempfile::TempDir;
 
@@ -211,6 +211,7 @@ impl Flow {
         self.run_ok(&["load"]);
         fs::remove_file(self.repo.join(".omhl/guidelines/pay-upfront.toml"))
             .expect("the guideline file is removed");
+        publish_origin_main(&self.repo);
     }
 
     fn retire_the_business_guideline(&self) -> Value {
