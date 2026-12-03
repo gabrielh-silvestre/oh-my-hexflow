@@ -90,6 +90,11 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `TYPE_NOT_FOUND` (exit 1): the `type` does not exist. Use one from the table above.
 - `RELATION_TYPE_NOT_FOUND` (exit 1): the `relation_type` does not exist (`answers`, `rests-on`, `supports`, `contradicts`, `supersedes`).
 - `RESERVED_ID` (exit 1): the id belongs to a native node. Choose another id.
+- `amendment-divergence-not-open` (exit 1): only an open divergence can be approved with an amendment. Check the divergence status with `omhl get`.
+- `amendment-invalid` (exit 1): the amendment file is missing or breaks the spec rules; the details name each problem. Fix the file and retry; the detail `amendment-not-found` says the file is not in the spec folder of the work item.
+- `input-unreadable` (exit 1): stdin could not be read. Check what is piped to the command.
+- `id-namespace` (exit 1): the node id is outside the namespace of its type (e.g. `premises.` for a premise). Fix the id prefix.
+- `reactivation-unsupported` (exit 1): the `base` points to a retired node; a retired node cannot be revived. Record a new node with a new id.
 
 ## Examples
 

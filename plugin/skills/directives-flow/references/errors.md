@@ -12,6 +12,9 @@ The order of the checks is: clap usage; arguments and input of the command; `OMH
 - `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven roles, or was set outside Claude Code. Fix or remove the variable.
 - `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the `outside-claude-code` marker; nothing is recorded and the error does not show the value (empty `path`). Remove the variable or run `omhl` in a Claude Code session.
 - `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
+- `invalid-marker` (exit 1): the `.omhl.toml` found cannot be read or parsed; the message names the file and the reason. Fix the marker file.
+- `database-file` (exit 1): the database path cannot be resolved or its folder cannot be created; the message names the path and the reason. Check `--db` and the folder permissions.
+- `no-database-path` (exit 1): cannot locate the database. Set `HOME` or `XDG_DATA_HOME`, or pass `--db`.
 - `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
 
 ## Examples

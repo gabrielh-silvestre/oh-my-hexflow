@@ -16,6 +16,7 @@ mod cli;
 mod close_retro;
 mod directives_flow_e2e;
 mod edge_hooks;
+mod error_pages;
 mod extensions_e2e;
 mod gate_worktree;
 mod guideline_retire;

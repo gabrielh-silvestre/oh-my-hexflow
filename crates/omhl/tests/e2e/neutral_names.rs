@@ -196,7 +196,7 @@ const BEFORE_INT1: [&str; 27] = [
 ];
 
 /// Os fontes de produção onde moram os códigos de erro e de aviso da superfície do `int1`.
-const CODE_SOURCES: [&str; 6] = [
+pub(crate) const CODE_SOURCES: [&str; 6] = [
     "crates/omhl/src/app/error.rs",
     "crates/omhl/src/app/hooks.rs",
     "crates/omhl/src/app/edge_hooks.rs",
@@ -287,7 +287,7 @@ const CODES_BEFORE_INT1: [&str; 77] = [
 ];
 
 /// Um literal `"a-b"` inteiro, ou o prefixo `"a-b:` de uma mensagem que começa pelo código.
-fn code_literals(text: &str) -> Vec<String> {
+pub(crate) fn code_literals(text: &str) -> Vec<String> {
     text.split('"')
         .skip(1)
         .step_by(2)
