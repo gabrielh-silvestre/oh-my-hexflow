@@ -79,7 +79,7 @@ impl Ledger {
             } => {
                 let relation =
                     [relation_type.as_str(), from.as_str(), to.as_str()].map(str::to_owned);
-                // A retirada não relê as pontas: elas podem ter mudado de work item desde a relation.
+                // A retirada não relê as pontas: elas podem ter mudado de work item desde que a relation foi gravada.
                 if !record.retired {
                     let of_ends = [from, to]
                         .into_iter()

@@ -2,10 +2,11 @@ use crate::support;
 
 use hexlog::{ErrorCode, ScannedRecord};
 use serde_json::{Value, json};
-use support::tamper::Inspect;
+use support::mutations::rewrite_body_at;
+use support::tamper::{Inspect, Tamper};
 use support::{
-    DEFAULT_INSTANT, Harness, node, node_lineage, relation, relation_lineage, request, retire,
-    revise, session, tenant,
+    DEFAULT_INSTANT, Harness, assert_refusal, node, node_lineage, relation, relation_lineage,
+    request, retire, revise, session, tenant,
 };
 
 const SESSION_A: &str = "0f6c1d2e-aaaa-4bbb-8ccc-000000000001";
@@ -211,4 +212,31 @@ fn it_should_refuse_to_scan_an_unknown_tenant() {
         .unwrap_err();
 
     assert_eq!(error.code, ErrorCode::TenantNotFound);
+}
+
+#[test]
+fn it_should_fail_the_scan_instead_of_skipping_a_row_whose_body_is_unreadable() {
+    let harness = Harness::new();
+    harness
+        .open_acme()
+        .append(&request(
+            "acme",
+            None,
+            vec![
+                node("a.one", "note", json!({})),
+                node("a.two", "note", json!({})),
+                node("a.three", "note", json!({})),
+            ],
+        ))
+        .expect("the records are appended");
+    let mut tamper = Tamper::open(&harness.db_path());
+    rewrite_body_at(&mut tamper, "acme", 2, "not a record body");
+    drop(tamper);
+
+    let error = harness
+        .open()
+        .scan_records(&tenant("acme"), |_| {})
+        .unwrap_err();
+
+    assert_refusal(&error, ErrorCode::Internal, "invalid-body", "");
 }

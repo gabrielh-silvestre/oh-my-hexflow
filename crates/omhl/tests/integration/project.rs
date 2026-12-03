@@ -22,7 +22,6 @@ use tempfile::TempDir;
 
 const MARKER_FILE: &str = ".omhl.toml";
 
-#[cfg(unix)]
 #[test]
 fn it_should_refuse_a_marker_that_is_a_fifo() {
     let dir = TempDir::new().expect("temporary directory is created");
@@ -50,7 +49,6 @@ fn it_should_refuse_a_marker_that_is_a_fifo() {
 
 // Preparo do arquivo do banco (sistema de arquivos real)
 
-#[cfg(unix)]
 fn mode_of(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
 
@@ -61,7 +59,6 @@ fn mode_of(path: &Path) -> u32 {
         & 0o777
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_create_the_wal_files_as_0600_after_a_write() {
     let dir = TempDir::new().expect("temporary directory is created");
@@ -88,7 +85,6 @@ fn it_should_create_the_wal_files_as_0600_after_a_write() {
     drop(omhl);
 }
 
-#[cfg(unix)]
 fn sibling_with_suffix(db: &Path, suffix: &str) -> PathBuf {
     let mut name: OsString = db.as_os_str().to_owned();
     name.push(suffix);
@@ -121,7 +117,6 @@ fn error_code(error: Option<(String, String)>) -> Option<String> {
     error.map(|(code, _)| code)
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_refuse_a_db_reached_through_a_missing_folder_and_dot_dot() {
     let project = Project::new("acme");
@@ -143,7 +138,6 @@ fn it_should_refuse_a_db_reached_through_a_missing_folder_and_dot_dot() {
     assert!(!project.dir().join("x.db").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_refuse_a_db_file_that_is_a_symlink_into_the_project() {
     let project = Project::new("acme");
@@ -157,7 +151,6 @@ fn it_should_refuse_a_db_file_that_is_a_symlink_into_the_project() {
     assert!(!project.dir().join("real.db").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_refuse_a_db_folder_that_is_a_symlink_into_the_project() {
     let project = Project::new("acme");
@@ -171,7 +164,6 @@ fn it_should_refuse_a_db_folder_that_is_a_symlink_into_the_project() {
     assert!(!project.dir().join("x.db").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_report_database_file_when_the_db_path_is_a_symlink_loop() {
     let project = Project::new("acme");

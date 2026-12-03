@@ -27,11 +27,19 @@ impl Stamp {
 }
 
 fn with_hexlog<T>(db_path: &Path, read: impl FnOnce(&mut Hexlog<'_>) -> T) -> T {
-    let clock = FixedClock::default();
-    let ids = SeqIds::new();
+    with_hexlog_at(db_path, &FixedClock::default(), &SeqIds::new(), read)
+}
+
+/// O `hexlog` cru do banco, sem a camada do `omhl`.
+pub fn with_hexlog_at<T>(
+    db_path: &Path,
+    clock: &FixedClock,
+    ids: &SeqIds,
+    read: impl FnOnce(&mut Hexlog<'_>) -> T,
+) -> T {
     let deps = Deps {
-        clock: &clock,
-        ids: &ids,
+        clock,
+        ids,
         catalog: graphs::catalog().expect("the embedded catalogs build"),
         native: &NativeBase,
     };

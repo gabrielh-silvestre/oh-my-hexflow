@@ -63,7 +63,6 @@ pub fn sweep_strays_in(
     platform::sweep_in(proc_root, project_root)
 }
 
-#[cfg(target_os = "linux")]
 mod platform {
     use std::fs;
     use std::io::{self, ErrorKind};
@@ -490,32 +489,6 @@ mod platform {
             signal(root, stray, Signal::SIGKILL);
         }
         swept
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-mod platform {
-    use std::path::{Path, PathBuf};
-
-    use super::SweepReport;
-    use crate::runner::{RunError, RunErrorKind, RunReport, RunSpec};
-
-    pub fn resolve_program(_spec: &RunSpec) -> Option<PathBuf> {
-        None
-    }
-
-    pub fn run(_parent_pid: Option<u32>, _spec: &RunSpec) -> Result<RunReport, RunError> {
-        Err(RunError {
-            kind: RunErrorKind::UnsupportedPlatform,
-            message: "running commands is supported only on Linux".to_owned(),
-        })
-    }
-
-    pub fn sweep_in(_root: &Path, _project_root: Option<&Path>) -> Result<SweepReport, RunError> {
-        Err(RunError {
-            kind: RunErrorKind::UnsupportedPlatform,
-            message: "sweeping processes is supported only on Linux".to_owned(),
-        })
     }
 }
 

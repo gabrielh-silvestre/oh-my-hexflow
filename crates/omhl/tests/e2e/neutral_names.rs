@@ -206,7 +206,7 @@ pub(crate) const CODE_SOURCES: [&str; 6] = [
 ];
 
 /// Os literais com forma de código desses fontes em dc13810, antes do `int1`.
-const CODES_BEFORE_INT1: [&str; 77] = [
+const CODES_BEFORE_INT1: [&str; 76] = [
     "action-outside-engine",
     "amendment-divergence-not-open",
     "amendment-invalid",
@@ -280,7 +280,6 @@ const CODES_BEFORE_INT1: [&str; 77] = [
     "successor-is-self",
     "successor-not-current",
     "supersedes-cycle",
-    "unsupported-platform",
     "worktree-differs-from-index",
     "worktree-dirty",
     "worktree-gate-refused",
@@ -321,7 +320,7 @@ fn new_production_codes() -> Vec<String> {
 }
 
 /// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
-const ALLOWED_INT1: [&str; 39] = [
+const ALLOWED_INT1: [&str; 41] = [
     "merge",
     "post-merge",
     "branch-birth",
@@ -363,6 +362,9 @@ const ALLOWED_INT1: [&str; 39] = [
     // retire lido do origin/main e loja de saídas ilegível (gate-check-fixes)
     "origin-main-unreadable",
     "byproduct-unreadable",
+    // erros do Linux que substituem unsupported-platform (platform-and-session-tests)
+    "binary-path-unreadable",
+    "process-table-unreadable",
 ];
 
 /// Os eventos de check aceitos pelo catálogo do tipo `checks`.

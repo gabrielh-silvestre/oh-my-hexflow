@@ -14,7 +14,7 @@ O vocabulário (record, tenant, node, gate, extension, projection) está em
 - Claude Code 2.1.295 ou mais novo, para o plugin, porque o guarda do merge pelo MCP usa `onFailure: "block"`. Numa versão anterior o campo é ignorado, e uma falha ou um timeout desse hook deixa o merge passar.
   - O `command-guard` e o `branch-birth`, de matcher `Bash`, só veem os comandos da tool `Monitor` a partir do Claude Code 2.1.314. Numa versão anterior esses comandos passam por eles sem guarda; o `agent-role` cobre o `Monitor` em qualquer versão.
   - O `CLAUDE_CODE_SESSION_ID` só chega ao `Bash` a partir do Claude Code 2.1.132. Numa versão anterior, o `omhl` grava o marcador `outside-claude-code` no lugar do id da sessão.
-- Linux ou macOS; o WSL conta como Linux e o Windows não é suportado. No macOS os checks mecânicos (`check run`, `check sweep`) não rodam, e o binário pronto é só para Linux x86_64.
+- Só Linux até a v0.4.0; o WSL conta como Linux, e o macOS e o Windows não são suportados. O binário pronto é só para Linux x86_64.
 
 ### Só para compilar do fonte
 

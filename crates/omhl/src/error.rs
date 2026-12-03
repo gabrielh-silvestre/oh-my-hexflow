@@ -4,6 +4,14 @@ use hexlog::HexlogError;
 
 use crate::guidance::Guidance;
 
+// A literal, not a const: concat! in both session-id messages accepts only literals.
+macro_rules! session_id_max_utf16 {
+    () => {
+        "100"
+    };
+}
+pub(crate) use session_id_max_utf16;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OmhlError {
     Hexlog(HexlogError),
@@ -196,7 +204,11 @@ impl RuleCode {
                 next_step: "ask the verifier or the owner to retire the contradicts relation; nobody retires what they recorded",
             }),
             RuleCode::InvalidSessionId => Some(Guidance {
-                cause: "CLAUDE_CODE_SESSION_ID is set but empty, is not UTF-8, is longer than 100 UTF-16 units or equals outside-claude-code",
+                cause: concat!(
+                    "CLAUDE_CODE_SESSION_ID is set but empty, is not UTF-8, is longer than ",
+                    session_id_max_utf16!(),
+                    " UTF-16 units or equals outside-claude-code"
+                ),
                 next_step: "unset CLAUDE_CODE_SESSION_ID, or run omhl inside a Claude Code session",
             }),
             RuleCode::ReviewBaseInvalid => Some(Guidance {
