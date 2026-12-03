@@ -52,7 +52,6 @@ pub fn prepare_db_file(path: &Path) -> Result<(), ProjectError> {
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
-    #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
 
     builder.create(dir)
@@ -61,7 +60,6 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 fn create_private_file(path: &Path) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 
     options.open(path).map(drop)

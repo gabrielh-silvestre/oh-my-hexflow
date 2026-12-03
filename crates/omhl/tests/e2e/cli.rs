@@ -588,7 +588,6 @@ fn it_should_ignore_hostile_git_environment() {
 
 // Banco
 
-#[cfg(unix)]
 #[test]
 fn it_should_create_the_database_at_the_db_flag_with_mode_0600() {
     use std::os::unix::fs::PermissionsExt;

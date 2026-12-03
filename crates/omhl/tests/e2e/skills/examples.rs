@@ -1,4 +1,3 @@
-#![cfg(target_os = "linux")]
 //! `skill_examples`: executa os blocos `omhl-example` dos `references/*.md` contra o binário real.
 //!
 //! Gramática de um bloco (fixa; as skills a seguem):
@@ -371,24 +370,19 @@ impl Fixture {
     }
 
     fn append(&self, request: &str) {
-        let output = omhl(&["append"])
-            .cwd(self.dir())
-            .xdg(self.xdg())
-            .env("CLAUDECODE", "1")
-            .stdin(request)
-            .run();
-        assert_eq!(output.code, Some(0), "fixture append: {}", output.stderr);
+        self.append_in_session(None, request);
     }
 
     /// O filho roda com o ambiente limpo: só assim um exemplo tem uma sessão gravada.
-    fn append_in_session(&self, session: &str, request: &str) {
-        let output = omhl(&["append"])
+    fn append_in_session(&self, session: Option<&str>, request: &str) {
+        let mut command = omhl(&["append"])
             .cwd(self.dir())
             .xdg(self.xdg())
-            .env("CLAUDECODE", "1")
-            .env("CLAUDE_CODE_SESSION_ID", session)
-            .stdin(request)
-            .run();
+            .env("CLAUDECODE", "1");
+        if let Some(session) = session {
+            command = command.env("CLAUDE_CODE_SESSION_ID", session);
+        }
+        let output = command.stdin(request).run();
         assert_eq!(output.code, Some(0), "fixture append: {}", output.stderr);
     }
 
@@ -439,8 +433,12 @@ impl Fixture {
             "project" => fixture.seed(),
             "sessions" => {
                 fixture.seed();
-                fixture.append_in_session("5b1c0f3e-77a2-4c1e-9d0b-2f6a8e41c9aa", SESSION_DECISION);
-                fixture.append_in_session("0e4d2a96-3c58-4f0b-8a17-d6b9c1e75f02", SESSION_GAP);
+                fixture.append_in_session(
+                    Some("5b1c0f3e-77a2-4c1e-9d0b-2f6a8e41c9aa"),
+                    SESSION_DECISION,
+                );
+                fixture
+                    .append_in_session(Some("0e4d2a96-3c58-4f0b-8a17-d6b9c1e75f02"), SESSION_GAP);
             }
             "git" => {
                 fixture.seed();

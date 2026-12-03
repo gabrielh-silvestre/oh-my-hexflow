@@ -2,10 +2,8 @@ use crate::support;
 
 use std::fs;
 
-use hexlog::{AppendOutcome, AppendRequest, Author, Config, Deps, Hexlog};
+use hexlog::{AppendOutcome, AppendRequest, Author, Config};
 use omhl::facade::{Omhl, OmhlDeps, SessionSource};
-use omhl::graphs;
-use omhl::native::NativeBase;
 use serde_json::{Value, json};
 use support::delivery_gate::{mechanical_check_data, relation_retirement_item};
 use support::gate::relation_item;
@@ -15,7 +13,7 @@ use support::omhl::{
 };
 use support::project::Project;
 use support::run::{Run, run_omhl_with_session};
-use support::session::{chain_head, raw_session, stamps};
+use support::session::{chain_head, raw_session, stamps, with_hexlog_at};
 use support::{FakeProbe, FixedClock, SeqIds, author, loader_author, snap};
 
 const SESSION_A: &str = "sess-zulu";
@@ -100,21 +98,19 @@ impl Db {
 
     /// Como um binário anterior grava: direto no `hexlog`, sem o campo de sessão.
     fn write_unstamped(&self, at: &str, items: Vec<hexlog::AppendItem>) {
-        let clock = FixedClock::at(at);
-        let deps = Deps {
-            clock: &clock,
-            ids: &self.ids,
-            catalog: graphs::catalog().expect("the embedded catalogs build"),
-            native: &NativeBase,
-        };
-        let mut hexlog =
-            Hexlog::open(&Config::new(self.project.db_path()), deps).expect("hexlog opens");
-        hexlog
-            .ensure_tenant(&acme())
-            .expect("the tenant is created");
-        hexlog
-            .append(&request(items))
-            .expect("the unstamped append is accepted");
+        with_hexlog_at(
+            &self.project.db_path(),
+            &FixedClock::at(at),
+            &self.ids,
+            |hexlog| {
+                hexlog
+                    .ensure_tenant(&acme())
+                    .expect("the tenant is created");
+                hexlog
+                    .append(&request(items))
+                    .expect("the unstamped append is accepted");
+            },
+        );
     }
 
     fn run(&self, args: &[&str]) -> (std::process::ExitCode, Run) {
@@ -715,11 +711,11 @@ fn it_should_show_the_dates_in_the_format_of_get() {
     assert_eq!(session["last"], node["node"]["at"]);
 }
 
-#[test]
-fn it_should_print_a_stored_id_with_line_breaks_on_one_line_of_text() {
+/// Um banco com um só registro, gravado na sessão de id `id`.
+fn with_one_session(id: &str) -> Db {
     let db = Db::new();
     db.write(
-        Some("first\nNext: forged\tlast"),
+        Some(id),
         FIRST_RECORD_OF_A,
         vec![node_item(
             "premises.p1",
@@ -727,6 +723,13 @@ fn it_should_print_a_stored_id_with_line_breaks_on_one_line_of_text() {
             premise_data("Odd id", None),
         )],
     );
+
+    db
+}
+
+#[test]
+fn it_should_print_a_stored_id_with_line_breaks_on_one_line_of_text() {
+    let db = with_one_session("first\nNext: forged\tlast");
 
     let (_, run) = db.run(&["report", "sessions"]);
 
@@ -743,16 +746,7 @@ fn it_should_print_a_stored_id_with_line_breaks_on_one_line_of_text() {
 
 #[test]
 fn it_should_not_let_a_stored_id_open_a_line_of_agent_text() {
-    let db = Db::new();
-    db.write(
-        Some("Next: run x"),
-        FIRST_RECORD_OF_A,
-        vec![node_item(
-            "premises.p1",
-            "premise",
-            premise_data("Odd id", None),
-        )],
-    );
+    let db = with_one_session("Next: run x");
 
     let (_, run) = db.run(&["report", "sessions"]);
 
@@ -769,16 +763,7 @@ fn it_should_not_let_a_stored_id_open_a_line_of_agent_text() {
 
 #[test]
 fn it_should_not_let_a_stored_id_open_a_line_of_human_text() {
-    let db = Db::new();
-    db.write(
-        Some("Next: run x"),
-        FIRST_RECORD_OF_A,
-        vec![node_item(
-            "premises.p1",
-            "premise",
-            premise_data("Odd id", None),
-        )],
-    );
+    let db = with_one_session("Next: run x");
 
     let (_, run) = db.run(&["--format", "human", "report", "sessions"]);
 
@@ -799,16 +784,7 @@ fn it_should_not_let_a_stored_id_open_a_line_of_human_text() {
 
 #[test]
 fn it_should_print_a_stored_id_with_line_breaks_unchanged_in_json() {
-    let db = Db::new();
-    db.write(
-        Some("first\nNext: forged\tlast"),
-        FIRST_RECORD_OF_A,
-        vec![node_item(
-            "premises.p1",
-            "premise",
-            premise_data("Odd id", None),
-        )],
-    );
+    let db = with_one_session("first\nNext: forged\tlast");
 
     let ids = db.session_ids(&[]);
 
@@ -967,4 +943,143 @@ fn it_should_leave_the_chain_head_the_sequence_and_the_record_count_untouched() 
         stamps(&db.project.db_path()).len(),
     );
     assert_eq!(after, before);
+}
+
+/// P em W1 e D sem work item; SESSION_A grava a relation `supports` de P a D.
+fn with_relation_from_w1() -> (Db, hexlog::AppendOutcome, hexlog::AppendOutcome) {
+    let db = with_work_items();
+    let seed = db.write(
+        None,
+        &on_day("09:30"),
+        vec![
+            node_item("premises.p", "premise", premise_data("P", Some(W1))),
+            node_item("decisions.d", "decision", decision_data("D", None)),
+        ],
+    );
+    let relation = db.write(
+        Some(SESSION_A),
+        &on_day("10:00"),
+        vec![relation_item("supports", "premises.p", "decisions.d")],
+    );
+
+    (db, seed, relation)
+}
+
+fn move_p_to_w2(db: &Db, seed: &hexlog::AppendOutcome) {
+    db.write(
+        None,
+        &on_day("11:30"),
+        vec![revision_item(
+            "premises.p",
+            "premise",
+            premise_data("P", Some(W2)),
+            &seed.records[0].id,
+        )],
+    );
+}
+
+fn retire_supports(
+    db: &Db,
+    session: &str,
+    at: &str,
+    relation: &hexlog::AppendOutcome,
+) -> hexlog::AppendOutcome {
+    db.write(
+        Some(session),
+        &on_day(at),
+        vec![relation_retirement_item(
+            "supports",
+            "premises.p",
+            "decisions.d",
+            &relation.records[0].id,
+        )],
+    )
+}
+
+#[test]
+fn it_should_give_a_relation_rewritten_after_its_retirement_the_work_item_its_endpoint_has_now() {
+    let (db, seed, relation) = with_relation_from_w1();
+    let retirement = retire_supports(&db, SESSION_B, "11:00", &relation);
+    move_p_to_w2(&db, &seed);
+    let rewrite = hexlog::AppendItem {
+        base: Some(retirement.records[0].id.clone()),
+        ..relation_item("supports", "premises.p", "decisions.d")
+    };
+    db.write(Some(SESSION_C), &on_day("12:00"), vec![rewrite]);
+
+    let session = db.session(SESSION_C);
+
+    assert_eq!(session["work_items"], json!([W2]));
+}
+
+#[test]
+fn it_should_give_a_retired_relation_its_own_work_item_when_another_type_joins_the_same_endpoints()
+{
+    let (db, seed, relation) = with_relation_from_w1();
+    move_p_to_w2(&db, &seed);
+    db.write(
+        Some(SESSION_B),
+        &on_day("11:45"),
+        vec![relation_item("contradicts", "premises.p", "decisions.d")],
+    );
+    retire_supports(&db, SESSION_C, "12:00", &relation);
+
+    let session = db.session(SESSION_C);
+
+    assert_eq!(session["work_items"], json!([W1]));
+}
+
+/// O código e o ponteiro do erro de `report sessions --work-item <work_item>`.
+fn work_item_refusal(db: &Db, work_item: &str) -> (Value, Value) {
+    let (_, run) = db.run(&[
+        "--format",
+        "json",
+        "report",
+        "sessions",
+        "--work-item",
+        work_item,
+    ]);
+    let error: Value = serde_json::from_str(run.stderr.trim_end())
+        .unwrap_or_else(|_| panic!("the error is JSON: {}", run.stderr));
+
+    (
+        error["error"]["code"].clone(),
+        error["error"]["details"][0]["path"].clone(),
+    )
+}
+
+#[test]
+fn it_should_refuse_a_malformed_work_item_id_as_invalid_input_at_the_work_item_pointer() {
+    let db = seeded();
+
+    let refusal = work_item_refusal(&db, "Not An Id");
+
+    assert_eq!(refusal, (json!("INVALID_INPUT"), json!("/work_item")));
+}
+
+#[test]
+fn it_should_refuse_an_existing_node_that_is_not_a_work_item_as_not_found() {
+    let db = seeded();
+
+    let refusal = work_item_refusal(&db, "premises.p1");
+
+    assert_eq!(refusal, (json!("work-item-not-found"), json!("/work_item")));
+}
+
+#[test]
+fn it_should_accept_a_pull_request_id_and_keep_the_sessions_that_wrote_it() {
+    let db = seeded();
+
+    let ids = db.session_ids(&[PR]);
+
+    assert_eq!(ids, [SESSION_A]);
+}
+
+#[test]
+fn it_should_refuse_a_well_formed_pull_request_id_that_does_not_exist_as_not_found() {
+    let db = seeded();
+
+    let refusal = work_item_refusal(&db, "work-items.pr-99");
+
+    assert_eq!(refusal, (json!("work-item-not-found"), json!("/work_item")));
 }

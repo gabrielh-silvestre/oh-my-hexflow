@@ -141,9 +141,6 @@ pub fn session_start(
     }
 }
 
-#[cfg(target_os = "macos")]
-const MANAGED_SETTINGS: &str = "/Library/Application Support/ClaudeCode/managed-settings.json";
-#[cfg(not(target_os = "macos"))]
 const MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 
 /// Nunca bloqueia nem falha: sem idioma, ou com settings ilegíveis, sai mudo com 0.

@@ -283,7 +283,6 @@ const CATALOG: &[Command] = &[
             "push-ref-not-checked-out",
             "runner-unavailable",
             "spec-invalid",
-            "unsupported-platform",
             "worktree-differs-from-index",
             "worktree-dirty",
             "outcome-immutable",
@@ -303,7 +302,7 @@ const CATALOG: &[Command] = &[
     },
     Command {
         words: "check sweep",
-        codes: &[],
+        codes: &["process-table-unreadable"],
         not_on_page: &[],
         in_output: &[],
     },
@@ -360,6 +359,7 @@ const CATALOG: &[Command] = &[
         codes: &[
             "binary-in-build-dir",
             "binary-in-worktree",
+            "binary-path-unreadable",
             "hooks-dir-unwritable",
             "hooks-existing",
             "hooks-path-conflict",

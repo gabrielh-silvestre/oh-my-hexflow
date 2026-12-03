@@ -1,4 +1,3 @@
-#![cfg(target_os = "linux")]
 //! `open_regular_nonblocking` e `read_regular_utf8`.
 
 use crate::ports::files::{

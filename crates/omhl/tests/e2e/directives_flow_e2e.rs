@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use crate::support;
 
 use std::env;
