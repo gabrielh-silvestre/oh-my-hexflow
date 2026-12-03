@@ -246,7 +246,7 @@ O evento, o comando e o gate agora se chamam `before-push`, `gate-delivery` e `d
 5. O limiar e os pesos da entrevista vivem em `[interview]`.
 6. O comando do nativo `checks.run-tests` vive em `[native.run]`. Depois do merge de uma mudança desse comando, ou de uma ativação com comando, as outras worktrees abertas falham no `spec-digest-match` do nativo até o próximo commit ali rodar `check run`.
 7. O binário anterior recusa `[interview]`, `[native.run]` e `before-push`.
-8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.3.0`, igual à versão do workspace.
+8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.3.1`, igual à versão do workspace.
 
 ### O `close` recusa mais e o `require` acrescenta
 
