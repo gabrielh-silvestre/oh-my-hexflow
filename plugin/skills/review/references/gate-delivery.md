@@ -4,7 +4,7 @@
 
 | Role | Stage | Command |
 |---|---|---|
-| session | plan-consensus 8, review 4, review 8, review rules | `omhl gate-delivery` |
+| session | plan-consensus 8, review 8, review rules | `omhl gate-delivery` |
 
 ## When to use
 
