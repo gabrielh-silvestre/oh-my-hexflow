@@ -1,5 +1,3 @@
-#![cfg(target_os = "linux")]
-
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::path::Path;

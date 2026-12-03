@@ -266,7 +266,7 @@ impl AppError {
 
     pub(crate) fn binary_path_unreadable() -> AppError {
         AppError::plain(
-            "unsupported-platform",
+            "binary-path-unreadable",
             "the path of the omhl binary cannot be read",
         )
     }
@@ -280,8 +280,8 @@ impl AppError {
 
     pub(crate) fn process_table_unreadable() -> AppError {
         AppError::plain(
-            "unsupported-platform",
-            "the process table cannot be read on this platform",
+            "process-table-unreadable",
+            "the process table in /proc cannot be read",
         )
     }
 
@@ -397,14 +397,6 @@ impl AppError {
         AppError::per_check(
             "attestation-not-recorded",
             "a verdict was computed but its attestation was not recorded",
-            details,
-        )
-    }
-
-    pub(crate) fn unsupported_platform(details: Vec<CheckDetail>) -> AppError {
-        AppError::per_check(
-            "unsupported-platform",
-            "checks cannot run on this platform",
             details,
         )
     }

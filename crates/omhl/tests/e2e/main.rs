@@ -45,6 +45,7 @@ mod repo_checks;
 mod report_answers;
 mod report_recurrences;
 mod review_base;
+mod session;
 mod skills;
 mod spec_amendment;
 mod spec_init;

@@ -70,7 +70,6 @@ pub(crate) enum OpenError {
     Io(io::Error),
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn open_without_following_or_blocking(path: &Path) -> Result<File, OpenError> {
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -84,15 +83,6 @@ pub(crate) fn open_without_following_or_blocking(path: &Path) -> Result<File, Op
             (_, io::ErrorKind::NotFound) => OpenError::NotFound,
             _ => OpenError::Io(error),
         })
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn open_without_following_or_blocking(path: &Path) -> Result<File, OpenError> {
-    // shortcut: sem O_NONBLOCK fora do Linux, a pré-checagem cobre o caso comum
-    File::open(path).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => OpenError::NotFound,
-        _ => OpenError::Io(error),
-    })
 }
 
 #[cfg(test)]

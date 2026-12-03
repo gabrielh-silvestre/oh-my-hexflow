@@ -5,7 +5,6 @@ use tempfile::TempDir;
 
 // Preparo do arquivo do banco (sistema de arquivos real)
 
-#[cfg(unix)]
 fn mode_of(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
 
@@ -16,7 +15,6 @@ fn mode_of(path: &Path) -> u32 {
         & 0o777
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_create_the_directory_as_0700_and_the_database_as_0600() {
     let dir = TempDir::new().expect("temporary directory is created");
@@ -29,7 +27,6 @@ fn it_should_create_the_directory_as_0700_and_the_database_as_0600() {
     assert_eq!(mode_of(&db), 0o600);
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_leave_an_existing_database_untouched() {
     use std::os::unix::fs::PermissionsExt;

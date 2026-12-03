@@ -34,6 +34,7 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `probe-failed` (exit 1): git did not answer (outside a repository, or git older than 2.31). Install a newer git or run inside a clone.
 - `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
 - `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
+- `binary-path-unreadable` (exit 1): the path of the running `omhl` binary cannot be read, so the hooks cannot point to it. Run `omhl` from an installed path that still exists.
 
 ## Examples
 

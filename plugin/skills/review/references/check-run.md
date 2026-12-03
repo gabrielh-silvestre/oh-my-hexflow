@@ -53,7 +53,6 @@ An error goes to stderr with exit 1: text by default, a JSON line with `--format
 - `attestation-not-recorded` (exit 1): the database was locked or failed to record after the command; on a lock, `omhl` retries for up to about 74 seconds first. The verdict was computed and not recorded: repeat the same command.
 - `check-not-found` (exit 1): the `--check` does not exist in the database. Check the id and run `omhl load`; for a native disabled in both declarations the error carries a `next_step` to enable it in `[native] checks` of `.omhl/workflow.toml`.
 - `check-not-mechanical` (exit 1): the `--check` points to a manual check, without `run`. Whoever records its outcome is `omhl attest`.
-- `unsupported-platform`: the system is not Linux. Run on Linux or WSL.
 - `probe-failed`: git did not answer (outside a repository, git older than 2.31). Run `git status` and fix the state.
 - `branch-name-invalid`: the branch does not follow `type/wi-<id>__<slug>`. Rename with `git branch -m`.
 - `branch-protected`: the branch is `main`, or the push has `main` as its destination. Create a work item branch and open a pull request.

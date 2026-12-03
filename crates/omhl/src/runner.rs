@@ -29,7 +29,6 @@ pub enum RunErrorKind {
     PermissionDenied,
     Spawn,
     Io,
-    UnsupportedPlatform,
     ParentGone,
 }
 
