@@ -130,7 +130,7 @@ Limites:
 
 ### Reajustar os `timeout_secs`
 
-O `timeout_secs` de cada check vem de builds incrementais na máquina do dono, com o perfil `checks`: o `target/` já existe e só o que mudou recompila. Um build frio fica fora desse prazo: `target/` vazio numa worktree nova, depois de um `cargo clean` ou com um toolchain novo. Nesses casos, aqueça o `target/` à mão (rode o comando do `run` fora do hook) antes do commit ou do push.
+O `timeout_secs` de cada check vem de builds incrementais na máquina de desenvolvimento, com o perfil `checks`: o `target/` já existe e só o que mudou recompila. Um build frio fica fora desse prazo: `target/` vazio numa worktree nova, depois de um `cargo clean` ou com um toolchain novo. Nesses casos, aqueça o `target/` à mão (rode o comando do `run` fora do hook) antes do commit ou do push.
 
 A pior rodada vem da disputa por disco e CPU, e é ela que dita o prazo.
 
@@ -153,9 +153,9 @@ Se o timeout estourar muitas vezes, revise o valor. A imutabilidade do `failed` 
 
 ### Medição fria no CI
 
-A medição fria sai do job `cold` de [cold.yml](../.github/workflows/cold.yml), em todo pull request. Ele substitui o procedimento manual, que ocupava a máquina do dono por muito tempo, e mede no runner, que não é a máquina do dono. O resumo do job mostra, por check, o tempo frio de cada rodada, o orçamento frio e o `timeout_secs` do TOML.
+A medição fria sai do job `cold` de [cold.yml](../.github/workflows/cold.yml), em todo pull request. Ele substitui o procedimento manual, que ocupava a máquina de desenvolvimento por muito tempo, e mede no runner, que é outra máquina. O resumo do job mostra, por check, o tempo frio de cada rodada, o orçamento frio e o `timeout_secs` do TOML.
 
-O job reprova só quando a pior rodada fria válida de um check passa do orçamento frio dele, declarado uma vez em `COLD_BUDGET_SECS` no workflow e separado do `timeout_secs`. Uma rodada que sai com erro fica fora da conta. Todos os orçamentos são provisórios e generosos: ajuste-os pelos números que o job publicar. A medição parcial da issue #15, na máquina do dono, serve de referência:
+O job reprova só quando a pior rodada fria válida de um check passa do orçamento frio dele, declarado uma vez em `COLD_BUDGET_SECS` no workflow e separado do `timeout_secs`. Uma rodada que sai com erro fica fora da conta. Todos os orçamentos são provisórios e generosos: ajuste-os pelos números que o job publicar. A medição parcial da issue #15, na máquina de desenvolvimento, serve de referência:
 
 | Check | Fria (s) |
 | --- | --- |
