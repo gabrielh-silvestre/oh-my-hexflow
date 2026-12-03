@@ -108,7 +108,7 @@ O `skill_examples` executa `check sweep`, que varre o `/proc` inteiro e vale par
 
 ## 5. Pontos rasos ou com vazamento
 
-"Corte" é o que recomendo fazer; "dívida" é o que aceito até haver motivo.
+"Corte" é o que recomendo fazer; "dívida" é o que aceito até haver motivo. "Dívida consciente", "dívida aceita" e "limite aceito" são dívidas: as duas primeiras foram aceitas numa entrega, e o limite aceito é uma dívida sem corte previsto. A ordem dos itens não indica prioridade.
 
 1. **Vocabulário de tipos espalhado (corte).** Trade-off: `graphs` ganha interface; em troca vira o único dono do vocabulário, que o `gate` já prova que dá para isolar.
 

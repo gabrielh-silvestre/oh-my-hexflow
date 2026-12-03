@@ -50,6 +50,7 @@ The directive `.omhl/guidelines/boundary-classification.toml` carries this rule 
 | The language of the plugin texts | Method | The skills, agents and references of the plugin, written in English | none |
 | The language injected into the plugin agents | Method | The `subagent-start` hook of the plugin, which passes the `language` option of the plugin, or else the `language` setting of Claude Code, to each `oh-my-hexflow:*` agent | none |
 | The language and the emoji rule of the code | Exclusive to this repository | The directive `.omhl/guidelines/code-in-english-no-emoji.toml` | none |
+| The scripts `scripts/graph-sync.sh` and `scripts/bump-version.sh` and the hook of `.claude/settings.json` | Exclusive to this repository | The files themselves, in this repository; the plugin carries none of them | none |
 | The checks and the conventions of this repository | Exclusive to this repository | `.omhl/checks/`, `.omhl/guidelines/`, `AGENTS.md` and `CONTRIBUTING.md` | none |
 
 ## Where text lives

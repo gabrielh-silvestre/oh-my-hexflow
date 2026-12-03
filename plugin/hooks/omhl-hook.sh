@@ -64,6 +64,8 @@ subagent_start() {
   [ -z "$output" ] || printf '%s\n' "$output"
 }
 
+# omhl already exits 0 on its handled errors; a usage error or a crash becomes exit 1, which Claude Code does not block on, so the call goes through.
+# command-guard and branch-birth match only Bash (hooks.json): they see Monitor commands only from Claude Code 2.1.314; agent-role matches Monitor itself.
 if command -v omhl >/dev/null 2>&1; then
   case $hook in
     version-check) version_check ;;
