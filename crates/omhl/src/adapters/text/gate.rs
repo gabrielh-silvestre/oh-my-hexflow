@@ -8,7 +8,7 @@ use super::doc::{
 use super::error;
 use super::report::Retro;
 use super::simple::Append;
-use super::vocab::{State, plural};
+use super::vocab::{State, plural, without_final_period};
 
 pub static GATE_DELIVERY_PROFILE: Profile = Profile {
     label: "gate-delivery",
@@ -270,7 +270,7 @@ impl Specialization for GateDelivery {
 
     fn closing(&self, value: &Value) -> Closing {
         match first_next_step(value) {
-            Some(step) => Closing::Next(step),
+            Some(step) => Closing::Next(without_final_period(&step)),
             None => Closing::None,
         }
     }

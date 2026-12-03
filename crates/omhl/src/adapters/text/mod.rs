@@ -24,6 +24,7 @@ use base::BaseRenderer;
 use doc::Doc;
 
 pub use base::{Entry, NodeContainer, Outcome, Profile, Region, Scope, Shape, WILDCARD};
+pub(crate) use doc::one_line;
 pub use vocab::{
     AgentVocabulary, HumanVocabulary, NEXT_LABEL, NOTHING_BLOCKED, SECRET_WARNING, SYMBOL_ERROR,
     SYMBOL_OK, SYMBOL_WARNING, State, Vocabulary,

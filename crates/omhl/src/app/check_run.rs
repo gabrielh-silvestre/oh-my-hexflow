@@ -787,12 +787,7 @@ impl Judged<'_> {
             }),
             self.report,
         );
-        // `concern` e `variant` só entram quando o check os declara.
-        for (key, field) in [("concern", &check.concern), ("variant", &check.variant)] {
-            if let Some(field) = field {
-                output[key] = json!(field);
-            }
-        }
+        with_concern_and_variant(&mut output, check);
 
         Step::Verdict {
             result: CheckResult {
@@ -1109,14 +1104,18 @@ fn failure_fields(check: &PlannedCheck, spec: &CheckSpec, report: &RunReport) ->
         "run": spec.run,
         "timeout_secs": spec.timeout_secs,
     });
-    // `concern` e `variant` só entram quando o check os declara.
-    for (key, field) in [("concern", &check.concern), ("variant", &check.variant)] {
-        if let Some(field) = field {
-            fields[key] = json!(field);
-        }
-    }
+    with_concern_and_variant(&mut fields, check);
 
     with_run_fields(fields, report)
+}
+
+/// `concern` e `variant` só entram quando o check os declara.
+fn with_concern_and_variant(object: &mut Value, check: &PlannedCheck) {
+    for (key, field) in [("concern", &check.concern), ("variant", &check.variant)] {
+        if let Some(field) = field {
+            object[key] = json!(field);
+        }
+    }
 }
 
 /// Redige antes de montar o cabeçalho: os tamanhos e o hash são os do texto mascarado.

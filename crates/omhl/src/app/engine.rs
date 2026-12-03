@@ -36,7 +36,11 @@ use crate::workflow::matrix::unsatisfied_atoms;
 use crate::workflow::retro::{DeliveryFailure, Retro, RetroAbandonment, retro};
 use crate::workflow::work_type::{effective_type, loosens};
 
-const DEFAULT_PAGE_LIMIT: u32 = 50;
+pub const DEFAULT_PAGE_LIMIT: u32 = 50;
+
+pub fn page_max() -> u32 {
+    Limits::default().page_max
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Exec<'d> {
@@ -67,7 +71,7 @@ pub(super) fn parse_at<T>(
     parse(text).map_err(|error| AppError::from(error.at(pointer)))
 }
 
-const NOTE_TEXT_MAX: usize = 500;
+pub const NOTE_TEXT_MAX: usize = 500;
 
 pub(super) fn bounded_text(text: &str, pointer: &str) -> Result<(), AppError> {
     match (1..=NOTE_TEXT_MAX).contains(&text.chars().count()) && !text.trim().is_empty() {
@@ -187,7 +191,7 @@ impl Engine<'_> {
         after_seq: Option<u64>,
         where_eq: &[(String, String)],
     ) -> Result<Value, AppError> {
-        let page_max = Limits::default().page_max;
+        let page_max = page_max();
         if limit.is_some_and(|limit| limit == 0 || limit > page_max) {
             return Err(AppError::invalid_arguments(
                 "/limit",

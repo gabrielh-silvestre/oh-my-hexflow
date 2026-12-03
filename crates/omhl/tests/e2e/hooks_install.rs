@@ -90,7 +90,6 @@ fn stderr(output: &GitOutput) -> String {
 fn has_code(output: &GitOutput, code: &str) -> bool {
     stderr(output).lines().map(str::trim_start).any(|line| {
         line.starts_with(&format!("✘ {code} · "))
-            || line.starts_with(&format!("✘ BLOCKED · {code} · "))
             || line == format!("- {code}")
             || line.starts_with(&format!("- {code} at "))
     })

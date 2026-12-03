@@ -82,7 +82,17 @@ const OUTPUT_VOCAB_MODULE: &str = "adapters/text/vocab.rs";
 const ROLE_LITERALS: &[&str] = &["OMHL_ROLE", "omhl:"];
 const ROLE_MODULE: &str = "guard/role.rs";
 const REMOVED_PORT_TERMS: &[&str] = &["mcp", "tool_call", "json-rpc"];
-const NUMERIC_CUT_NEEDLES: &[&str] = &[".min(", ".max(", ".clamp(", ".take(", "saturating_"];
+const NUMERIC_CUT_NEEDLES: &[&str] = &[
+    ".min(",
+    ".max(",
+    ".clamp(",
+    ".take(",
+    "saturating_",
+    "cmp::min(",
+    "cmp::max(",
+    ".truncate(",
+    ".skip(",
+];
 /// Cortes numéricos de `src/app` por arquivo, os únicos justificados; um corte novo entra aqui com a
 /// razão de uma linha em comentário junto da entrada, nunca sozinho.
 const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
@@ -98,8 +108,11 @@ const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
     ("input.rs", 1),
     // lotes de BATCH_SIZE; nada é descartado, o resto vai no lote seguinte
     ("load.rs", 1),
-    // recusa da remoção de worktree suja mostra até STATUS_LINES (20) linhas do git status --porcelain; o resto fica na saída do git
-    ("tidy.rs", 1),
+    // skip(1) em ancestors() pula a própria pasta ao achar a mais próxima que existe; não corta dado
+    ("spec.rs", 1),
+    // recusa da remoção de worktree suja mostra até STATUS_LINES (20) linhas do git status --porcelain; o resto fica na saída do git;
+    // skip(1) pula a worktree principal da lista do git ao achar a do branch; não corta dado
+    ("tidy.rs", 2),
 ];
 const PARENT_PID_CALL: &str = "std::os::unix::process::parent_id()";
 const UNIT_TEST_FILE: &str = "tests.rs";
@@ -1912,12 +1925,16 @@ fn prove_numeric_cut_list_is_enforced() -> Vec<String> {
 
 /// Cada agulha de `NUMERIC_CUT_NEEDLES` tem um trecho que a conta uma vez; agulha nova sem trecho reprova.
 fn prove_every_numeric_cut_needle_is_counted() -> Vec<String> {
-    let snippets: [(&str, &str); 5] = [
+    let snippets: [(&str, &str); 9] = [
         (".min(", "fn f() { 5u8.min(2); }"),
         (".max(", "fn f() { 5u8.max(2); }"),
         (".clamp(", "fn f() { 5u8.clamp(1, 2); }"),
         (".take(", "fn f(v: Vec<u8>) { v.into_iter().take(3); }"),
         ("saturating_", "fn f() { 5u8.saturating_sub(2); }"),
+        ("cmp::min(", "fn f() { std::cmp::min(5u8, 2); }"),
+        ("cmp::max(", "fn f() { std::cmp::max(5u8, 2); }"),
+        (".truncate(", "fn f(mut v: Vec<u8>) { v.truncate(3); }"),
+        (".skip(", "fn f(v: Vec<u8>) { v.into_iter().skip(3); }"),
     ];
     let mut failures = Vec::new();
 

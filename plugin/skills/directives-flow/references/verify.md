@@ -4,7 +4,7 @@
 
 No stage of the cycle runs it.
 
-Reading the `verify` symbol (it exits 0 with a broken chain) is a base rule: [directives-flow](../SKILL.md), Querying section.
+Reading the `verify` symbol (a broken chain exits 1 with the report on stdout) is a base rule: [directives-flow](../SKILL.md), Querying section.
 
 ## When to use
 
@@ -18,7 +18,7 @@ To prove that the project database was not tampered with: `verify` walks the has
 
 ## Output
 
-Text on stdout, **exit 0 even with a broken chain**: read the symbol of the first line. Closed chain: `✔ verify · chain ok · N records`. Broken chain: `✘ verify · chain broken · N records · M breaks`, one `- reason · seq S` line per break found (the first 100) and, only then, `Next:` with what to do. With `--format json` it is a JSON line, whose fields are:
+Text on stdout, **exit 1 on a broken chain** (exit 0 on a closed chain), in every format: read the symbol of the first line. Closed chain: `✔ verify · chain ok · N records` (`1 record` when there is one). Broken chain: `✘ verify · chain broken · N records · M breaks`, one `- reason · seq S` line per break found (the first 100) and, only then, `Next:` with what to do. With `--format json` it is a JSON line, whose fields are:
 
 - `ok`: `true` when the chain closes.
 - `total_records`: how many records were walked.
@@ -30,7 +30,7 @@ With `✘ verify · chain broken` (in JSON, `ok: false`), record nothing new in 
 
 ## Errors
 
-An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). An unknown option is a clap usage error, with exit 2 and no code. A broken chain is **not** an error: it exits 0 with `✘ verify · chain broken` (in JSON, `ok: false`). The errors common to all commands are in [errors.md](errors.md).
+An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). An unknown option is a clap usage error, with exit 2 and no code. A broken chain is **not** an error: it exits 1 with the report `✘ verify · chain broken` on stdout and nothing on stderr (in JSON, `ok: false`); an error of the verification itself (such as no `.omhl.toml` marker) keeps the error path above, with an empty stdout. The errors common to all commands are in [errors.md](errors.md).
 
 - `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
 - `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.

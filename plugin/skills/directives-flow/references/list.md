@@ -68,7 +68,7 @@ All options are optional. With none, it lists the nodes of all types.
 - `--where <FIELD=VALUE>`: filters by equality of a field, repeatable; all pairs must match. Rules:
   - the command splits at the **first** `=`, so the value may contain `=`; a pair without `=` or with an empty field is refused;
   - the field must be **text**: the field schema has `type: "string"`, or has no `type` and every `enum` value is a string (the case of `status`, `kind`, `resolution`, `concern` and `outcome`). A `boolean`, `integer`, `array` or `object` field does not qualify: `--where blocking=true` is refused;
-  - if the field has `enum`, the value must be one of the allowed ones (`status=confimed` is refused);
+  - if the field has `enum`, the value must be one of the allowed ones (`status=confimed` is refused, and the refusal message lists the accepted values: the union of the `enum` of the types still in the filter);
   - **one value per field**: the same field with different values is refused, and this check comes before the `enum` one: `--where status=confimed --where status=open` refuses the second pair for repetition, not the first for a value outside the `enum`; the same pair repeated is still accepted;
   - the field must exist in the type (with `--type`) or in some candidate type (see below);
   - at most 8 pairs, and the value has up to 256 characters.
@@ -91,7 +91,7 @@ Text on stdout, exit 0. The first line summarizes the page: `✔ N nodes · seq 
 - `divergence`: the `resolution` and the text;
 - `decision`: the text; `gap`: the question.
 
-A node overridden by a native check with the same id carries the word `shadowed` after the `seq`. The rest of `data` (evidence, `confirmed_by`, `run`, `expect`) and the author, the `at` and the `record_id` stay out: read the whole node with `omhl get <id>`. When there are more nodes after the page, the last line is `Next: omhl list --after-seq N with the same filters for more. One node in full: omhl get <id>.`; repeat the command with `--after-seq N` **and the same filters**. Without `Next:`, the page is the last. With `--format human` the same facts come out in blocks, one per node: the id on one line and, below, `type`, `seq`, the fields of the type and `of` (the work item) with aligned labels.
+A node overridden by a native check with the same id carries the word `shadowed` after the `seq`. The rest of `data` (evidence, `confirmed_by`, `run`, `expect`) and the author, the `at` and the `record_id` stay out: read the whole node with `omhl get <id>`. When there are more nodes after the page, the last line is `Next:` followed by the whole command of the next page, ready to run: `omhl list`, the given `--type`, `--id-prefix`, every `--where` in order, `--limit`, then `--after-seq N` (and `--format human` in the human layout); a value with a character outside `A-Za-z0-9._=/:@-` comes in POSIX single quotes. Without `Next:`, the page is the last. With `--format human` the same facts come out in blocks, one per node: the id on one line and, below, `type`, `seq`, the fields of the type and `of` (the work item) with aligned labels.
 
 With `--format json` the output is one line: `{"items": [...]}`. Each item carries `id`, `type`, `record_id`, `seq`, `at`, `data` (the node fields), `author` (`agent` and `client`) and `shadowed` (`true` when a native check with the same id overrides it), plus `snapshot` and `external_id` when the node has them. When there are more nodes after the page, the answer carries `next_after_seq`; repeat the command with `--after-seq` equal to that value. Without `next_after_seq`, the page is the last.
 
@@ -139,7 +139,7 @@ Paginates: the first page carries `next_after_seq`; the second does not. An `--a
 $ omhl list --limit 1
 ✔ 1 node · seq 1
   work-items.w1 · work-item · seq 1 · open · First item
-Next: omhl list --after-seq 1 with the same filters for more. One node in full: omhl get <id>.
+Next: omhl list --limit 1 --after-seq 1
 $ omhl list --limit 1 --after-seq 1
 ✔ 1 node · seq 2
   premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
@@ -242,7 +242,7 @@ $ omhl list --type check --where blocking=true
 2>   - /where/0
 # exit 1
 $ omhl list --type premise --where status=confimed
-2> ✘ invalid-arguments · value is not one of the values the field allows
+2> ✘ invalid-arguments · value is not one of the values the field allows: assumed, confirmed
 2>   - /where/0
 # exit 1
 ```

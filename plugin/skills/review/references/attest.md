@@ -30,7 +30,7 @@ Text on stdout, exit 0: `✔ attest · <check> · <work item> · <outcome> · sn
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). A missing `--outcome` or argument is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](../../directives-flow/references/errors.md).
 
-- `invalid-arguments` (exit 1): `--outcome` is not one of the three values. The `/outcome` pointer and the message state the rule. Fix the value.
+- `invalid-arguments` (exit 1): `--outcome` is not one of the three values. The `/outcome` pointer and the message (`outcome must be one of: passed, passed_with_warning, failed`) list the accepted values. Fix the value.
 - `check-run-author` (exit 1): the check has `run`, or it is a native whose every requirement has a command (see [native-checks.md](../../directives-flow/references/native-checks.md) and [check-run.md](check-run.md)). Only `omhl check run` records its outcome. Use a manual check or run the check.
 - `check-not-found` (exit 1): the check does not exist in the database. Check the id and run `omhl load`.
 - `work-item-not-found` (exit 1): the work item does not exist. Record it first.
@@ -80,7 +80,7 @@ Refusal: `--outcome` outside the three values:
 
 ```omhl-example fixture=checks
 $ omhl attest checks.review work-items.w1 --outcome maybe
-2> ✘ invalid-arguments · outcome must be passed, passed_with_warning or failed
+2> ✘ invalid-arguments · outcome must be one of: passed, passed_with_warning, failed
 2>   - /outcome
 # exit 1
 ```

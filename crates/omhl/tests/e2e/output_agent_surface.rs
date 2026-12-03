@@ -153,7 +153,7 @@ fn it_should_accept_agent_human_and_json_before_the_subcommand_of_each_active_co
     let refused: Vec<String> = ACTIVE
         .iter()
         .flat_map(|(path, args)| ["agent", "human", "json"].map(|format| (*path, *args, format)))
-        .filter(|(_, args, format)| bare.run(&format_before(args, format)).code == Some(2))
+        .filter(|(_, args, format)| bare.run(&format_before(args, format)).code != Some(1))
         .map(|(path, _, format)| format!("{path} --format {format}"))
         .collect();
 
@@ -167,7 +167,7 @@ fn it_should_accept_agent_human_and_json_after_the_subcommand_of_each_active_com
     let refused: Vec<String> = ACTIVE
         .iter()
         .flat_map(|(path, args)| ["agent", "human", "json"].map(|format| (*path, *args, format)))
-        .filter(|(_, args, format)| bare.run(&format_after(args, format)).code == Some(2))
+        .filter(|(_, args, format)| bare.run(&format_after(args, format)).code != Some(1))
         .map(|(path, _, format)| format!("{path} --format {format}"))
         .collect();
 
@@ -356,4 +356,14 @@ fn it_should_cite_the_json_default_in_the_help_of_each_deferred_command() {
         .collect();
 
     assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn it_should_document_a_tail_default_of_50_and_a_maximum_of_500_in_the_byproduct_help() {
+    let help = help_of("byproduct")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    assert!(help.contains("default 50, maximum 500"), "{help}");
 }

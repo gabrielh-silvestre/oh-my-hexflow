@@ -276,6 +276,8 @@ fn parse_blocks(file: &str, text: &str) -> Result<Vec<Block>, String> {
 struct Normalizer {
     paths: Vec<(String, &'static str)>,
     rules: Vec<(Regex, &'static str)>,
+    /// Só os exemplos do `check run` têm durações no texto: fora dele, `12ms` é dado e precisa bater.
+    durations: Vec<(Regex, &'static str)>,
 }
 
 impl Normalizer {
@@ -295,9 +297,7 @@ impl Normalizer {
             (r"\b[0-9a-f]{64}\b", "<hash>"),
             (r"\b[0-9a-f]{40}\b", "<commit>"),
             (r#"("(?:duration[a-z_]*|[a-z_]*_ms|elapsed[a-z_]*)"\s*:\s*)\d+(?:\.\d+)?"#, r#"${1}"<ms>""#),
-            // Texto do `check run`: durações (`12ms`, `2.6s`) e o id curto do snapshot, `(git-commit c43356d)`.
-            (r"\b\d+ms\b", "<ms>"),
-            (r"\b\d+\.\ds\b", "<s>"),
+            // Texto do `check run`: o id curto do snapshot, `(git-commit c43356d)`.
             (r"\((git-commit|git-tree) [0-9a-f]{7}\)", "(${1} <snapshot>)"),
             // Texto do `attest`: `snapshot 2dbf9e3`.
             (r"\bsnapshot [0-9a-f]{7}\b", "snapshot <snapshot>"),
@@ -310,14 +310,23 @@ impl Normalizer {
         ]
         .map(|(pattern, to)| (Regex::new(pattern).expect("regex"), to));
 
+        let durations = [(r"\b\d+ms\b", "<ms>"), (r"\b\d+\.\ds\b", "<s>")]
+            .map(|(pattern, to)| (Regex::new(pattern).expect("regex"), to));
+
         Normalizer {
             paths,
             rules: rules.to_vec(),
+            durations: durations.to_vec(),
         }
     }
 
-    fn apply(&self, text: &str) -> String {
+    fn apply(&self, args: &[&str], text: &str) -> String {
         let mut text = text.to_owned();
+        if args.starts_with(&["check", "run"]) {
+            for (rule, to) in &self.durations {
+                text = rule.replace_all(&text, *to).into_owned();
+            }
+        }
         for (path, label) in &self.paths {
             text = text.replace(path.as_str(), label);
         }
@@ -329,8 +338,8 @@ impl Normalizer {
     }
 
     /// JSON quando os dois lados parseiam; senão, texto normalizado.
-    fn same(&self, expected: &str, obtained: &str) -> bool {
-        let (expected, obtained) = (self.apply(expected), self.apply(obtained));
+    fn same(&self, args: &[&str], expected: &str, obtained: &str) -> bool {
+        let (expected, obtained) = (self.apply(args, expected), self.apply(args, obtained));
         match (
             serde_json::from_str::<Value>(&expected),
             serde_json::from_str::<Value>(&obtained),
@@ -545,17 +554,17 @@ fn run_block(block: &Block) -> Result<(), String> {
         let output = command.run();
         let code = output.code.unwrap_or(-1);
         if code != step.code
-            || !normalizer.same(&step.stdout, &output.stdout)
-            || !normalizer.same(&step.stderr, &output.stderr)
+            || !normalizer.same(&args, &step.stdout, &output.stdout)
+            || !normalizer.same(&args, &step.stderr, &output.stderr)
         {
             return Err(format!(
                 "{at}: $ omhl {}\n  expected exit {} stdout {:?} stderr {:?}\n  obtained exit {code} stdout {:?} stderr {:?}",
                 step.args.join(" "),
                 step.code,
-                normalizer.apply(&step.stdout),
-                normalizer.apply(&step.stderr),
-                normalizer.apply(&output.stdout),
-                normalizer.apply(&output.stderr),
+                normalizer.apply(&args, &step.stdout),
+                normalizer.apply(&args, &step.stderr),
+                normalizer.apply(&args, &output.stdout),
+                normalizer.apply(&args, &output.stderr),
             ));
         }
     }
@@ -786,6 +795,8 @@ fn it_should_feed_the_heredoc_to_stdin_and_match_stderr_and_exit_code() {
     );
 }
 
+const CHECK_RUN: [&str; 2] = ["check", "run"];
+
 fn text_normalizer() -> Normalizer {
     Normalizer::new(
         Path::new("/nowhere/repo"),
@@ -799,7 +810,7 @@ fn it_should_match_check_run_text_durations_and_short_snapshot_against_placehold
     let expected = "✔ before-push · work-items.w1 · recorded (git-commit <snapshot>)\n  ✘ checks.bad · blocking · exit 1 · <s>\n  ✔ checks.ok  passed  <ms>";
     let obtained = "✔ before-push · work-items.w1 · recorded (git-commit c43356d)\n  ✘ checks.bad · blocking · exit 1 · 2.6s\n  ✔ checks.ok  passed  12ms";
 
-    assert!(text_normalizer().same(expected, obtained));
+    assert!(text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -807,7 +818,7 @@ fn it_should_keep_the_snapshot_kind_when_normalizing_the_short_id() {
     let expected = "✔ before-commit · work-items.w1 · recorded (git-tree <snapshot>)";
     let obtained = "✔ before-commit · work-items.w1 · recorded (git-commit c43356d)";
 
-    assert!(!text_normalizer().same(expected, obtained));
+    assert!(!text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -815,7 +826,7 @@ fn it_should_match_check_sweep_text_pids_and_counts_against_placeholders() {
     let expected = "✔ check sweep · <n> swept · <n> unreadable\n- sleep · pid <pid> · owner <pid>";
     let obtained = "✔ check sweep · 2 swept · 33 unreadable\n- sleep · pid 4242 · owner 4100";
 
-    assert!(text_normalizer().same(expected, obtained));
+    assert!(text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -823,7 +834,7 @@ fn it_should_keep_the_process_name_when_normalizing_check_sweep_text() {
     let expected = "- sleep · pid <pid> · owner <pid>";
     let obtained = "- sh · pid 4242 · owner 4100";
 
-    assert!(!text_normalizer().same(expected, obtained));
+    assert!(!text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -831,5 +842,13 @@ fn it_should_keep_counts_that_are_not_swept_or_unreadable() {
     let expected = "✔ hooks install · 4 scripts";
     let obtained = "✔ hooks install · 5 scripts";
 
-    assert!(!text_normalizer().same(expected, obtained));
+    assert!(!text_normalizer().same(&CHECK_RUN, expected, obtained));
+}
+
+#[test]
+fn it_should_compare_durations_literally_outside_the_check_run_examples() {
+    let expected = "- note · <ms>";
+    let obtained = "- note · 12ms";
+
+    assert!(!text_normalizer().same(&["list"], expected, obtained));
 }
