@@ -36,7 +36,7 @@ As chaves `blocking`, `how`, `after` e `when` estão em [extensions-and-projecti
 
 ### O programa gravado na attestation
 
-O `command[0]` da attestation é o programa montado a partir do `run`: o caminho em que o `omhl` achou o executável (no `PATH` ou relativo à pasta do check), sem seguir links. O destino do link e o sha256 do binário não são gravados. Nada lê esse campo, e acrescentar um campo à attestation muda o schema e o catálogo.
+O `command[0]` da attestation é o programa montado a partir do `run`: o caminho em que o `omhl` achou o executável (no `PATH` ou relativo à pasta do check), sem seguir links. Um caminho relativo no `run` resolve contra a pasta em que o check roda, não contra a pasta de quem chamou o `omhl`. O destino do link e o sha256 do binário não são gravados. Nada lê esse campo, e acrescentar um campo à attestation muda o schema e o catálogo.
 
 ### Submódulo sujo no `before-commit`
 
@@ -72,6 +72,7 @@ Condições e limites:
 - Um `omhl` iniciado com `SIGINT` ignorado (tarefa em segundo plano de um shell não interativo) não morre por Ctrl+C, como qualquer programa.
 - **Ctrl+Z** para o `git` e o `omhl`.
 - A forma suportada de desanexar é `nohup sh -c 'omhl check run ...' > arquivo 2>&1 &`.
+- O `PR_SET_PDEATHSIG` do `omhl` o mata quando morre quem o iniciou, e o `sh` guardião então mata o grupo do comando. O sinal segue a thread que criou o `omhl`, não o processo: se essa thread terminar antes do processo, o `omhl` morre cedo.
 
 Os eventos abaixo estão descritos em [events.md](../plugin/skills/review/references/events.md).
 
@@ -91,7 +92,8 @@ omhl hooks install
 Regras:
 
 - **`binary-in-build-dir` e `binary-in-worktree`.** Um binário dentro de uma worktree ligada some com `git worktree remove` (o `omhl merge` a remove na arrumação): instale um binário fora de qualquer worktree (`cargo install` ou uma cópia em `~/.local/bin`) e rode `omhl hooks install` de novo.
-- **Sem `.omhl.toml`.** Rebaseie a branch sobre a `main`, ou use `--no-verify`.
+- **Sem `.omhl.toml`.** Rebaseie a branch sobre a `main`, ou peça ao dono o `--no-verify`.
+- **`--no-verify` é só do dono.** Só o dono contorna o hook com `--no-verify`.
 - **`omhl hook branch-created`.** Grava a marca de congelamento de uma branch criada fora do Claude Code; não roda check nenhum.
 - Com a integração ligada, o `omhl merge` roda o `before-merge` e atesta o CI; com ela desligada, rode `omhl check run --event before-merge` à mão.
 
@@ -104,7 +106,8 @@ Um check não pede nada ao terminal. Use `ssh -o BatchMode=yes`, `sudo -n` e um 
 ## 7. Limites do `pre-push` e da `main`
 
 - **Teto de 1 MiB na stdin.** A barreira falha fechada.
-- **A barreira efetiva da `main` é o `pre-push`.**
+- **A barreira efetiva da `main` é o `pre-push`.** Um push sem o hook instalado só é barrado pelo ruleset da `main`, que exige o status `ci` do pull request.
+- **Push sem nada a atestar.** Quando o push só apaga refs ou só manda tags, o hook imprime `✔ before-push · nothing to attest in this push; no check ran` e sai com 0. O JSON vem só com `--format json`.
 - **A branch de um plano também segue o padrão.** Use `tipo/wi-<id>__<slug>`.
 - **Comando parado que só trata `TERM`.** Se a interrupção deixa o grupo do comando órfão, o kernel manda `SIGHUP` antes do `TERM` do guardião. Um comando parado que só trata `TERM` e `INT` morre pelo `SIGHUP` sem limpar o subgrupo. Quem cria subgrupo trata também `HUP`.
 
@@ -122,25 +125,56 @@ omhl check sweep
 
 Limites:
 
+- Nos testes, a trava `omhl-process-sweep.lock` fica em `std::env::temp_dir()`, com nome fixo: ela só coordena processos que veem o mesmo `TMPDIR`.
 - Se a varredura encerra um servidor lançado por um check já terminado (como o `sccache`), o check vivo falha e grava um `failed` imutável, e um cliente de fora do `omhl` que usava o servidor falha sem explicação. É um risco conhecido e aceito.
 
 ### Reajustar os `timeout_secs`
+
+O `timeout_secs` de cada check vem de builds incrementais na máquina de desenvolvimento, com o perfil `checks`: o `target/` já existe e só o que mudou recompila. Um build frio fica fora desse prazo: `target/` vazio numa worktree nova, depois de um `cargo clean` ou com um toolchain novo. Nesses casos, aqueça o `target/` à mão (rode o comando do `run` fora do hook) antes do commit ou do push.
 
 A pior rodada vem da disputa por disco e CPU, e é ela que dita o prazo.
 
 Para reajustar:
 
-1. Rode o comando do `run` pelo menos duas vezes, cada uma com o `target/` limpo (por exemplo, um `CARGO_TARGET_DIR` novo). Anote o tempo de parede da rodada mais lenta.
+1. Rode o comando do `run` pelo menos duas vezes, cada uma depois de uma mudança pequena num arquivo do workspace, com o `target/` aquecido. Anote o tempo de parede da rodada mais lenta.
 2. Multiplique por 1,3 e arredonde para cima.
 3. Aplique o piso de 10 segundos.
-4. Grave o número no `timeout_secs` do TOML do check e rode `omhl load`.
+4. O prazo só sobe: se o resultado passa do `timeout_secs` atual, grave o número no TOML do check, passe pela revisão de afrouxamento com a attestation do dono e rode `omhl load`; se fica abaixo, o valor atual fica e a medição entra na tabela abaixo como folga.
+
+Medição incremental de 2026-12-03: `target/` compartilhado e aquecido, perfil `checks`, depois de `touch crates/hexlog/src/lib.rs` (recompila `hexlog` e `omhl`), duas rodadas, load average perto de 4. Todos os valores ficaram abaixo do `timeout_secs` vigente, então os TOMLs mantêm o prazo e a diferença é folga.
+
+| Check | Rodadas (s) | Pior × 1,3 (s) | `timeout_secs` |
+| --- | --- | --- | --- |
+| `compile-validate` | 21,3 e 17,4 | 28 | 89 |
+| `compile-build` | 29,7 e 36,6 | 48 | 200 |
+| `lint` | 24,1 e 22,8 | 32 | 149 |
 
 Se o timeout estourar muitas vezes, revise o valor. A imutabilidade do `failed` por `timed_out` é mantida de propósito; uma issue futura pode permitir a substituição.
+
+### Medição fria no CI
+
+A medição fria sai do job `cold` de [cold.yml](../.github/workflows/cold.yml), em todo pull request, só até os quatro orçamentos estarem calibrados; depois o job sai do repositório. Ele substitui o procedimento manual, que ocupava a máquina de desenvolvimento por muito tempo, e mede no runner, que é outra máquina. O resumo do job mostra, por check, o tempo frio de cada rodada, o orçamento frio e o `timeout_secs` do TOML.
+
+O job reprova só quando a pior rodada fria válida de um check passa do orçamento frio dele, declarado uma vez em `COLD_BUDGET_SECS` no workflow e separado do `timeout_secs`. Uma rodada que sai com erro fica fora da conta. Cada orçamento é a pior rodada fria no runner × 1,3, a mesma regra dos prazos incrementais; um check ainda sem rodada acima do provisório fica com o valor provisório até o job publicar mais rodadas. A medição parcial da issue #15, na máquina de desenvolvimento, serve de referência:
+
+| Check | Fria (s) |
+| --- | --- |
+| `compile-validate` | 18,7 |
+| `compile-build` | 19,8 |
+| `lint` | 20,8 |
+| `test-suite` | sem medida |
+
+### Perfil de debug do CI
+
+O `CARGO_PROFILE_DEV_DEBUG=line-tables-only` do [ci.yml](../.github/workflows/ci.yml) venceu uma comparação pareada no run 44418203022 do work item `perf3`: com o `target/` aquecido e só dois crates recompilando, a variante com `line-tables-only` foi mais rápida em 5 de 5 pares (cerca de 15,5 contra 18,5 de parede), mediana de 15,4% a menos.
+
+A técnica descartada no mesmo run foi `TMPDIR=/dev/shm` na suíte inteira do CI: ela encurtou a parede (cerca de 67 a 71 contra 75 a 85), mas todas as rodadas com ela falharam (status 101), e nenhum par valeu. Hoje o passo `test-lib-shm` do CI roda só o `--lib` com `TMPDIR=/dev/shm`, no perfil dev; ele difere do gate de propósito, como diz `.omhl/checks/test-suite.md`.
 
 ## 9. Modelo de ameaça do veredito
 
 - **Definição velha.** A attestation foi gravada sob uma definição que o banco já trocou.
 - **TOML editado e não carregado (`spec-stale`).** TOML inválido também recusa, porque depois do `omhl load` o banco é a fonte da verdade e o arquivo só a confirma.
 - **Regra de trabalho.** Checks mecânicos devem estar sempre alinhados com o banco: evite alterar checks durante o desenvolvimento; se alterar, rode `omhl load` antes de qualquer `check run`.
-- **Ambiente do comando.** O `omhl` remove do comando só as variáveis de hook do git (`GIT_INDEX_FILE`, `GIT_DIR`, `GIT_PREFIX`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`); as variáveis do toolchain Rust (`RUSTFLAGS`, `RUSTC_WRAPPER` e afins) passam como estão, e um check de `cargo` que dependia da remoção põe `env -u` no `run`. Configuração própria vai explícita no `run` do check (por exemplo `["env", "RUSTFLAGS=...", "cargo", ...]` ou o argumento da própria ferramenta), nunca herdada do shell pessoal.
+- **`[native.run]` lido do índice.** O `check run` lê do índice o `workflow.toml` avaliado e roda o `[native.run]` dele sem passar pelo `omhl load`.
+- **Ambiente do comando.** O `omhl` força `NO_COLOR=1` e `LC_ALL=C` no processo do check e remove do comando só as variáveis de hook do git (`GIT_INDEX_FILE`, `GIT_DIR`, `GIT_PREFIX`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`); as variáveis do toolchain Rust (`RUSTFLAGS`, `RUSTC_WRAPPER` e afins) passam como estão, e um check de `cargo` que dependia da remoção põe `env -u` no `run`. Configuração própria vai explícita no `run` do check (por exemplo `["env", "RUSTFLAGS=...", "cargo", ...]` ou o argumento da própria ferramenta), nunca herdada do shell pessoal.
 - **Limite aceito.** Quem edita o TOML, roda `omhl load`, roda o `check run` e restaura o arquivo com `git checkout` obtém uma attestation válida para a definição que ficou no banco. O `omhl` não prova quem chamou a CLI: é um freio, não uma parede (README, "Autoria"). O `spec_digest` fecha o caso sem má-fé e a attestation à mão, não o bypass deliberado pelo `omhl load`.
