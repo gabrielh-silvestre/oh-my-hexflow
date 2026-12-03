@@ -1420,41 +1420,6 @@ fn it_should_report_spec_invalid_for_a_check_run_by_id_when_its_stored_spec_cann
 }
 
 #[test]
-fn it_should_stop_and_report_unsupported_platform_without_running_the_remaining_checks() {
-    let fx = Fixture::new();
-    fx.seed_check("checks.build", run_data("before-push", true, BUILD));
-    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
-    let unsupported = run_error(RunErrorKind::UnsupportedPlatform, "unsupported platform");
-    let (runner, specs) = FakeRunner::new(vec![answer(BUILD, unsupported), ok(LINT)]);
-    let probe = wi_probe();
-    let mut app = fx.app(&probe, &runner);
-
-    let error = run_pr(&mut app).expect_err("the platform is unsupported");
-
-    assert_eq!(error.code(), "unsupported-platform");
-    assert_eq!(received(&specs), vec![argv(BUILD)]);
-    let details = details(&error);
-    assert_eq!(details[0]["path"], json!("checks.build"));
-    assert_eq!(details[0]["code"], json!("unsupported-platform"));
-    assert_eq!(details[0]["context"]["kind"], json!("unsupported-platform"));
-    assert_eq!(
-        details[0]["context"]["os_error"],
-        json!("unsupported platform")
-    );
-    assert_eq!(details[1]["path"], json!("checks.lint"));
-    assert_eq!(details[1]["code"], json!("not-run"));
-    assert_eq!(
-        details[1]["context"],
-        json!({
-            "kind": "not-run", "event": "before-push", "check": "checks.lint",
-            "work_item": "work-items.w1", "branch": "feat/wi-w1__x",
-            "argv": ["cargo", "clippy"], "cwd": fx.root(),
-        })
-    );
-    assert_eq!(list(&mut app, "attestation"), no_attestations());
-}
-
-#[test]
 fn it_should_resolve_the_work_item_from_the_branch_name() {
     let fx = Fixture::new();
     fx.seed_work_item("work-items.w2");

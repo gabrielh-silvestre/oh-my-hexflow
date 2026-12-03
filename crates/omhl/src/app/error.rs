@@ -82,6 +82,10 @@ const QUESTION_FAILED_MESSAGE: &str = "the gate question did not pass";
 pub(super) const INVALID_WORKFLOW_NEXT_STEP: &str =
     "fix the workflow file named in the message; `omhl load --dry-run` details the problem";
 
+pub(crate) const OWNER_OVERRIDE_CODE: &str = "owner-override";
+pub(crate) const OWNER_OVERRIDE_REFUSAL: &str =
+    "--owner-override is for the owner, outside Claude Code; do not pass it in a command";
+
 /// O texto de erro nunca repete valor de entrada: só códigos, ponteiros e regras.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError {
@@ -206,6 +210,10 @@ impl AppError {
         )
     }
 
+    pub(crate) fn owner_override_refused() -> AppError {
+        AppError::plain(OWNER_OVERRIDE_CODE, OWNER_OVERRIDE_REFUSAL)
+    }
+
     pub(crate) fn invalid_project_dir() -> AppError {
         AppError::plain(
             "invalid-project-dir",
@@ -266,7 +274,7 @@ impl AppError {
 
     pub(crate) fn binary_path_unreadable() -> AppError {
         AppError::plain(
-            "unsupported-platform",
+            "binary-path-unreadable",
             "the path of the omhl binary cannot be read",
         )
     }
@@ -280,8 +288,8 @@ impl AppError {
 
     pub(crate) fn process_table_unreadable() -> AppError {
         AppError::plain(
-            "unsupported-platform",
-            "the process table cannot be read on this platform",
+            "process-table-unreadable",
+            "the process table in /proc cannot be read",
         )
     }
 
@@ -397,14 +405,6 @@ impl AppError {
         AppError::per_check(
             "attestation-not-recorded",
             "a verdict was computed but its attestation was not recorded",
-            details,
-        )
-    }
-
-    pub(crate) fn unsupported_platform(details: Vec<CheckDetail>) -> AppError {
-        AppError::per_check(
-            "unsupported-platform",
-            "checks cannot run on this platform",
             details,
         )
     }

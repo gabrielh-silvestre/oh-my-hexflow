@@ -7,6 +7,7 @@ mod lexer;
 mod redirect;
 mod wrapper;
 
+pub(crate) use self::wrapper::after_time_options;
 use self::wrapper::{Opacity, Resolved, basename};
 
 const MAX_COMMAND_BYTES: usize = 256 * 1024;

@@ -46,6 +46,14 @@ pub(super) fn is_keyword(word: &str) -> bool {
     KEYWORDS.contains(&word)
 }
 
+const TIME: Wrapper = Wrapper {
+    name: "time",
+    flags: &["-p"],
+    ..PLAIN
+};
+
+const BLANKS: [char; 2] = [' ', '\t'];
+
 const WRAPPERS: [Wrapper; 10] = [
     Wrapper {
         name: "env",
@@ -53,11 +61,7 @@ const WRAPPERS: [Wrapper; 10] = [
         rewriting: &["-", "-i", "-S", "--ignore-environment", "--split-string"],
         ..PLAIN
     },
-    Wrapper {
-        name: "time",
-        flags: &["-p"],
-        ..PLAIN
-    },
+    TIME,
     Wrapper {
         name: "timeout",
         flags: &["--foreground", "--preserve-status", "-v", "--verbose"],
@@ -129,6 +133,26 @@ enum Skipped {
     Words(usize),
     Opaque(Opacity),
     Lookup,
+}
+
+/// O texto depois de `time` e das opções dele (cada `-p` repetido e um `--`); `None` se o texto, depois dos brancos, não começa por `time`.
+pub(crate) fn after_time_options(text: &str) -> Option<&str> {
+    let mut rest = after_blank_word(text.trim_start_matches(BLANKS), TIME.name)?;
+    while let Some(next) = TIME
+        .flags
+        .iter()
+        .find_map(|flag| after_blank_word(rest, flag))
+    {
+        rest = next;
+    }
+
+    Some(after_blank_word(rest, "--").unwrap_or(rest))
+}
+
+fn after_blank_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    text.strip_prefix(word)
+        .filter(|rest| rest.starts_with(BLANKS))
+        .map(|rest| rest.trim_start_matches(BLANKS))
 }
 
 pub(super) fn basename(word: &str) -> &str {

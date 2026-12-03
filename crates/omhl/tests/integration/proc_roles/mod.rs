@@ -51,7 +51,6 @@ pub fn kind_name(kind: &RunErrorKind) -> &'static str {
         RunErrorKind::PermissionDenied => "permission-denied",
         RunErrorKind::Spawn => "spawn",
         RunErrorKind::Io => "io",
-        RunErrorKind::UnsupportedPlatform => "unsupported-platform",
         RunErrorKind::ParentGone => "parent-gone",
     }
 }

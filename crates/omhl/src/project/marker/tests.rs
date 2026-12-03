@@ -225,7 +225,6 @@ fn it_should_stop_at_an_invalid_nearest_marker() {
     assert_eq!(error.code, "invalid-marker");
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_refuse_a_marker_that_is_a_symlink() {
     let dir = TempDir::new().expect("temporary directory is created");
@@ -256,7 +255,6 @@ fn it_should_skip_an_invalid_marker_and_return_the_valid_one_above() {
     assert_eq!(located.marker.tenant, tenant("outer"));
 }
 
-#[cfg(unix)]
 #[test]
 fn it_should_skip_a_marker_that_is_a_symlink() {
     let dir = TempDir::new().expect("temporary directory is created");

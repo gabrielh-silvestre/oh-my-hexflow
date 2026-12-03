@@ -622,6 +622,12 @@ fn labeled_append_refs(source: &str) -> Result<usize, String> {
     ))
 }
 
+/// Chamadas a `scan_records`, a leitura que devolve a sessão de cada registro.
+fn scan_records_refs(source: &str) -> Result<usize, String> {
+    let code = lex(source)?.code;
+    Ok(code.matches(".scan_records(").count() + code.matches("::scan_records(").count())
+}
+
 /// Macros que escrevem direto no stdout do processo, com ou sem espaço antes do `!`.
 fn stdout_macro_refs(source: &str) -> Result<usize, String> {
     let mut code = lex(source)?.code;
@@ -693,6 +699,41 @@ fn it_should_write_to_the_hexlog_only_with_a_session_and_only_from_the_two_facad
 
     assert_no_failures(&failures);
     assert_eq!(labeled_calls, [("facade.rs".to_owned(), 2)]);
+}
+
+#[test]
+fn it_should_read_the_sessions_only_from_report_sessions_through_the_facade() {
+    let mut failures = prove_both_sides(
+        scan_records_refs,
+        &[
+            "fn f(&mut self) { self.omhl.scan_records(&t, |r| v.push(r))?; }",
+            "fn f(&mut self) { self.omhl\n        .scan_records(&t, |r| v.push(r))?; }",
+            "fn f(o: &mut Omhl) { Omhl::scan_records(o, &t, |r| v.push(r))?; }",
+        ],
+        &[
+            "pub fn scan_records(&mut self, t: &TenantId) {}",
+            "// self.omhl.scan_records(&t, |r| v.push(r))",
+            "fn f(o: &mut Omhl) { Omhl::scan_records_page(o, &t)?; }",
+        ],
+    );
+    let mut callers: Vec<(String, usize)> = Vec::new();
+    for file in all_rust_files(&src_dir()) {
+        match scan_records_refs(&read(&file)) {
+            Ok(0) => {}
+            Ok(found) => callers.push((relative_to_src(&file), found)),
+            Err(error) => failures.push(format!("{}: {error}", file.display())),
+        }
+    }
+    callers.sort();
+
+    assert_no_failures(&failures);
+    assert_eq!(
+        callers,
+        [
+            ("app/report_sessions.rs".to_owned(), 1),
+            ("facade.rs".to_owned(), 1)
+        ]
+    );
 }
 
 #[test]
@@ -1056,6 +1097,7 @@ name = "omhl"
 [dependencies]
 clap = "1"
 hexlog = { path = "../hexlog" }
+nix = { version = "=0.31.3", default-features = false, features = ["signal", "process"] }
 regex = "=1.13.1"
 serde = "1"
 serde-saphyr = "=2.1.1"
@@ -1064,9 +1106,6 @@ sha2 = "=0.11.1"
 tempfile = "3"
 toml = "1"
 uuid = "1"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "=0.31.3", default-features = false, features = ["signal", "process"] }
 "#;
 
 #[test]
@@ -1408,19 +1447,23 @@ fn parent_pid_not_first(source: &str) -> Result<usize, String> {
 }
 
 #[test]
-fn it_should_count_a_target_specific_dependency_as_declared() {
-    let without_target = EXACT_MANIFEST.split("[target.").next().unwrap();
+fn it_should_report_nix_as_missing_when_the_manifest_does_not_declare_it() {
+    let without_nix = EXACT_MANIFEST
+        .lines()
+        .filter(|line| !line.starts_with("nix ="))
+        .collect::<Vec<_>>()
+        .join("\n");
 
-    let exact = dependency_failures(EXACT_MANIFEST);
-    let missing_nix = dependency_failures(without_target);
+    let failures = dependency_failures(&without_nix);
 
-    assert_eq!(exact, Vec::<String>::new());
-    assert_eq!(missing_nix, ["missing dependency: nix"]);
+    assert_eq!(failures, ["missing dependency: nix"]);
 }
 
 #[test]
-fn it_should_report_a_target_specific_dependency_that_is_not_expected() {
-    let with_libc = format!("{EXACT_MANIFEST}libc = \"0.2\"\n");
+fn it_should_report_an_unexpected_dependency_declared_in_a_target_table() {
+    let with_libc = format!(
+        "{EXACT_MANIFEST}\n[target.x86_64-unknown-linux-gnu.dependencies]\nlibc = \"0.2\"\n"
+    );
 
     let failures = dependency_failures(&with_libc);
 

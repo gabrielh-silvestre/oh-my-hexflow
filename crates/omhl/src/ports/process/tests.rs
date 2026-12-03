@@ -1,5 +1,3 @@
-#![cfg(target_os = "linux")]
-
 use crate::ports::process::ProcessRunner;
 use crate::runner::CommandRunner;
 use crate::runner::RunSpec;

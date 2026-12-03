@@ -238,7 +238,14 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
 - Uma `divergence` aberta não bloqueia o `omhl gate-delivery` nem o `omhl close`: o gate não pergunta por divergência. Aceito para a v1; revisar com os dados do piloto.
 - Uma violação de diretiva não bloqueia o PR. A tabela do PR a lista quando o code-reviewer ou o security-reviewer a gravam como `decision` com `contradicts` vigente (skill `review`, passo 7), com o autor marcado; a violação que nenhum revisor grava só a leitura do PR pelo dono cobre. Aceito para a v1; reavaliar no piloto.
 - A razão de uma retirada de `contradicts` pelo verifier não fica no grafo. A razão fica na mensagem dele e na coluna de evidência da tabela do PR.
-- O hook `agent-role` protege contra o erro do agente, não contra a má-fé.
+- O hook `agent-role` protege contra o erro do agente, não contra a má-fé. Limites conhecidos, um por linha:
+  - Formas montadas de propósito mudam o `OMHL_ROLE` sem negação: o nome montado por expansão (`declare "$N"=x`), o laço `for OMHL_ROLE in ...` e a expansão `${OMHL_ROLE:=valor}`.
+  - Substituições aninhadas e grafias que só o zsh aceita não são relidas.
+  - A crase aninhada e escapada (`` `echo \`...\`` ``) não é relida (N8).
+  - A substituição sem fechamento (`$(` sem `)`) não é relida (M15).
+  - As grafias indexadas do nome do papel (`OMHL_ROLE[0]=x`, `read 'OMHL_ROLE[0]'`, `unset 'OMHL_ROLE[0]'`, `printf -v 'OMHL_ROLE[0]'`) não são negadas.
+  - As formas aritméticas e compostas atribuem o papel sem negação: `let OMHL_ROLE=...`, `(( OMHL_ROLE=... ))`, `select OMHL_ROLE in ...` e `coproc OMHL_ROLE { ...; }`.
+  - Dois hooks `PreToolUse` que devolvem `updatedInput` para o mesmo comando: só uma das reescritas vale (N4).
 - A spec vive no diretório principal, fora do git. Ela não vai com um clone e some com o diretório.
 - Uma branch `wi-` criada fora do Claude Code não passa pelo `branch-birth`. Se uma branch criada fora dele for apagada antes do próximo `session-start` e sem nenhum evento de spec no meio, também não deixa marca: é o residual do congelamento. Dentro do Claude Code, o hook roda também quando a linha do `Bash` falha depois de criar a branch.
 - O hook decide no instante da checagem. Se o alvo de um link simbólico mudar depois dela e antes da escrita (TOCTOU), o hook não detecta a troca.

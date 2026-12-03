@@ -45,7 +45,11 @@ const SNAPSHOT_REFUSED_HINT: &str =
     "the index changed while the command ran; do not stage during a hook, then run again";
 const PROBE_FAILED_HINT: &str =
     "git could not read the tree; run git status and fix the repository state";
-const INVALID_SESSION_HINT: &str = "CLAUDE_CODE_SESSION_ID must be unset or hold 1 to 100 UTF-16 units of UTF-8 other than outside-claude-code; unset it, or run omhl inside a Claude Code session, then run the same command again";
+const INVALID_SESSION_HINT: &str = concat!(
+    "CLAUDE_CODE_SESSION_ID must be unset or hold 1 to ",
+    crate::error::session_id_max_utf16!(),
+    " UTF-16 units of UTF-8 other than outside-claude-code; unset it, or run omhl inside a Claude Code session, then run the same command again"
+);
 const TREE_CHANGED_HINT: &str = "the command changed the working tree; keep checks read-only, add generated files to .gitignore, or restore tracked files with git checkout -- <path>";
 const BLOB_FAILED_HINT: &str =
     "the output store is not writable; fix its permissions or free disk space";
@@ -943,12 +947,6 @@ fn run_error(
             None,
             AppError::check_not_run,
         ),
-        RunErrorKind::UnsupportedPlatform => (
-            "unsupported-platform",
-            "unsupported-platform",
-            None,
-            AppError::unsupported_platform,
-        ),
         RunErrorKind::ParentGone => (
             "parent-gone",
             "not-run",
@@ -965,10 +963,7 @@ fn run_error(
     Miss {
         error: failure,
         detail: check_detail(check, code, "the command could not run", context),
-        stops: matches!(
-            error.kind,
-            RunErrorKind::UnsupportedPlatform | RunErrorKind::ParentGone
-        ),
+        stops: matches!(error.kind, RunErrorKind::ParentGone),
     }
 }
 
