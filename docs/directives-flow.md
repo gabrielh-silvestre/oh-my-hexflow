@@ -43,7 +43,7 @@ Para consultar divergências de um work item:
 omhl list --type divergence --where work_item=work-items.w1 --where resolution=open
 ```
 
-**Autoria.** Grave tudo pela CLI: `omhl append` (JSON no stdin) e `omhl attest`. O erro seguro é o falso positivo: um humano que roda o `omhl` dentro de uma sessão do Claude Code, ou no terminal integrado de uma IDE, sai registrado como agente.
+**Autoria.** Grave tudo pela CLI: `omhl append` (JSON no stdin) e `omhl attest`. Todo registro leva o id da sessão do Claude Code, lido do `CLAUDE_CODE_SESSION_ID`, ou o marcador `outside-claude-code` quando a variável falta; um valor inválido na variável recusa a gravação. O erro seguro é o falso positivo: um humano que roda o `omhl` dentro de uma sessão do Claude Code, ou no terminal integrado de uma IDE, sai registrado como agente.
 
 **Skills do plugin.** A skill [`directives-flow`](../plugin/skills/directives-flow/SKILL.md) leva este fluxo ao agente e cobre também os comandos de consulta ao banco. Os checks mecânicos e o fechamento do work item ficam na skill [`review`](../plugin/skills/review/SKILL.md).
 

@@ -1,6 +1,5 @@
 # omhl append
 
-- [Who uses it](#who-uses-it-at-which-stage-and-with-which-filter)
 - [When to use](#when-to-use)
 - [Inputs](#inputs)
 - [Output](#output)
