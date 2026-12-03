@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -127,6 +127,21 @@ impl GitHooks {
 
     pub fn binary(&self) -> io::Result<PathBuf> {
         std::env::current_exe()
+    }
+
+    /// Unreadable tag counts as absent: this only feeds a warning, never a refusal.
+    pub fn in_cargo_build_dir(&self, binary: &Path) -> bool {
+        let real = fs::canonicalize(binary).unwrap_or_else(|_| binary.to_path_buf());
+
+        real.ancestors().any(|dir| {
+            let mut tag = String::new();
+            fs::File::open(dir.join("CACHEDIR.TAG"))
+                .and_then(|file| file.take(128).read_to_string(&mut tag))
+                .is_ok_and(|_| {
+                    tag.starts_with("Signature: 8a477f597d28d172789f06886806bc55")
+                        && tag.contains("created by cargo")
+                })
+        })
     }
 
     pub fn write_scripts(&self, dir: &Path, scripts: &[(&str, String)]) -> io::Result<()> {

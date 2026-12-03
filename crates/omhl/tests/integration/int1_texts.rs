@@ -396,6 +396,15 @@ fn it_should_say_hooks_install_writes_five_scripts_with_post_merge() {
 }
 
 #[test]
+fn it_should_describe_the_build_folder_by_the_cargo_tag_on_the_hooks_install_page() {
+    let text = read(HOOKS_INSTALL);
+
+    let named = text.contains("target/debug") || text.contains("target/release");
+
+    assert!(!named, "hooks-install.md still names a target folder");
+}
+
+#[test]
 fn it_should_point_the_check_run_page_to_the_mark_and_merge_rule_of_the_commit_mark_command() {
     let text = read(CHECK_RUN);
 

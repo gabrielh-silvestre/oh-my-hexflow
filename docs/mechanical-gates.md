@@ -154,16 +154,16 @@ Se o timeout estourar muitas vezes, revise o valor. A imutabilidade do `failed` 
 
 ### Medição fria no CI
 
-A medição fria sai do job `cold` de [cold.yml](../.github/workflows/cold.yml), em todo pull request, só até os quatro orçamentos estarem calibrados; depois o job sai do repositório. Ele substitui o procedimento manual, que ocupava a máquina de desenvolvimento por muito tempo, e mede no runner, que é outra máquina. O resumo do job mostra, por check, o tempo frio de cada rodada, o orçamento frio e o `timeout_secs` do TOML.
+A medição fria rodou no CI, num job temporário, e saiu do repositório em 2026-12-03; desde então não há medição fria automática. Ela mediu no runner, outra máquina, para não ocupar a máquina de desenvolvimento com builds frios. Os runs finais, 47129796606 e 47123741187, tiveram duas rodadas cada; cada orçamento é a pior dessas rodadas × 1,3, arredondado para cima, a mesma regra dos prazos incrementais, e fica separado do `timeout_secs`:
 
-O job reprova só quando a pior rodada fria válida de um check passa do orçamento frio dele, declarado uma vez em `COLD_BUDGET_SECS` no workflow e separado do `timeout_secs`. Uma rodada que sai com erro fica fora da conta. Cada orçamento é a pior rodada fria no runner × 1,3, a mesma regra dos prazos incrementais; um check ainda sem rodada acima do provisório fica com o valor provisório até o job publicar mais rodadas. A medição parcial da issue #15, na máquina de desenvolvimento, serve de referência:
+| Check | Pior rodada fria (s) | Orçamento frio (s) |
+| --- | --- | --- |
+| `compile-validate` | 87,7 | 115 |
+| `compile-build` | 116,3 | 152 |
+| `lint` | 83,3 | 109 |
+| `test-suite` | 141,1 | 184 |
 
-| Check | Fria (s) |
-| --- | --- |
-| `compile-validate` | 18,7 |
-| `compile-build` | 19,8 |
-| `lint` | 20,8 |
-| `test-suite` | sem medida |
+Os orçamentos ficam como referência do custo de um build frio no runner: um build frio bem acima deles indica regressão e pede uma nova medição.
 
 ### Perfil de debug do CI
 

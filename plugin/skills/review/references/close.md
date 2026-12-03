@@ -73,6 +73,7 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
 - `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
 - `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
+- `gate-inconsistent` (exit 1): another write reached the database while the gate was reading it, so the answer would mix two states. Run the command again.
 
 ## Examples
 
