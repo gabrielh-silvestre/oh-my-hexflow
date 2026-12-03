@@ -16,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # Provisório: orçamento frio por check, separado do timeout_secs do TOML (docs/mechanical-gates.md).
-      COLD_BUDGET_SECS: '{"compile-validate": 120, "compile-build": 120, "lint": 120, "test-suite": 120}'
+      # Orçamento frio por check, separado do timeout_secs do TOML (docs/mechanical-gates.md): pior rodada no runner × 1,3 (run 47116516418); compile-validate e lint seguem provisórios.
+      COLD_BUDGET_SECS: '{"compile-validate": 120, "compile-build": 157, "lint": 120, "test-suite": 189}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
