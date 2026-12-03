@@ -320,7 +320,7 @@ fn new_production_codes() -> Vec<String> {
 }
 
 /// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
-const ALLOWED_INT1: [&str; 41] = [
+const ALLOWED_INT1: [&str; 42] = [
     "merge",
     "post-merge",
     "branch-birth",
@@ -365,6 +365,8 @@ const ALLOWED_INT1: [&str; 41] = [
     // erros do Linux que substituem unsupported-platform (platform-and-session-tests)
     "binary-path-unreadable",
     "process-table-unreadable",
+    // recusa do --owner-override dentro do Claude Code (agent-role-guidance)
+    "owner-override",
 ];
 
 /// Os eventos de check aceitos pelo catálogo do tipo `checks`.
