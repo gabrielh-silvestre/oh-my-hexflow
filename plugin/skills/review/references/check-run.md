@@ -68,6 +68,12 @@ An error goes to stderr with exit 1: text by default, a JSON line with `--format
 - `push-ref-not-checked-out` and `push-input-invalid`: `--pre-push` problems. The first appears when the `lsha` of a ref is not the checkout's `HEAD`, the second when a git line does not have four fields. Push only the checkout's branch.
 - `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
 - `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
+- `input-unreadable` (exit 1): stdin could not be read. Check what is piped to the command.
+- `attestation-id-mismatch` (exit 1): the attestation id does not match the one built from the snapshot, check and work item. The run builds the id itself: report it as a defect.
+- `attestation-id-too-long` (exit 1): the attestation id built from the snapshot, check and work item exceeds the maximum length. Use shorter check or work item ids.
+- `attestation-incomplete` (exit 1): the attestation lacks a required field; the pointer names it. Fill the field and retry.
+- `snapshot-not-head` (exit 1): the snapshot differs from the current HEAD. Commit or check out the attested commit and retry.
+- `invalid-workflow-config` (exit 1): `.omhl/workflow.toml` cannot be read or parsed; the message names the file and the reason. Fix the file.
 
 ## Examples
 

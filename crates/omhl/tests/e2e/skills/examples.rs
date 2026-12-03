@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use crate::skills::coverage::{leaf_commands, read_docs, skills_dir, starts_with_path};
 use crate::support::child::omhl;
+use crate::support::cycle::{Program, write_cargo_tag};
 use crate::support::git::{expect_git_success, git_command_with_env};
 use crate::support::project::{DEVELOP_WORKFLOW, Project};
 use crate::support::repo_checks::repo_root;
@@ -278,14 +279,9 @@ struct Normalizer {
 }
 
 impl Normalizer {
-    fn new(dir: &Path, xdg: &Path) -> Normalizer {
-        let binary = PathBuf::from(env!("CARGO_BIN_EXE_omhl"));
+    fn new(dir: &Path, xdg: &Path, binary: &Path) -> Normalizer {
         let mut paths = Vec::new();
-        for (path, label) in [
-            (xdg, "<xdg>"),
-            (dir, "<repo>"),
-            (binary.as_path(), "<omhl>"),
-        ] {
+        for (path, label) in [(xdg, "<xdg>"), (dir, "<repo>"), (binary, "<omhl>")] {
             paths.push((path.to_string_lossy().into_owned(), label));
             if let Ok(canonical) = fs::canonicalize(path) {
                 paths.push((canonical.to_string_lossy().into_owned(), label));
@@ -508,13 +504,36 @@ impl Fixture {
 
 // Execução
 
+/// `hooks install` avisa conforme a pasta do binário: o exemplo roda de uma cópia numa pasta com o
+/// CACHEDIR.TAG do cargo, igual com qualquer `CARGO_TARGET_DIR` e no CI.
+fn tagged_program(block: &Block) -> Option<Program> {
+    block
+        .steps
+        .iter()
+        .any(|step| {
+            step.args
+                .starts_with(&["hooks".to_owned(), "install".to_owned()])
+        })
+        .then(|| {
+            let program = Program::at("out/omhl");
+            write_cargo_tag(program.dir());
+            program
+        })
+}
+
 fn run_block(block: &Block) -> Result<(), String> {
     let at = format!("{}:{}", block.file, block.line);
     let fixture = Fixture::build(&block.fixture).map_err(|error| format!("{at}: {error}"))?;
-    let normalizer = Normalizer::new(fixture.dir(), fixture.xdg());
+    let program = tagged_program(block);
+    let binary = program.as_ref().map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_omhl")),
+        |p| p.path().to_path_buf(),
+    );
+    let normalizer = Normalizer::new(fixture.dir(), fixture.xdg(), &binary);
     for step in &block.steps {
         let args: Vec<&str> = step.args.iter().map(String::as_str).collect();
         let mut command = omhl(&args)
+            .program(&binary)
             .cwd(fixture.dir())
             .xdg(fixture.xdg())
             .env("CLAUDECODE", "1");
@@ -766,7 +785,11 @@ fn it_should_feed_the_heredoc_to_stdin_and_match_stderr_and_exit_code() {
 }
 
 fn text_normalizer() -> Normalizer {
-    Normalizer::new(Path::new("/nowhere/repo"), Path::new("/nowhere/xdg"))
+    Normalizer::new(
+        Path::new("/nowhere/repo"),
+        Path::new("/nowhere/xdg"),
+        Path::new(env!("CARGO_BIN_EXE_omhl")),
+    )
 }
 
 #[test]

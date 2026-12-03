@@ -211,3 +211,21 @@ fn it_should_remove_the_temp_file_when_the_script_cannot_be_put_in_place() {
     assert!(written.is_err());
     assert!(leftovers.is_empty());
 }
+
+// in_cargo_build_dir
+
+#[test]
+fn it_should_detect_the_build_dir_through_a_symlink_outside_any_tagged_folder() {
+    let scratch = TempDir::new().expect("temp dir");
+    let build = scratch.path().join("build");
+    fs::create_dir_all(&build).expect("the build folder is created");
+    fs::write(build.join("CACHEDIR.TAG"), support::cycle::CARGO_TAG).expect("the tag is written");
+    fs::write(build.join("omhl"), "binary").expect("the binary is written");
+    let link = scratch.path().join("bin").join("omhl");
+    fs::create_dir_all(link.parent().expect("the link has a folder")).expect("bin folder");
+    std::os::unix::fs::symlink(build.join("omhl"), &link).expect("the link is created");
+
+    let found = GitHooks::new(scratch.path()).in_cargo_build_dir(&link);
+
+    assert!(found);
+}
