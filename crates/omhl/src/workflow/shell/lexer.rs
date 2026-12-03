@@ -246,8 +246,11 @@ impl Lexer {
         if self.cursor.eat('{') {
             return self.expansion(start, Self::parameter);
         }
-        // `$'...'` e `$"..."` são só aspas: o `$` não entra na palavra.
-        if matches!(self.cursor.peek(), Some('\'' | '"')) {
+        if self.cursor.eat('\'') {
+            return self.ansi_c_quoted();
+        }
+        // `$"..."` é só aspas: o `$` não entra na palavra.
+        if self.cursor.peek() == Some('"') {
             self.word.get_or_insert_default();
         } else {
             self.push('$', false);
@@ -343,6 +346,101 @@ impl Lexer {
         }
     }
 
+    /// `$'...'` decodificado como o bash faz, para `$'OMHL\x5fROLE'` virar o mesmo nome que `OMHL_ROLE`.
+    fn ansi_c_quoted(&mut self) -> Result<(), ReadError> {
+        self.word.get_or_insert_default().quoted = true;
+        // O bash corta o conteúdo no primeiro NUL; o resto só é lido até a aspa.
+        let mut ended = false;
+        loop {
+            match self.cursor.bump() {
+                None => return Err(ReadError::UnclosedQuote),
+                Some('\'') => return Ok(()),
+                Some('\\') => {
+                    let Some(c) = self.cursor.bump() else {
+                        continue;
+                    };
+                    match self.ansi_c_escape(c) {
+                        Some('\0') => ended = true,
+                        Some(decoded) if !ended => self.push(decoded, true),
+                        // O bash mantém a barra de um escape que não conhece.
+                        None if !ended => {
+                            self.push('\\', true);
+                            self.push(c, true);
+                        }
+                        _ => {}
+                    }
+                }
+                Some(c) if !ended => self.push(c, true),
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn ansi_c_escape(&mut self, c: char) -> Option<char> {
+        match c {
+            'a' => Some('\x07'),
+            'b' => Some('\x08'),
+            'e' | 'E' => Some('\x1b'),
+            'f' => Some('\x0c'),
+            'n' => Some('\n'),
+            'r' => Some('\r'),
+            't' => Some('\t'),
+            'v' => Some('\x0b'),
+            '\\' | '\'' | '"' | '?' => Some(c),
+            '0'..='7' => {
+                let (rest, count) = self.digits(8, 2);
+                char::from_u32((c.to_digit(8).unwrap_or_default() * 8u32.pow(count) + rest) & 0xff)
+            }
+            'x' if self.cursor.peek() == Some('{') => self.braced_hex_char(),
+            'x' => self.hex_char(2),
+            'u' => self.hex_char(4),
+            'U' => self.hex_char(8),
+            'c' => self
+                .cursor
+                .bump()
+                .and_then(|control| char::from_u32(u32::from(control) & 0x1f)),
+            _ => None,
+        }
+    }
+
+    /// `\x{HH...}` como o bash 5.2: os dígitos até o primeiro não hex, a `}` opcional e só o byte baixo; sem dígito vale NUL.
+    fn braced_hex_char(&mut self) -> Option<char> {
+        self.cursor.bump();
+        let (value, _) = self.digits(16, u32::MAX);
+        self.cursor.eat('}');
+
+        char::from_u32(value & 0xff)
+    }
+
+    /// Sem char válido (nenhum dígito ou um surrogate) o cursor volta: os dígitos ficam na palavra, como no bash.
+    fn hex_char(&mut self, max: u32) -> Option<char> {
+        let start = self.cursor.at;
+        let decoded = match self.digits(16, max) {
+            (_, 0) => None,
+            (value, _) => char::from_u32(value),
+        };
+        if decoded.is_none() {
+            self.cursor.at = start;
+        }
+
+        decoded
+    }
+
+    /// Até `max` dígitos na base `radix`: o valor e quantos foram lidos.
+    fn digits(&mut self, radix: u32, max: u32) -> (u32, u32) {
+        let mut value = 0u32;
+        let mut count = 0;
+        while count < max
+            && let Some(digit) = self.cursor.peek().and_then(|c| c.to_digit(radix))
+        {
+            self.cursor.bump();
+            value = value.wrapping_mul(radix).wrapping_add(digit);
+            count += 1;
+        }
+
+        (value, count)
+    }
+
     fn double_quoted(&mut self) -> Result<(), ReadError> {
         self.word.get_or_insert_default().quoted = true;
         loop {
@@ -350,6 +448,8 @@ impl Lexer {
                 None => return Err(ReadError::UnclosedQuote),
                 Some('"') => return Ok(()),
                 Some('\\') => self.escape(),
+                // Entre aspas duplas `$'` é texto, não aspas ANSI-C.
+                Some('$') if self.cursor.peek() == Some('\'') => self.push('$', true),
                 Some(c) => {
                     if !self.substitution(c)? {
                         self.push(c, true);

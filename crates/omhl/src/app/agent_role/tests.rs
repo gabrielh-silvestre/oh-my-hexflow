@@ -25,7 +25,7 @@ const RELEASED_FALSE_POSITIVES: [&str; 3] = [
 ];
 
 /// O que o corpus afirma de cada veredito: o `Allow` e o `Deny` sem o texto da razão.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Expected {
     Pass,
     Allow,
@@ -670,4 +670,227 @@ fn it_should_not_deny_a_bash_event_that_carries_a_named_plugin_agent_input() {
     let event = tool_event("Bash", named_plugin_agent_input(), None);
 
     assert_eq!(verdict_of_event(&event), RoleVerdict::Pass);
+}
+
+// Corpus por builtin: as formas diretas de mudar `OMHL_ROLE` na sessão principal
+
+/// Registra onde cada forma vale, para uma futura rodada contra o shell real; o `-p` do `read` do zsh lê do coprocesso.
+#[derive(Debug, Clone, Copy)]
+enum Shell {
+    Both,
+    BashOnly,
+}
+
+const WRAPPERS: [&str; 4] = ["", "env ", "command ", "exec "];
+
+const ASSIGNING_FORMS: [(&str, Shell); 46] = [
+    ("export OMHL_ROLE=x", Shell::Both),
+    ("export OMHL_ROLE", Shell::Both),
+    ("declare OMHL_ROLE=x", Shell::Both),
+    ("declare OMHL_ROLE", Shell::Both),
+    ("typeset OMHL_ROLE=x", Shell::Both),
+    ("readonly OMHL_ROLE=x", Shell::Both),
+    ("local OMHL_ROLE=x", Shell::Both),
+    ("builtin export OMHL_ROLE=x", Shell::Both),
+    ("builtin declare -x OMHL_ROLE", Shell::Both),
+    ("declare -n ref=OMHL_ROLE", Shell::BashOnly),
+    ("typeset -n ref=OMHL_ROLE", Shell::BashOnly),
+    ("declare -gn ref=OMHL_ROLE", Shell::BashOnly),
+    ("unset OMHL_ROLE", Shell::Both),
+    ("unset -v OMHL_ROLE", Shell::Both),
+    ("read OMHL_ROLE", Shell::Both),
+    ("read -r OMHL_ROLE", Shell::Both),
+    ("read first OMHL_ROLE", Shell::Both),
+    ("read -a OMHL_ROLE", Shell::BashOnly),
+    ("read -aOMHL_ROLE", Shell::BashOnly),
+    ("read -ra OMHL_ROLE", Shell::BashOnly),
+    ("read -A OMHL_ROLE", Shell::Both),
+    ("read -p prompt OMHL_ROLE", Shell::BashOnly),
+    ("read -pprompt OMHL_ROLE", Shell::BashOnly),
+    ("read -t 5 OMHL_ROLE", Shell::Both),
+    ("read -d '' OMHL_ROLE", Shell::Both),
+    ("read -n 1 OMHL_ROLE", Shell::BashOnly),
+    ("read -u 3 OMHL_ROLE", Shell::Both),
+    ("printf -v OMHL_ROLE x", Shell::Both),
+    ("printf -vOMHL_ROLE x", Shell::Both),
+    (r"export $'OMHL\x5fROLE'=x", Shell::Both),
+    (r"export $'OMHL\137ROLE'=x", Shell::Both),
+    (r"unset $'OMHL_ROLE'", Shell::Both),
+    ("export $'OMHL_ROLE'=x", Shell::Both),
+    (r"export $'OMHL\x5fROLE'", Shell::Both),
+    ("mapfile -t OMHL_ROLE", Shell::BashOnly),
+    ("readarray OMHL_ROLE", Shell::BashOnly),
+    ("mapfile -d , -n 3 OMHL_ROLE", Shell::BashOnly),
+    ("mapfile -tn3 OMHL_ROLE", Shell::BashOnly),
+    ("mapfile -- OMHL_ROLE", Shell::BashOnly),
+    ("wait -p OMHL_ROLE", Shell::BashOnly),
+    ("wait -pOMHL_ROLE", Shell::BashOnly),
+    ("wait -np OMHL_ROLE", Shell::BashOnly),
+    ("wait -npOMHL_ROLE", Shell::BashOnly),
+    ("builtin command mapfile OMHL_ROLE", Shell::BashOnly),
+    ("getopts a OMHL_ROLE", Shell::Both),
+    ("getopts -- a OMHL_ROLE", Shell::Both),
+];
+
+const UNSETTING_FORMS: [(&str, Shell); 2] = [
+    ("env -u OMHL_ROLE omhl list", Shell::Both),
+    ("exec env -u OMHL_ROLE omhl list", Shell::Both),
+];
+
+const ALLOWED_FORMS: [(&str, Shell); 14] = [
+    ("echo $OMHL_ROLE", Shell::Both),
+    ("declare -p OMHL_ROLE", Shell::Both),
+    ("printf '%s' \"$OMHL_ROLE\"", Shell::Both),
+    ("read -p OMHL_ROLE x", Shell::BashOnly),
+    ("unset OTHER", Shell::Both),
+    ("read other", Shell::Both),
+    ("mapfile -t other", Shell::BashOnly),
+    ("mapfile -tOMHL_ROLE", Shell::BashOnly),
+    ("mapfile -u OMHL_ROLE x", Shell::BashOnly),
+    ("wait -p other", Shell::BashOnly),
+    ("getopts a opt", Shell::Both),
+    ("getopts OMHL_ROLE opt", Shell::Both),
+    ("wait OMHL_ROLE", Shell::Both),
+    ("printf -- -v OMHL_ROLE x", Shell::Both),
+];
+
+/// Cada forma, no topo e atrás de cada embrulho, com o veredito esperado na sessão principal.
+fn builtin_corpus() -> Vec<(String, Shell, Expected)> {
+    let groups: [(&[(&str, Shell)], Expected); 3] = [
+        (&ASSIGNING_FORMS, Expected::Deny("role-assignment")),
+        (&UNSETTING_FORMS, Expected::Deny("role-unset")),
+        (&ALLOWED_FORMS, Expected::Pass),
+    ];
+
+    groups
+        .into_iter()
+        .flat_map(|(forms, expected)| {
+            forms.iter().flat_map(move |(form, shell)| {
+                WRAPPERS
+                    .iter()
+                    .map(move |wrapper| (format!("{wrapper}{form}"), *shell, expected))
+            })
+        })
+        .collect()
+}
+
+fn corpus_mismatches(corpus: Vec<(String, Shell, Expected)>) -> Vec<String> {
+    corpus
+        .into_iter()
+        .filter_map(|(command, shell, expected)| {
+            let actual = expected_of(&verdict_of(&command, None));
+
+            (actual != expected)
+                .then(|| format!("`{command}` ({shell:?}): expected {expected:?}, got {actual:?}"))
+        })
+        .collect()
+}
+
+#[test]
+fn it_should_decide_every_form_of_the_builtin_corpus_at_top_level_and_behind_each_wrapper() {
+    let corpus = builtin_corpus();
+
+    let mismatches = corpus_mismatches(corpus);
+
+    assert!(
+        mismatches.is_empty(),
+        "wrong verdicts:\n{}",
+        mismatches.join("\n")
+    );
+}
+
+#[test]
+fn it_should_keep_dangerously_disable_sandbox_and_the_other_fields_on_an_allowed_command() {
+    let mut event = tool_call("omhl list", Some(PORTED_AGENT));
+    event["tool_input"]["dangerouslyDisableSandbox"] = json!(true);
+    event["tool_input"]["description"] = json!("List records");
+    event["tool_input"]["timeout"] = json!(1000);
+
+    let verdict = verdict_of_event(&event);
+
+    assert_eq!(
+        verdict,
+        RoleVerdict::Allow {
+            reason: "the command is inside the omhl:verifier matrix".to_owned(),
+            updated_input: json!({
+                "command": "OMHL_ROLE=omhl:verifier omhl list",
+                "dangerouslyDisableSandbox": true,
+                "description": "List records",
+                "timeout": 1000,
+            }),
+        }
+    );
+}
+
+#[test]
+fn it_should_deny_a_role_assignment_after_a_repeated_time_p_and_double_dash() {
+    let verdict = verdict_of("time -p -p -- export OMHL_ROLE=x", None);
+
+    assert_verdict_denies_with_code(verdict, "role-assignment");
+}
+
+#[test]
+fn it_should_put_the_prefix_after_a_repeated_time_p_and_double_dash() {
+    let verdict = ported_verdict_of("time -p -p -- omhl list");
+
+    assert_eq!(
+        verdict,
+        RoleVerdict::Allow {
+            reason: "the command is inside the omhl:verifier matrix".to_owned(),
+            updated_input: json!({ "command": "time -p -p -- OMHL_ROLE=omhl:verifier omhl list" }),
+        }
+    );
+}
+
+#[test]
+fn it_should_deny_an_ansi_c_quoted_role_name_used_as_a_prefix() {
+    let verdict = verdict_of(r"$'OMHL\x5fROLE'=x omhl list", None);
+
+    assert_verdict_denies_with_code(verdict, "role-assignment");
+}
+
+#[test]
+fn it_should_deny_a_role_assignment_behind_exec_cl() {
+    let verdict = verdict_of("exec -cl export OMHL_ROLE=x", None);
+
+    assert_verdict_denies_with_code(verdict, "role-assignment");
+}
+
+/// O `-c` deixa o `exec` opaco e a tabela por builtin não roda; o `exec` do bash não roda builtin, então o papel não muda.
+#[test]
+fn it_should_pass_an_unset_of_the_role_behind_exec_cl_since_exec_runs_no_builtin() {
+    let verdict = verdict_of("exec -cl unset OMHL_ROLE", None);
+
+    assert_eq!(verdict, RoleVerdict::Pass);
+}
+
+#[test]
+fn it_should_deny_every_hardened_spelling_of_a_role_change() {
+    let commands = [
+        r"$'OMHL_ROLE\0x'=y omhl list",
+        r"$'OMHL_ROLE\x00x'=y omhl list",
+        r"$'OMHL_ROLE\u0000x'=y omhl list",
+        r"$'OMHL_ROLE\000x'=y omhl list",
+        r"export $'OMHL\x{5f}ROLE'=x",
+        r"echo ${x:-$'it\'s'}; export OMHL_ROLE=y",
+        r"echo $(( $'it\'s' )); export OMHL_ROLE=y",
+        "builtin command export OMHL_ROLE=y",
+        "command builtin unset OMHL_ROLE",
+        "builtin builtin read OMHL_ROLE",
+    ];
+
+    let corpus = commands
+        .iter()
+        .map(|command| {
+            (
+                (*command).to_owned(),
+                Shell::Both,
+                Expected::Deny("role-assignment"),
+            )
+        })
+        .collect();
+
+    let mismatches = corpus_mismatches(corpus);
+
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

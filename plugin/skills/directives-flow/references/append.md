@@ -68,6 +68,7 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `work-item-not-found` (exit 1): the `work_item` of the premise, gap or divergence does not exist. Record the work item first.
 - `type-change-loosens` (exit 1): the new work item type asks for less than the current one. Keep the current type, or ask the owner to change it with `--owner-override`, outside Claude Code.
 - `check-loosening-refused` (exit 1): the revised check loosens a check already stored. Keep it blocking, with its run and on a required event, or ask the owner to retire it and declare a new one.
+- `owner-override` (exit 1): `--owner-override` was passed inside Claude Code (`CLAUDECODE=1`). Nothing is read from stdin and nothing is recorded. The owner runs it in a terminal outside Claude Code.
 - `work-item-closed` (exit 1): the work item is already closed. Record in an open work item.
 - `use-close-work-item` (exit 1): the `status` of the work item was changed to `closed` through here. Close with `omhl close`.
 - `rests-on-architecture` (exit 1): a guideline rests on a guideline of `kind` `architecture`. Rest it on a business one.

@@ -371,3 +371,143 @@ fn it_should_keep_reading_a_bare_keyword() {
         assert!(line.commands[0].follows_keyword(), "{keyword}");
     }
 }
+
+fn words(command: &str) -> Vec<String> {
+    read(command).commands[0].words().to_vec()
+}
+
+#[test]
+fn it_should_read_an_escaped_quote_inside_ansi_c_quoting_as_one_word_with_the_value_bash_gives() {
+    let command = r"echo $'a\'b'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", "a'b"]);
+}
+
+#[test]
+fn it_should_decode_hex_octal_and_unicode_escapes_of_ansi_c_quoting() {
+    let spellings = [
+        r"$'OMHL\x5fROLE'",
+        r"$'OMHL\137ROLE'",
+        r"$'OMHL_ROLE'",
+        r"$'\x4fMHL_ROLE'",
+    ];
+
+    let decoded: Vec<Vec<String>> = spellings
+        .iter()
+        .map(|word| words(&format!("echo {word}")))
+        .collect();
+
+    assert!(
+        decoded.iter().all(|words| words == &["echo", "OMHL_ROLE"]),
+        "{decoded:?}"
+    );
+}
+
+#[test]
+fn it_should_keep_the_backslash_of_an_escape_ansi_c_quoting_does_not_know() {
+    let command = r"echo $'a\qb'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", r"a\qb"]);
+}
+
+#[test]
+fn it_should_keep_a_unicode_escape_that_forms_no_char_as_text() {
+    let command = r"echo $'\uD800'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", r"\uD800"]);
+}
+
+#[test]
+fn it_should_keep_a_hex_escape_without_digits_as_text() {
+    let command = r"echo $'\x'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", r"\x"]);
+}
+
+#[test]
+fn it_should_cut_an_ansi_c_word_at_every_spelling_of_nul() {
+    let spellings = [
+        r"$'OMHL_ROLE\0x'=y",
+        r"$'OMHL_ROLE\x00x'=y",
+        r"$'OMHL_ROLE\u0000x'=y",
+        r"$'OMHL_ROLE\000x'=y",
+    ];
+
+    let decoded: Vec<Vec<String>> = spellings.iter().map(|word| words(word)).collect();
+
+    assert!(
+        decoded.iter().all(|words| words == &["OMHL_ROLE=y"]),
+        "{decoded:?}"
+    );
+}
+
+#[test]
+fn it_should_close_an_ansi_c_word_cut_by_nul_at_its_last_quote() {
+    let command = r"echo $'a\0b\'c'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", "a"]);
+}
+
+#[test]
+fn it_should_decode_a_braced_hex_escape_of_ansi_c_quoting() {
+    let command = r"echo $'OMHL\x{5f}ROLE'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", "OMHL_ROLE"]);
+}
+
+#[test]
+fn it_should_read_an_unclosed_braced_hex_escape_like_bash() {
+    let command = r"echo $'\x{5f'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", "_"]);
+}
+
+#[test]
+fn it_should_read_an_empty_braced_hex_escape_like_bash() {
+    let command = r"echo $'\x{}'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", ""]);
+}
+
+#[test]
+fn it_should_keep_ansi_c_quoting_inside_double_quotes_as_text() {
+    let command = r#"echo "$'x'""#;
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", "$'x'"]);
+}
+
+#[test]
+fn it_should_cut_an_ansi_c_word_at_a_braced_surrogate() {
+    let command = r"echo $'a\x{D800}b'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", "a"]);
+}
+
+#[test]
+fn it_should_turn_an_overlong_braced_hex_escape_into_the_char_of_its_last_byte() {
+    let command = r"echo $'a\x{FFFFFFFFF}b'";
+
+    let words = words(command);
+
+    assert_eq!(words, ["echo", "a\u{ff}b"]);
+}

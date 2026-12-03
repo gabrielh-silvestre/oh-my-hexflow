@@ -321,7 +321,7 @@ fn new_production_codes() -> Vec<String> {
 }
 
 /// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
-const ALLOWED_INT1: [&str; 39] = [
+const ALLOWED_INT1: [&str; 40] = [
     "merge",
     "post-merge",
     "branch-birth",
@@ -363,6 +363,7 @@ const ALLOWED_INT1: [&str; 39] = [
     // retire lido do origin/main e loja de saídas ilegível (gate-check-fixes)
     "origin-main-unreadable",
     "byproduct-unreadable",
+    "owner-override",
 ];
 
 /// Os eventos de check aceitos pelo catálogo do tipo `checks`.

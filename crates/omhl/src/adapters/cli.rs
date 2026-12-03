@@ -791,6 +791,9 @@ fn execute(
         return Ok(json!({ "consumed": false }));
     }
     let owner_override = has_owner_override(&command);
+    if owner_override && env.claude_code {
+        return Err(AppError::owner_override_refused());
+    }
     let action = to_action(command, stdin, env)?;
 
     let caller = Caller {

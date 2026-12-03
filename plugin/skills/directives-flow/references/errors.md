@@ -6,7 +6,7 @@ This holds for every `omhl` command. The page of each command lists only its own
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`); with `--format json`, as a JSON line. The machine-read commands (`hook session-start`, `hook spec-lock`, `hook agent-role`, `hooks post-commit` and `gate-worktree`) print only JSON, on error too. A clap usage error (unknown option, missing argument) exits with 2 and no code.
 
-The order of the checks is: clap usage; arguments and input of the command; `OMHL_ROLE`; existence of `--project-dir`; marker; `--db`. The first one that fails is the one you see.
+The order of the checks is: clap usage; existence of `--project-dir`; the `--owner-override` refusal inside Claude Code (`owner-override`), before stdin is read; arguments and input of the command; `OMHL_ROLE`; marker; `--db`. The first one that fails is the one you see.
 
 - `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 - `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven roles, or was set outside Claude Code. Fix or remove the variable.

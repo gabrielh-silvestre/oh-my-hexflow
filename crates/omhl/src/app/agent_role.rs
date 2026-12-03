@@ -3,12 +3,13 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::error::{OWNER_OVERRIDE_CODE, OWNER_OVERRIDE_REFUSAL};
 use crate::guard::{ROLE_PREFIX, ROLE_VARIABLE, known_role};
 use crate::ports::files::read_regular_utf8;
 use crate::workflow::omhl_leaf::{Group, resolve_leaf};
 use crate::workflow::role_allow::{RoleAllow, parse_role_allow};
 use crate::workflow::shell::{
-    CommandLine, SimpleCommand, is_omhl_word, mentions_omhl, read_command,
+    CommandLine, SimpleCommand, after_time_options, is_omhl_word, mentions_omhl, read_command,
 };
 
 const PLUGIN_PREFIX: &str = "oh-my-hexflow:";
@@ -18,7 +19,8 @@ const PRINTING_PROGRAMS: [&str; 2] = ["declare", "typeset"];
 const AGENT_FILE_MAX_BYTES: u64 = 64 * 1024;
 const OWNER_OVERRIDE: &str = "--owner-override";
 const MAX_BODY_DEPTH: usize = 3;
-const BLANKS: [char; 2] = [' ', '\t'];
+const MAPFILE_VALUED_OPTIONS: [char; 7] = ['d', 'n', 'O', 's', 'u', 'C', 'c'];
+const READ_VALUED_OPTIONS: [char; 8] = ['a', 'd', 'i', 'n', 'N', 'p', 't', 'u'];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoleVerdict {
@@ -51,10 +53,7 @@ pub fn agent_role(input: &Value, env: &AgentRoleEnv<'_>) -> RoleVerdict {
         return change.denial();
     }
     if line.as_ref().is_ok_and(uses_owner_override) {
-        return deny(
-            "owner-override",
-            "--owner-override is for the owner, outside Claude Code; do not pass it in a command",
-        );
+        return deny(OWNER_OVERRIDE_CODE, OWNER_OVERRIDE_REFUSAL);
     }
     let Some(role) = input["agent_type"]
         .as_str()
@@ -166,26 +165,125 @@ fn prefix_role_change(prefix: &[String]) -> Option<RoleChange> {
     None
 }
 
-/// Os argumentos de `export` e afins: `OMHL_ROLE=` atribui e o nome nu também, salvo em `declare -p NOME` / `typeset -p NOME`.
-/// O `-p` só vale entre as opções: depois do primeiro nome ou do `--` ele já é um nome.
+/// A tabela por builtin, aplicada ao programa resolvido depois dos embrulhos e sem os `builtin` e `command` na frente.
 fn builtin_role_change(program: &str, args: &[String]) -> Option<RoleChange> {
-    if !ASSIGNING_PROGRAMS.contains(&program) {
-        return None;
+    let (mut program, mut args) = (program, args);
+    while let ("builtin" | "command", Some((inner, rest))) = (program, args.split_first()) {
+        (program, args) = (inner.as_str(), rest);
     }
+    let changes = match program {
+        _ if ASSIGNING_PROGRAMS.contains(&program) => declares_role(program, args),
+        "unset" => unsets_role(args),
+        "read" => reads_into_role(args),
+        "printf" => prints_into_role(args),
+        "mapfile" | "readarray" => maps_into_role(args),
+        "getopts" => getopts_into_role(args),
+        "wait" => waits_into_role(args),
+        _ => false,
+    };
+
+    changes.then_some(RoleChange::Assign)
+}
+
+/// As opções vêm antes do primeiro nome; o `--` fica com os nomes.
+fn split_options(args: &[String]) -> (&[String], &[String]) {
     let option_count = args
         .iter()
         .take_while(|word| word.starts_with('-') && word.as_str() != "--")
         .count();
-    let (options, names) = args.split_at(option_count);
-    let only_prints = PRINTING_PROGRAMS.contains(&program)
-        && options
-            .iter()
-            .any(|option| !option.starts_with("--") && option.contains('p'));
 
-    names
-        .iter()
-        .any(|name| assigns_role_variable(name) || (name == ROLE_VARIABLE && !only_prints))
-        .then_some(RoleChange::Assign)
+    args.split_at(option_count)
+}
+
+/// `OMHL_ROLE=` atribui e o nome nu também, salvo em `declare -p NOME` / `typeset -p NOME`; com `-n`, `NOME=OMHL_ROLE` faz do papel o alvo da referência.
+/// O `-p` só vale entre as opções: depois do primeiro nome ou do `--` ele já é um nome.
+fn declares_role(program: &str, args: &[String]) -> bool {
+    let (options, names) = split_options(args);
+    let has_flag = |flag: char| {
+        options
+            .iter()
+            .any(|option| !option.starts_with("--") && option.contains(flag))
+    };
+    let only_prints = PRINTING_PROGRAMS.contains(&program) && has_flag('p');
+    let nameref = has_flag('n');
+
+    names.iter().any(|name| {
+        assigns_role_variable(name)
+            || (name == ROLE_VARIABLE && !only_prints)
+            || (nameref
+                && name
+                    .split_once('=')
+                    .is_some_and(|(_, target)| target == ROLE_VARIABLE))
+    })
+}
+
+/// Só o `-f` faz o `unset` mirar uma função em vez da variável.
+fn unsets_role(args: &[String]) -> bool {
+    let (options, names) = split_options(args);
+
+    !options.iter().any(|option| option.contains('f'))
+        && names.iter().any(|name| name == ROLE_VARIABLE)
+}
+
+/// Opções no estilo getopt: o valor de uma opção de `valued` vem colado ou na palavra seguinte, e o `--` encerra as opções.
+/// Devolve se o valor de `name_option` é `OMHL_ROLE` e os operandos.
+fn parse_options<'a>(
+    args: &'a [String],
+    valued: &[char],
+    name_option: Option<char>,
+) -> (bool, Vec<&'a str>) {
+    let mut words = args.iter().map(String::as_str);
+    let mut names_role = false;
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return (names_role, words.collect());
+        }
+        let Some(cluster) = word.strip_prefix('-').filter(|cluster| !cluster.is_empty()) else {
+            return (names_role, std::iter::once(word).chain(words).collect());
+        };
+        if let Some(at) = cluster.find(valued) {
+            let value = match &cluster[at + 1..] {
+                "" => words.next().unwrap_or_default(),
+                glued => glued,
+            };
+            names_role |= name_option.is_some_and(|option| cluster[at..].starts_with(option))
+                && value == ROLE_VARIABLE;
+        }
+    }
+
+    (names_role, Vec::new())
+}
+
+/// Só o valor do `-a` é nome de variável; os das outras opções de `READ_VALUED_OPTIONS` não.
+fn reads_into_role(args: &[String]) -> bool {
+    let (names_role, operands) = parse_options(args, &READ_VALUED_OPTIONS, Some('a'));
+
+    names_role || operands.contains(&ROLE_VARIABLE)
+}
+
+/// `mapfile` e `readarray` gravam no primeiro operando; nenhum valor de opção é nome.
+fn maps_into_role(args: &[String]) -> bool {
+    parse_options(args, &MAPFILE_VALUED_OPTIONS, None).1.first() == Some(&ROLE_VARIABLE)
+}
+
+/// O `getopts` grava cada opção lida no segundo operando.
+fn getopts_into_role(args: &[String]) -> bool {
+    let operands = match args {
+        [first, rest @ ..] if first == "--" => rest,
+        _ => args,
+    };
+
+    operands.get(1).is_some_and(|name| name == ROLE_VARIABLE)
+}
+
+/// O `wait -p` grava o PID, então o valor do `-p` nomeia uma variável.
+fn waits_into_role(args: &[String]) -> bool {
+    parse_options(args, &['p'], Some('p')).0
+}
+
+/// O `printf -v` grava a saída na variável em vez de imprimir.
+fn prints_into_role(args: &[String]) -> bool {
+    parse_options(args, &['v'], Some('v')).0
 }
 
 /// O valor que o getopt do `env` dá à opção `-u`/`--unset` na palavra; `None` se a palavra não é essa opção.
@@ -334,20 +432,7 @@ fn with_role_prefix(input: &Value, role: &str) -> Value {
 
 /// Com o prefixo antes dela o bash chamaria o `/usr/bin/time`, que pode nem existir.
 fn prefix_position(command: &str) -> usize {
-    let Some(rest) = after_blank_word(command.trim_start_matches(BLANKS), "time") else {
-        return 0;
-    };
-    let rest = ["-p", "--"].iter().fold(rest, |rest, option| {
-        after_blank_word(rest, option).unwrap_or(rest)
-    });
-
-    command.len() - rest.len()
-}
-
-fn after_blank_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
-    text.strip_prefix(word)
-        .filter(|rest| rest.starts_with(BLANKS))
-        .map(|rest| rest.trim_start_matches(BLANKS))
+    after_time_options(command).map_or(0, |rest| command.len() - rest.len())
 }
 
 /// O nome do papel como o banco o grava no `agent` dos records.

@@ -82,6 +82,10 @@ const QUESTION_FAILED_MESSAGE: &str = "the gate question did not pass";
 pub(super) const INVALID_WORKFLOW_NEXT_STEP: &str =
     "fix the workflow file named in the message; `omhl load --dry-run` details the problem";
 
+pub(crate) const OWNER_OVERRIDE_CODE: &str = "owner-override";
+pub(crate) const OWNER_OVERRIDE_REFUSAL: &str =
+    "--owner-override is for the owner, outside Claude Code; do not pass it in a command";
+
 /// O texto de erro nunca repete valor de entrada: só códigos, ponteiros e regras.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError {
@@ -204,6 +208,10 @@ impl AppError {
             "path-unresolvable",
             "the physical path of the edited file cannot be resolved; the lock decided by the lexical path only",
         )
+    }
+
+    pub(crate) fn owner_override_refused() -> AppError {
+        AppError::plain(OWNER_OVERRIDE_CODE, OWNER_OVERRIDE_REFUSAL)
     }
 
     pub(crate) fn invalid_project_dir() -> AppError {

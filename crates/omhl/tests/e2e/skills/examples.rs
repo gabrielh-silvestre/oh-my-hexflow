@@ -17,6 +17,8 @@
 //!
 //! - `fixture=<nome>` escolhe a fixture montada em Rust (tabela em `Fixture::build`); cada bloco recebe
 //!   uma fixture nova, e os `$ omhl ...` do bloco rodam em ordem no mesmo diretório.
+//! - `outside-claude-code`, depois da fixture, roda os passos sem `CLAUDECODE` (o comando do dono);
+//!   os outros blocos rodam com `CLAUDECODE=1`.
 //! - `$ omhl <args>`: separação por espaço, aspas simples agrupam, sem shell. Terminar a linha em
 //!   `<<'EOF'` faz as linhas até a linha `EOF` serem o stdin.
 //! - Linhas seguintes: stdout esperado; `2> ` prefixa uma linha do stderr; `# exit N` fixa o código
@@ -40,6 +42,7 @@ use crate::support::sweep_lock::serialize_sweeps;
 
 const FENCE_TAG: &str = "omhl-example";
 const FENCE: &str = "```omhl-example";
+const OUTSIDE_CLAUDE_CODE: &str = "outside-claude-code";
 const BRANCH: &str = "feat/wi-w1__x";
 const GIT_DATE: &str = "2026-01-01T00:00:00Z";
 const WORK_ITEM: &str = r#"{"items":[{"body":{"kind":"node","id":"work-items.w1","type":"work-item","data":{"title":"First item","status":"open"}}}]}"#;
@@ -74,6 +77,7 @@ struct Block {
     file: String,
     line: usize,
     fixture: String,
+    outside_claude_code: bool,
     steps: Vec<Step>,
 }
 
@@ -145,7 +149,10 @@ fn closes(line: &str, open: &Opener) -> bool {
 fn check_fences(file: &str, text: &str) -> Result<(), String> {
     let command = Regex::new(r"^\s*(?:\$ )?omhl\s+[a-z]").expect("regex");
     let prompt = Regex::new(r"^\s*\$ omhl\s").expect("regex");
-    let header = Regex::new(&format!(r"^{FENCE_TAG} fixture=\S+$")).expect("regex");
+    let header = Regex::new(&format!(
+        r"^{FENCE_TAG} fixture=\S+(?: {OUTSIDE_CLAUDE_CODE})?$"
+    ))
+    .expect("regex");
     let mut lines = text.lines().enumerate();
     while let Some((index, line)) = lines.next() {
         let at = format!("{file}:{}", index + 1);
@@ -195,11 +202,17 @@ fn parse_blocks(file: &str, text: &str) -> Result<Vec<Block>, String> {
             continue;
         };
         let at = format!("{file}:{}", index + 1);
-        let fixture = header
-            .trim()
-            .strip_prefix("fixture=")
+        let mut attributes = header.split_whitespace();
+        let fixture = attributes
+            .next()
+            .and_then(|first| first.strip_prefix("fixture="))
             .filter(|name| !name.is_empty())
             .ok_or_else(|| format!("{at}: the fence needs `fixture=<name>`"))?;
+        let outside_claude_code = match attributes.next() {
+            None => false,
+            Some(OUTSIDE_CLAUDE_CODE) if attributes.next().is_none() => true,
+            Some(_) => return Err(format!("{at}: unknown fence attribute")),
+        };
         let mut steps: Vec<Step> = Vec::new();
         let mut stdin: Option<Vec<&str>> = None;
         let mut closed = false;
@@ -264,6 +277,7 @@ fn parse_blocks(file: &str, text: &str) -> Result<Vec<Block>, String> {
             file: file.to_owned(),
             line: index + 1,
             fixture: fixture.to_owned(),
+            outside_claude_code,
             steps,
         });
     }
@@ -537,8 +551,10 @@ fn run_block(block: &Block) -> Result<(), String> {
         let mut command = omhl(&args)
             .program(&binary)
             .cwd(fixture.dir())
-            .xdg(fixture.xdg())
-            .env("CLAUDECODE", "1");
+            .xdg(fixture.xdg());
+        if !block.outside_claude_code {
+            command = command.env("CLAUDECODE", "1");
+        }
         if let Some(stdin) = &step.stdin {
             command = command.stdin(stdin);
         }
@@ -695,6 +711,41 @@ fn it_should_not_count_an_example_of_a_leaf_that_sits_in_another_page() {
     );
 
     assert_eq!((with_own, with_other), (vec![], vec!["list".to_owned()]));
+}
+
+#[test]
+fn it_should_mark_a_block_with_the_outside_claude_code_attribute() {
+    let block = one_block("git outside-claude-code", "$ omhl verify\n");
+
+    assert_eq!(
+        (block.fixture, block.outside_claude_code),
+        ("git".to_owned(), true)
+    );
+}
+
+#[test]
+fn it_should_keep_a_block_without_the_attribute_inside_claude_code() {
+    let block = one_block("git", "$ omhl verify\n");
+
+    assert!(!block.outside_claude_code);
+}
+
+#[test]
+fn it_should_refuse_an_unknown_fence_attribute() {
+    let text = format!("{FENCE} fixture=git outside\n$ omhl verify\n```\n");
+
+    let error = parse_blocks("a.md", &text).expect_err("the attribute is refused");
+
+    assert!(error.contains("unknown fence attribute"), "{error}");
+}
+
+#[test]
+fn it_should_accept_the_outside_claude_code_attribute_in_the_fence_check() {
+    let text = "```omhl-example fixture=git outside-claude-code\n$ omhl verify\n```\n";
+
+    let result = fences(text);
+
+    assert!(result.is_ok(), "{result:?}");
 }
 
 fn fences(text: &str) -> Result<(), String> {
