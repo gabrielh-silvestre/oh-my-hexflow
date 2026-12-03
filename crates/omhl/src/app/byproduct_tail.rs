@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::engine::{Engine, parse_at};
 use super::error::AppError;
 use super::read::nodes_matching;
-use crate::byproduct::{self, ByproductHash};
+use crate::byproduct::{self, ByproductErrorKind, ByproductHash};
 use crate::delivery_gate::pair;
 use crate::error::{OmhlError, RuleCode};
 use crate::mechanical::redact::Redactor;
@@ -14,6 +14,7 @@ use crate::native::NativeBase;
 
 const TAIL_MAX: usize = 500;
 const LINE_MAX_CHARS: usize = 2_000;
+const WORK_ITEM_MAX_CHARS: usize = 256;
 
 impl Engine<'_> {
     pub(super) fn byproduct(
@@ -31,6 +32,12 @@ impl Engine<'_> {
                     &format!("tail must be between 1 and {TAIL_MAX}"),
                 )
             })?;
+        if work_item.chars().count() > WORK_ITEM_MAX_CHARS {
+            return Err(AppError::invalid_arguments(
+                "/work_item",
+                &format!("work_item must have at most {WORK_ITEM_MAX_CHARS} characters"),
+            ));
+        }
         let check_id = parse_at(SemanticId::parse, check, "/check")?;
         if NativeBase.find(check).is_none() && self.omhl.get(&self.tenant, &check_id)?.is_none() {
             return Err(OmhlError::rule(RuleCode::CheckNotFound, "/check").into());
@@ -49,7 +56,12 @@ impl Engine<'_> {
             .byproducts;
         let blob = store
             .get(&hash)
-            .map_err(|_| AppError::byproduct_corrupt("/work_item"))?
+            .map_err(|error| match error.kind {
+                ByproductErrorKind::Io => AppError::byproduct_unreadable("/work_item"),
+                ByproductErrorKind::InvalidHash | ByproductErrorKind::Corrupt => {
+                    AppError::byproduct_corrupt("/work_item")
+                }
+            })?
             .ok_or_else(missing)?;
         let (lines, truncated_lines) =
             tail_lines(&blob, wanted, &Redactor::new()).ok_or_else(missing)?;

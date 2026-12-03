@@ -30,9 +30,14 @@ struct BinaryRepo {
 
 impl BinaryRepo {
     fn new() -> BinaryRepo {
+        BinaryRepo::with_fmt_check(FMT_TOML)
+    }
+
+    /// `R5` com o `checks.fmt` dado no lugar do que sempre passa.
+    fn with_fmt_check(fmt_toml: &str) -> BinaryRepo {
         let repo = GitRepo::init();
         repo.write(".omhl.toml", "version = 1\ntenant = \"acme\"\n");
-        repo.write(".omhl/checks/fmt.toml", FMT_TOML);
+        repo.write(".omhl/checks/fmt.toml", fmt_toml);
         repo.write("a.txt", "a\n");
         repo.commit_all("init");
         repo.git(&["switch", "-c", BRANCH]);
@@ -198,5 +203,62 @@ fn it_should_resolve_a_relative_git_index_file_against_the_process_directory_and
     assert_eq!(
         json_line(&output)["snapshot"]["id"],
         json!(R5_HOOK_INDEX_TREE)
+    );
+}
+
+#[test]
+fn it_should_hide_the_hook_git_variables_from_the_check_command_and_keep_the_others() {
+    let outside = TempDir::new().expect("the env dump directory is created");
+    let dump = outside.path().join("env.txt");
+    let fmt_toml = format!(
+        "blocking = true\nhow = \"Dumps the environment.\"\nrun = [\"sh\", \"-c\", \"env > {}\"]\ntimeout_secs = 60\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\nwhen = {{ event = \"before-commit\" }}\n",
+        dump.display()
+    );
+    let binary = BinaryRepo::with_fmt_check(&fmt_toml);
+    let git_dir = binary.path().join(".git");
+    let exec_path = binary.repo.git(&["--exec-path"]).trim().to_owned();
+    let path = std::env::var("PATH").expect("the test has a PATH");
+
+    let output = binary
+        .omhl(&["check", "run", "--event", "before-commit"])
+        .env("GIT_DIR", &git_dir)
+        .env("GIT_INDEX_FILE", git_dir.join("index"))
+        .env("GIT_WORK_TREE", binary.path())
+        .env("GIT_PREFIX", "")
+        .env("GIT_QUARANTINE_PATH", outside.path())
+        .env("GIT_AUTHOR_NAME", "Hook Author")
+        .env("GIT_EXEC_PATH", &exec_path)
+        .env("CARGO_HOME", "/opt/cargo-home")
+        .run();
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    let seen = std::fs::read_to_string(&dump).expect("the check dumped its environment");
+    let hidden: Vec<&str> = seen
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .filter(|name| {
+            [
+                "GIT_DIR",
+                "GIT_INDEX_FILE",
+                "GIT_WORK_TREE",
+                "GIT_PREFIX",
+                "GIT_QUARANTINE_PATH",
+            ]
+            .contains(name)
+        })
+        .collect();
+    let kept = [
+        "GIT_AUTHOR_NAME=Hook Author".to_owned(),
+        format!("GIT_EXEC_PATH={exec_path}"),
+        format!("PATH={path}"),
+        "CARGO_HOME=/opt/cargo-home".to_owned(),
+    ];
+    let missing: Vec<&String> = kept
+        .iter()
+        .filter(|wanted| !seen.lines().any(|line| line == wanted.as_str()))
+        .collect();
+    assert_eq!(
+        (hidden, missing),
+        (Vec::<&str>::new(), Vec::<&String>::new())
     );
 }

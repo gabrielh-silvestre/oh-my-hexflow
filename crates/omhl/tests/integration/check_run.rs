@@ -17,7 +17,9 @@ use omhl::app::action::{Action, Caller, CheckTarget};
 use omhl::app::error::AppError;
 use omhl::app::retry::RetryPolicy;
 use omhl::facade::{Omhl, OmhlDeps, SessionSource};
+use omhl::graphs;
 use omhl::mechanical::spec_digest;
+use omhl::native::NativeBase;
 use omhl::ports::blob::BlobStore;
 use omhl::probe::{HeadFacts, ProbeOutcome, TreeSource};
 use omhl::runner::{CommandRunner, RunError, RunErrorKind, RunReport, RunSpec};
@@ -45,7 +47,7 @@ const BYPRODUCT: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff6
 const LINT: &[&str] = &["cargo", "clippy"];
 const BUILD: &[&str] = &["cargo", "build"];
 const DOCS: &[&str] = &["cargo", "doc"];
-const BUSY_HINT: &str = "the database stayed locked for about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends";
+const BUSY_HINT: &str = "the database stayed locked for up to about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends";
 
 fn tree(fill: char) -> Snapshot {
     Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
@@ -566,6 +568,7 @@ fn it_should_attest_a_passing_check_with_the_head_commit() {
                 "exit_code": 0, "duration_ms": 1500, "timed_out": false, "truncated": false,
             }],
             "blocked": [],
+            "checks_planned": 1,
         })
     );
     let attestation = get(&mut app, &att("lint"));
@@ -1610,6 +1613,7 @@ fn it_should_run_without_recording_on_develop() {
                 "exit_code": 0, "duration_ms": 1500, "timed_out": false, "truncated": false,
             }],
             "blocked": [],
+            "checks_planned": 1,
         })
     );
     assert_eq!(received(&specs).len(), 1);
@@ -2047,4 +2051,218 @@ fn it_should_keep_the_commit_mark_silently_when_head_is_ambiguous_after_a_commit
 
     assert_eq!(output, json!({ "consumed": false }));
     assert_eq!(consumed.try_iter().count(), 0);
+}
+
+fn timed_out_lint() -> Response {
+    let timed_out = RunReport {
+        timed_out: true,
+        duration: Duration::from_millis(60_000),
+        ..report(None)
+    };
+
+    answer(LINT, Ok(timed_out))
+}
+
+/// Um `check run` do before-push com um runner que responde só `response`: o `FakeRunner` dá
+/// sempre a mesma resposta por argv, então cada tentativa precisa do seu.
+fn run_once(fx: &Fixture, response: Response) -> Result<Value, AppError> {
+    let (runner, _specs) = FakeRunner::new(vec![response]);
+    let probe = wi_probe();
+
+    run_pr(&mut fx.app(&probe, &runner))
+}
+
+fn stored_lint(fx: &Fixture) -> Value {
+    let (runner, _specs) = FakeRunner::new(vec![]);
+    let probe = wi_probe();
+
+    get(&mut fx.app(&probe, &runner), &att("lint"))
+}
+
+fn gate_question_passed(fx: &Fixture, label: &str) -> bool {
+    let probe = FakeProbe::clean(snap('a'));
+    let report = fx
+        .omhl(&probe)
+        .evaluate_delivery_gate(
+            &acme(),
+            &support::sid(W1),
+            &support::delivery_gate::snapshots(&snap('a'), &tree('c')),
+            &support::delivery_gate::all_native_enabled(),
+            &omhl::facade::WorkRequirements::none(),
+            false,
+            false,
+        )
+        .expect("the gate is evaluated");
+
+    report
+        .questions
+        .iter()
+        .find(|question| question.label == label)
+        .unwrap_or_else(|| panic!("the gate asks {label}"))
+        .passed
+}
+
+#[test]
+fn it_should_revise_a_failed_attestation_without_exit_code_to_passed_on_a_retry() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
+    run_once(&fx, timed_out_lint()).expect_err("the timeout fails the first run");
+
+    run_once(&fx, ok(LINT)).expect("the retry passes");
+
+    let stored = stored_lint(&fx);
+    assert_eq!(
+        (
+            stored["data"]["outcome"].clone(),
+            stored["data"]["exit_code"].clone()
+        ),
+        (json!("passed"), json!(0))
+    );
+}
+
+#[test]
+fn it_should_let_the_gate_read_the_retried_attestation_as_passed() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
+    run_once(&fx, timed_out_lint()).expect_err("the timeout fails the first run");
+    run_once(&fx, ok(LINT)).expect("the retry passes");
+
+    let passed = gate_question_passed(&fx, "checks.lint");
+
+    assert!(passed);
+}
+
+#[test]
+fn it_should_refuse_a_new_outcome_after_a_failed_run_with_exit_code_and_keep_the_revision() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
+    run_once(&fx, exit(LINT, 1)).expect_err("the first run fails");
+    let first = stored_lint(&fx)["record_id"].clone();
+
+    let error = run_once(&fx, ok(LINT)).expect_err("the new outcome is refused");
+
+    assert_eq!(
+        (
+            details(&error)[0]["code"].clone(),
+            stored_lint(&fx)["record_id"].clone()
+        ),
+        (json!("outcome-immutable"), first)
+    );
+}
+
+#[test]
+fn it_should_refuse_a_new_outcome_after_a_passed_run_and_keep_the_revision() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
+    run_once(&fx, ok(LINT)).expect("the first run passes");
+    let first = stored_lint(&fx)["record_id"].clone();
+
+    let error = run_once(&fx, exit(LINT, 1)).expect_err("the new outcome is refused");
+
+    assert_eq!(
+        (
+            details(&error)[0]["code"].clone(),
+            stored_lint(&fx)["record_id"].clone()
+        ),
+        (json!("outcome-immutable"), first)
+    );
+}
+
+#[test]
+fn it_should_refuse_a_new_outcome_once_a_retry_after_a_timeout_records_an_exit_code() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
+    run_once(&fx, timed_out_lint()).expect_err("the timeout fails the first run");
+    run_once(&fx, exit(LINT, 1)).expect_err("the retry fails with an exit code");
+
+    let error = run_once(&fx, ok(LINT)).expect_err("the new outcome is refused");
+
+    assert_eq!(details(&error)[0]["code"], json!("outcome-immutable"));
+}
+
+/// Check legado gravado direto no hexlog (a guarda recusa id fora de `checks.`); a listagem filtra
+/// pelo segmento `checks`, então só o id `checks` puro chega ao plano sem o prefixo `checks.`.
+fn seed_legacy_unprefixed_check(fx: &Fixture, id: &str) {
+    let native = NativeBase;
+    let mut hexlog = fx.raw.hexlog(
+        graphs::catalog().expect("the embedded catalogs build"),
+        &native,
+    );
+    let request = AppendRequest {
+        tenant: acme(),
+        author: loader_author(),
+        key: None,
+        items: vec![node_item(id, "check", run_data("before-push", true, LINT))],
+    };
+
+    hexlog
+        .append(&request)
+        .expect("the legacy check is accepted");
+}
+
+#[test]
+fn it_should_refuse_a_check_id_without_the_checks_prefix_as_spec_stale() {
+    let fx = Fixture::new();
+    seed_legacy_unprefixed_check(&fx, "checks");
+    let (runner, _specs) = FakeRunner::new(vec![]);
+    let probe = wi_probe();
+    let mut app = fx.app(&probe, &runner);
+
+    let error = run_pr(&mut app).expect_err("the unprefixed check is not run");
+
+    assert_eq!(
+        (json!(error.code()), details(&error)[0]["code"].clone()),
+        (json!("check-not-run"), json!("spec-stale"))
+    );
+}
+
+#[test]
+fn it_should_not_warn_check_orphaned_for_a_check_id_without_the_checks_prefix() {
+    let fx = Fixture::new();
+    seed_legacy_unprefixed_check(&fx, "checks");
+    let (runner, _specs) = FakeRunner::new(vec![]);
+    let probe = wi_probe();
+    let mut app = fx.app(&probe, &runner);
+
+    let error = run_pr(&mut app).expect_err("the unprefixed check is not run");
+
+    assert!(
+        !error.to_json().to_string().contains("check-orphaned"),
+        "error: {}",
+        error.to_json()
+    );
+}
+
+#[test]
+fn it_should_keep_a_timed_out_check_run_attestation_when_a_revision_without_spec_digest_arrives() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
+    run_once(&fx, timed_out_lint()).expect_err("the timeout fails the first run");
+    let stored = stored_lint(&fx);
+    let probe = FakeProbe::clean(snap('a'));
+    let base = support::omhl::record_id_of(&mut fx.omhl(&probe), &att("lint"));
+    let mut data = stored["data"].clone();
+    data["outcome"] = json!("passed");
+    data["ok"] = json!(true);
+    data["exit_code"] = json!(0);
+    data["timed_out"] = json!(false);
+    data.as_object_mut()
+        .expect("the data is an object")
+        .remove("spec_digest");
+    let item = with_snapshot(
+        support::omhl::revision_item(&att("lint"), "attestation", data, &base),
+        &snap('a'),
+    );
+
+    let refused = fx.omhl(&probe).append(&AppendRequest {
+        tenant: acme(),
+        author: executor_author(),
+        key: None,
+        items: vec![item],
+    });
+
+    assert_eq!(
+        (refused.is_err(), stored_lint(&fx)["record_id"].clone()),
+        (true, stored["record_id"].clone())
+    );
 }

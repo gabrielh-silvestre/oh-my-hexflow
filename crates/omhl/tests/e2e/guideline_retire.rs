@@ -5,6 +5,7 @@ use std::fs;
 use serde_json::{Value, json};
 use support::child::{Cmd, omhl_json};
 use support::ext::ExtTree;
+use support::git::publish_origin_main;
 use support::guideline_retire::{BRIEF, TONE};
 use support::project::Project;
 
@@ -38,6 +39,7 @@ fn it_should_retire_a_guideline_with_its_successor_from_the_command_line() {
     let project = loaded_project();
     fs::remove_file(project.dir().join(".omhl/guidelines/tone.toml"))
         .expect("the guideline file is removed");
+    publish_origin_main(project.dir());
 
     let output = omhl_in(&project, &["guideline", "retire", TONE, "--by", BRIEF]).run();
 
@@ -51,6 +53,7 @@ fn it_should_retire_a_guideline_with_its_successor_from_the_command_line() {
 #[test]
 fn it_should_refuse_from_the_command_line_while_the_toml_file_exists() {
     let project = loaded_project();
+    publish_origin_main(project.dir());
 
     let output = omhl_in(&project, &["guideline", "retire", TONE]).run();
 
@@ -58,4 +61,102 @@ fn it_should_refuse_from_the_command_line_while_the_toml_file_exists() {
     let error = json_line(&output.stderr)["error"].clone();
     assert_eq!(error["code"], json!("guideline-not-orphaned"));
     assert_eq!(error["details"][0]["path"], json!("/id"));
+}
+
+#[test]
+fn it_should_print_origin_main_unreadable_in_the_default_text_of_guideline_retire() {
+    let project = loaded_project();
+    fs::remove_file(project.dir().join(".omhl/guidelines/tone.toml"))
+        .expect("the guideline file is removed");
+
+    let output = support::child::omhl(&["guideline", "retire", TONE])
+        .cwd(project.dir())
+        .xdg(project.xdg())
+        .run();
+
+    assert!(
+        output.stderr.starts_with("✘ origin-main-unreadable · "),
+        "stderr: {}",
+        output.stderr
+    );
+}
+
+// Raiz do omhl em `sub/` de um repositório git
+
+const MANUAL_CHECK_TOML: &str =
+    "blocking = true\nhow = \"Review by hand\"\n\n[when]\nevent = \"before-commit\"\n";
+
+/// Repositório git na pasta do projeto com a raiz do omhl em `sub/`, com `rel` carregado.
+fn nested_root_with(rel: &str, toml: &str) -> (Project, std::path::PathBuf) {
+    let project = Project::new("acme");
+    let sub = project.dir().join("sub");
+    fs::create_dir_all(&sub).expect("the nested root is created");
+    fs::copy(project.dir().join(".omhl.toml"), sub.join(".omhl.toml"))
+        .expect("the marker is copied");
+    ExtTree::at(&sub).file(rel, toml);
+    let loaded = omhl_json(&["load"]).cwd(&sub).xdg(project.xdg()).run();
+    assert_eq!(loaded.code, Some(0), "load stderr: {}", loaded.stderr);
+
+    (project, sub)
+}
+
+fn retire_in(project: &Project, sub: &std::path::Path, args: &[&str]) -> Value {
+    let output = omhl_json(args).cwd(sub).xdg(project.xdg()).run();
+    if output.code == Some(0) {
+        return json!("retired");
+    }
+
+    json_line(&output.stderr)["error"]["code"].clone()
+}
+
+#[test]
+fn it_should_refuse_a_guideline_retire_under_a_nested_root_while_origin_main_has_the_file() {
+    let (project, sub) = nested_root_with(".omhl/guidelines/tone.toml", TONE_TOML);
+    publish_origin_main(project.dir());
+    fs::remove_file(sub.join(".omhl/guidelines/tone.toml")).expect("the file is removed");
+
+    let code = retire_in(&project, &sub, &["guideline", "retire", TONE]);
+
+    assert_eq!(code, json!("guideline-not-orphaned"));
+}
+
+#[test]
+fn it_should_retire_a_guideline_under_a_nested_root_when_the_file_is_gone_everywhere() {
+    let (project, sub) = nested_root_with(".omhl/guidelines/tone.toml", TONE_TOML);
+    fs::remove_file(sub.join(".omhl/guidelines/tone.toml")).expect("the file is removed");
+    publish_origin_main(project.dir());
+
+    let code = retire_in(&project, &sub, &["guideline", "retire", TONE]);
+
+    assert_eq!(code, json!("retired"));
+}
+
+#[test]
+fn it_should_refuse_a_check_retire_under_a_nested_root_while_origin_main_has_the_file() {
+    let (project, sub) = nested_root_with(".omhl/checks/gate.toml", MANUAL_CHECK_TOML);
+    publish_origin_main(project.dir());
+    fs::remove_file(sub.join(".omhl/checks/gate.toml")).expect("the file is removed");
+
+    let code = retire_in(
+        &project,
+        &sub,
+        &["check", "retire", "checks.gate", "--owner-override"],
+    );
+
+    assert_eq!(code, json!("check-not-orphaned"));
+}
+
+#[test]
+fn it_should_retire_a_check_under_a_nested_root_when_the_file_is_gone_everywhere() {
+    let (project, sub) = nested_root_with(".omhl/checks/gate.toml", MANUAL_CHECK_TOML);
+    fs::remove_file(sub.join(".omhl/checks/gate.toml")).expect("the file is removed");
+    publish_origin_main(project.dir());
+
+    let code = retire_in(
+        &project,
+        &sub,
+        &["check", "retire", "checks.gate", "--owner-override"],
+    );
+
+    assert_eq!(code, json!("retired"));
 }

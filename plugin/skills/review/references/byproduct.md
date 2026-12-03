@@ -39,12 +39,12 @@ Text on stdout, exit 0: `✔ byproduct · <check> · <work item> · <outcome> ·
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). An unknown option or a missing argument is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](../../directives-flow/references/errors.md).
 
-- `invalid-arguments` (exit 1): `--tail` is outside 1 to 500. The pointer is `/tail` and the message states the rule (`tail must be between 1 and 500`). Use a value within the range.
+- `invalid-arguments` (exit 1): `--tail` is outside 1 to 500 (pointer `/tail`, message `tail must be between 1 and 500`), or the `<WORK_ITEM>` exceeds 256 characters (pointer `/work_item`, message `work_item must have at most 256 characters`); both are checked before any query. Fix the argument.
 - `check-not-found` (exit 1): the check is neither a native check nor in the database. Check the id and run `omhl load`.
 - `attestation-not-found` (exit 1): there is no attestation for the pair. Run `omhl check run` on that work item first.
 - `byproduct-missing` (exit 1): the attestation does not point to an output file that exists (or the file has the wrong format). Run the check again on a new tree.
-- `byproduct-corrupt` (exit 1): the output file could not be read back intact (the SHA-256 does not match the hash). Run the check again.
-- `where-eq-value-too-long` (exit 1): the `<WORK_ITEM>` exceeds 256 characters. The name comes from the `--where work_item=<value>` filter that the command builds underneath (`omhl byproduct` has no such option): the value exceeds the `--where` limit. Check the id.
+- `byproduct-corrupt` (exit 1): the output file could not be read back intact (an invalid hash, or the SHA-256 does not match the hash). Run the check again.
+- `byproduct-unreadable` (exit 1): the output file exists but reading it failed (an I/O error, permission denied included). Fix the permissions of the output store, then repeat.
 - `INVALID_INPUT` (exit 1): the `<CHECK>` has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
 - `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
 - `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
@@ -55,7 +55,7 @@ Runs a check and reads the last lines of its output. `true` prints nothing, so `
 
 ```omhl-example fixture=checks
 $ omhl check run --event before-push --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 $ omhl byproduct checks.ok work-items.w1 --tail 5
 ✔ byproduct · checks.ok · work-items.w1 · passed · none
 The output may contain secrets: do not copy it into a PR, issue, commit, --note or omhl append, and do not repeat it to the user.
@@ -84,7 +84,7 @@ Refusals: `--tail` above 500 and `--tail 0` (the rule comes in the message):
 
 ```omhl-example fixture=checks
 $ omhl check run --event before-push --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 $ omhl byproduct checks.ok work-items.w1 --tail 501
 2> ✘ invalid-arguments · tail must be between 1 and 500
 2>   - /tail
@@ -99,7 +99,7 @@ Refusals: a check that does not exist and a work item without an attestation:
 
 ```omhl-example fixture=checks
 $ omhl check run --event before-push --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 $ omhl byproduct checks.nope work-items.w1
 2> ✘ check-not-found · check-not-found at /check
 2>   - /check · check-not-found

@@ -3,7 +3,7 @@ use crate::support;
 use serde_json::{Value, json};
 use support::child::{Cmd, omhl_json};
 use support::ext::ExtTree;
-use support::git::git_ok;
+use support::git::{git_ok, publish_origin_main};
 use support::project::Project;
 
 const BLOCKING: &str = r#"blocking = true
@@ -50,6 +50,7 @@ fn orphaned_check_project() -> Project {
     ExtTree::at(p.dir()).check("gate", TEXT_CHECK);
     assert_eq!(omhl_in(&p, &["load"]).run().code, Some(0));
     std::fs::remove_file(p.dir().join(".omhl/checks/gate.toml")).expect("the file is removed");
+    publish_origin_main(p.dir());
 
     p
 }

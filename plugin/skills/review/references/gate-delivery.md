@@ -79,7 +79,7 @@ $ omhl attest checks.run-tests work-items.w1 --outcome passed
 $ omhl attest checks.ci-green-before-merge work-items.w1 --outcome passed
 ✔ attest · checks.ci-green-before-merge · work-items.w1 · passed · snapshot <snapshot>
 $ omhl check run --event before-push --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":"<ms>","exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":"<ms>","exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 $ omhl gate-delivery work-items.w1
 ✘ gate-delivery · delivery · not passed · 9 questions · 1 failed
 ✔ checks.run-tests · occurred · matched 1

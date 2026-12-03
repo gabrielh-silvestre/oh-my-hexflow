@@ -503,6 +503,40 @@ fn it_should_answer_byproduct_corrupt_when_the_blob_bytes_do_not_match_its_hash(
 }
 
 #[test]
+fn it_should_answer_byproduct_unreadable_when_the_blob_file_cannot_be_read() {
+    let fixture = Fixture::new();
+    let blob = put_bsmall(&fixture);
+    fixture.attest('a', W1, "failed", &blob);
+    let file = fixture.blob_file(&blob);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000))
+        .expect("the blob file loses its read permission");
+    if fs::read(&file).is_ok() {
+        eprintln!("skipped: the blob file stays readable without permission (root or no chmod)");
+        return;
+    }
+
+    let output = fixture.omhl(&["byproduct", CHECK, W1]);
+
+    assert_eq!(
+        failure(&output)["error"]["code"],
+        json!("byproduct-unreadable")
+    );
+}
+
+#[test]
+fn it_should_reject_a_long_work_item_before_looking_up_the_check() {
+    let fixture = Fixture::new();
+    let long_work_item = format!("work-items.{}", "a".repeat(246));
+
+    let output = fixture.omhl(&["byproduct", "checks.nope", &long_work_item]);
+
+    assert_eq!(
+        failure(&output)["error"]["code"],
+        json!("invalid-arguments")
+    );
+}
+
+#[test]
 fn it_should_keep_the_attestation_valid_when_the_blob_is_gone() {
     let fixture = Fixture::new();
     let blob = put_bsmall(&fixture);
@@ -573,13 +607,14 @@ fn it_should_pick_the_attestation_with_the_highest_sequence() {
 #[test]
 fn it_should_reject_a_work_item_above_256_characters() {
     let fixture = Fixture::new();
-    let long_work_item = format!("work-items.{}", "a".repeat(256));
+    let long_work_item = format!("work-items.{}", "a".repeat(246));
 
     let output = fixture.omhl(&["byproduct", CHECK, &long_work_item]);
 
+    let error = &failure(&output)["error"];
     assert_eq!(
-        failure(&output)["error"]["details"][0]["code"],
-        json!("where-eq-value-too-long")
+        (error["code"].clone(), error["details"][0]["path"].clone()),
+        (json!("invalid-arguments"), json!("/work_item"))
     );
 }
 
@@ -684,4 +719,47 @@ fn it_should_not_prune_when_an_option_comes_before_the_prune_word() {
 
     assert_eq!(output.code, Some(2), "stderr: {}", output.stderr);
     assert!(fixture.blob_file(B1000_SHA).exists());
+}
+
+fn text_byproduct(fixture: &Fixture, args: &[&str]) -> Output {
+    omhl(args)
+        .cwd(fixture.project.dir())
+        .xdg(fixture.project.xdg())
+        .run()
+}
+
+#[test]
+fn it_should_print_byproduct_unreadable_in_the_default_text() {
+    let fixture = Fixture::new();
+    let blob = put_bsmall(&fixture);
+    fixture.attest('a', W1, "failed", &blob);
+    let file = fixture.blob_file(&blob);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000))
+        .expect("the blob file loses its read permission");
+    if fs::read(&file).is_ok() {
+        eprintln!("skipped: the blob file stays readable without permission (root or no chmod)");
+        return;
+    }
+
+    let output = text_byproduct(&fixture, &["byproduct", CHECK, W1]);
+
+    assert!(
+        output.stderr.starts_with("✘ byproduct-unreadable · "),
+        "stderr: {}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_print_invalid_arguments_at_work_item_in_the_default_text() {
+    let fixture = Fixture::new();
+    let long_work_item = format!("work-items.{}", "a".repeat(246));
+
+    let output = text_byproduct(&fixture, &["byproduct", CHECK, &long_work_item]);
+
+    assert!(
+        output.stderr.starts_with("✘ invalid-arguments · ") && output.stderr.contains("/work_item"),
+        "stderr: {}",
+        output.stderr
+    );
 }

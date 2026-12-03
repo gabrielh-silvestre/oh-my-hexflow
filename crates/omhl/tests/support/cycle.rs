@@ -14,7 +14,7 @@ use tempfile::TempDir;
 use super::child::{Cmd, omhl};
 use super::delivery_gate::ALL_NATIVE_CHECKS;
 use super::ext::ExtTree;
-use super::git::{commit_marker, git_ok};
+use super::git::{commit_marker, git_ok, publish_origin_main};
 use super::inproc::run_inproc;
 use super::omhl::typed_work_item_data;
 use super::project::Project;
@@ -199,6 +199,7 @@ pub fn retire_check() -> Project {
     run_ok(&project, &["load"], "");
     fs::remove_file(project.dir().join(".omhl/checks/ledger-audit.toml"))
         .expect("the check file is removed");
+    publish_origin_main(project.dir());
 
     project
 }
@@ -218,6 +219,7 @@ pub fn retire_guidelines() -> Project {
     run_ok(&project, &["load"], "");
     fs::remove_file(project.dir().join(".omhl/guidelines/brief-tone.toml"))
         .expect("the guideline file is removed");
+    publish_origin_main(project.dir());
 
     project
 }
@@ -758,6 +760,7 @@ pub fn load_full() -> Project {
 
     let checks = project.dir().join(".omhl/checks");
     fs::remove_file(checks.join("payroll-retire.toml")).expect("the file is removed");
+    publish_origin_main(project.dir());
     run_ok(
         &project,
         &[

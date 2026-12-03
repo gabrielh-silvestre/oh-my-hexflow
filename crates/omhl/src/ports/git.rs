@@ -237,6 +237,11 @@ impl GitProbe {
         Ok(output.stdout)
     }
 
+    /// Posição do diretório da sonda dentro do repositório, como `sub/` (vazia na raiz).
+    pub fn show_prefix(&self) -> Result<String, ProbeError> {
+        self.line(&["rev-parse", "--show-prefix"])
+    }
+
     fn line(&self, args: &[&str]) -> Result<String, ProbeError> {
         text_line(self.run_ok(self.git(args))?)
     }

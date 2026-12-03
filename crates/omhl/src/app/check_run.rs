@@ -39,7 +39,7 @@ const CUT_OUTPUT_NOTE: &str = "output was cut at 4 MiB; the rule could not be ch
 const TAIL_LINES: usize = 20;
 const TAIL_LINE_CHARS: usize = 500;
 const NON_BLOCKING_PREFIX: &str = "non-blocking: ";
-const BUSY_HINT: &str = "the database stayed locked for about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends";
+const BUSY_HINT: &str = "the database stayed locked for up to about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends";
 const OUTCOME_IMMUTABLE_HINT: &str = "this snapshot already has the stored outcome for this check; change the tree to get a new verdict";
 const SNAPSHOT_REFUSED_HINT: &str =
     "the index changed while the command ran; do not stage during a hook, then run again";
@@ -55,13 +55,24 @@ const OUTPUT_STORED_HINT: &str = "a check that passed with a warning keeps its o
 const ORPHANED_HINT: &str = "the check file is missing in this working tree; if this branch or worktree predates the check, rebase it onto main (or restore the file); omhl check retire <check-id> is permanent for every clone and branch (the id never comes back), so run it only after the file removal is merged";
 const PUSH_TO_MAIN_HINT: &str = "main receives no direct pushes; open a pull request";
 const PUSH_INPUT_HINT: &str = "the pre-push input needs four fields per line; run git push again";
-/// Variáveis que o git exporta para um hook e que apontariam o comando para o índice do hook.
-const HOOK_GIT_ENV: [&str; 5] = [
-    "GIT_INDEX_FILE",
+/// `git rev-parse --local-env-vars` do git 2.43.0 mais GIT_QUARANTINE_PATH: lista fixa para não chamar o git a cada run.
+const HOOK_GIT_ENV: [&str; 16] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
     "GIT_DIR",
-    "GIT_PREFIX",
     "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
     "GIT_COMMON_DIR",
+    "GIT_QUARANTINE_PATH",
 ];
 
 type MissError = fn(Vec<CheckDetail>) -> AppError;
@@ -122,8 +133,13 @@ impl Engine<'_> {
         self.prune_quietly();
         let (event, planned) = self.plan_target(target)?;
         let checks_planned = planned.len();
+        // Id sem o prefixo de check não tem arquivo possível: segue para a falta spec-stale, não órfão.
         let (mut planned, orphans): (Vec<_>, Vec<_>) = planned.into_iter().partition(|check| {
-            extension_file_exists(ExtensionKind::Check, &root, check.id.as_str())
+            !check
+                .id
+                .as_str()
+                .starts_with(ExtensionKind::Check.id_prefix())
+                || extension_file_exists(ExtensionKind::Check, &root, check.id.as_str())
         });
         let native_planned = self.plan_native_run(&event);
         let checks_planned = checks_planned + native_planned.len();
@@ -1028,11 +1044,11 @@ fn finish(
         "recorded": scope.work_item.is_some(),
         "results": tally.outputs,
         "blocked": summary.blocked,
+        "checks_planned": checks_planned,
     });
     let mut warnings = native_warnings;
     if checks_planned == 0 {
-        // Evento sem check no banco sai com 0, mas o aviso evita confundir vazio com aprovado.
-        output["checks_planned"] = json!(0);
+        // O aviso evita confundir vazio com aprovado.
         warnings.push(json!({ "code": "no-checks-for-event" }));
     }
     if let Some(work_item) = scope.work_item {

@@ -26,7 +26,7 @@ The default is the `agent` text, in English, with no color or ANSI sequence. Wit
 
 On success, the text goes to stdout, with exit 0 when no blocking check failed:
 
-- The first line carries the event, the work item and whether the attestation was recorded: `✔ before-push · work-items.w1 · recorded (git-commit 1a2b3c4)`. The part in parentheses is the snapshot type and the first 7 characters of the id (`git-tree` in `before-commit`, `git-commit` in the others); it disappears when there is no snapshot. On `develop` the line says `not recorded`.
+- The first line carries the event, the work item and whether the attestation was recorded: `✔ before-push · work-items.w1 · recorded (git-commit 1a2b3c4) · 1 planned`. The last part is the number of planned checks, `0` included. The part in parentheses is the snapshot type and the first 7 characters of the id (`git-tree` in `before-commit`, `git-commit` in the others); it disappears when there is no snapshot. On `develop` the line says `not recorded`.
 - Each check has one line, in the order of the JSON: the icon (`✔` passed, `⚠` passed with warning, `✘` failed), the id, `concern/variant` when the check declares them, the outcome and the duration (`12ms`). Notes in parentheses mark `non-blocking`, `exit N`, `timed out` and `truncated`.
 - Each warning has a line of its own with the action to take: `no-checks-for-event` (no check planned for the event, which is not a pass), `check-orphaned` (the check file was deleted, so it did not run) and `output-stored` (a `passed_with_warning` check recorded: the warning carries `check`, `work_item` and the command `omhl byproduct <check> <work-item> --tail 40` that reads the stored output; it does not come out on `passed`, on `failed` or on `develop`, where nothing is recorded).
 - The last line says nothing was blocked and the next step: `Nothing blocked. Next: go on with the push.` (or the commit, or the merge).
@@ -40,7 +40,7 @@ On the `checks-failed` failure, the text goes to stderr, with exit 1:
 
 The other errors go to stderr, also as text, with exit 1 (or today's exit): `✘ <code> · <message>`, one line per detail (`- <code> at <path>`) and, when the JSON carries them, the `kind`, the check, the cause, the `hint` and the next step.
 
-With `--format json`, the output is one line on stdout: `event`, `work_item`, `recorded`, `snapshot` (`git-tree` in `before-commit`, `git-commit` in the others), `results` and `blocked`. Each item of `results` carries `check`, `blocking`, `outcome` (`passed`, `passed_with_warning` or `failed`), `ok`, `exit_code`, `duration_ms`, `timed_out` and `truncated`, plus `concern` and `variant` when the check declares them. The command's full output is stored; read it with `omhl byproduct`. At the start of each run the command also deletes, silently and at most once a day, the stored outputs older than 7 days that no live attestation uses ([byproduct-prune.md](byproduct-prune.md)). An event with no check in the database exits 0 with `checks_planned: 0` and the warning `no-checks-for-event`. A check whose file was deleted from the tree becomes a `check-orphaned` warning and does not run. The outcome of a snapshot is immutable: repeating the command on the same tree returns the recorded outcome.
+With `--format json`, the output is one line on stdout: `event`, `work_item`, `recorded`, `snapshot` (`git-tree` in `before-commit`, `git-commit` in the others), `results`, `blocked` and `checks_planned` (the number of planned checks, always present, `0` included). Each item of `results` carries `check`, `blocking`, `outcome` (`passed`, `passed_with_warning` or `failed`), `ok`, `exit_code`, `duration_ms`, `timed_out` and `truncated`, plus `concern` and `variant` when the check declares them. The command's full output is stored; read it with `omhl byproduct`. At the start of each run the command also deletes, silently and at most once a day, the stored outputs older than 7 days that no live attestation uses ([byproduct-prune.md](byproduct-prune.md)). An event with no check in the database exits 0 with `checks_planned: 0` and the warning `no-checks-for-event`. A check whose id lacks the `checks.` prefix fails with the `spec-stale` miss, not as an orphan. A check whose file was deleted from the tree becomes a `check-orphaned` warning and does not run. The outcome of a snapshot is immutable: repeating the command on the same tree returns the recorded outcome. The exception is a `failed` without `exit_code` (deadline cut or signal): the next run on the same tree records a new revision of the same attestation, and the gate reads its outcome.
 
 ## Errors
 
@@ -50,7 +50,7 @@ An error goes to stderr with exit 1: text by default, a JSON line with `--format
 - `check-not-run` (exit 1): a problem prevented the verdict, and nothing was recorded for the check. Each `details` carries the reason and a `context.kind`: `spawn-failed` (the `run` binary does not exist in git's `PATH`: `context.kind` `spawn-not-found`; no permission to execute it: `spawn-permission-denied`), `spec-stale` (the TOML diverges from the database: run `omhl load`), `spec-invalid`, `command-changed-tree` (the check changed the tree: keep it read-only) or `not-run` (the remaining check did not run). Follow the context's `hint` and repeat.
 - `attestation-refused` (exit 1): the recording was refused, by the guard or by the environment's session. The detail `outcome-immutable` says the same snapshot already has another outcome: change the tree (a new commit) for a new verdict. Other reasons: `snapshot-tree-mismatch` and `snapshot-dirty` (do not stage during the hook), `work-item-closed`, `probe-failed`.
 - `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the marker `outside-claude-code`; nothing is recorded and the error does not show the value. It only appears as a detail of `attestation-refused`: the command of the first planned check already ran, and the others do not run. Remove the variable or run `omhl` in a Claude Code session.
-- `attestation-not-recorded` (exit 1): the database was locked or failed to record after the command. The verdict was computed and not recorded: repeat the same command.
+- `attestation-not-recorded` (exit 1): the database was locked or failed to record after the command; on a lock, `omhl` retries for up to about 74 seconds first. The verdict was computed and not recorded: repeat the same command.
 - `check-not-found` (exit 1): the `--check` does not exist in the database. Check the id and run `omhl load`; for a native disabled in both declarations the error carries a `next_step` to enable it in `[native] checks` of `.omhl/workflow.toml`.
 - `check-not-mechanical` (exit 1): the `--check` points to a manual check, without `run`. Whoever records its outcome is `omhl attest`.
 - `unsupported-platform`: the system is not Linux. Run on Linux or WSL.
@@ -75,15 +75,15 @@ Runs the `before-push` event (one check passes), then `before-merge` (no mechani
 
 ```omhl-example fixture=checks
 $ omhl check run --event before-push
-✔ before-push · work-items.w1 · recorded (git-commit <snapshot>)
+✔ before-push · work-items.w1 · recorded (git-commit <snapshot>) · 1 planned
   ✔ checks.ok passed 12ms
 Nothing blocked. Next: go on with the push.
 $ omhl check run --event before-merge
-✔ before-merge · work-items.w1 · recorded
+✔ before-merge · work-items.w1 · recorded · 0 planned
 ⚠ no-checks-for-event: no check is planned for before-merge, so nothing ran and this is not a pass. Next: add a mechanical check for this event if one is expected.
 Nothing blocked. Next: go on with the merge.
 $ omhl check run --check checks.ok
-✔ before-push · work-items.w1 · recorded (git-commit <snapshot>)
+✔ before-push · work-items.w1 · recorded (git-commit <snapshot>) · 1 planned
   ✔ checks.ok passed 12ms
 Nothing blocked. Next: go on with the push.
 ```
@@ -92,11 +92,11 @@ The same three commands with `--format json`:
 
 ```omhl-example fixture=checks
 $ omhl check run --event before-push --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 $ omhl check run --event before-merge --format json
 {"blocked":[],"checks_planned":0,"event":"before-merge","recorded":true,"results":[],"snapshot":null,"warnings":[{"code":"no-checks-for-event"}],"work_item":"work-items.w1"}
 $ omhl check run --check checks.ok --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":12,"exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 ```
 
 Refusals: a check that does not exist and a manual check (without `run`):
@@ -135,7 +135,7 @@ A **non-blocking** check that fails does **not** fail the command: it exits 0, a
 
 ```omhl-example fixture=soft-check
 $ omhl check run --event before-push --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":false,"check":"checks.soft","duration_ms":12,"exit_code":1,"ok":false,"outcome":"failed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":false,"check":"checks.soft","duration_ms":12,"exit_code":1,"ok":false,"outcome":"failed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 ```
 
 Refusal: a dirty tree in `before-push` (the fixture leaves the file `notes.txt` uncommitted). First the text, then the JSON:

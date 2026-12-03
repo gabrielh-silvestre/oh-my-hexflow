@@ -4,6 +4,7 @@ use hexlog::{
 use serde_json::{Value, json};
 
 use super::action::Caller;
+use super::check_retire::file_on_origin_main;
 use super::engine::{Engine, parse_at, require_project_root};
 use super::error::AppError;
 use crate::extensions::collect::extension_file_exists;
@@ -21,7 +22,9 @@ impl Engine<'_> {
         let node = self
             .current_guideline(&id)?
             .ok_or_else(|| AppError::guideline_not_found("/id"))?;
-        if extension_file_exists(ExtensionKind::Guideline, &root, id.as_str()) {
+        if extension_file_exists(ExtensionKind::Guideline, &root, id.as_str())
+            || file_on_origin_main(ExtensionKind::Guideline, &root, &id, "/id")?
+        {
             return Err(AppError::guideline_not_orphaned("/id"));
         }
         let successor = by.map(|by| self.successor(&id, by)).transpose()?;
