@@ -153,7 +153,7 @@ Se o timeout estourar muitas vezes, revise o valor. A imutabilidade do `failed` 
 
 ### Medição fria no CI
 
-A medição fria sai do job `cold` de [cold.yml](../.github/workflows/cold.yml), em todo pull request. Ele substitui o procedimento manual, que ocupava a máquina de desenvolvimento por muito tempo, e mede no runner, que é outra máquina. O resumo do job mostra, por check, o tempo frio de cada rodada, o orçamento frio e o `timeout_secs` do TOML.
+A medição fria sai do job `cold` de [cold.yml](../.github/workflows/cold.yml), em todo pull request, só até os quatro orçamentos estarem calibrados; depois o job sai do repositório. Ele substitui o procedimento manual, que ocupava a máquina de desenvolvimento por muito tempo, e mede no runner, que é outra máquina. O resumo do job mostra, por check, o tempo frio de cada rodada, o orçamento frio e o `timeout_secs` do TOML.
 
 O job reprova só quando a pior rodada fria válida de um check passa do orçamento frio dele, declarado uma vez em `COLD_BUDGET_SECS` no workflow e separado do `timeout_secs`. Uma rodada que sai com erro fica fora da conta. Cada orçamento é a pior rodada fria no runner × 1,3, a mesma regra dos prazos incrementais; um check ainda sem rodada acima do provisório fica com o valor provisório até o job publicar mais rodadas. A medição parcial da issue #15, na máquina de desenvolvimento, serve de referência:
 

@@ -65,6 +65,7 @@ jobs:
                           shown = "not measured"
                           print(f"::warning::{name} exited {code} in round {round_number}")
                       summary.write(f"| {round_number} | `{name}` | {shown} | {code} |\n")
+                      print(f"cold round {round_number} {name}: {shown} (exit {code})")
               summary.write("\n| Check | Worst cold (s) | Cold budget (s) | timeout_secs |\n| --- | --- | --- | --- |\n")
               for name, budget in budgets.items():
                   timeout = checks[name].get("timeout_secs", "-")
