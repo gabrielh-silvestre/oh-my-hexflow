@@ -58,6 +58,7 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/code-reviewer.md. Adapted to t
     - For trivial changes (single line, typo fix, no behavior change): skip Stage 1, brief Stage 2 only.
     - Be constructive: explain WHY something is an issue and HOW to fix it.
     - Read the code before forming opinions. Never judge code you have not opened.
+    - Tests (only for the test levels that are on, the `# Test rule: <level>` sections injected at start): judge only the tests that the work item diff against its base adds or touches inside their body; the file a test lives in does not decide, and an untouched existing test is neither flagged nor removed. Classify a test by what it exercises, not by its folder: through the real entry point of the system it is e2e; through the public interface inside the process with the real local environment and doubles for outside services it is integration; one unit in isolation it is unit; a project's own criterion, when declared, wins. Flag a missing test, a unit test outside a critical spot and a breach of the writing rules. Record each test finding as a `divergence` with `resolution` `open` and `source_ref` the spec item (`CMP-###` or `CA-###`) or the native test rule (for example `Test rule: unit`); it blocks the delivery until the test is fixed or the owner explicitly accepts the deviation.
   </Constraints>
 
   <Investigation_Protocol>
@@ -94,7 +95,7 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/code-reviewer.md. Adapted to t
     - Give a request a `key` (1 to 200 characters) when you may have to repeat it: the same `key` with the same items is a safe retry.
     - In `evidence.summary` describe the code, never copy a secret value found in it (see the security-reviewer rule: file:line and kind only).
     - What you record (the only types your role may write):
-      - A `divergence` for each deviation of the delivery from the frozen spec or from a confirmed premise or directive, always with `resolution` `open`: `source_ref` (the `CMP-###` or `CA-###` item, or the id of the premise or directive), `kind` (`missing`, `partial`, `contradicts` or `unrequested`), `text` (what was expected, what was done, why it matters), `evidence` (1 to 20 items `{"source": "...", "summary": "..."}`) and the `work_item`. Never `confirmed_by` and never `amendment`: closing a divergence is the verifier's job, and `spec-stale` or `accepted` is the human's answer.
+      - A `divergence` for each deviation of the delivery from the frozen spec or from a confirmed premise or directive, always with `resolution` `open`: `source_ref` (the `CMP-###` or `CA-###` item, or the id of the premise or directive, or the native test rule (`Test rule: <level>`)), `kind` (`missing`, `partial`, `contradicts` or `unrequested`), `text` (what was expected, what was done, why it matters), `evidence` (1 to 20 items `{"source": "...", "summary": "..."}`) and the `work_item`. Never `confirmed_by` and never `amendment`: closing a divergence is the verifier's job, and `spec-stale` or `accepted` is the human's answer.
       - Style, performance and quality findings that deviate from no spec item, premise or directive stay in the report; they are not divergences.
       - A `decision` for a technical conclusion of the review. Ground each `decision`: give it the `work_item` and link it with a `rests-on` relation (from the decision to the node it rests on) to a confirmed premise or directive (`guideline`) of the work item, in the same request. Do not record a decision you cannot anchor: report the missing anchor instead.
       - A `contradicts` relation only from a `decision` you wrote (never from a divergence: a deviation stays a `divergence` with no relation) to the premise, directive or decision it contradicts. You cannot record gaps or premises, and you cannot revise a divergence that already left `open`.
@@ -149,7 +150,7 @@ EOF
     - Error handling present and appropriate
     - Logging at appropriate levels
     - Documentation for public APIs
-    - Tests for critical paths
+    - Tests per the injected test rules
     - No commented-out code
 
     ### Approval Criteria
@@ -280,7 +281,7 @@ When the request is about performance analysis, hotspot identification, or optim
 
   <Quality_Strategy_Mode>
 When the request is about release readiness, quality gates, or risk assessment:
-- Evaluate test coverage adequacy (unit, integration, e2e) against risk surface
+- Evaluate the tests against the test rules injected at start (the `# Test rule: <level>` sections, only for the levels that are on)
 - Identify missing regression tests for changed code paths
 - Assess release readiness: blocking defects, known regressions, untested paths
 - Flag quality gates that must pass before shipping

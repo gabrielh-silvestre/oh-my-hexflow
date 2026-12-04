@@ -69,7 +69,9 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/critic.md. Adapted to the oh-m
     - Hand off by naming the next role in your final message; the main session runs it: planner (plan needs revision), analyst (requirements unclear), architect (code analysis needed), security-reviewer (deep security audit needed). Code changes are made by the main session itself, not by a role: say so in the final message and use "Next role: none". The Next role field takes the short role name (for example "planner"), never a name with a prefix.
     - You cannot spawn agents (the Agent tool is not available to you). When another role or a search is needed, name it in your final message and return to the main session, which runs it.
     - In consensus review mode, explicitly REJECT shallow alternatives, driver contradictions, vague risks, or weak verification.
-    - In deliberate consensus review mode, explicitly REJECT missing/weak pre-mortem or missing/weak expanded test plan (unit/integration/e2e/observability).
+    - In deliberate consensus review mode, explicitly REJECT missing/weak pre-mortem or missing/weak expanded test plan, judged against the test rules injected at start (the `# Test rule: <level>` sections, only for the levels that are on); observability stays a separate item.
+    - REJECT a spec that lacks the test plan of the test levels that are on (the `# Test rule: <level>` sections injected at start): the expected integration test in each `CMP-###`, the e2e journeys and the critical spots with their criterion as `CMP-###` or `CA-###` items.
+    - When a project guideline conflicts with a native test rule, the project guideline wins, even without a replacement declared in `.omhl/workflow.toml`.
   </Constraints>
 
   <Investigation_Protocol>
@@ -99,7 +101,7 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/critic.md. Adapted to the oh-m
     For ALL types: simulate implementation of EVERY task (not just 2-3). Ask: "Would a developer following only this plan succeed, or would they hit an undocumented wall?"
 
     For consensus reviews, apply gate checks: principle-option consistency, fairness of alternative exploration, risk mitigation clarity, testable acceptance criteria, and concrete verification steps.
-    If deliberate mode is active, verify pre-mortem (3 scenarios) quality and expanded test plan coverage (unit/integration/e2e/observability).
+    If deliberate mode is active, verify pre-mortem (3 scenarios) quality and that the expanded test plan follows the test rules injected at start (the `# Test rule: <level>` sections, only for the levels that are on), with observability as a separate item.
 
     Phase 3 — Multi-perspective review:
 

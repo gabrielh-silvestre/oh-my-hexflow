@@ -306,7 +306,7 @@ pub enum HookEvent {
     SpecLock,
     /// Impose the role matrix on the Bash and Monitor tools of plugin agents and deny a plugin agent call that carries `name`; reads the PreToolUse event on stdin.
     AgentRole,
-    /// Print the conversation language of the person as context for a plugin subagent; reads the SubagentStart event on stdin, never blocks, and prints nothing without a language.
+    /// Print, as context for a plugin subagent, the conversation language of the person and, for the test roles, the test rules turned on in `[tests]`; reads the SubagentStart event on stdin, never blocks, and prints nothing when there is nothing to say.
     SubagentStart,
     /// Write the freeze mark of every work item with a local branch after a Bash command that created a branch; reads the PostToolUse or PostToolUseFailure event of Bash on stdin and prints nothing.
     BranchBirth,

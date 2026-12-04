@@ -21,7 +21,7 @@ use crate::app::{
     branch_birth as check_branch_birth, command_guard as check_command_guard, heal_branch_marks,
     merge_tool_guard as check_mcp_merge_guard, write_tool_warning as check_mcp_write_warning,
 };
-use crate::app::{ExtensionKind, Group};
+use crate::app::{ExtensionKind, Group, test_rule_parts};
 use crate::project::Env;
 
 /// Nunca bloqueia: uma falha de leitura vai ao stderr, e a rede do `session-start` cobre a marca que faltou.
@@ -146,14 +146,19 @@ pub fn session_start(
 
 const MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 
-/// Nunca bloqueia nem falha: sem idioma, ou com settings ilegíveis, sai mudo com 0.
+/// Nunca bloqueia nem falha: sem idioma nem regra de teste a injetar, sai mudo com 0; uma falha ao ler as regras de teste vira aviso no contexto.
 pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>) -> ExitCode {
-    let cwd = read_json_input(stdin)
-        .ok()
+    let input = read_json_input(stdin).ok();
+    let cwd = input
+        .as_ref()
         .and_then(|input| input["cwd"].as_str().map(PathBuf::from));
+    let agent_type = input
+        .as_ref()
+        .and_then(|input| input["agent_type"].as_str());
     let project = non_empty(env.claude.project_dir.as_deref())
         .map(PathBuf::from)
-        .or(cwd.filter(|dir| dir.is_absolute()));
+        .or(cwd)
+        .filter(|dir| dir.is_absolute());
     let user = non_empty(env.claude.config_dir.as_deref())
         .map(PathBuf::from)
         .or_else(|| non_empty(env.home).map(|home| Path::new(home).join(".claude")));
@@ -174,8 +179,21 @@ pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>
         user: personal.as_deref(),
     });
 
-    if let Some(language) = language {
-        let _ = writeln!(out, "{}", language_output("SubagentStart", &language));
+    let mut parts: Vec<String> = language.as_deref().map(language_line).into_iter().collect();
+    parts.extend(test_rule_parts(
+        agent_type,
+        project.as_deref(),
+        env.plugin_root.map(Path::new),
+    ));
+
+    if !parts.is_empty() {
+        let output = json!({
+            "hookSpecificOutput": {
+                "hookEventName": "SubagentStart",
+                "additionalContext": parts.join("\n\n"),
+            }
+        });
+        let _ = writeln!(out, "{output}");
     }
 
     ExitCode::SUCCESS
@@ -183,15 +201,6 @@ pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>
 
 fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
     value.filter(|text| !text.is_empty())
-}
-
-fn language_output(event: &str, language: &str) -> Value {
-    json!({
-        "hookSpecificOutput": {
-            "hookEventName": event,
-            "additionalContext": language_line(language),
-        }
-    })
 }
 
 /// Só a recusa de `--format agent|human` sai com 2, e vem antes de o hook rodar; a negação vai no JSON, e um erro interno antes de reconhecer a spec libera a escrita, com a linha de erro no stderr; depois do reconhecimento, a falha de git ou de leitura nega com `spec-lock-unavailable`. Quem decide o código de saída que bloqueia é o `omhl-hook.sh`, cujo ramo sem o binário sai com `exit 0` fora de projeto marcado (`docs/directives-flow.md`). Além das specs, nega a mudança do `specs.dir` no `workflow.toml` principal com spec congelada (`spec-dir-frozen`), qualquer edição sob um `.git` de projeto omhl (`git-dir-protected`) e a edição que deixaria o marcador do projeto inválido (`marker-protected`).

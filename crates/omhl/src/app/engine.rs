@@ -21,6 +21,7 @@ use crate::graphs::WORK_ITEM_TYPES;
 use crate::mechanical::branch::{BranchKind, classify, integration};
 use crate::native::{CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
 use crate::ports::git::{BlobReason, GitProbe, WorkflowSource, workflow_text};
+use crate::ports::workflow::check_test_rule_files;
 use crate::probe::{
     CommitMark, NativeRefusal, NativeResolver, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource,
 };
@@ -589,14 +590,17 @@ impl Engine<'_> {
     }
 
     fn repaired_native(&self, base: &str) -> Option<NativeConfig> {
-        let git = GitProbe::new(self.project_root.as_deref()?);
+        let project_root = self.project_root.as_deref()?;
+        let git = GitProbe::new(project_root);
         let merge_base = git.merge_base(base).ok()??;
         let changed = git.changed_names(&merge_base).ok()?;
         if !review_trigger_paths(&changed).contains(&REPAIR_PATH.to_owned()) {
             return None;
         }
         let text = workflow_text(&git, WorkflowSource::Rev("HEAD")).ok()?;
-        let config = parse_workflow(Path::new(REPAIR_PATH), text.as_bytes()).ok()?;
+        let path = project_root.join(REPAIR_PATH);
+        let config = parse_workflow(&path, text.as_bytes()).ok()?;
+        check_test_rule_files(project_root, &path, &config.tests).ok()?;
         let mut checks = config.native.checks;
         checks.insert(CONFIG_LOOSENING_REVIEW_ID);
 
@@ -875,8 +879,11 @@ pub(super) fn read_evaluated_native(
     };
     match workflow_text(&GitProbe::new(root), source) {
         Ok(text) => (
-            parse_evaluated_workflow(Path::new(REPAIR_PATH), text.as_bytes())
+            parse_evaluated_workflow(&root.join(REPAIR_PATH), text.as_bytes())
                 .ok()
+                .filter(|config| {
+                    check_test_rule_files(root, &root.join(REPAIR_PATH), &config.tests).is_ok()
+                })
                 .map(|config| config.native),
             None,
         ),

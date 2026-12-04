@@ -1294,6 +1294,7 @@ mod loosening_criteria {
             creation_gate,
             provider: _,
             worktree,
+            tests: _,
         } = WorkflowConfig::default();
         let GitConfig { hooks: _ } = git;
         let CreationGateConfig { enabled: _ } = creation_gate;
