@@ -34,6 +34,36 @@ pub struct WorkflowConfig {
     /// `None` é a integração desligada.
     pub provider: Option<ProviderConfig>,
     pub worktree: WorktreeConfig,
+    pub tests: TestsConfig,
+}
+
+/// `Project` guarda o caminho como escrito no TOML, relativo ao repositório.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TestRule {
+    #[default]
+    Native,
+    Off,
+    Project(String),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TestsConfig {
+    pub unit: TestRule,
+    pub integration: TestRule,
+    pub e2e: TestRule,
+    pub writing: TestRule,
+}
+
+impl TestsConfig {
+    pub fn rules(&self) -> [(&'static str, &TestRule); 4] {
+        let [unit, integration, e2e, writing] = TEST_KEYS;
+        [
+            (unit, &self.unit),
+            (integration, &self.integration),
+            (e2e, &self.e2e),
+            (writing, &self.writing),
+        ]
+    }
 }
 
 pub const DEFAULT_PROVIDER_HOST: &str = "github.com";
@@ -211,6 +241,7 @@ impl Default for WorkflowConfig {
             creation_gate: CreationGateConfig::default(),
             provider: None,
             worktree: WorktreeConfig::default(),
+            tests: TestsConfig::default(),
         }
     }
 }
@@ -229,6 +260,16 @@ struct RawWorkflow {
     creation_gate: Option<RawCreationGate>,
     provider: Option<RawProvider>,
     worktree: Option<RawWorktree>,
+    tests: Option<toml::Table>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTests {
+    unit: Option<toml::Value>,
+    integration: Option<toml::Value>,
+    e2e: Option<toml::Value>,
+    writing: Option<toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -359,6 +400,72 @@ fn is_usable_specs_dir(dir: &str) -> bool {
         (Some(OMHL_DIR), Some(child)) => !RESERVED_OMHL_SUBTREES.contains(&child),
         _ => true,
     }
+}
+
+pub const TEST_KEYS: [&str; 4] = ["unit", "integration", "e2e", "writing"];
+
+// A tabela chega crua para que a chave desconhecida apareça no erro como `tests.<chave>`.
+fn parse_tests(table: toml::Table) -> Result<TestsConfig, String> {
+    if let Some(key) = table.keys().find(|key| !TEST_KEYS.contains(&key.as_str())) {
+        return Err(format!(
+            "tests.{key} is not a known key; use unit, integration, e2e or writing"
+        ));
+    }
+    let raw: RawTests = table
+        .try_into()
+        .map_err(|error| format!("tests: {error}"))?;
+    let rule = |key: &str, value: Option<toml::Value>| {
+        value.map_or(Ok(TestRule::Native), |value| parse_test_rule(key, &value))
+    };
+
+    Ok(TestsConfig {
+        unit: rule("unit", raw.unit)?,
+        integration: rule("integration", raw.integration)?,
+        e2e: rule("e2e", raw.e2e)?,
+        writing: rule("writing", raw.writing)?,
+    })
+}
+
+/// Só a forma: a existência do arquivo é checada no lado de I/O (`ports::workflow`).
+fn parse_test_rule(key: &str, value: &toml::Value) -> Result<TestRule, String> {
+    let Some(text) = value.as_str() else {
+        return Err(format!(
+            "tests.{key} must be \"native\", \"off\" or a path to a file inside the repository"
+        ));
+    };
+    match text {
+        "native" => return Ok(TestRule::Native),
+        "off" => return Ok(TestRule::Off),
+        _ => {}
+    }
+    if text.is_empty() {
+        return Err(format!(
+            "tests.{key}: the path is empty; use \"native\", \"off\" or a file inside the repository"
+        ));
+    }
+    let file = Path::new(text);
+    if file.has_root() || file.components().any(|c| c == Component::ParentDir) {
+        return Err(format!(
+            "tests.{key}: {text} must be a relative path inside the repository, without .."
+        ));
+    }
+    if has_git_component(file) {
+        return Err(format!(
+            "tests.{key}: {text} must not point inside a .git folder"
+        ));
+    }
+
+    Ok(TestRule::Project(text.to_owned()))
+}
+
+/// Sem distinguir caixa: um sistema de arquivos insensível abre `.GIT/config` como o mesmo arquivo.
+pub(crate) fn has_git_component(path: &Path) -> bool {
+    path.components().any(|c| match c {
+        Component::Normal(name) => name
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(DOT_GIT_DIR)),
+        _ => false,
+    })
 }
 
 /// Só o `checks.run-tests` aceita comando; a régua é a do `CheckSpec`.
@@ -672,6 +779,9 @@ fn parse_with(path: &Path, bytes: &[u8], lenient: bool) -> Result<WorkflowConfig
             ));
         }
         config.worktree.dir = PathBuf::from(dir.into_inner());
+    }
+    if let Some(tests) = raw.tests {
+        config.tests = parse_tests(tests).map_err(|reason| invalid(path, reason))?;
     }
     for (prefix, table) in raw.prefix.unwrap_or_default() {
         // O projeto soma os átomos aos padrões do tipo: uma lista vazia não os tira.

@@ -822,3 +822,24 @@ fn it_should_define_boundary_in_the_glossary_with_an_avoid_line() {
 
     assert!(entry.lines().any(|line| line.starts_with("_Avoid_:")));
 }
+
+// As regras de teste nativas na fronteira (CMP-007, CA-006)
+
+#[test]
+fn it_should_classify_the_native_test_guidelines_as_optional_default_configuration() {
+    let row = boundary_row("The native test guidelines (unit, integration, e2e, writing)");
+
+    let row = row.expect("the table has a row for the native test guidelines");
+    assert_eq!(cells(&row)[1], "Optional default configuration");
+    assert!(row.contains("`[tests]`"), "{row}");
+}
+
+#[test]
+fn it_should_not_claim_the_binary_carries_no_guideline() {
+    let page = read_repo_file(BOUNDARY_DOC);
+
+    let claims = lines_with(&page, "carries no guideline");
+
+    assert!(claims.is_empty(), "{claims:?}");
+    assert!(page.contains("the binary keeps no copy of any guideline text and no guideline node"));
+}

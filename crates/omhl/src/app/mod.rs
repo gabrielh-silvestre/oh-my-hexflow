@@ -19,6 +19,7 @@ mod report;
 mod report_sessions;
 mod spec;
 mod spec_facts;
+mod test_rules;
 mod tidy;
 mod wire;
 mod work_item;
@@ -55,6 +56,7 @@ pub use self::merge::MERGE_CODES;
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,
 };
+pub use self::test_rules::{TEST_ROLE_NAMES, test_rule_parts};
 pub use crate::guard::{WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX};
 pub use crate::ports::process::ProcessRunner;
 pub use crate::provider::Strategy;

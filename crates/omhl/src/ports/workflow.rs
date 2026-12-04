@@ -4,12 +4,14 @@ use std::path::{Path, PathBuf};
 
 use crate::ports::files::read_regular_utf8;
 use crate::ports::git::{GitProbe, WorkflowSource, workflow_text};
+use crate::ports::paths::resolve_physical;
 use crate::probe::{NativeRefusal, NativeResolver};
 use crate::project::ProjectError;
 use crate::project::layout::{EXT_FILE_MAX_BYTES, OMHL_DIR, WORKFLOW_FILE};
 use crate::workflow::branch_policy::BranchConfig;
 use crate::workflow::config::{
-    INVALID_WORKFLOW_CONFIG, NativeConfig, WorkflowConfig, parse_workflow,
+    INVALID_WORKFLOW_CONFIG, NativeConfig, TestRule, TestsConfig, WorkflowConfig,
+    has_git_component, parse_workflow,
 };
 
 pub fn read_workflow(root: &Path) -> Result<WorkflowConfig, ProjectError> {
@@ -24,7 +26,52 @@ pub fn read_workflow(root: &Path) -> Result<WorkflowConfig, ProjectError> {
         message: format!("{}: {reason}", path.display()),
     })?;
 
-    parse_workflow(&path, text.as_bytes())
+    let config = parse_workflow(&path, text.as_bytes())?;
+    check_test_rule_files(root, &path, &config.tests)?;
+
+    Ok(config)
+}
+
+/// O caminho é resolvido contra a raiz recebida, nunca contra o diretório atual.
+pub fn check_test_rule_files(
+    root: &Path,
+    workflow_path: &Path,
+    tests: &TestsConfig,
+) -> Result<(), ProjectError> {
+    for (key, rule) in tests.rules() {
+        if let TestRule::Project(file) = rule
+            && contained_rule_path(root, file).is_none()
+        {
+            return Err(ProjectError {
+                code: INVALID_WORKFLOW_CONFIG,
+                message: format!(
+                    "{}: tests.{key}: the file {file} does not exist or is not a regular file inside the repository",
+                    workflow_path.display()
+                ),
+            });
+        }
+    }
+
+    Ok(())
+}
+
+/// Um diretório pai que é link pode levar o caminho para fora do repositório: só vale o caminho físico sob a raiz física.
+pub(crate) fn contained_rule_path(root: &Path, file: &str) -> Option<PathBuf> {
+    if !root.is_absolute() {
+        return None;
+    }
+    let joined = root.join(file);
+    if !fs::symlink_metadata(&joined).ok()?.is_file() {
+        return None;
+    }
+    let physical = resolve_physical(&joined).ok()?;
+    let physical_root = resolve_physical(root).ok()?;
+
+    // O último componente já é arquivo regular e não link: o caminho físico é o mesmo arquivo.
+    physical
+        .strip_prefix(&physical_root)
+        .is_ok_and(|below| !has_git_component(below))
+        .then_some(physical)
 }
 
 /// Leitor estável: o blob `HEAD` do `workflow.toml` na sonda com raiz no diretório principal; qualquer falha fica no padrão.

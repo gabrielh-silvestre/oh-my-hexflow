@@ -57,5 +57,8 @@ mod rests_on;
 mod review_base_probe;
 mod session;
 mod spec_store;
+mod test_rules_config;
+mod test_rules_hook;
+mod test_rules_texts;
 mod type_matrix;
 mod workflow_blob;

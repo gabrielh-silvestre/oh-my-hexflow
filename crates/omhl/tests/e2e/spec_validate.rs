@@ -1,6 +1,7 @@
 use crate::support;
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -88,14 +89,14 @@ fn with_line<'a>(mut lines: Vec<&'a str>, line: usize, replacement: &'a str) -> 
 
 /// Repositório git real com o marcador commitado (e `files` por cima), o work item `w1` aberto no
 /// banco e uma worktree ligada na branch `feat/wi-w1__login`.
-struct Fixture {
+pub(crate) struct Fixture {
     project: Project,
     _scratch: TempDir,
     linked: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Fixture {
+    pub(crate) fn new() -> Fixture {
         Fixture::with_files(&[])
     }
 
@@ -177,7 +178,7 @@ impl Fixture {
         self.run_in(&self.linked, &["spec", "validate", WORK_ITEM])
     }
 
-    fn main_dir(&self) -> PathBuf {
+    pub(crate) fn main_dir(&self) -> PathBuf {
         fs::canonicalize(self.project.dir()).expect("the main directory exists")
     }
 
@@ -777,4 +778,219 @@ fn it_should_not_echo_the_amendment_content_in_the_output() {
 
     assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
     assert!(!output.stdout.contains(CANARY), "stdout: {}", output.stdout);
+}
+
+// A tabela `[tests]` do `workflow.toml`: recusa em texto, da raiz e de uma subpasta
+
+const E2E_RULE: &str = ".omhl/tests/e2e.md";
+
+impl Fixture {
+    pub(crate) fn validate_text_from(&self, cwd: &Path) -> Child {
+        omhl(&["spec", "validate", WORK_ITEM])
+            .cwd(cwd)
+            .xdg(self.project.xdg())
+            .run()
+    }
+
+    fn refusal_with_workflow(toml: &str) -> Child {
+        Fixture::refusal_with(toml, |_| ())
+    }
+
+    /// Troca o `workflow.toml` do diretório principal depois do setup, que roda o `omhl append`;
+    /// `setup` recebe o diretório principal para criar arquivos e links.
+    fn refusal_with(toml: &str, setup: impl FnOnce(&Path)) -> Child {
+        let fixture = Fixture::new();
+        let main = fixture.main_dir();
+        fs::create_dir_all(main.join(".omhl/tests")).expect("the tests folder is created");
+        fs::write(main.join(WORKFLOW_PATH), toml).expect("workflow.toml is written");
+        setup(&main);
+
+        fixture.validate_text_from(&main)
+    }
+}
+
+pub(crate) fn assert_text_refusal(output: &Child, parts: &[&str]) {
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
+    assert!(
+        output.stderr.contains("invalid-workflow-config"),
+        "stderr: {}",
+        output.stderr
+    );
+    for part in parts {
+        assert!(
+            output.stderr.contains(part),
+            "{part} in stderr: {}",
+            output.stderr
+        );
+    }
+}
+
+#[test]
+fn it_should_refuse_a_tests_path_that_climbs_out_of_the_repository_in_text() {
+    let output =
+        Fixture::refusal_with_workflow("version = 1\n\n[tests]\ne2e = \"../outside.md\"\n");
+
+    assert_text_refusal(
+        &output,
+        &["tests.e2e: ../outside.md must be a relative path inside the repository, without .."],
+    );
+}
+
+#[test]
+fn it_should_refuse_a_rooted_tests_path_in_text() {
+    let output =
+        Fixture::refusal_with_workflow("version = 1\n\n[tests]\nunit = \"/etc/rules.md\"\n");
+
+    assert_text_refusal(
+        &output,
+        &["tests.unit: /etc/rules.md must be a relative path inside the repository, without .."],
+    );
+}
+
+#[test]
+fn it_should_refuse_an_unknown_tests_key_in_text() {
+    let output = Fixture::refusal_with_workflow("version = 1\n\n[tests]\nsmoke = \"off\"\n");
+
+    assert_text_refusal(
+        &output,
+        &["tests.smoke is not a known key; use unit, integration, e2e or writing"],
+    );
+}
+
+#[test]
+fn it_should_refuse_a_tests_value_that_is_not_a_string_in_text() {
+    let output = Fixture::refusal_with_workflow("version = 1\n\n[tests]\nwriting = 3\n");
+
+    assert_text_refusal(
+        &output,
+        &["tests.writing must be \"native\", \"off\" or a path to a file inside the repository"],
+    );
+}
+
+#[test]
+fn it_should_refuse_a_missing_tests_file_in_text() {
+    let output = Fixture::refusal_with_workflow(
+        "version = 1\n\n[tests]\nintegration = \".omhl/tests/integration.md\"\n",
+    );
+
+    assert_text_refusal(
+        &output,
+        &[
+            "tests.integration: the file .omhl/tests/integration.md does not exist or is not a regular file inside the repository",
+        ],
+    );
+}
+
+#[test]
+fn it_should_refuse_a_replacement_file_deleted_after_setup_from_the_repository_root() {
+    let fixture = Fixture::with_files(&[
+        (
+            WORKFLOW_PATH,
+            "version = 1\n\n[tests]\ne2e = \".omhl/tests/e2e.md\"\n",
+        ),
+        (E2E_RULE, "# Project e2e rule\n"),
+    ]);
+    fs::remove_file(fixture.main_dir().join(E2E_RULE)).expect("the rule file is removed");
+
+    let output = fixture.validate_text_from(&fixture.main_dir());
+
+    assert_text_refusal(&output, &["tests.e2e", E2E_RULE]);
+}
+
+#[test]
+fn it_should_refuse_a_replacement_file_deleted_after_setup_from_a_subdirectory() {
+    let fixture = Fixture::with_files(&[
+        (
+            WORKFLOW_PATH,
+            "version = 1\n\n[tests]\ne2e = \".omhl/tests/e2e.md\"\n",
+        ),
+        (E2E_RULE, "# Project e2e rule\n"),
+    ]);
+    fs::remove_file(fixture.main_dir().join(E2E_RULE)).expect("the rule file is removed");
+    let subdir = fixture.main_dir().join("src/deep");
+    fs::create_dir_all(&subdir).expect("subdirectory is created");
+
+    let output = fixture.validate_text_from(&subdir);
+
+    assert_text_refusal(&output, &["tests.e2e", E2E_RULE]);
+}
+
+#[test]
+fn it_should_refuse_a_tests_path_into_the_git_folder_in_text() {
+    let output = Fixture::refusal_with_workflow("version = 1\n\n[tests]\nunit = \".git/config\"\n");
+
+    assert_text_refusal(
+        &output,
+        &["tests.unit: .git/config must not point inside a .git folder"],
+    );
+}
+
+#[test]
+fn it_should_refuse_a_tests_path_into_a_nested_git_folder_in_text() {
+    let output = Fixture::refusal_with_workflow(
+        "version = 1\n\n[tests]\nunit = \"vendor/lib/.git/config\"\n",
+    );
+
+    assert_text_refusal(
+        &output,
+        &["tests.unit: vendor/lib/.git/config must not point inside a .git folder"],
+    );
+}
+
+#[test]
+fn it_should_refuse_a_tests_path_into_an_uppercase_git_folder_in_text() {
+    let output = Fixture::refusal_with_workflow("version = 1\n\n[tests]\nunit = \".GIT/config\"\n");
+
+    assert_text_refusal(
+        &output,
+        &["tests.unit: .GIT/config must not point inside a .git folder"],
+    );
+}
+
+#[test]
+fn it_should_refuse_an_empty_tests_path_in_text() {
+    let output = Fixture::refusal_with_workflow("version = 1\n\n[tests]\nwriting = \"\"\n");
+
+    assert_text_refusal(
+        &output,
+        &[
+            "tests.writing: the path is empty; use \"native\", \"off\" or a file inside the repository",
+        ],
+    );
+}
+
+#[test]
+fn it_should_refuse_a_tests_file_under_a_parent_folder_linked_outside_the_repository_in_text() {
+    let outside = TempDir::new().expect("outside directory is created");
+    fs::write(outside.path().join("e2e.md"), "# Outside rule\n").expect("outside rule");
+
+    let output = Fixture::refusal_with(
+        "version = 1\n\n[tests]\ne2e = \".omhl/tests/out/e2e.md\"\n",
+        |main| symlink(outside.path(), main.join(".omhl/tests/out")).expect("symlink"),
+    );
+
+    assert_text_refusal(&output, &["tests.e2e", ".omhl/tests/out/e2e.md"]);
+}
+
+#[test]
+fn it_should_refuse_a_tests_file_under_a_parent_folder_linked_into_the_git_folder_in_text() {
+    let output = Fixture::refusal_with(
+        "version = 1\n\n[tests]\nunit = \".omhl/tests/g/config\"\n",
+        |main| symlink("../../.git", main.join(".omhl/tests/g")).expect("symlink"),
+    );
+
+    assert_text_refusal(&output, &["tests.unit", ".omhl/tests/g/config"]);
+}
+
+#[test]
+fn it_should_refuse_a_tests_file_that_is_itself_a_symlink_in_text() {
+    let output = Fixture::refusal_with(
+        "version = 1\n\n[tests]\ne2e = \".omhl/tests/link.md\"\n",
+        |main| {
+            fs::write(main.join("rule.md"), "# Project rule\n").expect("rule is written");
+            symlink("../../rule.md", main.join(".omhl/tests/link.md")).expect("symlink");
+        },
+    );
+
+    assert_text_refusal(&output, &["tests.e2e", ".omhl/tests/link.md"]);
 }

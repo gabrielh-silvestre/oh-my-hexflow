@@ -592,3 +592,37 @@ fn it_should_not_recognize_a_repair_whose_head_workflow_file_the_parser_refuses(
 
     assert_refused_as_invalid_workflow(&project, &linked, &["--base", "main"]);
 }
+
+#[test]
+fn it_should_evaluate_the_repair_pull_request_from_a_subdirectory_with_a_test_rule_file() {
+    let (project, linked) = repair_pr_with(|dir| {
+        write_in(
+            dir,
+            ".omhl/workflow.toml",
+            format!("{REPAIRED_WORKFLOW}\n[tests]\ne2e = \".omhl/tests/e2e.md\"\n"),
+        );
+        write_in(dir, ".omhl/tests/e2e.md", "# Project e2e rule\n");
+    });
+    let subdir = linked.join("src/deep");
+    fs::create_dir_all(&subdir).expect("subdirectory is created");
+
+    let gate = run_in(&project, &subdir, &["gate-delivery", W1, "--base", "main"]);
+
+    let review = review_question(&gate).expect("the review question is in the gate");
+    assert_eq!(review["passed"], json!(false));
+}
+
+#[test]
+fn it_should_refuse_the_repair_pull_request_whose_test_rule_file_is_missing() {
+    let (project, linked) = repair_pr_with(|dir| {
+        write_in(
+            dir,
+            ".omhl/workflow.toml",
+            format!("{REPAIRED_WORKFLOW}\n[tests]\ne2e = \".omhl/tests/missing.md\"\n"),
+        );
+    });
+
+    let gate = run_in(&project, &linked, &["gate-delivery", W1, "--base", "main"]);
+
+    assert_refused(&gate, "invalid-workflow-config");
+}
