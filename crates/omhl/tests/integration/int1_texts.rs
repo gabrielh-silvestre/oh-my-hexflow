@@ -172,14 +172,6 @@ fn it_should_not_name_worktrunk_or_the_old_hook_in_the_docs_outside_the_adrs() {
 }
 
 #[test]
-fn it_should_carry_the_worktrunk_configuration_of_this_repository_in_contributing() {
-    let text = read("CONTRIBUTING.md");
-
-    assert!(text.contains("omhl hook branch-created --branch"));
-    assert!(text.contains("wt config approvals add"));
-}
-
-#[test]
 fn it_should_name_branch_created_and_the_git_commands_in_the_directives_flow_doc() {
     let text = read("docs/directives-flow.md");
 

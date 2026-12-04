@@ -206,8 +206,7 @@ O plugin ganha hooks novos e o `.omhl/workflow.toml` aceita as tabelas `[git]`, 
 
 1. Instale o binário novo antes de atualizar o plugin. Com o binário anterior, os hooks novos dão erro de hook em todo `Bash` e o merge pelo MCP é negado até a troca do binário; o binário anterior também recusa um `workflow.toml` com as tabelas novas.
 2. Rode `omhl hooks install` de novo em cada clone: o conjunto ganha o script `post-merge`.
-3. Num `.config/wt.toml` próprio, faça o `post-start` chamar `omhl hook branch-created`. O nome antigo do hook é recusado e não tem alias.
-4. Para usar `omhl merge`, declare `[provider]` e tenha o `gh` 2.48.0 ou mais novo, autenticado no host do projeto.
+3. Para usar `omhl merge`, declare `[provider]` e tenha o `gh` 2.48.0 ou mais novo, autenticado no host do projeto.
 
 ### A `develop` sai do binário: cada projeto declara as suas branches
 
