@@ -32,7 +32,6 @@ An error goes to stderr, as a JSON line, with exit 1. A missing `--branch` is a 
 - `main-dir-unknown` (exit 1): git did not find the main directory (a bare repository, for example). Run in a regular checkout.
 - `spec-store-unusable` (exit 1): the prefix asks for a spec and the spec folder of the work item cannot be read, or there is more than one `wi-<id>__*` folder. Fix the folder in the main directory.
 - `invalid-workflow-config` (exit 1): `.omhl/workflow.toml` is invalid. Fix the file.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

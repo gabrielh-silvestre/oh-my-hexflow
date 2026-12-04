@@ -1,7 +1,7 @@
 use hexlog::chain::fingerprint;
 use hexlog::{
-    AppendItem, AppendRequest, IdempotencyKey, ItemBody, Lineage, NodeView, RecordId,
-    RelationQuery, RelationTypeName, SemanticId, TenantId, TypeName,
+    AppendItem, AppendRequest, Detail, ErrorCode, HexlogError, IdempotencyKey, ItemBody, Lineage,
+    NodeView, RecordId, RelationQuery, RelationTypeName, SemanticId, TenantId, TypeName,
 };
 use serde_json::{Value, json};
 
@@ -41,7 +41,9 @@ impl Engine<'_> {
         }
         let reconciled = reconcile(omhl, tenant, &collected.extensions, owner_override)?;
         let report = report(tenant, dry_run, &reconciled, &collected.warnings);
-        if !dry_run {
+        if dry_run {
+            check_schema(omhl, &reconciled.changes)?;
+        } else {
             write_changes(omhl, tenant, reconciled.changes)?;
         }
 
@@ -227,6 +229,61 @@ fn split_changes(changes: &[PlannedChange]) -> [Vec<Value>; 3] {
     }
 
     split
+}
+
+/// O dry run recusa pelo mesmo schema do `append`, com o mesmo código INVALID_RECORD.
+fn check_schema(omhl: &Omhl<'_>, changes: &[PlannedChange]) -> Result<(), AppError> {
+    let mut details = Vec::new();
+    let mut files = Vec::new();
+    for (index, change) in changes.iter().enumerate() {
+        let (type_name, data, path) = match change {
+            PlannedChange::CreateNode {
+                type_name,
+                data,
+                path,
+                ..
+            }
+            | PlannedChange::ReviseNode {
+                type_name,
+                data,
+                path,
+                ..
+            } => (type_name, data, path),
+            PlannedChange::CreateRelation { path, .. } => {
+                files.push(path.clone());
+                continue;
+            }
+        };
+        files.push(path.clone());
+        let Err(violations) = omhl
+            .catalog()
+            .validate_data(&TypeName::parse(type_name)?, data)
+        else {
+            continue;
+        };
+        details.extend(
+            violations
+                .into_iter()
+                .filter(|violation| violation.code != "too-many-errors")
+                .map(|violation| Detail {
+                    path: format!("/items/{index}/body/data{}", violation.pointer),
+                    message: violation.code.replace('-', " "),
+                    code: violation.code,
+                    current: None,
+                    retired: None,
+                }),
+        );
+    }
+    if details.is_empty() {
+        return Ok(());
+    }
+    let error = HexlogError {
+        code: ErrorCode::InvalidRecord,
+        message: "record content is invalid".to_owned(),
+        details,
+    };
+
+    Err(AppError::from(OmhlError::from(error)).remap_item_paths(&files))
 }
 
 fn write_changes(

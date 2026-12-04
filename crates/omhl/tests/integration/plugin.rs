@@ -733,11 +733,11 @@ fn min_version_is_valid(content: &str, cargo_version: &str) -> bool {
 }
 
 #[test]
-fn it_should_declare_the_minimum_as_one_line_equal_to_zero_three_zero_within_the_cargo_version() {
+fn it_should_declare_the_minimum_as_one_line_equal_to_zero_three_two_within_the_cargo_version() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/hooks/min-omhl-version");
     let content = fs::read_to_string(path).expect("the minimum is readable");
 
-    assert_eq!(content, "0.3.0\n");
+    assert_eq!(content, "0.3.2\n");
     assert!(min_version_is_valid(&content, env!("CARGO_PKG_VERSION")));
 }
 
@@ -1119,4 +1119,52 @@ fn it_should_keep_the_exit_mappings_of_agent_role_and_spec_lock_when_omhl_fails(
     let spec_lock = run_with_fake_omhl("spec-lock", "exit 1\n", "");
 
     assert_eq!((agent_role.code, spec_lock.code), (Some(1), Some(2)));
+}
+
+// CA-011 do merge-and-release-guards: o job de ci antes da release
+
+#[test]
+fn it_should_give_the_release_workflow_a_job_with_a_timeout_above_thirty_minutes() {
+    let workflow = repo_text(".github/workflows/release.yml");
+
+    let timeouts: Vec<u32> = workflow
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("timeout-minutes:"))
+        .filter_map(|value| value.trim().parse().ok())
+        .collect();
+
+    assert!(timeouts.iter().any(|&minutes| minutes > 30), "{timeouts:?}");
+}
+
+#[test]
+fn it_should_make_the_release_job_need_another_job() {
+    let workflow = repo_text(".github/workflows/release.yml");
+
+    let release_job = &workflow[position(&workflow, "\n  release:") + 1..];
+    let job_body = release_job
+        .lines()
+        .skip(1)
+        .take_while(|line| line.is_empty() || line.starts_with("   "));
+
+    assert!(
+        job_body
+            .into_iter()
+            .any(|line| line.trim().starts_with("needs:"))
+    );
+}
+
+#[test]
+fn it_should_grant_actions_read_next_to_contents_write() {
+    let workflow = repo_text(".github/workflows/release.yml");
+
+    assert!(workflow.contains("contents: write"));
+    assert!(workflow.contains("actions: read"));
+}
+
+#[test]
+fn it_should_count_only_push_runs_of_the_tagged_commit() {
+    let workflow = repo_text(".github/workflows/release.yml");
+
+    assert!(workflow.contains("--event push") || workflow.contains("event=push"));
+    assert!(workflow.contains("--commit") || workflow.contains("head_sha"));
 }

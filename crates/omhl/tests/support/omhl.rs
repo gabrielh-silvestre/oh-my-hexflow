@@ -312,7 +312,7 @@ pub const VALUE_OUTSIDE_ENUM: &str = "value is not one of the values the field a
 pub const FIELD_REPEATED: &str = "field repeated in where with different values";
 pub const LIMIT_RULE: &str = "limit must be between 1 and 200";
 pub const WHERE_RULE: &str = "where must be FIELD=VALUE with a non-empty FIELD";
-pub const OUTCOME_RULE: &str = "outcome must be passed, passed_with_warning or failed";
+pub const OUTCOME_RULE: &str = "outcome must be one of: passed, passed_with_warning, failed";
 pub const PROJECT_DIR_MISSING: &str = "the project directory does not exist";
 pub const DIVERGENCE_TEXT: &str = "the spec asks for a report the code does not have";
 
@@ -351,4 +351,20 @@ pub fn evaluated_attestation_id_for(snapshot: &Snapshot, check: &str, work_item:
         &sha[..32],
         &sha[32..]
     )
+}
+
+/// Os valores do `enum` de um campo do catálogo de produção, na ordem declarada, separados por `, `.
+pub fn enum_values(type_name: &str, field: &str) -> String {
+    let catalog = graphs::catalog().expect("the embedded catalogs build");
+    let def = catalog
+        .type_def(&tname(type_name))
+        .expect("the type exists");
+
+    def.schema["properties"][field]["enum"]
+        .as_array()
+        .expect("the field declares an enum")
+        .iter()
+        .map(|value| value.as_str().expect("the enum value is text"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

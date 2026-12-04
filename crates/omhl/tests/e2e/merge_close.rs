@@ -433,6 +433,41 @@ fn it_should_close_on_resume_without_merging_again_after_the_state_reread_failed
     assert_eq!(real_merge_calls(&fixture), 1);
 }
 
+// CA-007 e CA-008 do merge-and-release-guards: a ordem dos erros quando o merge falha
+
+#[test]
+fn it_should_show_the_gh_merge_error_before_the_state_read_error_when_both_fail() {
+    let fixture = failing_state_reread();
+    fixture.gh.exit("merge", 1);
+    fixture
+        .gh
+        .stderr("merge", "GraphQL: Pull request is not mergeable\n");
+
+    let merged = fixture.merge(&[]);
+
+    let text = error_of(&merged).to_string();
+    let merge_error = text.find("Pull request is not mergeable");
+    let state_error = text.find("boom");
+    assert!(merge_error.is_some() && state_error.is_some(), "{text}");
+    assert!(merge_error < state_error, "{text}");
+}
+
+#[test]
+fn it_should_keep_the_merge_refusal_without_a_state_read_error_when_the_state_read_succeeds() {
+    let fixture = MergeFixture::new();
+    std::fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
+    fixture.gh.exit("merge", 1);
+    fixture
+        .gh
+        .stderr("merge", "GraphQL: Pull request is not mergeable\n");
+
+    let merged = fixture.merge(&[]);
+
+    let error = error_of(&merged);
+    assert_eq!(error["code"], json!("merge-refused"));
+    assert!(!error.to_string().contains("probe-failed"), "{error}");
+}
+
 // CA-026: a nota do `--force` fora do limite
 
 #[test]

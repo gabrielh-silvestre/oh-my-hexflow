@@ -10,8 +10,8 @@ use support::ext::ExtTree;
 use support::git::{GitRepo, git_in};
 use support::omhl::{
     FIELD_NOT_TEXT, ID_PREFIX_RULE, LIMIT_RULE, OUTCOME_RULE, TYPE_NOT_DEFINED, WHERE_RULE,
-    decision_data, divergence_wires, divergence_work_item_wires, list_refusal, project_dir_refusal,
-    typed_work_item_data,
+    decision_data, divergence_wires, divergence_work_item_wires, enum_values, list_refusal,
+    project_dir_refusal, typed_work_item_data,
 };
 use support::project::Project;
 use tempfile::TempDir;
@@ -588,7 +588,6 @@ fn it_should_ignore_hostile_git_environment() {
 
 // Banco
 
-#[cfg(unix)]
 #[test]
 fn it_should_create_the_database_at_the_db_flag_with_mode_0600() {
     use std::os::unix::fs::PermissionsExt;
@@ -673,6 +672,30 @@ fn it_should_dry_run_without_writing_through_the_cli() {
             .iter()
             .any(|id| id == LINT_CHECK),
         "the dry run stored nothing"
+    );
+}
+
+#[test]
+fn it_should_refuse_an_empty_run_argument_with_the_same_invalid_record_code_in_dry_run_and_load() {
+    let project = Project::new("acme");
+    ExtTree::at(project.dir()).check(
+        "lint",
+        "blocking = true\nhow = \"Run lint\"\nrun = [\"\"]\ntimeout_secs = 60\nexpect = [{ exit = 0, outcome = \"passed\" }]\n\n[when]\nevent = \"before-commit\"\n",
+    );
+    let verdict = |output: &Child| {
+        let code = serde_json::from_str::<Value>(output.stderr.trim_end())
+            .map(|error| error["error"]["code"].clone())
+            .unwrap_or(Value::Null);
+        (output.code, code)
+    };
+
+    let dry_run = in_project(&project, &["load", "--dry-run"]).run();
+    let load = in_project(&project, &["load"]).run();
+
+    let refused = (Some(1), json!("INVALID_RECORD"));
+    assert_eq!(
+        (verdict(&dry_run), verdict(&load)),
+        (refused.clone(), refused)
     );
 }
 
@@ -1074,19 +1097,35 @@ fn it_should_exit_two_for_an_unknown_format() {
     assert!(output.stdout.is_empty(), "stdout stays empty");
 }
 
+const JSON_ONLY_COMMANDS: [&[&str]; 5] = [
+    &["hook", "session-start"],
+    &["hook", "spec-lock"],
+    &["hook", "agent-role"],
+    &["hooks", "post-commit"],
+    &["gate-worktree", "--branch", "feat/wi-w1__x"],
+];
+
 #[test]
 fn it_should_refuse_agent_and_human_on_the_json_only_commands() {
-    let commands: [&[&str]; 5] = [
-        &["hook", "session-start"],
-        &["hook", "spec-lock"],
-        &["hook", "agent-role"],
-        &["hooks", "post-commit"],
-        &["gate-worktree", "--branch", "feat/wi-w1__x"],
-    ];
-
-    for command in commands {
+    for command in JSON_ONLY_COMMANDS {
         for format in ["agent", "human"] {
             let output = run(&[command, &["--format", format]].concat());
+
+            assert_eq!(output.status.code(), Some(2), "{command:?} {format}");
+            assert!(output.stdout.is_empty(), "{command:?} {format}: stdout");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(JSON_ONLY),
+                "{command:?} {format}: stderr"
+            );
+        }
+    }
+}
+
+#[test]
+fn it_should_refuse_agent_and_human_given_before_the_subcommand_of_the_json_only_commands() {
+    for command in JSON_ONLY_COMMANDS {
+        for format in ["agent", "human"] {
+            let output = run(&[&["--format", format], command].concat());
 
             assert_eq!(output.status.code(), Some(2), "{command:?} {format}");
             assert!(output.stdout.is_empty(), "{command:?} {format}: stdout");
@@ -1126,5 +1165,345 @@ fn it_should_cite_the_format_option_in_help() {
         output.stdout.contains("--format"),
         "help: {}",
         output.stdout
+    );
+}
+
+// list: a linha `Next:` com o comando inteiro
+
+const GAP_QUESTION: &str = "Who pays";
+const GAP_CONTEXT: &str = "Ann's call";
+
+fn seed_gaps(project: &Project, question: &str) {
+    for id in ["gaps.g1", "gaps.g2"] {
+        let data = json!({ "question": question, "context": GAP_CONTEXT });
+
+        let appended = append_in(project, id, "gap", &data);
+
+        assert_eq!(appended.code, Some(0), "stderr: {}", appended.stderr);
+    }
+}
+
+fn gap_page_args(question: &str) -> Vec<String> {
+    [
+        "list",
+        "--type",
+        "gap",
+        "--id-prefix",
+        "gaps",
+        "--where",
+        &format!("question={question}"),
+        "--where",
+        &format!("context={GAP_CONTEXT}"),
+        "--limit",
+        "1",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+fn next_line(stdout: &str) -> &str {
+    stdout
+        .lines()
+        .find(|line| line.starts_with("Next: "))
+        .unwrap_or_else(|| panic!("no Next: line in:\n{stdout}"))
+}
+
+/// Roda a linha no `sh`, com `omhl` apontando para o binário do cargo.
+fn run_in_shell(project: &Project, line: &str) -> std::process::Output {
+    Command::new("sh")
+        .args(["-c", &format!("omhl() {{ \"$OMHL\" \"$@\"; }}\n{line}")])
+        .env("OMHL", env!("CARGO_BIN_EXE_omhl"))
+        .env("XDG_DATA_HOME", project.xdg())
+        .current_dir(project.dir())
+        .output()
+        .expect("sh runs")
+}
+
+#[test]
+fn it_should_print_the_whole_quoted_command_on_the_next_line_of_the_human_list() {
+    let project = Project::new("acme");
+    seed_gaps(&project, GAP_QUESTION);
+    let args = gap_page_args(GAP_QUESTION);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let seq = json_line(&in_project(&project, &args).run().stdout)["next_after_seq"].clone();
+
+    let output = in_project_raw(
+        &project,
+        &[&["--format", "human"], args.as_slice()].concat(),
+    )
+    .run();
+
+    assert_eq!(
+        next_line(&output.stdout),
+        format!(
+            "Next: omhl list --type gap --id-prefix gaps --where 'question=Who pays' --where 'context=Ann'\\''s call' --limit 1 --after-seq {seq} --format human"
+        )
+    );
+}
+
+#[test]
+fn it_should_return_the_next_page_when_the_next_line_runs_in_a_shell() {
+    let project = Project::new("acme");
+    seed_gaps(&project, GAP_QUESTION);
+    let args = gap_page_args(GAP_QUESTION);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let first = in_project_raw(
+        &project,
+        &[&["--format", "human"], args.as_slice()].concat(),
+    )
+    .run();
+    let line = next_line(&first.stdout)
+        .trim_start_matches("Next: ")
+        .to_owned();
+
+    let next = run_in_shell(&project, &line);
+
+    let stdout = String::from_utf8_lossy(&next.stdout);
+    assert_eq!(
+        next.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&next.stderr)
+    );
+    assert!(stdout.contains("gaps.g2"), "{stdout}");
+    assert!(!stdout.contains("gaps.g1"), "{stdout}");
+}
+
+#[test]
+fn it_should_keep_two_spaces_in_a_row_of_a_where_value_on_the_agent_next_line() {
+    let project = Project::new("acme");
+    seed_gaps(&project, "Who  pays");
+    let args = gap_page_args("Who  pays");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let first = in_project_raw(
+        &project,
+        &[&["--format", "agent"], args.as_slice()].concat(),
+    )
+    .run();
+    let line = next_line(&first.stdout)
+        .trim_start_matches("Next: ")
+        .to_owned();
+
+    let next = run_in_shell(&project, &line);
+
+    let stdout = String::from_utf8_lossy(&next.stdout);
+    assert!(stdout.contains("gaps.g2"), "line: {line}\n{stdout}");
+}
+
+#[test]
+fn it_should_keep_the_json_list_without_a_next_command() {
+    let project = Project::new("acme");
+    seed_gaps(&project, GAP_QUESTION);
+    let args = gap_page_args(GAP_QUESTION);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+
+    let page = json_line(&in_project(&project, &args).run().stdout);
+
+    assert!(page.get("next_command").is_none(), "{page}");
+}
+
+// list: limites e recusas do filtro
+
+#[test]
+fn it_should_return_one_node_and_a_next_line_with_a_limit_of_one() {
+    let project = Project::new("acme");
+    seed_gaps(&project, GAP_QUESTION);
+
+    let output = in_project_raw(&project, &["list", "--limit", "1"]).run();
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert!(
+        output.stdout.starts_with("✔ 1 node · "),
+        "{}",
+        output.stdout
+    );
+    assert!(
+        output
+            .stdout
+            .contains("\nNext: omhl list --limit 1 --after-seq "),
+        "{}",
+        output.stdout
+    );
+}
+
+#[test]
+fn it_should_refuse_a_where_with_an_empty_value_on_an_enum_field() {
+    let project = Project::new("acme");
+
+    let refusal = list_refusal_of(&project, &["--where", "kind="]);
+
+    assert_eq!(refusal["error"]["code"], json!("invalid-arguments"));
+}
+
+#[test]
+fn it_should_match_only_the_node_whose_text_holds_the_equals_sign_after_the_first() {
+    let project = Project::new("acme");
+    open_work_item(&project);
+    for (id, text) in [("premises.with-equals", "a=b"), ("premises.plain", "a")] {
+        let data = json!({ "text": text, "status": "assumed", "work_item": W1 });
+        let appended = append_in(&project, id, "premise", &data);
+        assert_eq!(appended.code, Some(0), "stderr: {}", appended.stderr);
+    }
+
+    let ids = list_ids_of(&project, &["--where", "text=a=b"]);
+
+    assert_eq!(ids, ["premises.with-equals"]);
+}
+
+fn text_refusal_of(project: &Project, args: &[&str]) -> Child {
+    let output = in_project_raw(project, args).run();
+
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
+    assert!(output.stdout.is_empty(), "stdout stays empty");
+
+    output
+}
+
+#[test]
+fn it_should_name_every_accepted_status_in_the_text_refusal_of_where_status() {
+    let project = Project::new("acme");
+
+    let output = text_refusal_of(&project, &["list", "--where", "status=nope"]);
+
+    assert!(
+        output.stderr.starts_with("✘ invalid-arguments · "),
+        "{}",
+        output.stderr
+    );
+    for value in ["open", "closed", "assumed", "confirmed"] {
+        assert!(output.stderr.contains(value), "{value}: {}", output.stderr);
+    }
+}
+
+#[test]
+fn it_should_name_every_accepted_kind_in_the_text_refusal_of_where_kind() {
+    let project = Project::new("acme");
+
+    let output = text_refusal_of(
+        &project,
+        &["list", "--type", "divergence", "--where", "kind=nope"],
+    );
+
+    assert!(
+        output.stderr.contains(&enum_values("divergence", "kind")),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_keep_the_json_fields_of_the_enum_refusal_of_where() {
+    let project = Project::new("acme");
+
+    let refusal = list_refusal_of(&project, &["--type", "premise", "--where", "status=nope"]);
+
+    assert_eq!(
+        refusal,
+        list_refusal(
+            "/where/0",
+            &format!(
+                "value is not one of the values the field allows: {}",
+                enum_values("premise", "status")
+            )
+        )
+    );
+}
+
+#[test]
+fn it_should_refuse_an_invalid_where_with_the_same_code_when_an_id_prefix_is_given() {
+    let project = Project::new("acme");
+    let without = list_refusal_of(&project, &["--where", "kind"]);
+
+    let with = list_refusal_of(&project, &["--id-prefix", "premises", "--where", "kind"]);
+
+    assert_eq!(with["error"]["code"], without["error"]["code"]);
+}
+
+// attest: recusa do outcome
+
+fn total_records(project: &Project) -> Value {
+    json_line(&in_project(project, &["verify"]).run().stdout)["total_records"].clone()
+}
+
+#[test]
+fn it_should_list_the_accepted_outcomes_in_the_text_refusal_of_attest() {
+    let project = Project::new("acme");
+    open_work_item(&project);
+
+    let output = text_refusal_of(&project, &["attest", RUN_TESTS, W1, "--outcome", "nope"]);
+
+    assert!(
+        output
+            .stderr
+            .contains(&omhl::app::ATTEST_OUTCOMES.join(", ")),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_leave_the_chain_unchanged_when_attest_refuses_the_outcome() {
+    let project = Project::new("acme");
+    open_work_item(&project);
+    let before = total_records(&project);
+
+    let output = in_project(&project, &["attest", RUN_TESTS, W1, "--outcome", "nope"]).run();
+
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
+    assert_eq!(total_records(&project), before);
+}
+
+#[test]
+fn it_should_fall_back_to_the_after_seq_hint_when_a_where_value_has_a_tab() {
+    let project = Project::new("acme");
+    seed_gaps(&project, "Who\tpays");
+    let args = gap_page_args("Who\tpays");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let seq = json_line(&in_project(&project, &args).run().stdout)["next_after_seq"].clone();
+
+    let output = in_project_raw(&project, &args).run();
+
+    assert_eq!(
+        next_line(&output.stdout),
+        format!(
+            "Next: omhl list --after-seq {seq} with the same filters for more. One node in full: omhl get <id>."
+        )
+    );
+}
+
+#[test]
+fn it_should_run_the_next_line_without_expanding_shell_metacharacters_of_a_where_value() {
+    let project = Project::new("acme");
+    let question = "a$(touch pwned);`touch pwned`|*!";
+    seed_gaps(&project, question);
+    let args = gap_page_args(question);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let first = in_project_raw(&project, &args).run();
+    let line = next_line(&first.stdout)
+        .trim_start_matches("Next: ")
+        .to_owned();
+
+    let next = run_in_shell(&project, &line);
+
+    let stdout = String::from_utf8_lossy(&next.stdout);
+    assert!(stdout.contains("gaps.g2"), "line: {line}\n{stdout}");
+    assert!(!project.dir().join("pwned").exists(), "line: {line}");
+}
+
+#[test]
+fn it_should_fall_back_to_the_after_seq_hint_when_a_where_value_has_a_zero_width_space() {
+    let project = Project::new("acme");
+    seed_gaps(&project, "Who\u{200B}pays");
+    let args = gap_page_args("Who\u{200B}pays");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let seq = json_line(&in_project(&project, &args).run().stdout)["next_after_seq"].clone();
+
+    let output = in_project_raw(&project, &args).run();
+
+    assert_eq!(
+        next_line(&output.stdout),
+        format!(
+            "Next: omhl list --after-seq {seq} with the same filters for more. One node in full: omhl get <id>."
+        )
     );
 }

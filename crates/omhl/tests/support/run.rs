@@ -42,6 +42,7 @@ pub fn run_omhl_with_session(
         plugin_root: None,
         claude: Default::default(),
         session,
+        gh_repo: None,
     };
     let argv = ["omhl", "--project-dir"]
         .into_iter()

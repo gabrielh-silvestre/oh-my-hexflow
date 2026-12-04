@@ -82,6 +82,10 @@ const QUESTION_FAILED_MESSAGE: &str = "the gate question did not pass";
 pub(super) const INVALID_WORKFLOW_NEXT_STEP: &str =
     "fix the workflow file named in the message; `omhl load --dry-run` details the problem";
 
+pub(crate) const OWNER_OVERRIDE_CODE: &str = "owner-override";
+pub(crate) const OWNER_OVERRIDE_REFUSAL: &str =
+    "--owner-override is for the owner, outside Claude Code; do not pass it in a command";
+
 /// O texto de erro nunca repete valor de entrada: só códigos, ponteiros e regras.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError {
@@ -206,6 +210,10 @@ impl AppError {
         )
     }
 
+    pub(crate) fn owner_override_refused() -> AppError {
+        AppError::plain(OWNER_OVERRIDE_CODE, OWNER_OVERRIDE_REFUSAL)
+    }
+
     pub(crate) fn invalid_project_dir() -> AppError {
         AppError::plain(
             "invalid-project-dir",
@@ -266,7 +274,7 @@ impl AppError {
 
     pub(crate) fn binary_path_unreadable() -> AppError {
         AppError::plain(
-            "unsupported-platform",
+            "binary-path-unreadable",
             "the path of the omhl binary cannot be read",
         )
     }
@@ -280,8 +288,8 @@ impl AppError {
 
     pub(crate) fn process_table_unreadable() -> AppError {
         AppError::plain(
-            "unsupported-platform",
-            "the process table cannot be read on this platform",
+            "process-table-unreadable",
+            "the process table in /proc cannot be read",
         )
     }
 
@@ -401,14 +409,6 @@ impl AppError {
         )
     }
 
-    pub(crate) fn unsupported_platform(details: Vec<CheckDetail>) -> AppError {
-        AppError::per_check(
-            "unsupported-platform",
-            "checks cannot run on this platform",
-            details,
-        )
-    }
-
     fn per_check(code: &str, message: &str, details: Vec<CheckDetail>) -> AppError {
         let details = details
             .into_iter()
@@ -441,7 +441,25 @@ impl AppError {
         AppError::at_pointer(
             "check-not-orphaned",
             path,
-            "the check file still exists in the working tree",
+            "the check file still exists in the working tree or in origin/main",
+        )
+    }
+
+    pub(crate) fn origin_main_unreadable(pointer: &str, reason: &str) -> AppError {
+        AppError::at_pointer(
+            "origin-main-unreadable",
+            pointer,
+            &format!(
+                "the local origin/main could not be read, so the file removal cannot be confirmed: {reason}"
+            ),
+        )
+    }
+
+    pub(crate) fn byproduct_unreadable(path: &str) -> AppError {
+        AppError::at_pointer(
+            "byproduct-unreadable",
+            path,
+            "the stored output file could not be read",
         )
     }
 
@@ -462,7 +480,7 @@ impl AppError {
             pointer,
             Guidance {
                 cause: "the id is not a current guideline stored in the repository",
-                next_step: "pass the id of a current guideline that is not native",
+                next_step: "pass the id of a current guideline whose file lived in .omhl/guidelines",
             },
         )
     }
@@ -472,8 +490,8 @@ impl AppError {
             "guideline-not-orphaned",
             pointer,
             Guidance {
-                cause: "the guideline file still exists in the working tree",
-                next_step: "delete the guideline file, then run omhl guideline retire again",
+                cause: "the guideline file still exists in the working tree or in origin/main",
+                next_step: "delete the guideline file, merge the removal into main, then run omhl guideline retire again",
             },
         )
     }

@@ -13,7 +13,7 @@ use crate::graphs;
 use crate::guard::{Origin, attestation_id};
 use crate::native::NativeBase;
 
-const OUTCOMES: [&str; 3] = ["passed", "passed_with_warning", "failed"];
+pub const ATTEST_OUTCOMES: [&str; 3] = ["passed", "passed_with_warning", "failed"];
 const FAILED: &str = "failed";
 
 impl Engine<'_> {
@@ -25,10 +25,10 @@ impl Engine<'_> {
         outcome: &str,
         note: Option<&str>,
     ) -> Result<Value, AppError> {
-        if !OUTCOMES.contains(&outcome) {
+        if !ATTEST_OUTCOMES.contains(&outcome) {
             return Err(AppError::invalid_arguments(
                 "/outcome",
-                "outcome must be passed, passed_with_warning or failed",
+                &format!("outcome must be one of: {}", ATTEST_OUTCOMES.join(", ")),
             ));
         }
         let check = parse_at(SemanticId::parse, check, "/check")?;

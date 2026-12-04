@@ -296,77 +296,79 @@ fn field_set(fields: &[&str]) -> BTreeSet<String> {
     fields.iter().map(|field| (*field).to_owned()).collect()
 }
 
+/// Os campos de cada tipo do catálogo: os de texto, que o `where` compara, e os outros.
+const WHERE_FIELDS: [(&str, &[&str], &[&str]); 9] = [
+    (
+        "check",
+        &["how", "concern", "variant"],
+        &["when", "blocking", "run", "timeout_secs", "expect"],
+    ),
+    (
+        "attestation",
+        &[
+            "check",
+            "work_item",
+            "outcome",
+            "note",
+            "spec_digest",
+            "byproduct",
+        ],
+        &[
+            "ok",
+            "exit_code",
+            "duration_ms",
+            "timed_out",
+            "truncated",
+            "command",
+        ],
+    ),
+    (
+        "premise",
+        &["text", "status", "work_item", "kind", "origin"],
+        &["confirmed_by"],
+    ),
+    ("guideline", &["text", "kind"], &["confirmed_by"]),
+    ("decision", &["text", "work_item"], &["evidence"]),
+    ("gap", &["question", "context", "work_item", "kind"], &[]),
+    (
+        "divergence",
+        &[
+            "source_ref",
+            "kind",
+            "text",
+            "resolution",
+            "work_item",
+            "amendment",
+        ],
+        &["evidence", "confirmed_by"],
+    ),
+    (
+        "work-item",
+        &["title", "status", "type"],
+        &["abandonment", "delivery_failure", "gate"],
+    ),
+    (
+        "pull-request",
+        &[
+            "title",
+            "status",
+            "provider",
+            "repo",
+            "branch",
+            "type",
+            "work_item",
+            "strategy",
+            "merge_commit",
+        ],
+        &["abandonment", "delivery_failure", "gate", "number"],
+    ),
+];
+
 #[test]
 fn it_should_classify_every_catalog_field_for_where() {
     let catalog = catalog();
-    let expected: [(&str, &[&str], &[&str]); 9] = [
-        (
-            "check",
-            &["how", "concern", "variant"],
-            &["when", "blocking", "run", "timeout_secs", "expect"],
-        ),
-        (
-            "attestation",
-            &[
-                "check",
-                "work_item",
-                "outcome",
-                "note",
-                "spec_digest",
-                "byproduct",
-            ],
-            &[
-                "ok",
-                "exit_code",
-                "duration_ms",
-                "timed_out",
-                "truncated",
-                "command",
-            ],
-        ),
-        (
-            "premise",
-            &["text", "status", "work_item", "kind", "origin"],
-            &["confirmed_by"],
-        ),
-        ("guideline", &["text", "kind"], &["confirmed_by"]),
-        ("decision", &["text", "work_item"], &["evidence"]),
-        ("gap", &["question", "context", "work_item", "kind"], &[]),
-        (
-            "divergence",
-            &[
-                "source_ref",
-                "kind",
-                "text",
-                "resolution",
-                "work_item",
-                "amendment",
-            ],
-            &["evidence", "confirmed_by"],
-        ),
-        (
-            "work-item",
-            &["title", "status", "type"],
-            &["abandonment", "delivery_failure", "gate"],
-        ),
-        (
-            "pull-request",
-            &[
-                "title",
-                "status",
-                "provider",
-                "repo",
-                "branch",
-                "type",
-                "work_item",
-                "strategy",
-                "merge_commit",
-            ],
-            &["abandonment", "delivery_failure", "gate", "number"],
-        ),
-    ];
 
-    for (type_name, text, other) in expected {
+    for (type_name, text, other) in WHERE_FIELDS {
         assert_eq!(
             where_fields(&catalog, type_name, true),
             field_set(text),
@@ -378,6 +380,20 @@ fn it_should_classify_every_catalog_field_for_where() {
             "non-text fields of {type_name}"
         );
     }
+}
+
+#[test]
+fn it_should_cover_every_catalog_type_in_the_where_field_table() {
+    let catalog = catalog();
+    let covered: BTreeSet<&str> = WHERE_FIELDS.iter().map(|(name, _, _)| *name).collect();
+
+    let missing: Vec<String> = catalog
+        .type_defs()
+        .map(|def| def.name.as_str().to_owned())
+        .filter(|name| !covered.contains(name.as_str()))
+        .collect();
+
+    assert_eq!(missing, Vec::<String>::new());
 }
 
 #[test]

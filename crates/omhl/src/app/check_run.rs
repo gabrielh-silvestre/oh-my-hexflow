@@ -39,13 +39,17 @@ const CUT_OUTPUT_NOTE: &str = "output was cut at 4 MiB; the rule could not be ch
 const TAIL_LINES: usize = 20;
 const TAIL_LINE_CHARS: usize = 500;
 const NON_BLOCKING_PREFIX: &str = "non-blocking: ";
-const BUSY_HINT: &str = "the database stayed locked for about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends";
+const BUSY_HINT: &str = "the database stayed locked for up to about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends";
 const OUTCOME_IMMUTABLE_HINT: &str = "this snapshot already has the stored outcome for this check; change the tree to get a new verdict";
 const SNAPSHOT_REFUSED_HINT: &str =
     "the index changed while the command ran; do not stage during a hook, then run again";
 const PROBE_FAILED_HINT: &str =
     "git could not read the tree; run git status and fix the repository state";
-const INVALID_SESSION_HINT: &str = "CLAUDE_CODE_SESSION_ID must be unset or hold 1 to 100 UTF-16 units of UTF-8 other than outside-claude-code; unset it, or run omhl inside a Claude Code session, then run the same command again";
+const INVALID_SESSION_HINT: &str = concat!(
+    "CLAUDE_CODE_SESSION_ID must be unset or hold 1 to ",
+    crate::error::session_id_max_utf16!(),
+    " UTF-16 units of UTF-8 other than outside-claude-code; unset it, or run omhl inside a Claude Code session, then run the same command again"
+);
 const TREE_CHANGED_HINT: &str = "the command changed the working tree; keep checks read-only, add generated files to .gitignore, or restore tracked files with git checkout -- <path>";
 const BLOB_FAILED_HINT: &str =
     "the output store is not writable; fix its permissions or free disk space";
@@ -55,13 +59,24 @@ const OUTPUT_STORED_HINT: &str = "a check that passed with a warning keeps its o
 const ORPHANED_HINT: &str = "the check file is missing in this working tree; if this branch or worktree predates the check, rebase it onto main (or restore the file); omhl check retire <check-id> is permanent for every clone and branch (the id never comes back), so run it only after the file removal is merged";
 const PUSH_TO_MAIN_HINT: &str = "main receives no direct pushes; open a pull request";
 const PUSH_INPUT_HINT: &str = "the pre-push input needs four fields per line; run git push again";
-/// Variáveis que o git exporta para um hook e que apontariam o comando para o índice do hook.
-const HOOK_GIT_ENV: [&str; 5] = [
-    "GIT_INDEX_FILE",
+/// `git rev-parse --local-env-vars` do git 2.43.0 mais GIT_QUARANTINE_PATH: lista fixa para não chamar o git a cada run.
+const HOOK_GIT_ENV: [&str; 16] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
     "GIT_DIR",
-    "GIT_PREFIX",
     "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
     "GIT_COMMON_DIR",
+    "GIT_QUARANTINE_PATH",
 ];
 
 type MissError = fn(Vec<CheckDetail>) -> AppError;
@@ -122,8 +137,13 @@ impl Engine<'_> {
         self.prune_quietly();
         let (event, planned) = self.plan_target(target)?;
         let checks_planned = planned.len();
+        // Id sem o prefixo de check não tem arquivo possível: segue para a falta spec-stale, não órfão.
         let (mut planned, orphans): (Vec<_>, Vec<_>) = planned.into_iter().partition(|check| {
-            extension_file_exists(ExtensionKind::Check, &root, check.id.as_str())
+            !check
+                .id
+                .as_str()
+                .starts_with(ExtensionKind::Check.id_prefix())
+                || extension_file_exists(ExtensionKind::Check, &root, check.id.as_str())
         });
         let native_planned = self.plan_native_run(&event);
         let checks_planned = checks_planned + native_planned.len();
@@ -771,12 +791,7 @@ impl Judged<'_> {
             }),
             self.report,
         );
-        // `concern` e `variant` só entram quando o check os declara.
-        for (key, field) in [("concern", &check.concern), ("variant", &check.variant)] {
-            if let Some(field) = field {
-                output[key] = json!(field);
-            }
-        }
+        with_concern_and_variant(&mut output, check);
 
         Step::Verdict {
             result: CheckResult {
@@ -932,12 +947,6 @@ fn run_error(
             None,
             AppError::check_not_run,
         ),
-        RunErrorKind::UnsupportedPlatform => (
-            "unsupported-platform",
-            "unsupported-platform",
-            None,
-            AppError::unsupported_platform,
-        ),
         RunErrorKind::ParentGone => (
             "parent-gone",
             "not-run",
@@ -954,10 +963,7 @@ fn run_error(
     Miss {
         error: failure,
         detail: check_detail(check, code, "the command could not run", context),
-        stops: matches!(
-            error.kind,
-            RunErrorKind::UnsupportedPlatform | RunErrorKind::ParentGone
-        ),
+        stops: matches!(error.kind, RunErrorKind::ParentGone),
     }
 }
 
@@ -1028,11 +1034,11 @@ fn finish(
         "recorded": scope.work_item.is_some(),
         "results": tally.outputs,
         "blocked": summary.blocked,
+        "checks_planned": checks_planned,
     });
     let mut warnings = native_warnings;
     if checks_planned == 0 {
-        // Evento sem check no banco sai com 0, mas o aviso evita confundir vazio com aprovado.
-        output["checks_planned"] = json!(0);
+        // O aviso evita confundir vazio com aprovado.
         warnings.push(json!({ "code": "no-checks-for-event" }));
     }
     if let Some(work_item) = scope.work_item {
@@ -1093,14 +1099,18 @@ fn failure_fields(check: &PlannedCheck, spec: &CheckSpec, report: &RunReport) ->
         "run": spec.run,
         "timeout_secs": spec.timeout_secs,
     });
-    // `concern` e `variant` só entram quando o check os declara.
-    for (key, field) in [("concern", &check.concern), ("variant", &check.variant)] {
-        if let Some(field) = field {
-            fields[key] = json!(field);
-        }
-    }
+    with_concern_and_variant(&mut fields, check);
 
     with_run_fields(fields, report)
+}
+
+/// `concern` e `variant` só entram quando o check os declara.
+fn with_concern_and_variant(object: &mut Value, check: &PlannedCheck) {
+    for (key, field) in [("concern", &check.concern), ("variant", &check.variant)] {
+        if let Some(field) = field {
+            object[key] = json!(field);
+        }
+    }
 }
 
 /// Redige antes de montar o cabeçalho: os tamanhos e o hash são os do texto mascarado.

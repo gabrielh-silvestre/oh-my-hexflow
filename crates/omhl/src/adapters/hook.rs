@@ -59,8 +59,11 @@ pub fn mcp_merge_guard(
 ) -> ExitCode {
     // Falha fechada: o script troca a saída não zero por 2, que bloqueia o merge.
     pre_tool_use(stdin, out, err, ExitCode::from(1), |input| {
+        let field = |name: &str| input["tool_input"][name].as_str().map(str::to_owned);
         let event = MergeToolEvent {
             cwd: absolute_path(&input["cwd"])?,
+            owner: field("owner"),
+            repo: field("repo"),
         };
         check_mcp_merge_guard(&event).map(|outcome| guard_output(&outcome))
     })
@@ -141,9 +144,6 @@ pub fn session_start(
     }
 }
 
-#[cfg(target_os = "macos")]
-const MANAGED_SETTINGS: &str = "/Library/Application Support/ClaudeCode/managed-settings.json";
-#[cfg(not(target_os = "macos"))]
 const MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 
 /// Nunca bloqueia nem falha: sem idioma, ou com settings ilegíveis, sai mudo com 0.

@@ -43,7 +43,7 @@ Para consultar divergências de um work item:
 omhl list --type divergence --where work_item=work-items.w1 --where resolution=open
 ```
 
-**Autoria.** Grave tudo pela CLI: `omhl append` (JSON no stdin) e `omhl attest`. O erro seguro é o falso positivo: um humano que roda o `omhl` dentro de uma sessão do Claude Code, ou no terminal integrado de uma IDE, sai registrado como agente.
+**Autoria.** Grave tudo pela CLI: `omhl append` (JSON no stdin) e `omhl attest`. Todo registro leva o id da sessão do Claude Code, lido do `CLAUDE_CODE_SESSION_ID`, ou o marcador `outside-claude-code` quando a variável falta; um valor inválido na variável recusa a gravação. O erro seguro é o falso positivo: um humano que roda o `omhl` dentro de uma sessão do Claude Code, ou no terminal integrado de uma IDE, sai registrado como agente.
 
 **Skills do plugin.** A skill [`directives-flow`](../plugin/skills/directives-flow/SKILL.md) leva este fluxo ao agente e cobre também os comandos de consulta ao banco. Os checks mecânicos e o fechamento do work item ficam na skill [`review`](../plugin/skills/review/SKILL.md).
 
@@ -238,7 +238,16 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
 - Uma `divergence` aberta não bloqueia o `omhl gate-delivery` nem o `omhl close`: o gate não pergunta por divergência. Aceito para a v1; revisar com os dados do piloto.
 - Uma violação de diretiva não bloqueia o PR. A tabela do PR a lista quando o code-reviewer ou o security-reviewer a gravam como `decision` com `contradicts` vigente (skill `review`, passo 7), com o autor marcado; a violação que nenhum revisor grava só a leitura do PR pelo dono cobre. Aceito para a v1; reavaliar no piloto.
 - A razão de uma retirada de `contradicts` pelo verifier não fica no grafo. A razão fica na mensagem dele e na coluna de evidência da tabela do PR.
-- O hook `agent-role` protege contra o erro do agente, não contra a má-fé.
+- O hook `agent-role` protege contra o erro do agente, não contra a má-fé. Limites conhecidos, um por linha:
+  - Formas montadas de propósito mudam o `OMHL_ROLE` sem negação: o nome montado por expansão (`declare "$N"=x`), o laço `for OMHL_ROLE in ...` e a expansão `${OMHL_ROLE:=valor}`.
+  - Substituições aninhadas e grafias que só o zsh aceita não são relidas.
+  - A crase aninhada e escapada (`` `echo \`...\`` ``) não é relida (N8).
+  - A substituição sem fechamento (`$(` sem `)`) não é relida (M15).
+  - As grafias indexadas do nome do papel (`OMHL_ROLE[0]=x`, `read 'OMHL_ROLE[0]'`, `unset 'OMHL_ROLE[0]'`, `printf -v 'OMHL_ROLE[0]'`) não são negadas.
+  - As formas aritméticas e compostas atribuem o papel sem negação: `let OMHL_ROLE=...`, `(( OMHL_ROLE=... ))`, `select OMHL_ROLE in ...` e `coproc OMHL_ROLE { ...; }`.
+  - O `eval` e o `env -S` mudam o papel sem negação: o texto que eles montam não é relido.
+  - Com o `GH_REPO` da sessão já apontando para outro repositório, um comando que troca o `GH_REPO` na mesma linha (`export GH_REPO=<este projeto>; gh pr merge 12`) passa pelo guarda do merge, que lê o valor da sessão; é uma forma montada de propósito, fora do escopo do agente honesto (decisão do dono, 2026-12-04). O guarda lê o `GH_REPO` do processo do hook, então um `GH_REPO` exportado pelo perfil do shell com outro valor, ou um `env -u GH_REPO`, também fica fora do que ele vê.
+  - Dois hooks `PreToolUse` que devolvem `updatedInput` para o mesmo comando: só uma das reescritas vale (N4).
 - A spec vive no diretório principal, fora do git. Ela não vai com um clone e some com o diretório.
 - Uma branch `wi-` criada fora do Claude Code não passa pelo `branch-birth`. Se uma branch criada fora dele for apagada antes do próximo `session-start` e sem nenhum evento de spec no meio, também não deixa marca: é o residual do congelamento. Dentro do Claude Code, o hook roda também quando a linha do `Bash` falha depois de criar a branch.
 - O hook decide no instante da checagem. Se o alvo de um link simbólico mudar depois dela e antes da escrita (TOCTOU), o hook não detecta a troca.

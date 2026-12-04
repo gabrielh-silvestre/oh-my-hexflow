@@ -17,6 +17,7 @@ fn it_should_use_xdg_data_home_when_absolute() {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
 
     let path = default_db_path(&env);
@@ -36,6 +37,7 @@ fn it_should_ignore_a_relative_or_empty_xdg_data_home() {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
     let empty = Env {
         xdg_data_home: Some(OsStr::new("")),
@@ -47,6 +49,7 @@ fn it_should_ignore_a_relative_or_empty_xdg_data_home() {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
 
     let paths = [default_db_path(&relative), default_db_path(&empty)];
@@ -67,6 +70,7 @@ fn it_should_fail_without_xdg_and_home() {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
 
     let error = default_db_path(&env).expect_err("no location can be derived");

@@ -24,8 +24,6 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Política da gravação depois do `check run`: o `busy_timeout` aqui não tem efeito, porque a
-    /// conexão já abriu.
     pub fn after_run() -> RetryPolicy {
         RetryPolicy {
             busy_timeout: BUSY_TIMEOUT,

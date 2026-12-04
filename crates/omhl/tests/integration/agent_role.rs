@@ -10,6 +10,7 @@ use support::delivery_gate::{
     ANCHOR, CRITIC_DECISION, DECISION, PREMISE, anchor_decision, confirmed_premise_data,
     relation_item, relation_retirement_item, seed_contradicted_decision, seed_critic_contradiction,
 };
+use support::git::publish_origin_main;
 use support::omhl::{
     OmhlHarness, PR_7, RUN_TESTS, append_as, append_ok, append_ok_as, attestation_item, check_data,
     decision_data, node_item, premise_data, pull_request_data, record_id_of, refusal, request,
@@ -118,6 +119,7 @@ fn seed_orphaned_guideline(project: &Project, slug: &str) {
     fs::write(&file, "kind = \"business\"\ntext = \"Be brief\"\n").expect("the file is written");
     run_omhl(project, &["load"], "", false, None);
     fs::remove_file(file).expect("the file is removed");
+    publish_origin_main(project.dir());
 }
 
 #[test]

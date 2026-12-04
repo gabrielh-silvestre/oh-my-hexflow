@@ -1,4 +1,4 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -140,7 +140,8 @@ fn install(git: &GitHooks, hooks_dir: Option<&Path>, force: bool) -> Result<Valu
         "omhl": binary_text,
         "scripts": SCRIPTS.map(|(name, _)| name),
     });
-    if let Some(code) = unstable_binary_code(&binary, &worktrees) {
+    let in_build_dir = git.in_cargo_build_dir(&binary);
+    if let Some(code) = unstable_binary_code(&binary, in_build_dir, &worktrees) {
         installed["warnings"] = json!([{
             "code": code,
             "path": binary_text,
@@ -188,8 +189,12 @@ fn double_quoted(text: &str) -> String {
 }
 
 /// O hook falha fechado se o binário some; um binário dentro de uma worktree ligada some com ela (`git worktree remove`); a principal não é removida.
-fn unstable_binary_code(binary: &Path, worktrees: &[PathBuf]) -> Option<&'static str> {
-    if in_build_dir(binary) {
+fn unstable_binary_code(
+    binary: &Path,
+    in_build_dir: bool,
+    worktrees: &[PathBuf],
+) -> Option<&'static str> {
+    if in_build_dir {
         return Some("binary-in-build-dir");
     }
 
@@ -197,15 +202,6 @@ fn unstable_binary_code(binary: &Path, worktrees: &[PathBuf]) -> Option<&'static
         .iter()
         .any(|root| binary.starts_with(root))
         .then_some("binary-in-worktree")
-}
-
-fn in_build_dir(binary: &Path) -> bool {
-    let components: Vec<Component<'_>> = binary.components().collect();
-
-    components.windows(2).any(|pair| {
-        pair[0].as_os_str() == "target"
-            && (pair[1].as_os_str() == "debug" || pair[1].as_os_str() == "release")
-    })
 }
 
 #[cfg(test)]

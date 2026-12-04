@@ -15,10 +15,12 @@ use crate::ports::workflow::read_workflow;
 use crate::probe::ProbeError;
 use crate::project::Env;
 use crate::project::marker::find_marker;
-use crate::provider::{RepoRef, repo_from_origin_url};
+use crate::provider::{RepoRef, repo_from_origin_url, targets_other_repo};
 use crate::runner::CommandRunner;
 use crate::workflow::config::ProviderConfig;
-use crate::workflow::shell::git_command::{BranchName, GitCommand, PushTarget, recognize};
+use crate::workflow::shell::git_command::{
+    BranchName, GitCommand, MergeArgs, PushTarget, recognize,
+};
 
 /// Abaixo do timeout de 10 s da entrada do `hooks.json`.
 pub const PUSH_WARNING_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,6 +34,10 @@ const GATE_UNAVAILABLE: &str = "creation-gate-unavailable";
 const GATE_REFUSED: &str = "worktree-gate-refused";
 pub(super) const MERGE_DENIAL_CODE: &str = "merge-through-omhl";
 const MERGE_DENIAL: &str = "with the provider integration on, the agent merges only through omhl merge <work-item> [--squash|--rebase], which checks the CI and the delivery gate before the merge and closes the work item; the owner can still merge on GitHub";
+const TARGET_FORMS: &str = "the merge target does not read as -R/--repo [HOST/]OWNER/REPO or https://HOST/OWNER/REPO/pull/N, so it counts as this project";
+const ORIGIN_UNREAD: &str = "this project's repository could not be read from origin, so the merge target counts as this project";
+const TOOL_WRITE: &str = "; this write does not go through the git hooks, and only the branch protection configured on GitHub blocks it";
+const HOOKS_BLOCK: &str = ", and only the installed git hooks block a direct push";
 
 pub struct BashEvent {
     pub cwd: PathBuf,
@@ -47,6 +53,8 @@ pub struct WriteToolEvent {
 
 pub struct MergeToolEvent {
     pub cwd: PathBuf,
+    pub owner: Option<String>,
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -94,9 +102,9 @@ pub fn command_guard(
                     error.code()
                 )),
             },
-            GitCommand::ProviderMerge if outcome.deny.is_none() => {
+            GitCommand::ProviderMerge(merge) if outcome.deny.is_none() && !merge.help => {
                 outcome.deny = match integration_on(&event.cwd) {
-                    Ok(true) => Some(merge_denial()),
+                    Ok(true) => gh_merge_denial(&event.cwd, merge, env),
                     Ok(false) => None,
                     Err(error) => Some(format!(
                         "{}: {}; the integration could not be read, so gh pr merge stays denied; {}",
@@ -133,15 +141,15 @@ pub fn write_tool_warning(
     let (provider, origin) = match provider_and_origin(&event.cwd, deadline) {
         Ok(Some(found)) => found,
         Ok(None) => return Ok(GuardOutcome::default()),
-        Err(()) => return Ok(warning(unread_line())),
+        Err(()) => return Ok(warning(unread_line(TOOL_WRITE))),
     };
     let Some(branch) = event.branch.as_deref() else {
         return Ok(warning(format!(
-            "{PUSH_CODE}: the call names no branch, so it may write to the default branch of the repository; {PROTECTED} and the default branch receive the delivery through a pull request, and only the installed git hooks block a direct push"
+            "{PUSH_CODE}: the call names no branch, so it may write to the default branch of the repository; {PROTECTED} and the default branch receive the delivery through a pull request{TOOL_WRITE}"
         )));
     };
     if branch == PROTECTED {
-        return Ok(warning(protected_line(PROTECTED)));
+        return Ok(warning(protected_line(PROTECTED, TOOL_WRITE)));
     }
     let same_repo = matches!(
         (&event.owner, &event.repo, &origin),
@@ -149,29 +157,71 @@ pub fn write_tool_warning(
             if origin.path[0].eq_ignore_ascii_case(owner) && origin.path[1].eq_ignore_ascii_case(repo)
     );
     if origin.is_err() {
-        return Ok(warning(unread_line()));
+        return Ok(warning(unread_line(TOOL_WRITE)));
     }
     if !same_repo {
         return Ok(GuardOutcome::default());
     }
 
     Ok(match read_default_branch(&provider, origin, gh, deadline) {
-        Ok(default) if default == branch => warning(protected_line(&default)),
+        Ok(default) if default == branch => warning(protected_line(&default, TOOL_WRITE)),
         Ok(_) => GuardOutcome::default(),
-        Err(()) => warning(unread_line()),
+        Err(()) => warning(unread_line(TOOL_WRITE)),
     })
 }
 
 /// Lê só a declaração da integração, nunca o banco: um banco travado não segura a decisão.
 pub fn merge_tool_guard(event: &MergeToolEvent) -> Result<GuardOutcome, AppError> {
+    if !integration_on(&event.cwd)? {
+        return Ok(GuardOutcome::default());
+    }
+    // Uma barra dentro do dono ou do repo mudaria o host lido do alvo.
+    let deny = match (&event.owner, &event.repo) {
+        (Some(owner), Some(repo)) if !owner.contains('/') && !repo.contains('/') => {
+            target_denial(&event.cwd, &[format!("{owner}/{repo}")])
+        }
+        _ => Some(malformed_target_denial()),
+    };
     Ok(GuardOutcome {
-        deny: integration_on(&event.cwd)?.then(merge_denial),
+        deny,
         context: Vec::new(),
     })
 }
 
 fn merge_denial() -> String {
     format!("{MERGE_DENIAL_CODE}: {MERGE_DENIAL}")
+}
+
+fn malformed_target_denial() -> String {
+    format!("{MERGE_DENIAL_CODE}: {TARGET_FORMS}; {MERGE_DENIAL}")
+}
+
+/// Sem flag nem URL, o alvo vem do `GH_REPO`; sem nenhum, é este projeto.
+fn gh_merge_denial(cwd: &Path, merge: &MergeArgs, env: &Env<'_>) -> Option<String> {
+    if !merge.targets.is_empty() {
+        return target_denial(cwd, &merge.targets);
+    }
+    match merge.gh_repo.as_ref().or(env.gh_repo.as_ref()) {
+        Some(gh_repo) => target_denial(cwd, std::slice::from_ref(gh_repo)),
+        None => Some(merge_denial()),
+    }
+}
+
+/// Passa só quando todo alvo lê no formato estrito e é outro repositório.
+fn target_denial(cwd: &Path, targets: &[String]) -> Option<String> {
+    let deadline = Instant::now() + PUSH_WARNING_BUDGET;
+    let Ok(Some((_, Ok(Some(origin))))) = provider_and_origin(cwd, deadline) else {
+        return Some(format!(
+            "{MERGE_DENIAL_CODE}: {ORIGIN_UNREAD}; {MERGE_DENIAL}"
+        ));
+    };
+    targets
+        .iter()
+        .find_map(|target| match targets_other_repo(target, &origin) {
+            Some(true) => None,
+            Some(false) => Some(merge_denial()),
+            None => Some(malformed_target_denial()),
+        })
 }
 
 /// Sem marcador ou fora de um repositório git, não há integração a ler.
@@ -266,16 +316,16 @@ fn push_warning(
     // Fora de um projeto omhl com provedor nenhuma leitura avisa.
     let (config, origin) = match provider_and_origin(cwd, deadline) {
         Ok(found) => found?,
-        Err(()) => return Some(unread_line()),
+        Err(()) => return Some(unread_line(HOOKS_BLOCK)),
     };
     if Instant::now() >= deadline {
-        return Some(unread_line());
+        return Some(unread_line(HOOKS_BLOCK));
     }
     let probe = GitProbe::new(cwd).with_deadline(deadline);
     let current = match targets.contains(&PushTarget::Current) {
         true => match probe.current_branch() {
             Ok(branch) => branch,
-            Err(_) => return Some(unread_line()),
+            Err(_) => return Some(unread_line(HOOKS_BLOCK)),
         },
         false => None,
     };
@@ -283,11 +333,11 @@ fn push_warning(
         targets.iter().any(|target| target.hits(branch)) || current.as_deref() == Some(branch)
     };
     if reaches(PROTECTED) {
-        return Some(protected_line(PROTECTED));
+        return Some(protected_line(PROTECTED, HOOKS_BLOCK));
     }
     match read_default_branch(&config, origin, gh, deadline) {
-        Ok(default) => reaches(&default).then(|| protected_line(&default)),
-        Err(()) => Some(unread_line()),
+        Ok(default) => reaches(&default).then(|| protected_line(&default, HOOKS_BLOCK)),
+        Err(()) => Some(unread_line(HOOKS_BLOCK)),
     }
 }
 
@@ -340,20 +390,20 @@ fn read_default_branch(
         .map_err(|_| ())
 }
 
-fn protected_line(branch: &str) -> String {
+fn protected_line(branch: &str, blocker: &str) -> String {
     let also_main = if branch == PROTECTED {
         ""
     } else {
         " (the default branch of the provider)"
     };
     format!(
-        "{PUSH_CODE}: this push reaches {branch}{also_main}; {branch} receives the delivery through a pull request, and only the installed git hooks block a direct push"
+        "{PUSH_CODE}: this push reaches {branch}{also_main}; {branch} receives the delivery through a pull request{blocker}"
     )
 }
 
-fn unread_line() -> String {
+fn unread_line(blocker: &str) -> String {
     format!(
-        "{PUSH_CODE}: the default branch could not be read, so this warning covers only {PROTECTED}; {PROTECTED} receives the delivery through a pull request, and only the installed git hooks block a direct push"
+        "{PUSH_CODE}: the default branch could not be read, so this warning covers only {PROTECTED}; {PROTECTED} receives the delivery through a pull request{blocker}"
     )
 }
 

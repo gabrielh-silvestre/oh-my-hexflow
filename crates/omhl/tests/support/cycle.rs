@@ -14,7 +14,7 @@ use tempfile::TempDir;
 use super::child::{Cmd, omhl};
 use super::delivery_gate::ALL_NATIVE_CHECKS;
 use super::ext::ExtTree;
-use super::git::{commit_marker, git_ok};
+use super::git::{commit_marker, git_ok, publish_origin_main};
 use super::inproc::run_inproc;
 use super::omhl::typed_work_item_data;
 use super::project::Project;
@@ -199,6 +199,7 @@ pub fn retire_check() -> Project {
     run_ok(&project, &["load"], "");
     fs::remove_file(project.dir().join(".omhl/checks/ledger-audit.toml"))
         .expect("the check file is removed");
+    publish_origin_main(project.dir());
 
     project
 }
@@ -218,6 +219,7 @@ pub fn retire_guidelines() -> Project {
     run_ok(&project, &["load"], "");
     fs::remove_file(project.dir().join(".omhl/guidelines/brief-tone.toml"))
         .expect("the guideline file is removed");
+    publish_origin_main(project.dir());
 
     project
 }
@@ -569,14 +571,24 @@ fn hooks_state(program: Option<Program>) -> State {
     }
 }
 
-/// O binário fora de qualquer pasta `target/`: a instalação não traz aviso.
+/// O conteúdo que o cargo grava na raiz da pasta de build.
+pub const CARGO_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
+
+pub fn write_cargo_tag(dir: &Path) {
+    fs::write(dir.join("CACHEDIR.TAG"), CARGO_TAG).expect("the cargo tag is written");
+}
+
+/// O binário fora de qualquer pasta de build do cargo: a instalação não traz aviso.
 pub fn hooks_clean() -> State {
     hooks_state(Some(Program::at("bin/omhl")))
 }
 
-/// O binário numa pasta `target/debug`: a instalação traz o aviso `binary-in-build-dir`.
+/// O binário numa pasta marcada pelo CACHEDIR.TAG do cargo: a instalação traz o aviso `binary-in-build-dir`.
 pub fn hooks_in_build_dir() -> State {
-    hooks_state(Some(Program::at("target/debug/omhl")))
+    let program = Program::at("out/custom/omhl");
+    write_cargo_tag(program.dir());
+
+    hooks_state(Some(program))
 }
 
 /// Um hook que não é do omhl já mora no repositório: a instalação recusa antes de escrever.
@@ -758,6 +770,7 @@ pub fn load_full() -> Project {
 
     let checks = project.dir().join(".omhl/checks");
     fs::remove_file(checks.join("payroll-retire.toml")).expect("the file is removed");
+    publish_origin_main(project.dir());
     run_ok(
         &project,
         &[

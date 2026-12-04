@@ -116,8 +116,15 @@ impl Guard<'_, '_> {
             return Ok(());
         };
         let current = self.hexlog.get(self.tenant, node.id)?;
-        let changed = current
-            .is_some_and(|view| view.data.get("outcome").and_then(Value::as_str) != Some(outcome));
+        // Só o check run revisa um failed sem exit_code do próprio check run (os dois com spec_digest); attest e append crus ficam imutáveis.
+        let changed = current.is_some_and(|view| {
+            let stored = view.data.get("outcome").and_then(Value::as_str);
+            let retryable = node.has_field("spec_digest")
+                && stored == Some("failed")
+                && view.data.get("spec_digest").is_some()
+                && view.data.get("exit_code").is_none();
+            !retryable && stored != Some(outcome)
+        });
 
         if changed {
             Err(node.error(RuleCode::OutcomeImmutable, "body/data/outcome"))

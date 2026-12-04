@@ -15,6 +15,7 @@ use hexlog::{RelationQuery, Snapshot, SnapshotKind};
 use serde_json::{Value, json};
 
 use super::ext::ExtTree;
+use super::git::publish_origin_main;
 use super::omhl::acme;
 use super::raw::RawHarness;
 use super::{FakeNative, FakeProbe, rty, snap};
@@ -136,7 +137,13 @@ impl AppFixture {
         fs::remove_file(path).expect("the guideline file is removed");
     }
 
-    /// Carrega uma diretiva por slug e apaga os arquivos: os nodes seguem vigentes, órfãos.
+    /// Publica a árvore atual em `refs/remotes/origin/main`, o único lugar que o retire lê.
+    pub fn publish_origin_main(&self) {
+        publish_origin_main(self.tree.root());
+    }
+
+    /// Carrega uma diretiva por slug e apaga os arquivos, também do origin/main: os nodes seguem
+    /// vigentes, órfãos.
     pub fn load_orphaned_guidelines(&self, slugs: &[&str]) {
         for slug in slugs {
             self.write_guideline_file(slug);
@@ -145,6 +152,7 @@ impl AppFixture {
         for slug in slugs {
             self.remove_guideline_file(slug);
         }
+        self.publish_origin_main();
     }
 
     /// `append` de uma relation `supersedes` (`from` é a nova, `to` a antiga) com o autor `cli`/`user`.
@@ -173,6 +181,7 @@ impl AppFixture {
         for slug in [old, new, mid] {
             self.remove_guideline_file(slug);
         }
+        self.publish_origin_main();
         let id = |slug: &str| format!("guidelines.{slug}");
         let not_found = self.guideline_retire(&id("zq-ghost"), None);
         let not_orphaned = self.guideline_retire(&id(live), None);

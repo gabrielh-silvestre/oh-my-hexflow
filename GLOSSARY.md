@@ -57,8 +57,20 @@ Um node, de um tipo do graph de checks, cuja revision grava o desfecho de um che
 _Avoid_: approval (no GitHub é aprovação humana), result, verdict, evidence
 
 **Snapshot**:
-O instante de algo externo ao qual um record fica amarrado. Não é o estado aberto ou fechado de um work item.
+O instante de algo externo ao qual um record fica amarrado. O código aceita `git-commit` (um commit, como o HEAD) e `git-tree` (a árvore do índice). Não é o estado aberto ou fechado de um work item.
 _Avoid_: state, revision
+
+**Session**:
+O id da sessão do Claude Code que gravou um record, lido de `CLAUDE_CODE_SESSION_ID` na gravação. Todo record gravado pelo `omhl` desde a v0.2.0 leva a sessão ou o marcador `outside-claude-code`; um record mais antigo não tem o campo; um valor inválido recusa a gravação. O `omhl report sessions` agrupa os records por sessão.
+_Avoid_: conversation, run
+
+**`outside-claude-code`**:
+O marcador gravado no lugar da sessão quando `CLAUDE_CODE_SESSION_ID` não está definida. Não prova que o record veio de fora do Claude Code: só diz que a variável faltou. Uma sessão com esse valor é recusada, para não sumir do `report sessions`.
+_Avoid_: anonymous, unknown session
+
+**Sessão real**:
+Uma sessão cujo id veio de `CLAUDE_CODE_SESSION_ID`, ou seja, qualquer sessão que não seja o marcador `outside-claude-code`. Só as sessões reais aparecem no `omhl report sessions`.
+_Avoid_: valid session
 
 **Work item**:
 Um node que representa uma unidade de trabalho em qualquer escopo: commit, pull request, issue, plano ou feature inteira.

@@ -40,17 +40,22 @@ pub use crate::workflow::lock::{EditInput, Replacement, Tool, Verdict};
 pub use crate::workflow::omhl_leaf::Group;
 
 pub use self::agent_role::{AgentRoleEnv, RoleVerdict, agent_role};
+pub use self::attest::ATTEST_OUTCOMES;
+pub use self::byproduct_tail::{TAIL_DEFAULT, TAIL_MAX};
 pub use self::edge_hooks::{
     BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
     branch_birth, command_guard, merge_tool_guard, write_tool_warning,
 };
+pub use self::engine::{DEFAULT_PAGE_LIMIT, NOTE_TEXT_MAX, page_max};
 pub use self::language::{
     LanguageRungs, language_line, resolve_language, settings_language, user_settings_language,
 };
+pub use self::list_filter::ID_PREFIX_MAX;
 pub use self::merge::MERGE_CODES;
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,
 };
+pub use crate::guard::{WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX};
 pub use crate::ports::process::ProcessRunner;
 pub use crate::provider::Strategy;
 pub use hexlog::SemanticId;

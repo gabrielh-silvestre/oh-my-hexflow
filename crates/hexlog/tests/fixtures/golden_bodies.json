@@ -1,7 +1,7 @@
 {
  "generated_with": "node crates/hexlog/tests/fixtures/generate_golden.mjs (from the workspace root)",
  "hexlog_ts_commit": "5d1e22b",
- "hexlog_ts_repo": "hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, default ~/personal/hexlog)",
+ "hexlog_ts_repo": "hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, required)",
  "canonicalize_npm": "5.1.0",
  "formula": "hash = sha256hex(prev_hash + jcs), prev_hash = 64 zeros; fields = the body object, field by field",
  "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",

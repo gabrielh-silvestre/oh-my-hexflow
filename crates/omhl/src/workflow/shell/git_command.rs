@@ -33,7 +33,15 @@ impl PushTarget {
 pub enum GitCommand {
     CreateBranch(BranchName),
     Push(Vec<PushTarget>),
-    ProviderMerge,
+    ProviderMerge(MergeArgs),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeArgs {
+    pub help: bool,
+    /// Valores de `-R`/`--repo` e URLs de pull request, crus, na ordem.
+    pub targets: Vec<String>,
+    pub gh_repo: Option<String>,
 }
 
 const GIT: &str = "git";
@@ -51,7 +59,16 @@ fn recognize_simple(command: &SimpleCommand) -> Option<GitCommand> {
     let (_, program, args) = command.split();
     match program? {
         GIT => recognize_git(git_subcommand(args)?),
-        GH => recognize_gh(args),
+        GH => recognize_gh(args).map(|mut merge| {
+            merge.gh_repo = command
+                .split()
+                .0
+                .iter()
+                .rev()
+                .find_map(|word| word.strip_prefix("GH_REPO="))
+                .map(str::to_owned);
+            GitCommand::ProviderMerge(merge)
+        }),
         _ => None,
     }
 }
@@ -124,7 +141,7 @@ fn recognize_git(words: &[String]) -> Option<GitCommand> {
 }
 
 /// `-R`/`--repo` e outras opções podem vir antes do `pr` e antes do subcomando.
-fn recognize_gh(args: &[String]) -> Option<GitCommand> {
+fn recognize_gh(args: &[String]) -> Option<MergeArgs> {
     let rest = &args[skip_gh_options(args, 0)..];
     let (pr, rest) = rest.split_first()?;
     if pr != "pr" {
@@ -132,9 +149,73 @@ fn recognize_gh(args: &[String]) -> Option<GitCommand> {
     }
     let at = skip_gh_options(rest, 0);
     match rest.get(at).map(String::as_str) {
-        Some("merge") => Some(GitCommand::ProviderMerge),
+        Some("merge") => Some(merge_args(args)),
         _ => None,
     }
+}
+
+/// Opções de `gh pr merge` (e `-R` global) cujo valor pode vir na palavra seguinte.
+const GH_VALUED: [(&str, Option<char>); 6] = [
+    ("repo", Some('R')),
+    ("body", Some('b')),
+    ("body-file", Some('F')),
+    ("subject", Some('t')),
+    ("author-email", Some('A')),
+    ("match-head-commit", None),
+];
+
+/// Lê como o pflag do gh: um valor de opção nunca vira `-h` nem alvo.
+fn merge_args(args: &[String]) -> MergeArgs {
+    let mut merge = MergeArgs::default();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let word = word.as_str();
+        if word == "--" {
+            merge
+                .targets
+                .extend(words.filter(|word| word.contains("://")).cloned());
+            break;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            let (name, glued) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_owned())),
+                None => (long, None),
+            };
+            // O pflag aceita `--help=false`, que desliga a ajuda e deixa o merge rodar.
+            if name == "help"
+                && glued
+                    .as_deref()
+                    .is_none_or(|value| matches!(value, "1" | "t" | "T" | "true" | "TRUE" | "True"))
+            {
+                merge.help = true;
+            } else if GH_VALUED.iter().any(|(option, _)| *option == name) {
+                let value = glued.or_else(|| words.next().cloned());
+                if name == "repo" {
+                    merge.targets.extend(value);
+                }
+            }
+        } else if let Some(group) = word.strip_prefix('-').filter(|group| !group.is_empty()) {
+            for (at, flag) in group.char_indices() {
+                if flag == 'h' {
+                    merge.help = true;
+                }
+                if GH_VALUED.iter().any(|(_, short)| *short == Some(flag)) {
+                    let glued = &group[at + flag.len_utf8()..];
+                    let value = match glued.is_empty() {
+                        true => words.next().cloned(),
+                        false => Some(glued.to_owned()),
+                    };
+                    if flag == 'R' {
+                        merge.targets.extend(value);
+                    }
+                    break;
+                }
+            }
+        } else if word.contains("://") {
+            merge.targets.push(word.to_owned());
+        }
+    }
+    merge
 }
 
 fn skip_gh_options(args: &[String], mut at: usize) -> usize {

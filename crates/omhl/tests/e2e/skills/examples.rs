@@ -1,4 +1,3 @@
-#![cfg(target_os = "linux")]
 //! `skill_examples`: executa os blocos `omhl-example` dos `references/*.md` contra o binário real.
 //!
 //! Gramática de um bloco (fixa; as skills a seguem):
@@ -17,6 +16,8 @@
 //!
 //! - `fixture=<nome>` escolhe a fixture montada em Rust (tabela em `Fixture::build`); cada bloco recebe
 //!   uma fixture nova, e os `$ omhl ...` do bloco rodam em ordem no mesmo diretório.
+//! - `outside-claude-code`, depois da fixture, roda os passos sem `CLAUDECODE` (o comando do dono);
+//!   os outros blocos rodam com `CLAUDECODE=1`.
 //! - `$ omhl <args>`: separação por espaço, aspas simples agrupam, sem shell. Terminar a linha em
 //!   `<<'EOF'` faz as linhas até a linha `EOF` serem o stdin.
 //! - Linhas seguintes: stdout esperado; `2> ` prefixa uma linha do stderr; `# exit N` fixa o código
@@ -32,13 +33,15 @@ use serde_json::Value;
 
 use crate::skills::coverage::{leaf_commands, read_docs, skills_dir, starts_with_path};
 use crate::support::child::omhl;
-use crate::support::git::{expect_git_success, git_command_with_env};
+use crate::support::cycle::{Program, write_cargo_tag};
+use crate::support::git::{expect_git_success, git_command_with_env, publish_origin_main};
 use crate::support::project::{DEVELOP_WORKFLOW, Project};
 use crate::support::repo_checks::repo_root;
 use crate::support::sweep_lock::serialize_sweeps;
 
 const FENCE_TAG: &str = "omhl-example";
 const FENCE: &str = "```omhl-example";
+const OUTSIDE_CLAUDE_CODE: &str = "outside-claude-code";
 const BRANCH: &str = "feat/wi-w1__x";
 const GIT_DATE: &str = "2026-01-01T00:00:00Z";
 const WORK_ITEM: &str = r#"{"items":[{"body":{"kind":"node","id":"work-items.w1","type":"work-item","data":{"title":"First item","status":"open"}}}]}"#;
@@ -73,6 +76,7 @@ struct Block {
     file: String,
     line: usize,
     fixture: String,
+    outside_claude_code: bool,
     steps: Vec<Step>,
 }
 
@@ -144,7 +148,10 @@ fn closes(line: &str, open: &Opener) -> bool {
 fn check_fences(file: &str, text: &str) -> Result<(), String> {
     let command = Regex::new(r"^\s*(?:\$ )?omhl\s+[a-z]").expect("regex");
     let prompt = Regex::new(r"^\s*\$ omhl\s").expect("regex");
-    let header = Regex::new(&format!(r"^{FENCE_TAG} fixture=\S+$")).expect("regex");
+    let header = Regex::new(&format!(
+        r"^{FENCE_TAG} fixture=\S+(?: {OUTSIDE_CLAUDE_CODE})?$"
+    ))
+    .expect("regex");
     let mut lines = text.lines().enumerate();
     while let Some((index, line)) = lines.next() {
         let at = format!("{file}:{}", index + 1);
@@ -194,11 +201,17 @@ fn parse_blocks(file: &str, text: &str) -> Result<Vec<Block>, String> {
             continue;
         };
         let at = format!("{file}:{}", index + 1);
-        let fixture = header
-            .trim()
-            .strip_prefix("fixture=")
+        let mut attributes = header.split_whitespace();
+        let fixture = attributes
+            .next()
+            .and_then(|first| first.strip_prefix("fixture="))
             .filter(|name| !name.is_empty())
             .ok_or_else(|| format!("{at}: the fence needs `fixture=<name>`"))?;
+        let outside_claude_code = match attributes.next() {
+            None => false,
+            Some(OUTSIDE_CLAUDE_CODE) if attributes.next().is_none() => true,
+            Some(_) => return Err(format!("{at}: unknown fence attribute")),
+        };
         let mut steps: Vec<Step> = Vec::new();
         let mut stdin: Option<Vec<&str>> = None;
         let mut closed = false;
@@ -263,6 +276,7 @@ fn parse_blocks(file: &str, text: &str) -> Result<Vec<Block>, String> {
             file: file.to_owned(),
             line: index + 1,
             fixture: fixture.to_owned(),
+            outside_claude_code,
             steps,
         });
     }
@@ -275,17 +289,14 @@ fn parse_blocks(file: &str, text: &str) -> Result<Vec<Block>, String> {
 struct Normalizer {
     paths: Vec<(String, &'static str)>,
     rules: Vec<(Regex, &'static str)>,
+    /// Só os exemplos do `check run` têm durações no texto: fora dele, `12ms` é dado e precisa bater.
+    durations: Vec<(Regex, &'static str)>,
 }
 
 impl Normalizer {
-    fn new(dir: &Path, xdg: &Path) -> Normalizer {
-        let binary = PathBuf::from(env!("CARGO_BIN_EXE_omhl"));
+    fn new(dir: &Path, xdg: &Path, binary: &Path) -> Normalizer {
         let mut paths = Vec::new();
-        for (path, label) in [
-            (xdg, "<xdg>"),
-            (dir, "<repo>"),
-            (binary.as_path(), "<omhl>"),
-        ] {
+        for (path, label) in [(xdg, "<xdg>"), (dir, "<repo>"), (binary, "<omhl>")] {
             paths.push((path.to_string_lossy().into_owned(), label));
             if let Ok(canonical) = fs::canonicalize(path) {
                 paths.push((canonical.to_string_lossy().into_owned(), label));
@@ -299,9 +310,7 @@ impl Normalizer {
             (r"\b[0-9a-f]{64}\b", "<hash>"),
             (r"\b[0-9a-f]{40}\b", "<commit>"),
             (r#"("(?:duration[a-z_]*|[a-z_]*_ms|elapsed[a-z_]*)"\s*:\s*)\d+(?:\.\d+)?"#, r#"${1}"<ms>""#),
-            // Texto do `check run`: durações (`12ms`, `2.6s`) e o id curto do snapshot, `(git-commit c43356d)`.
-            (r"\b\d+ms\b", "<ms>"),
-            (r"\b\d+\.\ds\b", "<s>"),
+            // Texto do `check run`: o id curto do snapshot, `(git-commit c43356d)`.
             (r"\((git-commit|git-tree) [0-9a-f]{7}\)", "(${1} <snapshot>)"),
             // Texto do `attest`: `snapshot 2dbf9e3`.
             (r"\bsnapshot [0-9a-f]{7}\b", "snapshot <snapshot>"),
@@ -314,14 +323,23 @@ impl Normalizer {
         ]
         .map(|(pattern, to)| (Regex::new(pattern).expect("regex"), to));
 
+        let durations = [(r"\b\d+ms\b", "<ms>"), (r"\b\d+\.\ds\b", "<s>")]
+            .map(|(pattern, to)| (Regex::new(pattern).expect("regex"), to));
+
         Normalizer {
             paths,
             rules: rules.to_vec(),
+            durations: durations.to_vec(),
         }
     }
 
-    fn apply(&self, text: &str) -> String {
+    fn apply(&self, args: &[&str], text: &str) -> String {
         let mut text = text.to_owned();
+        if args.starts_with(&["check", "run"]) {
+            for (rule, to) in &self.durations {
+                text = rule.replace_all(&text, *to).into_owned();
+            }
+        }
         for (path, label) in &self.paths {
             text = text.replace(path.as_str(), label);
         }
@@ -333,8 +351,8 @@ impl Normalizer {
     }
 
     /// JSON quando os dois lados parseiam; senão, texto normalizado.
-    fn same(&self, expected: &str, obtained: &str) -> bool {
-        let (expected, obtained) = (self.apply(expected), self.apply(obtained));
+    fn same(&self, args: &[&str], expected: &str, obtained: &str) -> bool {
+        let (expected, obtained) = (self.apply(args, expected), self.apply(args, obtained));
         match (
             serde_json::from_str::<Value>(&expected),
             serde_json::from_str::<Value>(&obtained),
@@ -361,24 +379,19 @@ impl Fixture {
     }
 
     fn append(&self, request: &str) {
-        let output = omhl(&["append"])
-            .cwd(self.dir())
-            .xdg(self.xdg())
-            .env("CLAUDECODE", "1")
-            .stdin(request)
-            .run();
-        assert_eq!(output.code, Some(0), "fixture append: {}", output.stderr);
+        self.append_in_session(None, request);
     }
 
     /// O filho roda com o ambiente limpo: só assim um exemplo tem uma sessão gravada.
-    fn append_in_session(&self, session: &str, request: &str) {
-        let output = omhl(&["append"])
+    fn append_in_session(&self, session: Option<&str>, request: &str) {
+        let mut command = omhl(&["append"])
             .cwd(self.dir())
             .xdg(self.xdg())
-            .env("CLAUDECODE", "1")
-            .env("CLAUDE_CODE_SESSION_ID", session)
-            .stdin(request)
-            .run();
+            .env("CLAUDECODE", "1");
+        if let Some(session) = session {
+            command = command.env("CLAUDE_CODE_SESSION_ID", session);
+        }
+        let output = command.stdin(request).run();
         assert_eq!(output.code, Some(0), "fixture append: {}", output.stderr);
     }
 
@@ -429,8 +442,12 @@ impl Fixture {
             "project" => fixture.seed(),
             "sessions" => {
                 fixture.seed();
-                fixture.append_in_session("5b1c0f3e-77a2-4c1e-9d0b-2f6a8e41c9aa", SESSION_DECISION);
-                fixture.append_in_session("0e4d2a96-3c58-4f0b-8a17-d6b9c1e75f02", SESSION_GAP);
+                fixture.append_in_session(
+                    Some("5b1c0f3e-77a2-4c1e-9d0b-2f6a8e41c9aa"),
+                    SESSION_DECISION,
+                );
+                fixture
+                    .append_in_session(Some("0e4d2a96-3c58-4f0b-8a17-d6b9c1e75f02"), SESSION_GAP);
             }
             "git" => {
                 fixture.seed();
@@ -466,12 +483,13 @@ impl Fixture {
                 fixture.seed();
                 fixture.init_git();
                 fixture.omhl_ok(&["load"]);
-                if name == "dirty-checks" {
-                    fixture.write("notes.txt", "not committed\n");
-                }
                 if name == "retire-check" {
                     fs::remove_file(fixture.dir().join(".omhl/checks/ok.toml"))
                         .expect("the check file is removed");
+                }
+                publish_origin_main(fixture.dir());
+                if name == "dirty-checks" {
+                    fixture.write("notes.txt", "not committed\n");
                 }
             }
             "failing-check" | "soft-check" | "missing-binary" => {
@@ -491,6 +509,7 @@ impl Fixture {
                 fixture.omhl_ok(&["load"]);
                 fs::remove_file(fixture.dir().join(".omhl/guidelines/brief.toml"))
                     .expect("the guideline file is removed");
+                publish_origin_main(fixture.dir());
             }
             "commit-mark" => {
                 fixture.write(".omhl/workflow.toml", DEVELOP_WORKFLOW);
@@ -508,33 +527,58 @@ impl Fixture {
 
 // Execução
 
+/// `hooks install` avisa conforme a pasta do binário: o exemplo roda de uma cópia numa pasta com o
+/// CACHEDIR.TAG do cargo, igual com qualquer `CARGO_TARGET_DIR` e no CI.
+fn tagged_program(block: &Block) -> Option<Program> {
+    block
+        .steps
+        .iter()
+        .any(|step| {
+            step.args
+                .starts_with(&["hooks".to_owned(), "install".to_owned()])
+        })
+        .then(|| {
+            let program = Program::at("out/omhl");
+            write_cargo_tag(program.dir());
+            program
+        })
+}
+
 fn run_block(block: &Block) -> Result<(), String> {
     let at = format!("{}:{}", block.file, block.line);
     let fixture = Fixture::build(&block.fixture).map_err(|error| format!("{at}: {error}"))?;
-    let normalizer = Normalizer::new(fixture.dir(), fixture.xdg());
+    let program = tagged_program(block);
+    let binary = program.as_ref().map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_omhl")),
+        |p| p.path().to_path_buf(),
+    );
+    let normalizer = Normalizer::new(fixture.dir(), fixture.xdg(), &binary);
     for step in &block.steps {
         let args: Vec<&str> = step.args.iter().map(String::as_str).collect();
         let mut command = omhl(&args)
+            .program(&binary)
             .cwd(fixture.dir())
-            .xdg(fixture.xdg())
-            .env("CLAUDECODE", "1");
+            .xdg(fixture.xdg());
+        if !block.outside_claude_code {
+            command = command.env("CLAUDECODE", "1");
+        }
         if let Some(stdin) = &step.stdin {
             command = command.stdin(stdin);
         }
         let output = command.run();
         let code = output.code.unwrap_or(-1);
         if code != step.code
-            || !normalizer.same(&step.stdout, &output.stdout)
-            || !normalizer.same(&step.stderr, &output.stderr)
+            || !normalizer.same(&args, &step.stdout, &output.stdout)
+            || !normalizer.same(&args, &step.stderr, &output.stderr)
         {
             return Err(format!(
                 "{at}: $ omhl {}\n  expected exit {} stdout {:?} stderr {:?}\n  obtained exit {code} stdout {:?} stderr {:?}",
                 step.args.join(" "),
                 step.code,
-                normalizer.apply(&step.stdout),
-                normalizer.apply(&step.stderr),
-                normalizer.apply(&output.stdout),
-                normalizer.apply(&output.stderr),
+                normalizer.apply(&args, &step.stdout),
+                normalizer.apply(&args, &step.stderr),
+                normalizer.apply(&args, &output.stdout),
+                normalizer.apply(&args, &output.stderr),
             ));
         }
     }
@@ -676,6 +720,41 @@ fn it_should_not_count_an_example_of_a_leaf_that_sits_in_another_page() {
     assert_eq!((with_own, with_other), (vec![], vec!["list".to_owned()]));
 }
 
+#[test]
+fn it_should_mark_a_block_with_the_outside_claude_code_attribute() {
+    let block = one_block("git outside-claude-code", "$ omhl verify\n");
+
+    assert_eq!(
+        (block.fixture, block.outside_claude_code),
+        ("git".to_owned(), true)
+    );
+}
+
+#[test]
+fn it_should_keep_a_block_without_the_attribute_inside_claude_code() {
+    let block = one_block("git", "$ omhl verify\n");
+
+    assert!(!block.outside_claude_code);
+}
+
+#[test]
+fn it_should_refuse_an_unknown_fence_attribute() {
+    let text = format!("{FENCE} fixture=git outside\n$ omhl verify\n```\n");
+
+    let error = parse_blocks("a.md", &text).expect_err("the attribute is refused");
+
+    assert!(error.contains("unknown fence attribute"), "{error}");
+}
+
+#[test]
+fn it_should_accept_the_outside_claude_code_attribute_in_the_fence_check() {
+    let text = "```omhl-example fixture=git outside-claude-code\n$ omhl verify\n```\n";
+
+    let result = fences(text);
+
+    assert!(result.is_ok(), "{result:?}");
+}
+
 fn fences(text: &str) -> Result<(), String> {
     check_fences("synthetic.md", text)
 }
@@ -765,8 +844,14 @@ fn it_should_feed_the_heredoc_to_stdin_and_match_stderr_and_exit_code() {
     );
 }
 
+const CHECK_RUN: [&str; 2] = ["check", "run"];
+
 fn text_normalizer() -> Normalizer {
-    Normalizer::new(Path::new("/nowhere/repo"), Path::new("/nowhere/xdg"))
+    Normalizer::new(
+        Path::new("/nowhere/repo"),
+        Path::new("/nowhere/xdg"),
+        Path::new(env!("CARGO_BIN_EXE_omhl")),
+    )
 }
 
 #[test]
@@ -774,7 +859,7 @@ fn it_should_match_check_run_text_durations_and_short_snapshot_against_placehold
     let expected = "✔ before-push · work-items.w1 · recorded (git-commit <snapshot>)\n  ✘ checks.bad · blocking · exit 1 · <s>\n  ✔ checks.ok  passed  <ms>";
     let obtained = "✔ before-push · work-items.w1 · recorded (git-commit c43356d)\n  ✘ checks.bad · blocking · exit 1 · 2.6s\n  ✔ checks.ok  passed  12ms";
 
-    assert!(text_normalizer().same(expected, obtained));
+    assert!(text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -782,7 +867,7 @@ fn it_should_keep_the_snapshot_kind_when_normalizing_the_short_id() {
     let expected = "✔ before-commit · work-items.w1 · recorded (git-tree <snapshot>)";
     let obtained = "✔ before-commit · work-items.w1 · recorded (git-commit c43356d)";
 
-    assert!(!text_normalizer().same(expected, obtained));
+    assert!(!text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -790,7 +875,7 @@ fn it_should_match_check_sweep_text_pids_and_counts_against_placeholders() {
     let expected = "✔ check sweep · <n> swept · <n> unreadable\n- sleep · pid <pid> · owner <pid>";
     let obtained = "✔ check sweep · 2 swept · 33 unreadable\n- sleep · pid 4242 · owner 4100";
 
-    assert!(text_normalizer().same(expected, obtained));
+    assert!(text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -798,7 +883,7 @@ fn it_should_keep_the_process_name_when_normalizing_check_sweep_text() {
     let expected = "- sleep · pid <pid> · owner <pid>";
     let obtained = "- sh · pid 4242 · owner 4100";
 
-    assert!(!text_normalizer().same(expected, obtained));
+    assert!(!text_normalizer().same(&CHECK_RUN, expected, obtained));
 }
 
 #[test]
@@ -806,5 +891,13 @@ fn it_should_keep_counts_that_are_not_swept_or_unreadable() {
     let expected = "✔ hooks install · 4 scripts";
     let obtained = "✔ hooks install · 5 scripts";
 
-    assert!(!text_normalizer().same(expected, obtained));
+    assert!(!text_normalizer().same(&CHECK_RUN, expected, obtained));
+}
+
+#[test]
+fn it_should_compare_durations_literally_outside_the_check_run_examples() {
+    let expected = "- note · <ms>";
+    let obtained = "- note · 12ms";
+
+    assert!(!text_normalizer().same(&["list"], expected, obtained));
 }

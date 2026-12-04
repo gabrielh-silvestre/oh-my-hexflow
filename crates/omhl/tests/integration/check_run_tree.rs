@@ -279,6 +279,7 @@ fn it_should_attest_a_before_commit_check_with_the_staged_tree() {
                 "exit_code": 0, "duration_ms": 5, "timed_out": false, "truncated": false,
             }],
             "blocked": [],
+            "checks_planned": 1,
         })
     );
     assert_eq!(received(&specs), vec![argv(&["true"])]);
@@ -585,11 +586,22 @@ fn it_should_not_leak_the_hook_git_index_into_the_command() {
     assert_eq!(
         removed,
         argv(&[
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
             "GIT_COMMON_DIR",
+            "GIT_CONFIG",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
             "GIT_DIR",
+            "GIT_GRAFT_FILE",
+            "GIT_IMPLICIT_WORK_TREE",
             "GIT_INDEX_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_OBJECT_DIRECTORY",
             "GIT_PREFIX",
-            "GIT_WORK_TREE"
+            "GIT_QUARANTINE_PATH",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_SHALLOW_FILE",
+            "GIT_WORK_TREE",
         ])
     );
 }
@@ -613,13 +625,15 @@ fn it_should_keep_inheriting_the_rest_of_the_environment() {
     let _ = run_event(&mut app, "before-commit");
 
     let spec = specs.try_recv().expect("the runner received a spec");
-    assert_eq!(spec.env_remove.len(), 5);
+    assert_eq!(spec.env_remove.len(), 16);
     for kept in [
         "PATH",
         "HOME",
+        "CARGO_HOME",
         "RUSTFLAGS",
         "RUSTC_WRAPPER",
         "GIT_AUTHOR_NAME",
+        "GIT_EXEC_PATH",
         "GIT_CONFIG_GLOBAL",
         "OMHL_RUN_ID",
     ] {
@@ -887,4 +901,33 @@ fn it_should_stop_and_report_when_a_before_commit_command_creates_an_untracked_f
     assert_eq!(details[0]["context"]["kind"], json!("tree-changed"));
     assert_eq!(attestations(&mut app), no_attestations());
     assert_eq!(porcelain(&repo), "?? u.txt\n");
+}
+
+#[test]
+fn it_should_refuse_a_manual_attest_that_turns_a_failed_outcome_into_passed_on_the_same_snapshot() {
+    let fx = Fixture::new();
+    let root = TempDir::new().expect("the project root is created");
+    let probe =
+        default_probe().with_tree(TreeSource::Head, Ok(ProbeOutcome::Reproducible(tree('c'))));
+    let (runner, _specs) = FakeRunner::new(vec![]);
+    let mut app = fx.app(&probe, root.path(), &runner);
+    seed(&mut app, root.path(), &[]);
+    let attest = |outcome: &str| Action::Attest {
+        check: RUN_TESTS.to_owned(),
+        work_item: W1.to_owned(),
+        outcome: outcome.to_owned(),
+        note: None,
+    };
+    app.dispatch(&Caller::cli(), &attest("failed"))
+        .unwrap_or_else(|error| panic!("the failed outcome is attested: {error}"));
+
+    let error = app
+        .dispatch(&Caller::cli(), &attest("passed"))
+        .expect_err("the new outcome is refused");
+
+    assert!(
+        error.to_json().to_string().contains("outcome-immutable"),
+        "error: {}",
+        error.to_json()
+    );
 }

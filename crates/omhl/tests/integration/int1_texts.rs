@@ -396,6 +396,15 @@ fn it_should_say_hooks_install_writes_five_scripts_with_post_merge() {
 }
 
 #[test]
+fn it_should_describe_the_build_folder_by_the_cargo_tag_on_the_hooks_install_page() {
+    let text = read(HOOKS_INSTALL);
+
+    let named = text.contains("target/debug") || text.contains("target/release");
+
+    assert!(!named, "hooks-install.md still names a target folder");
+}
+
+#[test]
 fn it_should_point_the_check_run_page_to_the_mark_and_merge_rule_of_the_commit_mark_command() {
     let text = read(CHECK_RUN);
 
@@ -437,4 +446,33 @@ fn it_should_say_a_branch_created_and_deleted_between_sessions_is_seen_at_sessio
         &creation_texts(),
         &["created and deleted", "session-start"]
     ));
+}
+
+// CA-015 e CA-016 do merge-and-release-guards: os limites documentados
+
+#[test]
+fn it_should_name_eval_and_env_split_as_role_changes_without_deny_in_section_ten() {
+    let flow = read("docs/directives-flow.md");
+    let start = flow.find("## 10.").expect("section 10 exists");
+    let end = flow.find("## 11.").expect("section 11 exists");
+
+    let section = &flow[start..end];
+
+    assert!(has_line_with(section, &["`eval`", "`env -S`"]));
+}
+
+#[test]
+fn it_should_say_the_push_gate_and_warning_ignore_git_c_and_cd_targets() {
+    let docs = [
+        "docs/directives-flow.md",
+        FLOW_SKILL,
+        HOOKS_INSTALL,
+        "docs/mechanical-gates.md",
+    ];
+
+    let documented = docs
+        .iter()
+        .any(|doc| has_line_with(&read(doc), &["`git -C <dir>`", "`cd <dir> &&`"]));
+
+    assert!(documented);
 }

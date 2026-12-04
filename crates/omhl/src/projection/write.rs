@@ -202,6 +202,8 @@ fn require_generated_or_absent(dir: &Path, name: &str) -> Result<(), ProjectionE
 }
 
 fn write_if_different(dir: &Path, name: &str, bytes: &[u8]) -> Result<bool, ProjectionError> {
+    use std::os::unix::fs::PermissionsExt;
+
     let rel = || relative(name);
     let target = dir.join(name);
     if let Some(metadata) = existing_file(&target, &rel)? {
@@ -213,11 +215,7 @@ fn write_if_different(dir: &Path, name: &str, bytes: &[u8]) -> Result<bool, Proj
     let io = io_error(&rel);
     let mut builder = Builder::new();
     builder.prefix(TMP_PREFIX).suffix(TMP_SUFFIX);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o444));
-    }
+    builder.permissions(fs::Permissions::from_mode(0o444));
     let mut temporary = builder.tempfile_in(dir).map_err(&io)?;
     temporary.write_all(bytes).map_err(&io)?;
     // `persist` renames without flushing, so the data is synced here.

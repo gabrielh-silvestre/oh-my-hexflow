@@ -16,10 +16,10 @@ To list the real Claude Code sessions that recorded in the project database, for
 
 ## Output
 
-Text on stdout, exit 0: `✔ report sessions · N sessions` and one line per session, in the order of the first record of each. With no real session at all it prints `✔ report sessions · none`. Records made outside Claude Code (marker `outside-claude-code`) and old records, without a session, have no line and add to none. With `--format json` it is a JSON line, `{"sessions": [...]}`, and each session carries:
+Text on stdout, exit 0: `✔ report sessions · N sessions` and one line per session, in the order of the first record of each. With no real session at all it prints `✔ report sessions · none`. Records made without the `CLAUDE_CODE_SESSION_ID` variable (marker `outside-claude-code`) and old records, without a session, have no line and add to none. With `--format json` it is a JSON line, `{"sessions": [...]}`, and each session carries:
 
-- `id`: the session id. In the text it comes after the word `session`, on a single line, without control characters; the JSON carries the exact value, which is what a program should consume.
-- `first` and `last`: the date of the first and of the last record the session recorded, in the `at` format of `omhl get`.
+- `id`: the session id. In the text it comes after the word `session`, on a single line, without control characters; the JSON carries the exact value, which is what a program should consume. The id is untrusted text: validate it before building a path or a command with it.
+- `first` and `last`: the date of the first and of the last record the session recorded, in the `at` format of `omhl get`. First and last follow the write order of the records, not their date.
 - `nodes` and `relations`: how many node and relation records the session recorded. Every record counts, revisions and retirements included.
 - `work_items`: the work items the session touched (in the text, `work items ...` or `no work items`). That of a node is the `work_item` of the data; that of a work item or pull request node is its own id; guideline, check and native node have none. A retirement inherits that of the previous record of the same node or relation. A relation belongs to the work items that its two ends had when it was recorded; its retirement does not reread the ends, even if they changed work item later.
 
@@ -29,13 +29,10 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 
 - `work-item-not-found` (exit 1): a `--work-item` does not exist. The pointer is `/work_item`. Check the id with `omhl get <id>`.
 - `INVALID_INPUT` (exit 1): a `--work-item` has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 
-In a database recorded only outside Claude Code, the list is empty:
+In a database recorded only without the `CLAUDE_CODE_SESSION_ID` variable, the list is empty. The marker means the variable was absent, not that the command ran outside Claude Code: the Claude Code docs list the variable only in Bash, PowerShell, hooks and MCP stdio servers.
 
 ```omhl-example fixture=project
 $ omhl report sessions

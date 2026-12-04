@@ -99,7 +99,7 @@ sync_gitnexus() {
 docs_digest() {
   { grep -E "$DOC_PATH" "$files" || true; } |
     { grep -Ev "$TEST_PATH|^\.claude/" || true; } |
-    (cd "$main" && xargs -r -d '\n' sha256sum) |
+    (cd "$main" && xargs -r -d '\n' sha256sum --) |
     sha256sum | cut -d ' ' -f 1
 }
 

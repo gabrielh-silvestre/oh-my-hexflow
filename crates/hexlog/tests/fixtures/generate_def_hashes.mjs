@@ -1,6 +1,6 @@
 // Gera def_hashes.json com o Hexlog TS (commit 5d1e22b): canonicalize do npm + sha256 hex.
 // Uso, da raiz do workspace: node crates/hexlog/tests/fixtures/generate_def_hashes.mjs
-// Requer o repositório do Hexlog TS (commit 5d1e22b) com node_modules instalado; HEXLOG_TS_DIR muda o caminho.
+// Requer o repositório do Hexlog TS (commit 5d1e22b) com node_modules instalado; HEXLOG_TS_DIR (obrigatória) aponta para ele.
 // Os seis documentos e os hashes esperados vêm da tabela do item (h) da D-7 do log do crítico; o script
 // recusa gravar se algum hash calculado divergir da tabela.
 import { createRequire } from 'node:module';
@@ -9,7 +9,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HEXLOG_TS = process.env.HEXLOG_TS_DIR ?? '/home/gabriel/personal/hexlog';
+const HEXLOG_TS = process.env.HEXLOG_TS_DIR;
+if (!HEXLOG_TS) {
+  console.error('HEXLOG_TS_DIR is required: point it at the hexlog TS repository (read only, commit 5d1e22b) with node_modules installed.');
+  process.exit(1);
+}
 const require = createRequire(`${HEXLOG_TS}/`);
 const canonicalize = require('canonicalize').default ?? require('canonicalize');
 const canonVersion = JSON.parse(readFileSync(`${HEXLOG_TS}/node_modules/canonicalize/package.json`, 'utf8')).version;
@@ -45,7 +49,7 @@ const definitions = cases.map((c, i) => {
 writeFileSync(`${OUT}/def_hashes.json`, JSON.stringify({
   generated_with: 'node crates/hexlog/tests/fixtures/generate_def_hashes.mjs (from the workspace root)',
   hexlog_ts_commit: '5d1e22b',
-  hexlog_ts_repo: 'hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, default ~/personal/hexlog)',
+  hexlog_ts_repo: 'hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, required)',
   canonicalize_npm: canonVersion,
   formula: 'def_hash = sha256hex(canonicalize(normalized definition)); normalized: requires_snapshot and acyclic always present (default false), equivalent/from/to omitted when absent',
   definitions,

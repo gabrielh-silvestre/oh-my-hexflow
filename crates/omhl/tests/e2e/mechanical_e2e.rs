@@ -293,10 +293,6 @@ impl E2e {
             "hooks install: {}",
             installed.stderr
         );
-        assert_eq!(
-            json_line(&installed.stdout)["warnings"][0]["code"],
-            json!("binary-in-build-dir")
-        );
         e
     }
 

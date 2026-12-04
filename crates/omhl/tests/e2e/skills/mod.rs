@@ -1,5 +1,5 @@
 mod check_events_text;
-mod coverage;
+pub(crate) mod coverage;
 mod examples;
 mod orchestration;
 mod workflow;

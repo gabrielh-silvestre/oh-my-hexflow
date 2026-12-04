@@ -69,10 +69,7 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `spec-store-unusable` (exit 1): there is a retro and the work item's spec folder could not be read, or there is more than one `wi-<id>__*` folder. Fix the folder in the main directory.
 - `invalid-workflow-config` (exit 1): the `.omhl/workflow.toml` of the main directory is not accepted. `close` refuses before it evaluates the gate and before it records anything, with a retro or without one, and the error never turns a native check on or off. Two paths do not refuse: `--abandon`, and the repair pull request (`--base` naming a diff that only fixes the file). Fix the file; `omhl load --dry-run` details it.
 - `main-dir-unknown` (exit 1): the main directory could not be resolved from this checkout. Check the repository.
-- `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the marker `outside-claude-code`; nothing is recorded and the error does not show the value (empty `path`). Remove the variable or run `omhl` in a Claude Code session.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
+- `gate-inconsistent` (exit 1): another write reached the database while the gate was reading it, so the answer would mix two states. Run the command again.
 
 ## Examples
 
@@ -111,7 +108,7 @@ $ omhl attest checks.run-tests work-items.w1 --outcome passed
 $ omhl attest checks.ci-green-before-merge work-items.w1 --outcome passed
 ✔ attest · checks.ci-green-before-merge · work-items.w1 · passed · snapshot <snapshot>
 $ omhl check run --event before-push --format json
-{"blocked":[],"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":"<ms>","exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":true,"check":"checks.ok","duration_ms":"<ms>","exit_code":0,"ok":true,"outcome":"passed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 $ omhl close work-items.w1
 2> ✘ close-refused · a refuse question failed, and --force does not override it: fix its cause before the merge, use --abandon for work that will not be delivered, or --failed-delivery --note when the evaluated commit is already on the integration branch
 2>   - /questions/0 · refuse · the gate question did not pass

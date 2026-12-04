@@ -11,8 +11,10 @@ O vocabulário (record, tenant, node, gate, extension, projection) está em
 - `git` 2.31 ou mais novo no `PATH`, porque `attest`, `gate-delivery` e `close` leem o commit atual. O `omhl` usa `git rev-parse --path-format=absolute`, que nasceu no 2.31.
 - Um `sh` POSIX, que roda o script dos hooks do plugin.
 - `HOME` ou `XDG_DATA_HOME` definido, para o `omhl` achar o banco.
-- Linux, para os checks mecânicos.
 - Claude Code 2.1.295 ou mais novo, para o plugin, porque o guarda do merge pelo MCP usa `onFailure: "block"`. Numa versão anterior o campo é ignorado, e uma falha ou um timeout desse hook deixa o merge passar.
+  - O `command-guard` e o `branch-birth`, de matcher `Bash`, só veem os comandos da tool `Monitor` a partir do Claude Code 2.1.314. Numa versão anterior esses comandos passam por eles sem guarda; o `agent-role` cobre o `Monitor` em qualquer versão.
+  - O `CLAUDE_CODE_SESSION_ID` só chega ao `Bash` a partir do Claude Code 2.1.132. Numa versão anterior, o `omhl` grava o marcador `outside-claude-code` no lugar do id da sessão.
+- Só Linux até a v0.4.0; o WSL conta como Linux, e o macOS e o Windows não são suportados. O binário pronto é só para Linux x86_64.
 
 ### Só para compilar do fonte
 
@@ -33,6 +35,8 @@ O plugin foi testado só no Linux e no WSL.
    ```bash
    [ "$(uname -sm)" = "Linux x86_64" ] && mkdir -p ~/.local/bin && (cd "$(mktemp -d)" && curl -fsSLO https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/latest/download/omhl-x86_64-unknown-linux-musl.tar.gz && curl -fsSLO https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/latest/download/omhl-x86_64-unknown-linux-musl.tar.gz.sha256 && sha256sum -c omhl-x86_64-unknown-linux-musl.tar.gz.sha256 && tar -xzf omhl-x86_64-unknown-linux-musl.tar.gz -C ~/.local/bin omhl)
    ```
+
+   O `.sha256` prova que o arquivo chegou inteiro, não quem o gerou: ele vem do mesmo release.
 
    Em outra plataforma, compile do fonte e copie o binário, fora de qualquer worktree:
 
@@ -153,7 +157,7 @@ dos hooks, a interrupção por sinal e o ajuste de timeouts estão em
 omhl hooks install
 ```
 
-Rode-o uma vez em cada clone.
+Rode-o uma vez em cada clone: ele aponta o `core.hooksPath` do clone para a pasta de hooks do usuário. Os scripts ficam nessa pasta, que todo clone usa; por isso, numa atualização que reescreve os scripts, uma rodada conserta todos os clones.
 
 - Rode `omhl hooks install` com um binário fora de
   qualquer worktree e fora de `target/` (`cargo install` ou uma cópia em
@@ -235,23 +239,23 @@ O binário não trata mais a `develop` como branch embutida. Cada projeto declar
 
 O evento, o comando e o gate agora se chamam `before-push`, `gate-delivery` e `delivery`. O que muda para quem atualiza:
 
-1. Rode `omhl hooks install` uma vez por usuário: o `pre-push` instalado precisa ser reescrito. Os scripts dos hooks ficam numa pasta por usuário que todo clone usa, então uma rodada conserta todos.
+1. Rode `omhl hooks install` uma vez por usuário: o `pre-push` instalado precisa ser reescrito (veja [Instalar os hooks](#instalar-os-hooks)).
 2. Rode `omhl load` depois de atualizar, para os checks guardados tomarem os nomes novos de evento.
 3. As 2 guidelines `one-decision-per-turn` e `commit-policy` saem do plugin. Quem as cita as declara em `.omhl/guidelines/`.
 4. As 5 variáveis de toolchain do Rust (`RUSTFLAGS`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`) ficam no ambiente do check. Um check `cargo` que dependia de elas serem removidas põe `env -u` no seu `run`.
 5. O limiar e os pesos da entrevista vivem em `[interview]`.
 6. O comando do nativo `checks.run-tests` vive em `[native.run]`. Depois do merge de uma mudança desse comando, ou de uma ativação com comando, as outras worktrees abertas falham no `spec-digest-match` do nativo até o próximo commit ali rodar `check run`.
 7. O binário anterior recusa `[interview]`, `[native.run]` e `before-push`.
-8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.3.0`, igual à versão do workspace.
+8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.3.2`, igual à versão do workspace.
 
 ### O `close` recusa mais e o `require` acrescenta
 
-O que cada comando recusa e com qual código está na página do comando, em `plugin/skills/directives-flow/references/`. O que muda para quem atualiza:
+O que cada comando recusa e com qual código está na página do comando, em `plugin/skills/directives-flow/references/` e, para os comandos dos checks, do `load` e do fechamento, em `plugin/skills/review/references/`. O que muda para quem atualiza:
 
 1. `close` agora recusa onde fechava: um work item que falha na checagem do gate não fecha mais, e o mesmo vale nos caminhos `--force --note` e `--failed-delivery`.
 2. `require` agora acrescenta, em `[prefix.<tipo>]`, aos padrões do binário em vez de substituí-los. Quem repetia os padrões ali pode tirá-los.
 3. O check `checks.config-loosening-review` pede, antes do PR, a revisão do diff de `.omhl/workflow.toml` e de `.omhl/checks/`. Ele continua desligado até o id entrar em `[native] checks`.
-4. As opções novas são `--base`, para escolher a base do diff, e `--owner-override`, para o dono liberar uma recusa.
+4. As opções novas são `--base`, para escolher a base do diff, e `--owner-override` em `append`, `load` e `check retire`, para o dono liberar uma recusa de afrouxamento.
 5. Um `workflow.toml` inválido na `main` continua recusando todo PR que não seja o PR de reparo contra a `main`; o `--abandon` passa, porque não avalia o gate.
 6. Plugin e binário se atualizam juntos.
 

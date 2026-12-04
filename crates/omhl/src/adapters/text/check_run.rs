@@ -305,7 +305,14 @@ fn success_summary(value: &Value, event: String) -> Vec<String> {
         None => String::new(),
     };
 
-    vec![event, work_item, format!("{recorded}{snapshot}")]
+    let planned = value["checks_planned"].as_u64().unwrap_or_default();
+
+    vec![
+        event,
+        work_item,
+        format!("{recorded}{snapshot}"),
+        format!("{planned} planned"),
+    ]
 }
 
 fn blocked_header(context: &Value) -> Line {
@@ -413,8 +420,8 @@ fn result_line(result: &Value) -> Line {
     }
     parts.push(outcome);
     parts.push(format!(
-        "{}ms{notes}",
-        result["duration_ms"].as_u64().unwrap_or_default()
+        "{}{notes}",
+        duration_label(result["duration_ms"].as_u64().unwrap_or_default())
     ));
 
     Line::Item {

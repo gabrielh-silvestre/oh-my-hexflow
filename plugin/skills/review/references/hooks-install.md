@@ -21,7 +21,7 @@ The agent runs it only when the person asks, as the warning of the session start
 
 ## Output
 
-Text on stdout, exit 0: `✔ hooks install · 5 scripts`, the lines `hooks path:` (the scripts folder, in `$XDG_DATA_HOME/omhl/hooks/`), `omhl:` (the path of the binary written into the scripts) and `scripts:`, and one `- warning · <code> · <path>` line per warning. With a warning the symbol becomes `⚠` and the `Next:` carries the warning's hint. With `--format json` it is a JSON line: `hooks_path`, `omhl`, `scripts` and `warnings` (each with `code`, `path` and `hint`). The folder is unique per user: installing in one clone rewrites the scripts of all the others, and the binary written is that of the last installation. If the `omhl` running the installation is in a `target/debug` or `target/release` folder (`binary-in-build-dir`), or inside a linked worktree (`binary-in-worktree`), the installation records it anyway and the warning says the path. That binary disappears with the worktree: install a binary outside any worktree (`cargo install` or a copy in `~/.local/bin`) and run the command again. Reinstalling with the same folder is idempotent.
+Text on stdout, exit 0: `✔ hooks install · 5 scripts`, the lines `hooks path:` (the scripts folder, in `$XDG_DATA_HOME/omhl/hooks/`), `omhl:` (the path of the binary written into the scripts) and `scripts:`, and one `- warning · <code> · <path>` line per warning. With a warning the symbol becomes `⚠` and the `Next:` carries the warning's hint. With `--format json` it is a JSON line: `hooks_path`, `omhl`, `scripts` and `warnings` (each with `code`, `path` and `hint`). The folder is unique per user: installing in one clone rewrites the scripts of all the others, and the binary written is that of the last installation. If the `omhl` running the installation is inside a cargo build folder, one marked by cargo's `CACHEDIR.TAG` (`binary-in-build-dir`), or inside a linked worktree (`binary-in-worktree`), the installation records it anyway and the warning says the path. That binary disappears with the worktree: install a binary outside any worktree (`cargo install` or a copy in `~/.local/bin`) and run the command again. Reinstalling with the same folder is idempotent.
 
 ## Errors
 
@@ -32,12 +32,11 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `hooks-path-unreachable` (exit 1): git does not resolve the hooks folder to the installed folder. Check `core.hooksPath`.
 - `hooks-dir-unwritable` (exit 1): the user folder cannot be created or written. Fix the permission.
 - `probe-failed` (exit 1): git did not answer (outside a repository, or git older than 2.31). Install a newer git or run inside a clone.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
+- `binary-path-unreadable` (exit 1): the path of the running `omhl` binary cannot be read, so the hooks cannot point to it. Run `omhl` from an installed path that still exists.
 
 ## Examples
 
-Installs the hooks. The warning appears because the example's binary is in `target/debug`; repeating the command is idempotent:
+Installs the hooks. The warning appears because the example's binary is inside a cargo build folder (one marked by cargo's `CACHEDIR.TAG`); repeating the command is idempotent:
 
 ```omhl-example fixture=git
 $ omhl hooks install

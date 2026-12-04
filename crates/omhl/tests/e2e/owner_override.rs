@@ -3,7 +3,7 @@ use crate::support;
 use serde_json::{Value, json};
 use support::child::{Cmd, omhl_json};
 use support::ext::ExtTree;
-use support::git::git_ok;
+use support::git::{git_ok, publish_origin_main};
 use support::project::Project;
 
 const BLOCKING: &str = r#"blocking = true
@@ -50,6 +50,7 @@ fn orphaned_check_project() -> Project {
     ExtTree::at(p.dir()).check("gate", TEXT_CHECK);
     assert_eq!(omhl_in(&p, &["load"]).run().code, Some(0));
     std::fs::remove_file(p.dir().join(".omhl/checks/gate.toml")).expect("the file is removed");
+    publish_origin_main(p.dir());
 
     p
 }
@@ -317,4 +318,85 @@ fn it_should_name_the_owner_and_owner_override_in_the_type_change_next_step() {
     let (_, next_step) = guidance_of(&output.stderr);
     assert!(next_step.contains("owner"), "{next_step}");
     assert!(next_step.contains("--owner-override"), "{next_step}");
+}
+
+// recusa dentro do Claude Code (CLAUDECODE=1)
+
+fn append_under_claude_code(cmd: Cmd) -> support::child::Output {
+    cmd.env("CLAUDECODE", "1")
+        .stdin(append_request(None, "feat"))
+        .run()
+}
+
+#[test]
+fn it_should_refuse_owner_override_under_claude_code_pointing_outside_claude_code() {
+    let p = Project::new("acme");
+
+    let output = append_under_claude_code(omhl_in(&p, &["append", "--owner-override"]));
+
+    let error = &json_line(&output.stderr)["error"];
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+    assert_eq!(error["code"], "owner-override");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("outside Claude Code")),
+        "{error}"
+    );
+}
+
+#[test]
+fn it_should_write_no_record_when_refusing_owner_override_under_claude_code() {
+    let p = Project::new("acme");
+
+    append_under_claude_code(omhl_in(&p, &["append", "--owner-override"]));
+    let fetched = omhl_in(&p, &["get", "work-items.w1"]).run();
+
+    assert_eq!(json_line(&fetched.stdout)["node"], Value::Null);
+}
+
+#[test]
+fn it_should_refuse_owner_override_under_claude_code_before_reading_stdin() {
+    let p = Project::new("acme");
+
+    let output = omhl_in(&p, &["append", "--owner-override"])
+        .env("CLAUDECODE", "1")
+        .stdin("{")
+        .run();
+
+    assert_eq!(error_code(&output.stderr), "owner-override");
+}
+
+#[test]
+fn it_should_refuse_owner_override_under_claude_code_in_the_text_format() {
+    let p = Project::new("acme");
+
+    let output = append_under_claude_code(
+        support::child::omhl(&["append", "--owner-override"])
+            .cwd(p.dir())
+            .xdg(p.xdg()),
+    );
+
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+    assert!(
+        output.stderr.contains("owner-override"),
+        "{}",
+        output.stderr
+    );
+    assert!(
+        output.stderr.contains("outside Claude Code"),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn it_should_refuse_load_owner_override_under_claude_code() {
+    let p = loosened_check_project();
+
+    let output = omhl_in(&p, &["load", "--owner-override"])
+        .env("CLAUDECODE", "1")
+        .run();
+
+    assert_eq!(error_code(&output.stderr), "owner-override");
 }

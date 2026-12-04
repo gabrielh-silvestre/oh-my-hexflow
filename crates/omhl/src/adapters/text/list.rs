@@ -16,6 +16,8 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Root, "seq", Shape::Literal),
         Entry::new(Region::Root, "shadowed", Shape::Derived),
         Entry::new(Region::Root, "next_after_seq", Shape::Literal).optional(),
+        // A CLI o põe só no caminho de texto, a partir dos filtros dados; o JSON não o tem.
+        Entry::new(Region::Root, "next_command", Shape::Noise).optional(),
         Entry::new(Region::Root, "record_id", Shape::Noise),
         Entry::new(Region::Root, "at", Shape::Noise),
         Entry::new(Region::Root, "external_id", Shape::Noise).optional(),
@@ -92,9 +94,12 @@ impl Specialization for List {
 
     fn closing(&self, value: &Value) -> Closing {
         match value["next_after_seq"].as_u64() {
-            Some(next) => Closing::Next(format!(
-                "omhl list --after-seq {next} with the same filters for more. One node in full: omhl get <id>"
-            )),
+            Some(next) => match value["next_command"].as_str() {
+                Some(command) => Closing::Command(command.to_owned()),
+                None => Closing::Next(format!(
+                    "omhl list --after-seq {next} with the same filters for more. One node in full: omhl get <id>"
+                )),
+            },
             None => Closing::None,
         }
     }

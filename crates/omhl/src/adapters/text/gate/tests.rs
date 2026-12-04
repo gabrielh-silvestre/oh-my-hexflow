@@ -67,3 +67,33 @@ fn it_should_omit_the_retro_block_when_the_retro_is_null() {
 
     assert!(!text.contains("retro"), "{text}");
 }
+
+fn failed_gate_with_next_step(next_step: &str) -> Value {
+    json!({
+        "chain_head": { "hash": "h-1", "seq": 3 },
+        "gate": "delivery",
+        "passed": false,
+        "questions": [{
+            "failing": [], "kind": "occurred", "label": "checks.run-tests",
+            "matched": 0, "omitted": 0, "passed": false, "next_step": next_step,
+        }],
+    })
+}
+
+#[test]
+fn it_should_end_the_gate_next_line_with_one_period_when_the_step_already_ends_with_one() {
+    let value = failed_gate_with_next_step("Run the tests.");
+
+    let text = render_success(CommandKey::GateDelivery, &value, Layout::Agent);
+
+    assert!(text.ends_with("Next: Run the tests."), "{text}");
+}
+
+#[test]
+fn it_should_end_the_gate_next_line_with_one_period_when_the_step_has_none() {
+    let value = failed_gate_with_next_step("Run the tests");
+
+    let text = render_success(CommandKey::GateDelivery, &value, Layout::Agent);
+
+    assert!(text.ends_with("Next: Run the tests."), "{text}");
+}

@@ -20,6 +20,7 @@ use support::delivery_gate::{
     all_native_enabled, attest_required, mechanical_check_data, snapshots,
 };
 use support::ext::ExtTree;
+use support::git::publish_origin_main;
 use support::omhl::{
     PR_7, acme, decision_data, node_item, premise_data, request, seed_pull_request, work_item_data,
 };
@@ -239,6 +240,7 @@ impl Fixture {
         self.dispatch(&no_session, &Action::Load { dry_run: false });
         fs::remove_file(self.root.root().join(".omhl/guidelines/be-brief.toml"))
             .expect("the guideline file is removed");
+        publish_origin_main(self.root.root());
     }
 }
 
@@ -281,6 +283,7 @@ fn it_should_record_the_session_on_a_check_retirement() {
     fx.omhl(&no_session)
         .append(&request)
         .expect("the check is accepted");
+    publish_origin_main(fx.root.root());
     let retire = Action::CheckRetire {
         check: CHECK.to_owned(),
     };
@@ -395,6 +398,29 @@ fn it_should_refuse_a_session_variable_that_is_not_utf8() {
 #[test]
 fn it_should_refuse_a_session_variable_of_101_utf16_units() {
     assert_refused_without_writing(OsString::from("x".repeat(101)));
+}
+
+#[test]
+fn it_should_state_in_the_session_guidance_the_same_limit_that_hexlog_enforces() {
+    let cause = RuleCode::InvalidSessionId
+        .guidance()
+        .expect("invalid-session-id has guidance")
+        .cause;
+
+    let stated: usize = cause
+        .split("longer than ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|number| number.parse().ok())
+        .unwrap_or_else(|| panic!("the cause states a number: {cause}"));
+
+    assert_eq!(
+        (
+            hexlog::SessionLabel::parse(&"x".repeat(stated)).is_ok(),
+            hexlog::SessionLabel::parse(&"x".repeat(stated + 1)).is_ok()
+        ),
+        (true, false)
+    );
 }
 
 #[test]
@@ -747,4 +773,132 @@ fn it_should_refuse_the_session_first_in_a_close_before_the_probe_and_the_gate()
             true
         )
     );
+}
+
+const GAP: &str = "gaps.g1";
+const DIVERGENCE: &str = "divergences.d1";
+
+/// Tudo gravado em `SESSION`, o work item num lote próprio: work item, gap respondido por relation, divergência, revisão e retirada.
+fn with_every_record_kind_in_session() -> Project {
+    let project = Project::with_git("acme");
+    append_in_session(
+        &project,
+        SESSION,
+        &[node_wire(
+            WORK_ITEM,
+            "work-item",
+            &work_item_data("Ship it"),
+        )],
+    );
+    let seeded = append_in_session(
+        &project,
+        SESSION,
+        &[
+            node_wire(
+                GAP,
+                "gap",
+                &json!({ "question": "q", "context": "c", "work_item": WORK_ITEM }),
+            ),
+            node_wire(
+                PREMISE,
+                "premise",
+                &premise_data("SQLite is fast", Some(WORK_ITEM)),
+            ),
+            decision_wire(),
+            node_wire(
+                DIVERGENCE,
+                "divergence",
+                &json!({
+                    "source_ref": "spec#ac-3",
+                    "kind": "missing",
+                    "text": "The spec asks for WAL",
+                    "evidence": [{ "source": "docs", "summary": "the docs say so" }],
+                    "resolution": "open",
+                    "work_item": WORK_ITEM,
+                }),
+            ),
+        ],
+    );
+    let mut revised = node_wire(
+        PREMISE,
+        "premise",
+        &premise_data("SQLite is fast enough", Some(WORK_ITEM)),
+    );
+    revised["base"] = json!(record_id(&seeded, 1));
+    let retirement = json!({
+        "body": { "kind": "retirement", "lineage": { "kind": "node", "id": DECISION } },
+        "base": record_id(&seeded, 2),
+    });
+    let answers = json!({
+        "body": { "kind": "relation", "relation_type": "answers", "from": PREMISE, "to": GAP },
+    });
+    append_in_session(&project, SESSION, &[revised, retirement, answers]);
+
+    project
+}
+
+/// `(imprime o id esperado, imprime a sessão)` da saída JSON do comando.
+fn shows_id_and_session(project: &Project, command: &[&str], id: &str) -> (bool, bool) {
+    let mut args = vec!["--format", "json"];
+    args.extend_from_slice(command);
+    let (_, run) = run_omhl_with_session(project, &args, "", false, None, None);
+    let output = format!("{}{}", run.stdout, run.stderr);
+
+    (output.contains(id), output.contains(SESSION))
+}
+
+#[test]
+fn it_should_not_print_the_session_in_report_answers_over_records_written_in_it() {
+    let project = with_every_record_kind_in_session();
+
+    let shown = shows_id_and_session(&project, &["report", "answers"], GAP);
+
+    assert_eq!(shown, (true, false));
+}
+
+#[test]
+fn it_should_not_print_the_session_in_report_retro_over_records_written_in_it() {
+    let project = with_every_record_kind_in_session();
+
+    let shown = shows_id_and_session(&project, &["report", "retro", WORK_ITEM], DIVERGENCE);
+
+    assert_eq!(shown, (true, false));
+}
+
+#[test]
+fn it_should_read_with_an_invalid_session_variable_as_it_reads_without_one() {
+    let project = Project::new("acme");
+    append_in_session(&project, SESSION, &[premise_wire("SQLite is fast")]);
+    let read = |session: Option<OsString>| {
+        let (exit, run) = run_omhl_with_session(
+            &project,
+            &["--format", "json", "get", PREMISE],
+            "",
+            false,
+            None,
+            session,
+        );
+
+        (exit == ExitCode::SUCCESS, run.stdout)
+    };
+
+    let with_invalid = read(Some(OsString::new()));
+
+    assert_eq!(with_invalid, read(None));
+    assert!(with_invalid.0, "the read failed");
+}
+
+#[test]
+fn it_should_accept_a_session_variable_of_100_utf16_units_that_takes_200_bytes() {
+    let project = Project::new("acme");
+    let session = "é".repeat(100);
+
+    append_in_session(&project, &session, &[premise_wire("SQLite is fast")]);
+
+    assert_eq!(stamped(&project), [Stamp::new(PREMISE, false, &session)]);
+}
+
+#[test]
+fn it_should_refuse_a_session_variable_of_101_utf16_units_that_holds_51_characters() {
+    assert_refused_without_writing(OsString::from(format!("{}x", "😀".repeat(50))));
 }

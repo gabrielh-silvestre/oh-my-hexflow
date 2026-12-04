@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use support::assert_resolved_command;
 use support::child::{Cmd, omhl, omhl_json};
 use support::ext::ExtTree;
-use support::git::{git_in, git_ok};
+use support::git::{git_in, git_ok, publish_origin_main};
 use support::project::Project;
 use tempfile::TempDir;
 
@@ -283,6 +283,7 @@ fn it_should_attest_a_before_push_check_through_the_binary_in_a_real_repository(
                 "truncated": false,
             }],
             "blocked": [],
+            "checks_planned": 1,
         })
     );
     let items = attestations(&p);
@@ -1192,12 +1193,24 @@ fn it_should_refuse_in_the_gate_a_hand_made_attestation_after_a_load_gives_the_r
 
 // `check retire`
 
-/// Apaga o arquivo do check da árvore e commita: o node segue vigente no banco, órfão.
-fn drop_check_file(p: &Project, slug: &str) {
+/// Apaga o arquivo do check da árvore e commita, sem publicar: o node segue vigente no banco.
+fn commit_check_removal(p: &Project, slug: &str) {
     fs::remove_file(p.dir().join(format!(".omhl/checks/{slug}.toml")))
         .expect("the check file is deleted");
     git_ok(p.dir(), &["add", "-A"]);
     git_ok(p.dir(), &["commit", "-q", "-m", "drop check"]);
+}
+
+/// Apaga o arquivo do check, commita e publica no origin/main: o node segue vigente, órfão.
+fn drop_check_file(p: &Project, slug: &str) {
+    commit_check_removal(p, slug);
+    publish_origin_main(p.dir());
+}
+
+fn total_records(p: &Project) -> u64 {
+    json_line(&omhl_json_in(p, &["verify"]).run().stdout)["total_records"]
+        .as_u64()
+        .expect("verify counts the records")
 }
 
 #[test]
@@ -1270,6 +1283,7 @@ fn it_should_stop_the_gate_from_asking_for_a_retired_check() {
 #[test]
 fn it_should_refuse_to_retire_a_check_whose_file_still_exists() {
     let p = cli_repo(&[("gate", GATE_V1)]);
+    publish_origin_main(p.dir());
 
     let output = omhl_json_in(&p, &["check", "retire", "checks.gate"]).run();
 
@@ -1308,4 +1322,74 @@ fn it_should_report_a_retired_check_as_skipped_when_its_file_comes_back() {
         json!([{ "id": "checks.gate", "code": "extension-retired" }])
     );
     assert_eq!(report["created"], json!([]));
+}
+
+#[test]
+fn it_should_refuse_to_retire_a_check_whose_file_is_still_in_origin_main_after_a_local_removal() {
+    let p = cli_repo(&[("gate", GATE_V1)]);
+    publish_origin_main(p.dir());
+    commit_check_removal(&p, "gate");
+
+    let output = omhl_json_in(&p, &["check", "retire", "checks.gate", "--owner-override"]).run();
+
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+    assert_eq!(
+        error_of(&output.stderr)["code"],
+        json!("check-not-orphaned")
+    );
+}
+
+#[test]
+fn it_should_refuse_to_retire_a_check_absent_from_origin_main_while_the_working_tree_has_the_file()
+{
+    let p = cli_repo(&[("gate", GATE_V1)]);
+    drop_check_file(&p, "gate");
+    ExtTree::at(p.dir()).check("gate", GATE_V1);
+
+    let output = omhl_json_in(&p, &["check", "retire", "checks.gate", "--owner-override"]).run();
+
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+    assert_eq!(
+        error_of(&output.stderr)["code"],
+        json!("check-not-orphaned")
+    );
+}
+
+#[test]
+fn it_should_refuse_to_retire_a_check_with_origin_main_unreadable_without_the_origin_main_ref() {
+    let p = cli_repo(&[("gate", GATE_V1)]);
+    commit_check_removal(&p, "gate");
+
+    let output = omhl_json_in(&p, &["check", "retire", "checks.gate", "--owner-override"]).run();
+
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+    assert_eq!(
+        error_of(&output.stderr)["code"],
+        json!("origin-main-unreadable")
+    );
+}
+
+#[test]
+fn it_should_record_nothing_when_origin_main_is_unreadable_for_a_check_retirement() {
+    let p = cli_repo(&[("gate", GATE_V1)]);
+    commit_check_removal(&p, "gate");
+    let before = total_records(&p);
+
+    omhl_json_in(&p, &["check", "retire", "checks.gate", "--owner-override"]).run();
+
+    assert_eq!(total_records(&p), before);
+}
+
+#[test]
+fn it_should_print_origin_main_unreadable_in_the_default_text_of_check_retire() {
+    let p = cli_repo(&[("gate", GATE_V1)]);
+    commit_check_removal(&p, "gate");
+
+    let output = omhl_in(&p, &["check", "retire", "checks.gate", "--owner-override"]).run();
+
+    assert!(
+        output.stderr.starts_with("✘ origin-main-unreadable · "),
+        "stderr: {}",
+        output.stderr
+    );
 }

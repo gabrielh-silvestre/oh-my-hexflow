@@ -1,7 +1,7 @@
 {
  "generated_with": "node crates/hexlog/tests/fixtures/generate_def_hashes.mjs (from the workspace root)",
  "hexlog_ts_commit": "5d1e22b",
- "hexlog_ts_repo": "hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, default ~/personal/hexlog)",
+ "hexlog_ts_repo": "hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, required)",
  "canonicalize_npm": "5.1.0",
  "formula": "def_hash = sha256hex(canonicalize(normalized definition)); normalized: requires_snapshot and acyclic always present (default false), equivalent/from/to omitted when absent",
  "definitions": [

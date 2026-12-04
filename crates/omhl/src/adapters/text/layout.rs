@@ -1,4 +1,4 @@
-use super::doc::{Closing, Doc, Join, Line, Marker};
+use super::doc::{Closing, Doc, Join, Line, Marker, one_line};
 use super::vocab::Vocabulary;
 #[cfg(test)]
 use super::vocab::{
@@ -71,8 +71,11 @@ fn label_width(block: &[Line]) -> usize {
     block
         .iter()
         .filter_map(|line| match line {
-            Line::Field { label, .. } => Some(label.chars().count()),
-            Line::Node { facts, .. } => facts.iter().map(|fact| fact.label.chars().count()).max(),
+            Line::Field { label, .. } => Some(one_line(label).chars().count()),
+            Line::Node { facts, .. } => facts
+                .iter()
+                .map(|fact| one_line(fact.label).chars().count())
+                .max(),
             _ => None,
         })
         .max()
@@ -113,7 +116,11 @@ fn render_line(line: &Line, label_width: Option<usize>, vocabulary: &impl Vocabu
             format!(
                 "{}{}",
                 vocabulary.indent(*depth),
-                labeled(label, &vocabulary.clean(value), label_width)
+                labeled(
+                    &vocabulary.clean(&one_line(label)),
+                    &vocabulary.clean(value),
+                    label_width
+                )
             )
         }
         Line::Node { depth, id, facts } => match label_width {
@@ -132,7 +139,11 @@ fn render_line(line: &Line, label_width: Option<usize>, vocabulary: &impl Vocabu
             }
             Some(_) => {
                 let rows = facts.iter().map(|fact| {
-                    let row = labeled(fact.label, &vocabulary.clean(&fact.human), label_width);
+                    let row = labeled(
+                        &vocabulary.clean(&one_line(fact.label)),
+                        &vocabulary.clean(&fact.human),
+                        label_width,
+                    );
                     format!("{}{row}", vocabulary.indent(depth + 1))
                 });
                 std::iter::once(format!(
@@ -181,7 +192,8 @@ fn closing_line(closing: &Closing, vocabulary: &impl Vocabulary) -> Option<Strin
         Closing::Command(command) => Some(format!(
             "{} {}",
             super::vocab::NEXT_LABEL,
-            vocabulary.clean(command)
+            // Comando para colar no shell: tira só os controles, sem juntar espaços de um valor entre aspas.
+            one_line(command)
         )),
         Closing::NothingBlocked(step) => Some(vocabulary.nothing_blocked(&vocabulary.clean(step))),
     }

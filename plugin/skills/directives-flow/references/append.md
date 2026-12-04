@@ -1,6 +1,5 @@
 # omhl append
 
-- [Who uses it](#who-uses-it-at-which-stage-and-with-which-filter)
 - [When to use](#when-to-use)
 - [Inputs](#inputs)
 - [Output](#output)
@@ -69,18 +68,17 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `work-item-not-found` (exit 1): the `work_item` of the premise, gap or divergence does not exist. Record the work item first.
 - `type-change-loosens` (exit 1): the new work item type asks for less than the current one. Keep the current type, or ask the owner to change it with `--owner-override`, outside Claude Code.
 - `check-loosening-refused` (exit 1): the revised check loosens a check already stored. Keep it blocking, with its run and on a required event, or ask the owner to retire it and declare a new one.
+- `owner-override` (exit 1): `--owner-override` was passed inside Claude Code (`CLAUDECODE=1`). Nothing is read from stdin and nothing is recorded. The owner runs it in a terminal outside Claude Code.
 - `work-item-closed` (exit 1): the work item is already closed. Record in an open work item.
 - `use-close-work-item` (exit 1): the `status` of the work item was changed to `closed` through here. Close with `omhl close`.
 - `rests-on-architecture` (exit 1): a guideline rests on a guideline of `kind` `architecture`. Rest it on a business one.
 - `rests-on-target-type` (exit 1): a guideline rests on a premise. The `rests-on` relation of a guideline accepts only a guideline.
 - `guideline-retire-by-command` (exit 1): the guideline retirement came through `append`. Use `omhl guideline retire`.
 - `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven roles, or was set outside Claude Code. Fix or remove the variable.
-- `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the `outside-claude-code` marker; nothing is recorded and the error does not show the value (empty `path`). Remove the variable or run `omhl` in a Claude Code session.
 - `role-record-forbidden` (exit 1): the role records a node type or relation that is not its own, a divergence created outside `open`, or a relation from a node of another role or a nonexistent one. Record only what the role line allows.
 - `role-revision-forbidden` (exit 1): the role revises a node of another, an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
 - `role-answer-forbidden` (exit 1): the critic links `answers` to a target that is not a `technical` gap. Leave the gap to the owner.
 - `role-retirement-forbidden` (exit 1): the caller cannot retire this node or relation, or the `contradicts` is its own. Ask the verifier or the owner.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 - `INVALID_INPUT` (exit 1): a value of the request has an invalid form for the database (for example, a malformed semantic id, `batch-size` with an empty batch or one of more than 50 items, or `idempotency-key-format`). The `path` and the `code` of the detail say which.
 - `INVALID_RECORD` (exit 1): the `data` does not match the schema of the table above, or the relation points to a nonexistent node. Each violation comes in `details`, with `code` (`required`, `enum`, `additional-properties`, `min-length`, `endpoint-not-found`, among others) and the `path` of the field; the `message` does not carry the valid values, look at the table. Fix all the listed fields at once.
 - `FORK_REJECTED` (exit 1): `not-current` means the `base` is not the current record of the id; use the `current` of the detail as the new `base` (if `retired` is `true`, the record was retired: stop and warn). `lineage-in-batch`: two items of the same id in the batch; merge them.
@@ -91,6 +89,11 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `TYPE_NOT_FOUND` (exit 1): the `type` does not exist. Use one from the table above.
 - `RELATION_TYPE_NOT_FOUND` (exit 1): the `relation_type` does not exist (`answers`, `rests-on`, `supports`, `contradicts`, `supersedes`).
 - `RESERVED_ID` (exit 1): the id belongs to a native node. Choose another id.
+- `amendment-divergence-not-open` (exit 1): only an open divergence can be approved with an amendment. Check the divergence status with `omhl get`.
+- `amendment-invalid` (exit 1): the amendment file is missing or breaks the spec rules; the details name each problem. Fix the file and retry; the detail `amendment-not-found` says the file is not in the spec folder of the work item.
+- `input-unreadable` (exit 1): stdin could not be read. Check what is piped to the command.
+- `id-namespace` (exit 1): the node id is outside the namespace of its type (e.g. `premises.` for a premise). Fix the id prefix.
+- `reactivation-unsupported` (exit 1): the `base` points to a retired node; a retired node cannot be revived. Record a new node with a new id.
 
 ## Examples
 

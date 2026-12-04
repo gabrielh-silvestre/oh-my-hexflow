@@ -7,6 +7,7 @@ use std::process::{Command, Output as GitOutput, Stdio};
 
 use serde_json::{Value, json};
 use support::child::{Cmd, Output, omhl, omhl_json};
+use support::cycle::{CARGO_TAG, write_cargo_tag};
 use support::ext::ExtTree;
 use support::git::{git_in, git_ok, git_with_env, write_executable};
 use support::omhl::{typed_work_item_data, work_item_data};
@@ -89,7 +90,6 @@ fn stderr(output: &GitOutput) -> String {
 fn has_code(output: &GitOutput, code: &str) -> bool {
     stderr(output).lines().map(str::trim_start).any(|line| {
         line.starts_with(&format!("✘ {code} · "))
-            || line.starts_with(&format!("✘ BLOCKED · {code} · "))
             || line == format!("- {code}")
             || line.starts_with(&format!("- {code} at "))
     })
@@ -488,6 +488,17 @@ impl HookRepo {
             &["rev-parse", "--verify", "-q", reference],
         )
     }
+}
+
+/// A instalação com um CACHEDIR.TAG de conteúdo `tag` na raiz da pasta da cópia.
+fn install_under_tag(rel: &str, tag: &str) -> (HookRepo, PathBuf, Output) {
+    let repo = HookRepo::new();
+    repo.seed();
+    fs::write(repo.scratch().join("CACHEDIR.TAG"), tag).expect("the tag is written");
+    let copy = repo.copy_bin(rel);
+    let output = repo.run_copy(&copy, &["hooks", "install", "--format", "json"]);
+
+    (repo, copy, output)
 }
 
 fn install_from_build_copy(rel: &str) -> (HookRepo, PathBuf, Output) {
@@ -1417,11 +1428,11 @@ fn it_should_keep_the_commit_mark_when_the_commit_is_aborted() {
 
 #[test]
 fn it_should_warn_when_the_omhl_binary_lives_in_a_cargo_target_folder() {
-    let cases = ["a/target/debug/omhl", "b/target/release/omhl"];
+    let cases = ["a/out/custom/omhl", "b/target/release/omhl"];
 
     let installs: Vec<(HookRepo, PathBuf, Output)> = cases
         .iter()
-        .map(|rel| install_from_build_copy(rel))
+        .map(|rel| install_under_tag(rel, CARGO_TAG))
         .collect();
 
     for (repo, copy, output) in &installs {
@@ -1432,6 +1443,123 @@ fn it_should_warn_when_the_omhl_binary_lives_in_a_cargo_target_folder() {
         );
         assert_scripts(&repo.h(), copy);
     }
+}
+
+#[test]
+fn it_should_print_the_build_dir_warning_line_and_symbol_in_text() {
+    let repo = HookRepo::new();
+    repo.seed();
+    write_cargo_tag(repo.scratch());
+    let copy = repo.copy_bin("a/out/custom/omhl");
+
+    let output = repo.run_copy(&copy, &["hooks", "install"]);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert!(output.stdout.starts_with('⚠'), "stdout: {}", output.stdout);
+    assert!(
+        output.stdout.contains(&format!(
+            "- warning · binary-in-build-dir · {}",
+            path_text(&copy)
+        )),
+        "stdout: {}",
+        output.stdout
+    );
+}
+
+#[test]
+fn it_should_not_warn_for_a_target_debug_folder_without_a_cargo_tag() {
+    let (_repo, _copy, output) = install_from_build_copy("target/debug/omhl");
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(json_line(&output.stdout)["warnings"], json!(null));
+}
+
+#[test]
+fn it_should_not_warn_for_a_tag_without_the_cargo_signature() {
+    let tag = CARGO_TAG.replace("8a477f597d28d172789f06886806bc55", "0000");
+
+    let (_repo, _copy, output) = install_under_tag("target/debug/omhl", &tag);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(json_line(&output.stdout)["warnings"], json!(null));
+}
+
+#[test]
+fn it_should_not_warn_for_a_tag_not_created_by_cargo() {
+    let tag = CARGO_TAG.replace("created by cargo", "created by another tool");
+
+    let (_repo, _copy, output) = install_under_tag("target/debug/omhl", &tag);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(json_line(&output.stdout)["warnings"], json!(null));
+}
+
+#[test]
+fn it_should_warn_when_the_binary_is_reached_through_a_symlink_into_a_tagged_folder() {
+    let repo = HookRepo::new();
+    repo.seed();
+    let tagged = repo.scratch().join("tagged");
+    fs::create_dir_all(&tagged).expect("the tagged folder is created");
+    write_cargo_tag(&tagged);
+    let copy = repo.copy_bin("tagged/out/omhl");
+    let link = repo.home.path().join("bin/omhl");
+    fs::create_dir_all(link.parent().expect("the link has a parent"))
+        .expect("the link folder is created");
+    std::os::unix::fs::symlink(&copy, &link).expect("the symlink is created");
+
+    let output = repo.run_copy(&link, &["hooks", "install", "--format", "json"]);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(
+        json_line(&output.stdout)["warnings"][0]["code"],
+        json!("binary-in-build-dir")
+    );
+}
+
+/// `false` quando a leitura ainda funciona sem permissão (root, ou disco sem chmod).
+fn write_unreadable_tag(dir: &Path) -> bool {
+    let tag = dir.join("CACHEDIR.TAG");
+    fs::write(&tag, CARGO_TAG).expect("the inner tag is written");
+    fs::set_permissions(&tag, fs::Permissions::from_mode(0o000))
+        .expect("the tag loses its read permission");
+
+    fs::read_to_string(&tag).is_err()
+}
+
+#[test]
+fn it_should_still_warn_when_an_unreadable_tag_sits_below_a_valid_cargo_tag() {
+    let repo = HookRepo::new();
+    repo.seed();
+    write_cargo_tag(repo.scratch());
+    let copy = repo.copy_bin("a/out/omhl");
+    if !write_unreadable_tag(&repo.scratch().join("a")) {
+        eprintln!("skipped: CACHEDIR.TAG stays readable without permission here");
+        return;
+    }
+
+    let output = repo.run_copy(&copy, &["hooks", "install", "--format", "json"]);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(
+        json_line(&output.stdout)["warnings"][0]["code"],
+        json!("binary-in-build-dir")
+    );
+}
+
+#[test]
+fn it_should_treat_an_unreadable_tag_as_absent() {
+    let repo = HookRepo::new();
+    repo.seed();
+    let copy = repo.copy_bin("target/debug/omhl");
+    if !write_unreadable_tag(&repo.scratch().join("target")) {
+        eprintln!("skipped: CACHEDIR.TAG stays readable without permission here");
+        return;
+    }
+
+    let output = repo.run_copy(&copy, &["hooks", "install", "--format", "json"]);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(json_line(&output.stdout)["warnings"], json!(null));
 }
 
 #[test]

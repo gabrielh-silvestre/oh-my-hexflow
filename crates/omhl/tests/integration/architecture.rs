@@ -82,7 +82,17 @@ const OUTPUT_VOCAB_MODULE: &str = "adapters/text/vocab.rs";
 const ROLE_LITERALS: &[&str] = &["OMHL_ROLE", "omhl:"];
 const ROLE_MODULE: &str = "guard/role.rs";
 const REMOVED_PORT_TERMS: &[&str] = &["mcp", "tool_call", "json-rpc"];
-const NUMERIC_CUT_NEEDLES: &[&str] = &[".min(", ".max(", ".clamp(", ".take(", "saturating_"];
+const NUMERIC_CUT_NEEDLES: &[&str] = &[
+    ".min(",
+    ".max(",
+    ".clamp(",
+    ".take(",
+    "saturating_",
+    "cmp::min(",
+    "cmp::max(",
+    ".truncate(",
+    ".skip(",
+];
 /// Cortes numéricos de `src/app` por arquivo, os únicos justificados; um corte novo entra aqui com a
 /// razão de uma linha em comentário junto da entrada, nunca sozinho.
 const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
@@ -98,8 +108,11 @@ const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
     ("input.rs", 1),
     // lotes de BATCH_SIZE; nada é descartado, o resto vai no lote seguinte
     ("load.rs", 1),
-    // recusa da remoção de worktree suja mostra até STATUS_LINES (20) linhas do git status --porcelain; o resto fica na saída do git
-    ("tidy.rs", 1),
+    // skip(1) em ancestors() pula a própria pasta ao achar a mais próxima que existe; não corta dado
+    ("spec.rs", 1),
+    // recusa da remoção de worktree suja mostra até STATUS_LINES (20) linhas do git status --porcelain; o resto fica na saída do git;
+    // skip(1) pula a worktree principal da lista do git ao achar a do branch; não corta dado
+    ("tidy.rs", 2),
 ];
 const PARENT_PID_CALL: &str = "std::os::unix::process::parent_id()";
 const UNIT_TEST_FILE: &str = "tests.rs";
@@ -113,6 +126,11 @@ const UNIT_FORBIDDEN_WHOLE: &[&str] = &[
     "process::Command",
     "thread::sleep",
     "recv_timeout",
+    "wait_timeout",
+    "wait_timeout_while",
+    "wait_timeout_ms",
+    "park_timeout",
+    "park_timeout_ms",
     "Hexlog::open",
     "Omhl",
     "App",
@@ -609,6 +627,12 @@ fn labeled_append_refs(source: &str) -> Result<usize, String> {
     ))
 }
 
+/// Chamadas a `scan_records`, a leitura que devolve a sessão de cada registro.
+fn scan_records_refs(source: &str) -> Result<usize, String> {
+    let code = lex(source)?.code;
+    Ok(code.matches(".scan_records(").count() + code.matches("::scan_records(").count())
+}
+
 /// Macros que escrevem direto no stdout do processo, com ou sem espaço antes do `!`.
 fn stdout_macro_refs(source: &str) -> Result<usize, String> {
     let mut code = lex(source)?.code;
@@ -680,6 +704,41 @@ fn it_should_write_to_the_hexlog_only_with_a_session_and_only_from_the_two_facad
 
     assert_no_failures(&failures);
     assert_eq!(labeled_calls, [("facade.rs".to_owned(), 2)]);
+}
+
+#[test]
+fn it_should_read_the_sessions_only_from_report_sessions_through_the_facade() {
+    let mut failures = prove_both_sides(
+        scan_records_refs,
+        &[
+            "fn f(&mut self) { self.omhl.scan_records(&t, |r| v.push(r))?; }",
+            "fn f(&mut self) { self.omhl\n        .scan_records(&t, |r| v.push(r))?; }",
+            "fn f(o: &mut Omhl) { Omhl::scan_records(o, &t, |r| v.push(r))?; }",
+        ],
+        &[
+            "pub fn scan_records(&mut self, t: &TenantId) {}",
+            "// self.omhl.scan_records(&t, |r| v.push(r))",
+            "fn f(o: &mut Omhl) { Omhl::scan_records_page(o, &t)?; }",
+        ],
+    );
+    let mut callers: Vec<(String, usize)> = Vec::new();
+    for file in all_rust_files(&src_dir()) {
+        match scan_records_refs(&read(&file)) {
+            Ok(0) => {}
+            Ok(found) => callers.push((relative_to_src(&file), found)),
+            Err(error) => failures.push(format!("{}: {error}", file.display())),
+        }
+    }
+    callers.sort();
+
+    assert_no_failures(&failures);
+    assert_eq!(
+        callers,
+        [
+            ("app/report_sessions.rs".to_owned(), 1),
+            ("facade.rs".to_owned(), 1)
+        ]
+    );
 }
 
 #[test]
@@ -1043,6 +1102,7 @@ name = "omhl"
 [dependencies]
 clap = "1"
 hexlog = { path = "../hexlog" }
+nix = { version = "=0.31.3", default-features = false, features = ["signal", "process"] }
 regex = "=1.13.1"
 serde = "1"
 serde-saphyr = "=2.1.1"
@@ -1051,9 +1111,6 @@ sha2 = "=0.11.1"
 tempfile = "3"
 toml = "1"
 uuid = "1"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "=0.31.3", default-features = false, features = ["signal", "process"] }
 "#;
 
 #[test]
@@ -1395,19 +1452,23 @@ fn parent_pid_not_first(source: &str) -> Result<usize, String> {
 }
 
 #[test]
-fn it_should_count_a_target_specific_dependency_as_declared() {
-    let without_target = EXACT_MANIFEST.split("[target.").next().unwrap();
+fn it_should_report_nix_as_missing_when_the_manifest_does_not_declare_it() {
+    let without_nix = EXACT_MANIFEST
+        .lines()
+        .filter(|line| !line.starts_with("nix ="))
+        .collect::<Vec<_>>()
+        .join("\n");
 
-    let exact = dependency_failures(EXACT_MANIFEST);
-    let missing_nix = dependency_failures(without_target);
+    let failures = dependency_failures(&without_nix);
 
-    assert_eq!(exact, Vec::<String>::new());
-    assert_eq!(missing_nix, ["missing dependency: nix"]);
+    assert_eq!(failures, ["missing dependency: nix"]);
 }
 
 #[test]
-fn it_should_report_a_target_specific_dependency_that_is_not_expected() {
-    let with_libc = format!("{EXACT_MANIFEST}libc = \"0.2\"\n");
+fn it_should_report_an_unexpected_dependency_declared_in_a_target_table() {
+    let with_libc = format!(
+        "{EXACT_MANIFEST}\n[target.x86_64-unknown-linux-gnu.dependencies]\nlibc = \"0.2\"\n"
+    );
 
     let failures = dependency_failures(&with_libc);
 
@@ -1912,12 +1973,16 @@ fn prove_numeric_cut_list_is_enforced() -> Vec<String> {
 
 /// Cada agulha de `NUMERIC_CUT_NEEDLES` tem um trecho que a conta uma vez; agulha nova sem trecho reprova.
 fn prove_every_numeric_cut_needle_is_counted() -> Vec<String> {
-    let snippets: [(&str, &str); 5] = [
+    let snippets: [(&str, &str); 9] = [
         (".min(", "fn f() { 5u8.min(2); }"),
         (".max(", "fn f() { 5u8.max(2); }"),
         (".clamp(", "fn f() { 5u8.clamp(1, 2); }"),
         (".take(", "fn f(v: Vec<u8>) { v.into_iter().take(3); }"),
         ("saturating_", "fn f() { 5u8.saturating_sub(2); }"),
+        ("cmp::min(", "fn f() { std::cmp::min(5u8, 2); }"),
+        ("cmp::max(", "fn f() { std::cmp::max(5u8, 2); }"),
+        (".truncate(", "fn f(mut v: Vec<u8>) { v.truncate(3); }"),
+        (".skip(", "fn f(v: Vec<u8>) { v.into_iter().skip(3); }"),
     ];
     let mut failures = Vec::new();
 
@@ -1978,7 +2043,30 @@ fn unit_boundary_refs_except(source: &str, allowed: &[&str]) -> Result<usize, St
         .filter(|text| text.contains(CARGO_BIN_EXE))
         .count();
 
-    Ok(whole + prefix + in_literals)
+    Ok(whole + prefix + in_literals + imported_sleep_refs(&code))
+}
+
+/// Chamadas `sleep(` soltas quando `sleep` vem de `std::thread` (caminho, grupo ou glob).
+fn imported_sleep_refs(code: &str) -> usize {
+    let imported = occurrences(code, "std::thread::sleep", true) > 0
+        || occurrences(code, "std::thread::*", false) > 0
+        || grouped_refs(code, "std::thread::", &["sleep"]) > 0
+        || grouped_refs(code, "std::", &["thread::sleep", "thread::*"]) > 0;
+    // um apelido (`sleep as nap`) esconderia a chamada: o próprio apelido já conta
+    let aliases = occurrences(code, "sleep as ", false);
+    if !imported {
+        return aliases;
+    }
+
+    code.match_indices("sleep(")
+        .filter(|(at, _)| {
+            code[..*at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_ident(c) && c != ':')
+        })
+        .count()
+        + aliases
 }
 
 /// Se `source` declara `#[cfg(test)] mod tests;` (atributo e `mod` colados, com qualquer quebra de linha).
@@ -2110,6 +2198,17 @@ fn it_should_keep_unit_test_sources_inside_the_crate_boundary() {
             "fn f() { let _ = env!(\"CARGO_BIN_EXE_omhl\"); }",
             "fn f() { std::thread::sleep(d); }",
             "fn f() { receiver.recv_timeout(d); }",
+            "use std::thread::sleep; fn f() { sleep(d); }",
+            "use std::thread::{self, sleep}; fn f() { sleep(d); }",
+            "use std::thread::*; fn f() { sleep(d); }",
+            "use std::{thread::*}; fn f() { sleep(d); }",
+            "use std::thread::sleep as nap; fn f() { nap(d); }",
+            "use std::thread::{sleep as nap}; fn f() { nap(d); }",
+            "fn f() { condvar.wait_timeout(guard, d); }",
+            "fn f() { condvar.wait_timeout_while(guard, d, g); }",
+            "fn f() { condvar.wait_timeout_ms(guard, 1); }",
+            "fn f() { std::thread::park_timeout(d); }",
+            "fn f() { std::thread::park_timeout_ms(1); }",
             "fn f() { Hexlog::open(&config, deps); }",
             "fn f(omhl: Omhl<'_>) {}",
             "fn f(app: &App) {}",
@@ -2120,6 +2219,7 @@ fn it_should_keep_unit_test_sources_inside_the_crate_boundary() {
             "fn f() { let open = 1; Hexlog::new(); }",
             "// Command::new(\"x\") and thread::sleep in a comment",
             "fn f() { sleep_ms(1); }",
+            "fn f() { let word = \"sleep\"; sleep(d); }",
             "fn f(error: AppError, deps: OmhlDeps) {}",
         ],
     );
