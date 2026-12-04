@@ -106,6 +106,7 @@ fn discover_error(project: &Project, db: &Path) -> Option<(String, String)> {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
 
     Runtime::discover(project.dir(), Some(db), &env)

@@ -447,3 +447,32 @@ fn it_should_say_a_branch_created_and_deleted_between_sessions_is_seen_at_sessio
         &["created and deleted", "session-start"]
     ));
 }
+
+// CA-015 e CA-016 do merge-and-release-guards: os limites documentados
+
+#[test]
+fn it_should_name_eval_and_env_split_as_role_changes_without_deny_in_section_ten() {
+    let flow = read("docs/directives-flow.md");
+    let start = flow.find("## 10.").expect("section 10 exists");
+    let end = flow.find("## 11.").expect("section 11 exists");
+
+    let section = &flow[start..end];
+
+    assert!(has_line_with(section, &["`eval`", "`env -S`"]));
+}
+
+#[test]
+fn it_should_say_the_push_gate_and_warning_ignore_git_c_and_cd_targets() {
+    let docs = [
+        "docs/directives-flow.md",
+        FLOW_SKILL,
+        HOOKS_INSTALL,
+        "docs/mechanical-gates.md",
+    ];
+
+    let documented = docs
+        .iter()
+        .any(|doc| has_line_with(&read(doc), &["`git -C <dir>`", "`cd <dir> &&`"]));
+
+    assert!(documented);
+}

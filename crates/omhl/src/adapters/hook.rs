@@ -59,8 +59,11 @@ pub fn mcp_merge_guard(
 ) -> ExitCode {
     // Falha fechada: o script troca a saída não zero por 2, que bloqueia o merge.
     pre_tool_use(stdin, out, err, ExitCode::from(1), |input| {
+        let field = |name: &str| input["tool_input"][name].as_str().map(str::to_owned);
         let event = MergeToolEvent {
             cwd: absolute_path(&input["cwd"])?,
+            owner: field("owner"),
+            repo: field("repo"),
         };
         check_mcp_merge_guard(&event).map(|outcome| guard_output(&outcome))
     })

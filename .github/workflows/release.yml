@@ -6,9 +6,53 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
+  # Só publica depois de um ci verde, no push, do commit da tag.
+  ci-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ci is green on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          # Numa tag anotada o GITHUB_SHA pode ser o objeto da tag; o ci roda no commit.
+          sha=$(git rev-parse "HEAD^{commit}") || { echo "::error::ci gate: the tagged commit could not be read"; exit 1; }
+          deadline=$((SECONDS + 1800))
+          fail() { echo "::error::ci gate for $sha: $1"; exit 1; }
+          while :; do
+            # Um gh travado não pode consumir a espera de 30 minutos.
+            runs=$(timeout 60 gh run list --repo "$GITHUB_REPOSITORY" --workflow ci --event push --commit "$sha" --limit 50 --json databaseId,createdAt,status,conclusion) \
+              || fail "ci state unknown, the gh call failed (auth, rate limit, network or server error)"
+            # O run da lista traz o estado da última tentativa.
+            state=$(jq -r 'if type != "array" then error("not a list")
+              elif length == 0 then "missing"
+              else sort_by(.createdAt) | last | "\(.status) \(.conclusion // "")" end' <<<"$runs") \
+              || fail "ci state unknown, gh returned JSON that cannot be read"
+            case "$state" in
+              "completed success")
+                echo "ci is green on $sha"; exit 0 ;;
+              completed*)
+                fail "ci state: $state" ;;
+            esac
+            # Sem run ainda, espera: o tag pode chegar antes do GitHub criar o run do merge.
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              [ "$state" = missing ] && fail "no push run of ci on this commit after 30 minutes (ci state: missing); the likely cause is that the tagged commit was never pushed to main or develop"
+              fail "ci still not finished after 30 minutes (ci state: $state)"
+            fi
+            echo "ci on $sha is $state; waiting"
+            sleep 30
+          done
+
   release:
+    needs: ci-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
