@@ -252,9 +252,7 @@ fn it_should_print_the_exact_command_for_the_next_page_of_the_agent_list() {
 
     assert_eq!(
         stdout.lines().last(),
-        Some(
-            "Next: omhl list --after-seq 3 with the same filters for more. One node in full: omhl get <id>."
-        )
+        Some("Next: omhl list --limit 3 --after-seq 3")
     );
 }
 
@@ -292,7 +290,7 @@ fn it_should_print_each_node_of_the_human_list_as_a_labeled_block() {
     blocking: yes
     concern:  docs/review
 
-Next: omhl list --after-seq 2 with the same filters for more. One node in full: omhl get <id>.
+Next: omhl list --limit 2 --after-seq 2 --format human
 "
     );
 }

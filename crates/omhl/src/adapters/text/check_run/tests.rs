@@ -215,7 +215,7 @@ fn it_should_render_one_line_per_check_in_json_order_telling_passed_from_passed_
     assert_eq!(
         rendered,
         format!(
-            "{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d) · 2 planned\n  {SYMBOL_OK} checks.fmt passed 12ms\n  {SYMBOL_WARNING} checks.lint passed_with_warning 1500ms (exit 2)\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the push."
+            "{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d) · 2 planned\n  {SYMBOL_OK} checks.fmt passed 12ms\n  {SYMBOL_WARNING} checks.lint passed_with_warning 1.5s (exit 2)\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the push."
         )
     );
 }
@@ -426,6 +426,59 @@ fn it_should_omit_the_non_blocking_count_from_the_blocked_header_when_it_is_zero
         rendered.lines().next(),
         Some(format!("{SYMBOL_ERROR} BLOCKED · before-push · work-items.w1 · 1 blocking failed, 0 passed, 0 not run").as_str())
     );
+}
+
+#[test]
+fn it_should_show_seconds_with_one_decimal_on_the_pass_line_of_a_check_that_took_1500_ms() {
+    let value = success(
+        "before-push",
+        vec![result("checks.fmt", "passed", true, 0, 1500)],
+    );
+
+    let rendered = render_success(&value);
+
+    assert!(
+        rendered.contains(&format!("  {SYMBOL_OK} checks.fmt passed 1.5s\n")),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn it_should_show_milliseconds_on_the_pass_line_of_a_check_that_took_20_ms() {
+    let value = success(
+        "before-push",
+        vec![result("checks.fmt", "passed", true, 0, 20)],
+    );
+
+    let rendered = render_success(&value);
+
+    assert!(
+        rendered.contains(&format!("  {SYMBOL_OK} checks.fmt passed 20ms\n")),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn it_should_show_seconds_with_one_decimal_on_the_failure_line_of_a_check_that_took_1500_ms() {
+    let slow = with_context(
+        failed_detail("checks.slow", "omhl byproduct checks.slow w1 --tail 40"),
+        "duration_ms",
+        json!(1500),
+    );
+    let value = checks_failed(vec![slow]);
+
+    let rendered = render_error(&value);
+
+    assert!(rendered.contains("exit 101 · 1.5s\n"), "{rendered}");
+}
+
+#[test]
+fn it_should_format_milliseconds_in_one_place_of_the_check_run_text() {
+    let source = include_str!("../check_run.rs");
+
+    let hand_built = source.matches("ms\")").count();
+
+    assert_eq!(hand_built, 1, "only duration_label builds a `ms` label");
 }
 
 #[test]

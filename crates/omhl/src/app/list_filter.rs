@@ -8,7 +8,7 @@ use crate::graphs::namespace_of;
 /// Teto de um segmento de `SemanticId` no `hexlog` (`hexlog/src/ids.rs`, privado); a mensagem do prefixo o repete.
 const ID_SEGMENT_MAX: usize = 63;
 /// Teto de um `SemanticId` no `hexlog`; um prefixo maior nunca casa.
-const ID_PREFIX_MAX: usize = 200;
+pub const ID_PREFIX_MAX: usize = 200;
 
 pub fn is_text_field(schema: &Value) -> bool {
     match (schema.get("type"), schema.get("enum")) {
@@ -141,7 +141,7 @@ fn check_where_fields(
         if remaining.is_empty() {
             let message = empty_set_reason(typed, &initial, &candidates, field);
 
-            return Err(AppError::invalid_arguments(&pointer, message));
+            return Err(AppError::invalid_arguments(&pointer, &message));
         }
         candidates = remaining;
         pairs.push((name, Scalar::Str(value.clone())));
@@ -155,21 +155,39 @@ fn empty_set_reason(
     initial: &[&TypeDef],
     before: &[&TypeDef],
     field: &str,
-) -> &'static str {
+) -> String {
     if !declares_text(initial, field) {
-        return match typed {
+        let reason = match typed {
             Some(def) if declared_schema(def, field).is_none() => {
                 "field is not declared by the type"
             }
             Some(_) => "field is not a text field; where compares text only",
             None => "field is not a text field of any type the filter allows",
         };
+        return reason.to_owned();
     }
     if !declares_text(before, field) {
-        return "no type declares every where field";
+        return "no type declares every where field".to_owned();
+    }
+    // O catálogo guarda os tipos num HashMap: a ordem por nome torna a lista estável.
+    let mut by_name = before.to_vec();
+    by_name.sort_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
+    let mut allowed: Vec<&str> = Vec::new();
+    for value in by_name
+        .iter()
+        .filter_map(|def| declared_schema(def, field)?.get("enum")?.as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !allowed.contains(&value) {
+            allowed.push(value);
+        }
     }
 
-    "value is not one of the values the field allows"
+    format!(
+        "value is not one of the values the field allows: {}",
+        allowed.join(", ")
+    )
 }
 
 fn check_repeated_fields(where_eq: &[(String, String)]) -> Result<(), AppError> {

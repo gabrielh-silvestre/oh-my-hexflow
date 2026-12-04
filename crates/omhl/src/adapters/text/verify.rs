@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::base::{Entry, Profile, Region, Shape, Specialization};
 use super::doc::{Closing, Join, Line, Marker, items, text};
 use super::error;
-use super::vocab::{State, seq_label};
+use super::vocab::{State, plural, seq_label};
 
 pub static PROFILE: Profile = Profile {
     label: "verify",
@@ -25,6 +25,10 @@ pub static PROFILE: Profile = Profile {
 
 pub struct Verify;
 
+fn count(value: &Value, key: &str) -> usize {
+    value[key].as_u64().unwrap_or_default() as usize
+}
+
 fn chain_ok(value: &Value) -> bool {
     value["ok"] == true
 }
@@ -42,13 +46,13 @@ impl Specialization for Verify {
     }
 
     fn summary(&self, value: &Value) -> Vec<String> {
-        let records = format!("{} records", value["total_records"]);
+        let records = plural(count(value, "total_records"), "record");
         match chain_ok(value) {
             true => vec!["chain ok".to_owned(), records],
             false => vec![
                 "chain broken".to_owned(),
                 records,
-                format!("{} breaks", value["total_breaks"]),
+                plural(count(value, "total_breaks"), "break"),
             ],
         }
     }

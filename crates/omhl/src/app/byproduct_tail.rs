@@ -12,7 +12,8 @@ use crate::error::{OmhlError, RuleCode};
 use crate::mechanical::redact::Redactor;
 use crate::native::NativeBase;
 
-const TAIL_MAX: usize = 500;
+pub const TAIL_DEFAULT: u32 = 50;
+pub const TAIL_MAX: u32 = 500;
 const LINE_MAX_CHARS: usize = 2_000;
 const WORK_ITEM_MAX_CHARS: usize = 256;
 
@@ -23,9 +24,9 @@ impl Engine<'_> {
         work_item: &str,
         tail: u32,
     ) -> Result<Value, AppError> {
-        let wanted = usize::try_from(tail)
-            .ok()
+        let wanted = Some(tail)
             .filter(|wanted| (1..=TAIL_MAX).contains(wanted))
+            .and_then(|wanted| usize::try_from(wanted).ok())
             .ok_or_else(|| {
                 AppError::invalid_arguments(
                     "/tail",

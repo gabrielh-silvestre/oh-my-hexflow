@@ -19,7 +19,7 @@ use support::omhl::{
     DIVERGENCE_TEXT, FIELD_NOT_TEXT, FIELD_NOT_TEXT_ANY, FIELD_REPEATED, FIELD_UNDECLARED,
     ID_PREFIX_RULE, LIMIT_RULE, NO_TYPE_DECLARES_ALL, PREFIX_NAMESPACE_ANY, PREFIX_NAMESPACE_TYPE,
     TYPE_NOT_DEFINED, VALUE_OUTSIDE_ENUM, acme, check_data, decision_data, divergence_wires,
-    divergence_work_item_wires, list_refusal, premise_data, work_item_data,
+    divergence_work_item_wires, enum_values, list_refusal, premise_data, work_item_data,
 };
 use support::project::Project;
 use support::raw::RawHarness;
@@ -982,14 +982,50 @@ fn it_should_refuse_where_with_a_value_outside_the_enum() {
     let cases = [("premise", "status", "confimed")];
 
     for (type_name, field, value) in cases {
+        let allowed = enum_values(type_name, field);
         let refusal = filter_refusal(&mut app, Some(type_name), None, &[(field, value)]);
 
         assert_eq!(
             refusal,
-            list_refusal("/where/0", VALUE_OUTSIDE_ENUM),
+            list_refusal("/where/0", &format!("{VALUE_OUTSIDE_ENUM}: {allowed}")),
             "{type_name} {field}"
         );
     }
+}
+
+#[test]
+fn it_should_list_the_accepted_kinds_of_the_type_when_the_where_kind_is_outside_the_enum() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+
+    let refusal = filter_refusal(&mut app, Some("divergence"), None, &[("kind", "nope")]);
+
+    assert_eq!(
+        refusal,
+        list_refusal(
+            "/where/0",
+            &format!(
+                "{VALUE_OUTSIDE_ENUM}: {}",
+                enum_values("divergence", "kind")
+            )
+        )
+    );
+}
+
+#[test]
+fn it_should_refuse_an_invalid_where_with_the_same_error_when_an_id_prefix_is_given() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let without = filter_refusal(&mut app, Some("premise"), None, &[("status", "nope")]);
+
+    let with = filter_refusal(
+        &mut app,
+        Some("premise"),
+        Some("premises"),
+        &[("status", "nope")],
+    );
+
+    assert_eq!(with, without);
 }
 
 #[test]
@@ -1151,6 +1187,9 @@ fn it_should_refuse_where_fields_that_no_single_type_declares() {
     }
 }
 
+/// A união dos `enum` de `status`: tipos em ordem de nome, valores na ordem declarada por cada tipo.
+const UNTYPED_STATUS_VALUES: &str = "assumed, confirmed, open, closed";
+
 #[test]
 fn it_should_refuse_where_without_type_with_a_value_outside_every_enum() {
     let fixture = Fixture::clean();
@@ -1158,7 +1197,13 @@ fn it_should_refuse_where_without_type_with_a_value_outside_every_enum() {
 
     let refusal = filter_refusal(&mut app, None, None, &[("status", "confimed")]);
 
-    assert_eq!(refusal, list_refusal("/where/0", VALUE_OUTSIDE_ENUM));
+    assert_eq!(
+        refusal,
+        list_refusal(
+            "/where/0",
+            &format!("{VALUE_OUTSIDE_ENUM}: {UNTYPED_STATUS_VALUES}")
+        )
+    );
 }
 
 #[test]

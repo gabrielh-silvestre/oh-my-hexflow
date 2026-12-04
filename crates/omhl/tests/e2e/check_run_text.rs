@@ -567,6 +567,33 @@ fn it_should_print_an_error_raised_before_any_check_as_text_on_stderr() {
 }
 
 #[test]
+fn it_should_not_warn_about_secrets_on_an_error_without_check_output() {
+    let p = cli_repo(&[("green", GREEN)]);
+
+    let output = omhl_in(
+        &p,
+        &[
+            "--project-dir",
+            "/nonexistent-omhl-dir",
+            "check",
+            "run",
+            "--event",
+            "before-push",
+        ],
+    )
+    .run();
+
+    assert_eq!(output.code, Some(1));
+    assert!(
+        !output
+            .stderr
+            .contains(::omhl::adapters::text::SECRET_WARNING),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
 fn it_should_never_put_the_escape_byte_in_the_text_output() {
     let p = cli_repo(&[("red", NOISY_RED)]);
 
@@ -927,5 +954,21 @@ fn it_should_leave_the_stored_output_warning_out_on_develop_where_nothing_is_rec
         !output.stdout.contains("output-stored"),
         "{}",
         output.stdout
+    );
+}
+
+#[test]
+fn it_should_not_warn_about_secrets_when_a_planned_check_could_not_start() {
+    let p = cli_repo(&[("ghost", GHOST)]);
+
+    let output = run_pr(&p, "agent");
+
+    assert_eq!(output.code, Some(1));
+    assert!(
+        !output
+            .stderr
+            .contains(::omhl::adapters::text::SECRET_WARNING),
+        "{}",
+        output.stderr
     );
 }

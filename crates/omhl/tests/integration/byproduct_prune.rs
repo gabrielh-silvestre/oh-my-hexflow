@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use hexlog::{AppendItem, AppendOutcome, AppendRequest, Author, Snapshot};
-use omhl::app::App;
 use omhl::app::action::{Action, Caller, CheckTarget};
 use omhl::app::error::AppError;
 use omhl::app::retry::RetryPolicy;
+use omhl::app::{App, TAIL_DEFAULT};
 use omhl::byproduct::ByproductStore;
 use omhl::facade::{Omhl, OmhlDeps};
 use omhl::ports::blob::BlobStore;
@@ -191,7 +191,7 @@ fn tail(app: &mut App<'_>, check: &str, work_item: &str) -> Result<Value, AppErr
     let action = Action::Byproduct {
         check: check.to_owned(),
         work_item: work_item.to_owned(),
-        tail: 50,
+        tail: TAIL_DEFAULT,
     };
 
     app.dispatch(&Caller::cli(), &action)

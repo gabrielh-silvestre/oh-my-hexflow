@@ -195,17 +195,24 @@ fn verify_invalid_project_dir() -> Fixture {
 fn verify_ok_facts(value: &Value) -> Vec<String> {
     vec![
         "chain ok".to_owned(),
-        format!("{} records", value["total_records"]),
+        counted(count_of(value, "total_records"), "record"),
     ]
 }
 
 fn verify_broken_facts(value: &Value) -> Vec<String> {
     vec![
         "chain broken".to_owned(),
-        format!("{} records", value["total_records"]),
-        format!("{} breaks", value["total_breaks"]),
+        counted(count_of(value, "total_records"), "record"),
+        counted(count_of(value, "total_breaks"), "break"),
         format!("{NEXT_LABEL} "),
     ]
+}
+
+fn count_of(value: &Value, key: &str) -> usize {
+    value[key]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+        .expect("the count is a number")
 }
 
 fn no_facts(_value: &Value) -> Vec<String> {
@@ -463,7 +470,7 @@ fn list_page_facts(value: &Value) -> Vec<String> {
     vec![
         format!("{} nodes · seq 1–{last}", items.len()),
         format!(
-            "{NEXT_LABEL} omhl list --after-seq {} with the same filters",
+            "{NEXT_LABEL} omhl list --after-seq {}",
             value["next_after_seq"]
         ),
     ]
@@ -1492,6 +1499,8 @@ struct Case {
     outcome: Outcome,
     /// O `error.code` literal esperado no `--format json` (só nos casos de erro).
     error_code: Option<&'static str>,
+    /// O código de saída quando difere do padrão do `Outcome` (0 no sucesso, 1 no erro).
+    exit_code: Option<i32>,
     fixture: fn() -> Fixture,
     /// Os fatos `Derived` que o texto mostra nos dois layouts, tirados do `Value`.
     derived: fn(&Value) -> Vec<String>,
@@ -1506,6 +1515,7 @@ const CASES: [Case; 85] = [
         args: &["verify"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: verify_ok,
         derived: verify_ok_facts,
         absent: no_facts,
@@ -1516,6 +1526,7 @@ const CASES: [Case; 85] = [
         args: &["verify"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: Some(1),
         fixture: verify_broken_chain,
         derived: verify_broken_facts,
         absent: no_facts,
@@ -1526,6 +1537,7 @@ const CASES: [Case; 85] = [
         args: &["verify"],
         outcome: Outcome::Failure,
         error_code: Some("invalid-project-dir"),
+        exit_code: None,
         fixture: verify_invalid_project_dir,
         derived: no_facts,
         absent: no_facts,
@@ -1536,6 +1548,7 @@ const CASES: [Case; 85] = [
         args: &["verify"],
         outcome: Outcome::Failure,
         error_code: Some("no-marker"),
+        exit_code: None,
         fixture: verify_no_marker,
         derived: no_facts,
         absent: no_facts,
@@ -1546,6 +1559,7 @@ const CASES: [Case; 85] = [
         args: CHECK_RUN,
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: check_run_ok,
         derived: check_run_ok_facts,
         absent: check_run_ok_absent,
@@ -1556,6 +1570,7 @@ const CASES: [Case; 85] = [
         args: CHECK_RUN,
         outcome: Outcome::Failure,
         error_code: Some("checks-failed"),
+        exit_code: None,
         fixture: check_run_blocked,
         derived: check_run_blocked_facts,
         absent: check_run_blocked_absent,
@@ -1566,6 +1581,7 @@ const CASES: [Case; 85] = [
         args: CHECK_RUN,
         outcome: Outcome::Failure,
         error_code: Some("check-not-run"),
+        exit_code: None,
         fixture: check_run_stale,
         derived: check_run_stale_facts,
         absent: check_run_stale_absent,
@@ -1576,6 +1592,7 @@ const CASES: [Case; 85] = [
         args: CHECK_RUN_ON_PUSH,
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: check_run_nothing_to_attest,
         derived: check_run_nothing_facts,
         absent: check_run_nothing_absent,
@@ -1586,6 +1603,7 @@ const CASES: [Case; 85] = [
         args: CHECK_RUN,
         outcome: Outcome::Failure,
         error_code: Some("head-ambiguous"),
+        exit_code: None,
         fixture: check_run_head_ambiguous,
         derived: check_run_ambiguous_facts,
         absent: check_run_ambiguous_absent,
@@ -1596,6 +1614,7 @@ const CASES: [Case; 85] = [
         args: &["list"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: list_facts,
         absent: list_last_page_absent,
@@ -1606,6 +1625,7 @@ const CASES: [Case; 85] = [
         args: &["list", "--limit", "3"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: list_page_facts,
         absent: no_facts,
@@ -1616,6 +1636,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::DECISION],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_header_facts,
         absent: no_facts,
@@ -1626,6 +1647,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::ATTESTATION],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_attestation_facts,
         absent: no_facts,
@@ -1636,6 +1658,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::PREMISE],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_header_facts,
         absent: no_facts,
@@ -1646,6 +1669,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::CLOSED_WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_closed_work_item_facts,
         absent: no_facts,
@@ -1656,6 +1680,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::CHECK],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_check_facts,
         absent: no_facts,
@@ -1666,6 +1691,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::SHADOWED_CHECK],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_blocking_facts,
         absent: no_facts,
@@ -1676,6 +1702,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::DIVERGENCE],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_header_facts,
         absent: no_facts,
@@ -1686,6 +1713,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::PULL_REQUEST],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_header_facts,
         absent: no_facts,
@@ -1696,6 +1724,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::GAP],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_header_facts,
         absent: no_facts,
@@ -1706,6 +1735,7 @@ const CASES: [Case; 85] = [
         args: &["get", query::GUIDELINE],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_header_facts,
         absent: no_facts,
@@ -1716,6 +1746,7 @@ const CASES: [Case; 85] = [
         args: &["get", "checks.absent-probe"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: get_missing_node_facts,
         absent: no_facts,
@@ -1726,6 +1757,7 @@ const CASES: [Case; 85] = [
         args: &["get", "Bad_Id"],
         outcome: Outcome::Failure,
         error_code: Some("INVALID_INPUT"),
+        exit_code: None,
         fixture: query_state,
         derived: generic_error_facts,
         absent: no_facts,
@@ -1736,6 +1768,7 @@ const CASES: [Case; 85] = [
         args: &["list", "--limit", "0"],
         outcome: Outcome::Failure,
         error_code: Some("invalid-arguments"),
+        exit_code: None,
         fixture: query_state,
         derived: generic_error_facts,
         absent: no_facts,
@@ -1746,6 +1779,7 @@ const CASES: [Case; 85] = [
         args: &["render"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_bare,
         derived: render_facts,
         absent: render_absent,
@@ -1756,6 +1790,7 @@ const CASES: [Case; 85] = [
         args: &["render"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: query_state,
         derived: render_facts,
         absent: render_absent,
@@ -1766,6 +1801,7 @@ const CASES: [Case; 85] = [
         args: &["render"],
         outcome: Outcome::Failure,
         error_code: Some("no-marker"),
+        exit_code: None,
         fixture: verify_no_marker,
         derived: error_header_facts,
         absent: no_facts,
@@ -1776,6 +1812,7 @@ const CASES: [Case; 85] = [
         args: &["report", "answers"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_bare,
         derived: answers_empty_facts,
         absent: no_facts,
@@ -1786,6 +1823,7 @@ const CASES: [Case; 85] = [
         args: &["report", "answers"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_answers_state,
         derived: answers_facts,
         absent: no_facts,
@@ -1796,6 +1834,7 @@ const CASES: [Case; 85] = [
         args: &["report", "answers", "--work-item", report::ABSENT_WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("work-item-not-found"),
+        exit_code: None,
         fixture: report_bare,
         derived: generic_error_facts,
         absent: no_facts,
@@ -1806,6 +1845,7 @@ const CASES: [Case; 85] = [
         args: &["report", "recurrences"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_bare,
         derived: recurrences_empty_facts,
         absent: no_facts,
@@ -1816,6 +1856,7 @@ const CASES: [Case; 85] = [
         args: &["report", "recurrences"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_recurrences_state,
         derived: recurrences_facts,
         absent: no_facts,
@@ -1826,6 +1867,7 @@ const CASES: [Case; 85] = [
         args: &["report", "recurrences"],
         outcome: Outcome::Failure,
         error_code: Some("no-marker"),
+        exit_code: None,
         fixture: verify_no_marker,
         derived: error_header_facts,
         absent: no_facts,
@@ -1836,6 +1878,7 @@ const CASES: [Case; 85] = [
         args: &["report", "sessions"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_bare,
         derived: sessions_empty_facts,
         absent: no_facts,
@@ -1851,6 +1894,7 @@ const CASES: [Case; 85] = [
         ],
         outcome: Outcome::Failure,
         error_code: Some("work-item-not-found"),
+        exit_code: None,
         fixture: report_bare,
         derived: generic_error_facts,
         absent: no_facts,
@@ -1861,6 +1905,7 @@ const CASES: [Case; 85] = [
         args: &["report", "retro", report::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_bare,
         derived: retro_empty_facts,
         absent: retro_empty_absent,
@@ -1871,6 +1916,7 @@ const CASES: [Case; 85] = [
         args: &["report", "retro", report::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: report_retro_state,
         derived: retro_facts,
         absent: no_facts,
@@ -1881,6 +1927,7 @@ const CASES: [Case; 85] = [
         args: &["report", "retro", report::ABSENT_WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("work-item-not-found"),
+        exit_code: None,
         fixture: report_bare,
         derived: generic_error_facts,
         absent: no_facts,
@@ -1891,6 +1938,7 @@ const CASES: [Case; 85] = [
         args: &["project"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: project_first,
         derived: project_facts,
         absent: project_absent,
@@ -1901,6 +1949,7 @@ const CASES: [Case; 85] = [
         args: &["project"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: project_mixed,
         derived: project_facts,
         absent: project_absent,
@@ -1911,6 +1960,7 @@ const CASES: [Case; 85] = [
         args: &["project"],
         outcome: Outcome::Failure,
         error_code: Some("projection-failed"),
+        exit_code: None,
         fixture: project_blocked,
         derived: generic_error_facts,
         absent: no_facts,
@@ -1921,6 +1971,7 @@ const CASES: [Case; 85] = [
         args: &["check", "sweep"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: sweep_empty,
         derived: sweep_facts,
         absent: sweep_absent,
@@ -1931,6 +1982,7 @@ const CASES: [Case; 85] = [
         args: &["check", "sweep"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: sweep_with_stray,
         derived: sweep_facts,
         absent: sweep_absent,
@@ -1941,6 +1993,7 @@ const CASES: [Case; 85] = [
         args: &["check", "sweep"],
         outcome: Outcome::Failure,
         error_code: Some("no-marker"),
+        exit_code: None,
         fixture: verify_no_marker,
         derived: error_header_facts,
         absent: no_facts,
@@ -1951,6 +2004,7 @@ const CASES: [Case; 85] = [
         args: &["check", "retire", cycle::ORPHAN_CHECK, "--owner-override"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: retire_check_orphaned,
         derived: check_retire_facts,
         absent: no_facts,
@@ -1961,6 +2015,7 @@ const CASES: [Case; 85] = [
         args: &["check", "retire", "checks.ghost-one"],
         outcome: Outcome::Failure,
         error_code: Some("check-not-found"),
+        exit_code: None,
         fixture: without_stored_extensions,
         derived: generic_error_facts,
         absent: no_facts,
@@ -1971,6 +2026,7 @@ const CASES: [Case; 85] = [
         args: &["guideline", "retire", cycle::ORPHAN_GUIDELINE],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: retire_guidelines,
         derived: guideline_retire_facts,
         absent: guideline_retire_alone_absent,
@@ -1987,6 +2043,7 @@ const CASES: [Case; 85] = [
         ],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: retire_guidelines,
         derived: guideline_retire_facts,
         absent: no_facts,
@@ -1997,6 +2054,7 @@ const CASES: [Case; 85] = [
         args: &["guideline", "retire", "guidelines.ghost-one"],
         outcome: Outcome::Failure,
         error_code: Some("guideline-not-found"),
+        exit_code: None,
         fixture: without_stored_extensions,
         derived: error_with_next_step_facts,
         absent: no_facts,
@@ -2007,6 +2065,7 @@ const CASES: [Case; 85] = [
         args: &["hooks", "install"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: hooks_clean,
         derived: hooks_install_facts,
         absent: hooks_install_clean_absent,
@@ -2017,6 +2076,7 @@ const CASES: [Case; 85] = [
         args: &["hooks", "install"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: hooks_in_build_dir,
         derived: hooks_install_facts,
         absent: no_facts,
@@ -2027,6 +2087,7 @@ const CASES: [Case; 85] = [
         args: &["hooks", "install"],
         outcome: Outcome::Failure,
         error_code: Some("hooks-existing"),
+        exit_code: None,
         fixture: hooks_foreign,
         derived: hooks_existing_facts,
         absent: no_facts,
@@ -2037,6 +2098,7 @@ const CASES: [Case; 85] = [
         args: &["spec", "init", cycle::WORK_ITEM, cycle::SPEC_SLUG],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: spec_repo,
         derived: spec_init_facts,
         absent: no_facts,
@@ -2047,6 +2109,7 @@ const CASES: [Case; 85] = [
         args: &["spec", "init", cycle::WORK_ITEM, "Bad_Slug"],
         outcome: Outcome::Failure,
         error_code: Some("spec-slug-invalid"),
+        exit_code: None,
         fixture: spec_repo,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2057,6 +2120,7 @@ const CASES: [Case; 85] = [
         args: &["byproduct", cycle::CHECK_WITH_LINES, cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: byproduct_state,
         derived: byproduct_facts,
         absent: byproduct_whole_absent,
@@ -2067,6 +2131,7 @@ const CASES: [Case; 85] = [
         args: &["byproduct", cycle::CHECK_WITH_WIDE_LINE, cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: byproduct_state,
         derived: byproduct_facts,
         absent: no_facts,
@@ -2077,6 +2142,7 @@ const CASES: [Case; 85] = [
         args: &["byproduct", cycle::CHECK_WITHOUT_OUTPUT, cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: byproduct_state,
         derived: byproduct_facts,
         absent: byproduct_whole_absent,
@@ -2087,6 +2153,7 @@ const CASES: [Case; 85] = [
         args: &["byproduct", "prune"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: without_stored_extensions,
         derived: byproduct_prune_facts,
         absent: no_facts,
@@ -2097,6 +2164,7 @@ const CASES: [Case; 85] = [
         args: &["byproduct", "checks.ghost-one", cycle::WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("check-not-found"),
+        exit_code: None,
         fixture: without_stored_extensions,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2107,6 +2175,7 @@ const CASES: [Case; 85] = [
         args: &["append"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: append_one,
         derived: append_facts,
         absent: append_fresh_absent,
@@ -2117,6 +2186,7 @@ const CASES: [Case; 85] = [
         args: &["append"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: append_two,
         derived: append_facts,
         absent: append_fresh_absent,
@@ -2127,6 +2197,7 @@ const CASES: [Case; 85] = [
         args: &["append"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: append_replayed,
         derived: append_facts,
         absent: append_replayed_absent,
@@ -2137,6 +2208,7 @@ const CASES: [Case; 85] = [
         args: &["append"],
         outcome: Outcome::Failure,
         error_code: Some("input-invalid-json"),
+        exit_code: None,
         fixture: append_not_json,
         derived: error_header_facts,
         absent: no_facts,
@@ -2147,6 +2219,7 @@ const CASES: [Case; 85] = [
         args: &["append"],
         outcome: Outcome::Failure,
         error_code: Some("INVALID_RECORD"),
+        exit_code: None,
         fixture: append_missing_title,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2165,6 +2238,7 @@ const CASES: [Case; 85] = [
         ],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: attest_state,
         derived: attest_facts,
         absent: attest_absent,
@@ -2181,6 +2255,7 @@ const CASES: [Case; 85] = [
         ],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: attest_state,
         derived: attest_facts,
         absent: attest_absent,
@@ -2197,6 +2272,7 @@ const CASES: [Case; 85] = [
         ],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: attest_state,
         derived: attest_facts,
         absent: attest_absent,
@@ -2213,6 +2289,7 @@ const CASES: [Case; 85] = [
         ],
         outcome: Outcome::Failure,
         error_code: Some("check-not-found"),
+        exit_code: None,
         fixture: attest_state,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2223,6 +2300,7 @@ const CASES: [Case; 85] = [
         args: &["gate-delivery", cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: gate_approved,
         derived: gate_delivery_facts,
         absent: gate_delivery_absent,
@@ -2233,6 +2311,7 @@ const CASES: [Case; 85] = [
         args: &["gate-delivery", cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: gate_unattested,
         derived: gate_delivery_facts,
         absent: gate_delivery_absent,
@@ -2243,6 +2322,7 @@ const CASES: [Case; 85] = [
         args: &["gate-delivery", cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: gate_failed,
         derived: gate_delivery_facts,
         absent: gate_delivery_absent,
@@ -2253,6 +2333,7 @@ const CASES: [Case; 85] = [
         args: &["gate-delivery", cycle::WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("snapshot-dirty"),
+        exit_code: None,
         fixture: gate_dirty,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2263,6 +2344,7 @@ const CASES: [Case; 85] = [
         args: &["close", cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: gate_approved,
         derived: close_facts,
         absent: close_absent,
@@ -2273,6 +2355,7 @@ const CASES: [Case; 85] = [
         args: &["close", cycle::WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("close-warnings"),
+        exit_code: None,
         fixture: gate_failed,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2289,6 +2372,7 @@ const CASES: [Case; 85] = [
         ],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: gate_failed,
         derived: forced_close_facts,
         absent: close_absent,
@@ -2299,6 +2383,7 @@ const CASES: [Case; 85] = [
         args: &["close", cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: close_with_retro,
         derived: close_facts,
         absent: close_absent,
@@ -2309,6 +2394,7 @@ const CASES: [Case; 85] = [
         args: &["close", cycle::WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("snapshot-dirty"),
+        exit_code: None,
         fixture: gate_dirty,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2319,6 +2405,7 @@ const CASES: [Case; 85] = [
         args: &["spec", "validate", cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: spec_validate_one_part,
         derived: spec_validate_facts,
         absent: spec_validate_absent,
@@ -2329,6 +2416,7 @@ const CASES: [Case; 85] = [
         args: &["spec", "validate", cycle::WORK_ITEM],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: spec_validate_with_amendments,
         derived: spec_validate_facts,
         absent: spec_validate_absent,
@@ -2339,6 +2427,7 @@ const CASES: [Case; 85] = [
         args: &["spec", "validate", cycle::WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("spec-invalid"),
+        exit_code: None,
         fixture: spec_validate_broken,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2349,6 +2438,7 @@ const CASES: [Case; 85] = [
         args: &["spec", "validate", cycle::WORK_ITEM],
         outcome: Outcome::Failure,
         error_code: Some("spec-not-found"),
+        exit_code: None,
         fixture: spec_repo,
         derived: generic_error_facts,
         absent: no_facts,
@@ -2359,6 +2449,7 @@ const CASES: [Case; 85] = [
         args: &["load"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: load_full,
         derived: load_facts,
         absent: load_absent,
@@ -2369,6 +2460,7 @@ const CASES: [Case; 85] = [
         args: &["load", "--dry-run"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: load_fresh,
         derived: load_facts,
         absent: load_absent,
@@ -2379,6 +2471,7 @@ const CASES: [Case; 85] = [
         args: &["load"],
         outcome: Outcome::Success,
         error_code: None,
+        exit_code: None,
         fixture: load_fresh,
         derived: load_facts,
         absent: load_absent,
@@ -2389,6 +2482,7 @@ const CASES: [Case; 85] = [
         args: &["load"],
         outcome: Outcome::Failure,
         error_code: Some("extensions-invalid"),
+        exit_code: None,
         fixture: load_invalid,
         derived: error_with_next_step_facts,
         absent: no_facts,
@@ -2598,10 +2692,26 @@ fn changes_the_fixture(case: &Case) -> bool {
     ) && case.outcome == Outcome::Success
 }
 
+/// A CLI põe no texto do `list` paginado o comando da próxima página, que o JSON não tem; os argumentos dos casos não pedem aspas.
+fn with_cli_next_command(case: &Case, mut value: Value, layout: Layout) -> Value {
+    if let (CommandKey::List, Some(next)) = (case.key, value["next_after_seq"].as_u64()) {
+        let human = match layout {
+            Layout::Human => " --format human",
+            Layout::Agent => "",
+        };
+        value["next_command"] = json!(format!(
+            "omhl {} --after-seq {next}{human}",
+            case.args.join(" ")
+        ));
+    }
+
+    value
+}
+
 fn assert_command_prints_the_renderer_output(layout: Layout) {
     for case in &CASES {
         let fixture = (case.fixture)();
-        let value = json_of(case, &fixture);
+        let value = with_cli_next_command(case, json_of(case, &fixture), layout);
         // As pastas e os pids saem do texto, como no runner de exemplos: a 2ª fixture tem as suas.
         let expected = fixture.scrub(&format!(
             "{}{}",
@@ -2635,6 +2745,35 @@ fn it_should_print_the_agent_render_of_the_json_value_for_each_command() {
 #[test]
 fn it_should_print_the_human_render_of_the_json_value_for_each_command() {
     assert_command_prints_the_renderer_output(Layout::Human);
+}
+
+fn expected_exit(case: &Case) -> i32 {
+    case.exit_code.unwrap_or(match case.outcome {
+        Outcome::Success => 0,
+        Outcome::Failure => 1,
+    })
+}
+
+#[test]
+fn it_should_exit_with_the_expected_code_for_each_command() {
+    let mismatches: Vec<String> = CASES
+        .iter()
+        .filter_map(|case| {
+            let fixture = (case.fixture)();
+            // O filho roda na pasta do projeto: sem ela, o código vem da recusa da pasta, coberta pelo `error.code`.
+            if !fixture.project_dir.is_dir() {
+                return None;
+            }
+            let args = command(case, "json");
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let code = fixture.spawn(&args).code;
+
+            (code != Some(expected_exit(case)))
+                .then(|| format!("{}: {code:?}, expected {}", case.name, expected_exit(case)))
+        })
+        .collect();
+
+    assert_eq!(mismatches, Vec::<String>::new());
 }
 
 // ---------------------------------------------------------------- `error.code` congelado (CA-7 v)
@@ -2743,11 +2882,67 @@ fn it_should_print_a_single_json_line_for_verify_error_with_format_json() {
 }
 
 #[test]
-fn it_should_exit_zero_with_a_broken_chain_symbol_when_the_verify_chain_is_broken() {
+fn it_should_exit_one_with_a_broken_chain_symbol_when_the_verify_chain_is_broken() {
     let output = binary_verify(&verify_broken_chain(), None);
 
-    assert_eq!(output.code, Some(0));
+    assert_eq!(output.code, Some(1));
     assert_text_with_symbol(&output.stdout, &["✘"]);
+}
+
+fn assert_broken_chain_report_exits_one(format: &str, report: &str) {
+    let output = binary_verify(&verify_broken_chain(), Some(format));
+
+    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
+    assert!(output.stdout.contains(report), "{}", output.stdout);
+    assert_eq!(output.stderr, "");
+}
+
+#[test]
+fn it_should_exit_one_with_the_report_on_stdout_for_a_broken_chain_in_agent() {
+    assert_broken_chain_report_exits_one("agent", "chain broken");
+}
+
+#[test]
+fn it_should_exit_one_with_the_report_on_stdout_for_a_broken_chain_in_human() {
+    assert_broken_chain_report_exits_one("human", "chain broken");
+}
+
+#[test]
+fn it_should_exit_one_with_the_report_on_stdout_for_a_broken_chain_in_json() {
+    assert_broken_chain_report_exits_one("json", "\"ok\":false");
+}
+
+#[test]
+fn it_should_exit_zero_for_an_intact_chain_in_agent() {
+    let output = binary_verify(&verify_ok(), Some("agent"));
+
+    assert_eq!(output.code, Some(0));
+}
+
+fn assert_no_marker_error_on_stderr(format: &str) {
+    let output = binary_verify(&verify_no_marker(), Some(format));
+
+    assert_eq!(output.code, Some(1));
+    assert_eq!(output.stdout, "");
+    assert!(output.stderr.contains("no-marker"), "{}", output.stderr);
+}
+
+#[test]
+fn it_should_keep_the_no_marker_error_on_stderr_with_an_empty_stdout_in_text() {
+    assert_no_marker_error_on_stderr("agent");
+}
+
+#[test]
+fn it_should_keep_the_no_marker_error_on_stderr_with_an_empty_stdout_in_json() {
+    assert_no_marker_error_on_stderr("json");
+}
+
+#[test]
+fn it_should_show_one_break_in_the_singular_in_the_verify_text() {
+    let output = binary_verify(&verify_broken_chain(), Some("agent"));
+
+    assert!(output.stdout.contains(" 1 break"), "{}", output.stdout);
+    assert!(!output.stdout.contains("1 breaks"), "{}", output.stdout);
 }
 
 // ---------------------------------------------------------------- CA-1: o `check run` sem `--format`, com `human` e com `json`

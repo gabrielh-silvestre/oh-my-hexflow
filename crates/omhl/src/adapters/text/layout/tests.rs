@@ -235,6 +235,43 @@ fn it_should_join_item_parts_with_one_space_in_the_agent_layout_where_the_gap_is
 }
 
 #[test]
+fn it_should_remove_the_control_characters_of_a_field_label_in_the_agent_layout() {
+    let doc = doc(vec![field(0, "ke\u{1b}[31my\u{7}", "v")], Closing::None);
+
+    let text = agent(&doc);
+
+    assert_eq!(text, "ke[31my: v");
+}
+
+#[test]
+fn it_should_remove_the_control_characters_of_a_field_label_in_the_human_layout() {
+    let doc = doc(vec![field(0, "ke\u{1b}[31my\u{7}", "v")], Closing::None);
+
+    let text = human(&doc);
+
+    assert!(text.starts_with("ke[31my:"), "{text:?}");
+}
+
+#[test]
+fn it_should_align_a_human_label_with_control_characters_like_its_cleaned_label() {
+    let dirty = doc(
+        vec![
+            field(0, "ke\u{1b}[31my\u{7}", "v"),
+            field(0, "long-label", "w"),
+        ],
+        Closing::None,
+    );
+    let clean = doc(
+        vec![field(0, "ke[31my", "v"), field(0, "long-label", "w")],
+        Closing::None,
+    );
+
+    let text = human(&dirty);
+
+    assert_eq!(text, human(&clean));
+}
+
+#[test]
 fn it_should_collapse_repeated_spaces_in_agent_values_only() {
     let doc = doc(vec![field(1, "k", "  a   b ")], Closing::None);
 

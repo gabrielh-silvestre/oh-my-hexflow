@@ -420,8 +420,8 @@ fn result_line(result: &Value) -> Line {
     }
     parts.push(outcome);
     parts.push(format!(
-        "{}ms{notes}",
-        result["duration_ms"].as_u64().unwrap_or_default()
+        "{}{notes}",
+        duration_label(result["duration_ms"].as_u64().unwrap_or_default())
     ));
 
     Line::Item {
