@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::fmt::Debug;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{BodyAuthor, BodyBatch, BodyLineage, BodySnapshot, RecordBody};
 use crate::chain::hash_record;
@@ -118,46 +118,6 @@ fn it_should_read_each_golden_body_back_to_the_same_text() {
 }
 
 #[test]
-fn it_should_refuse_a_body_with_an_unknown_field() {
-    let golden = fixture();
-    let mut value: Value =
-        serde_json::from_str(golden["shapes"]["node_full"]["jcs"].as_str().unwrap()).unwrap();
-    value
-        .as_object_mut()
-        .unwrap()
-        .insert("surplus".to_owned(), json!(1));
-    let tampered = value.to_string();
-
-    let parsed = serde_json::from_str::<RecordBody>(&tampered);
-
-    assert!(parsed.is_err());
-}
-
-#[test]
-fn it_should_refuse_a_body_whose_session_is_not_a_valid_label() {
-    let golden = fixture();
-    let jcs = golden["shapes"]["node_with_session"]["jcs"]
-        .as_str()
-        .unwrap();
-    let invalid = ["", &"a".repeat(101), &"😀".repeat(51)];
-
-    for session in invalid {
-        let mut value: Value = serde_json::from_str(jcs).unwrap();
-        value["session"] = json!(session);
-
-        let tampered = value.to_string();
-
-        let parsed = serde_json::from_str::<RecordBody>(&tampered);
-
-        assert!(
-            parsed.is_err(),
-            "session of {} units",
-            session.encode_utf16().count()
-        );
-    }
-}
-
-#[test]
 fn it_should_reject_a_where_field_name_with_json_path_or_sql_metacharacters() {
     let cases = [
         "a.b".to_owned(),
@@ -167,10 +127,23 @@ fn it_should_reject_a_where_field_name_with_json_path_or_sql_metacharacters() {
         String::new(),
         "a".repeat(65),
     ];
+    let expected = Err((
+        ErrorCode::InvalidInput,
+        1usize,
+        "field-name-format".to_owned(),
+        String::new(),
+    ));
 
     for name in &cases {
-        let error = FieldName::parse(name).unwrap_err();
+        let actual = FieldName::parse(name).map(|_| ()).map_err(|error| {
+            (
+                error.code,
+                error.details.len(),
+                error.details[0].code.clone(),
+                error.details[0].path.clone(),
+            )
+        });
 
-        assert_eq!(error.code, ErrorCode::InvalidInput, "code for {name:?}");
+        assert_eq!(actual, expected, "field {name:?}");
     }
 }

@@ -8,6 +8,8 @@ mod store;
 mod test_support;
 
 pub use crate::catalog::{Catalog, RelationTypeDef, TypeDef};
+#[doc(hidden)]
+pub use crate::catalog::{CompiledSchema, compile_schema};
 pub use crate::engine::CHECKED_FIELDS;
 pub use crate::engine::limits::Limits;
 pub use crate::engine::model::{
