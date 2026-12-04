@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use uuid::Uuid;
 
-use crate::{ErrorCode, HexlogError, IdGenerator};
+use crate::IdGenerator;
 
 const UUID_V7_BASE: u128 = 0x0192_a000_0000_7000_8000_0000_0000_0000;
 
@@ -30,10 +30,4 @@ impl IdGenerator for SeqIds {
         let n = self.0.fetch_add(1, Ordering::Relaxed);
         Uuid::from_u128(UUID_V7_BASE | u128::from(n))
     }
-}
-
-pub fn assert_refusal(error: &HexlogError, code: ErrorCode, detail_code: &str, path: &str) {
-    assert_eq!(error.code, code, "error code of {error:?}");
-    assert_eq!(error.details[0].code, detail_code, "detail code");
-    assert_eq!(error.details[0].path, path, "detail path");
 }
