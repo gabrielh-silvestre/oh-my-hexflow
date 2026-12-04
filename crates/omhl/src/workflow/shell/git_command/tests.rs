@@ -431,33 +431,37 @@ fn it_should_never_hit_a_branch_with_the_current_target() {
 
 // CA-009: merge pelo provedor
 
+fn is_one_merge(command: &str) -> bool {
+    matches!(
+        recognize(command).as_slice(),
+        [GitCommand::ProviderMerge(_)]
+    )
+}
+
+fn has_merge(command: &str) -> bool {
+    recognize(command)
+        .iter()
+        .any(|command| matches!(command, GitCommand::ProviderMerge(_)))
+}
+
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_number() {
-    assert_eq!(recognize("gh pr merge 3"), vec![GitCommand::ProviderMerge]);
+    assert!(is_one_merge("gh pr merge 3"));
 }
 
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_strategy() {
-    assert_eq!(
-        recognize("gh pr merge --squash"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("gh pr merge --squash"));
 }
 
 #[test]
 fn it_should_recognize_gh_pr_merge_under_rtk_proxy() {
-    assert_eq!(
-        recognize("rtk proxy gh pr merge 3"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("rtk proxy gh pr merge 3"));
 }
 
 #[test]
 fn it_should_recognize_gh_pr_merge_after_another_command() {
-    assert_eq!(
-        recognize("echo ok && gh pr merge"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("echo ok && gh pr merge"));
 }
 
 #[test]
@@ -472,26 +476,17 @@ fn it_should_not_recognize_gh_pr_merge_queue_as_a_merge() {
 
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_short_repo_option() {
-    assert_eq!(
-        recognize("gh pr -R o/r merge 3"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("gh pr -R o/r merge 3"));
 }
 
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_long_repo_option() {
-    assert_eq!(
-        recognize("gh pr --repo o/r merge 3"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("gh pr --repo o/r merge 3"));
 }
 
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_long_repo_option_and_an_equals_sign() {
-    assert_eq!(
-        recognize("gh pr --repo=o/r merge 3"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("gh pr --repo=o/r merge 3"));
 }
 
 #[test]
@@ -503,31 +498,22 @@ fn it_should_not_recognize_gh_pr_list_with_a_repo_option_as_a_merge() {
 
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_short_repo_option_before_pr() {
-    assert_eq!(
-        recognize("gh -R o/r pr merge 3"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("gh -R o/r pr merge 3"));
 }
 
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_long_repo_option_before_pr() {
-    assert_eq!(
-        recognize("gh --repo o/r pr merge 3"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("gh --repo o/r pr merge 3"));
 }
 
 #[test]
 fn it_should_recognize_gh_pr_merge_with_a_joined_long_repo_option_before_pr() {
-    assert_eq!(
-        recognize("gh --repo=o/r pr merge 3"),
-        vec![GitCommand::ProviderMerge]
-    );
+    assert!(is_one_merge("gh --repo=o/r pr merge 3"));
 }
 
 #[test]
 fn it_should_not_recognize_gh_pr_list_with_a_repo_option_before_pr_as_a_merge() {
-    assert!(!recognize("gh -R o/r pr list").contains(&GitCommand::ProviderMerge));
+    assert!(!has_merge("gh -R o/r pr list"));
 }
 
 // Grupos de opções curtas

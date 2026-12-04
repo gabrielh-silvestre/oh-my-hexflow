@@ -2579,3 +2579,101 @@ fn it_should_write_only_freeze_marks_in_the_tree_without_a_workflow() {
         "{added:?}"
     );
 }
+
+// CA-002, CA-004 e CA-006 do merge-and-release-guards: o alvo do merge pelo binário real
+
+fn github_project() -> Edge {
+    let edge = Edge::new();
+    edge.workflow(PROVIDER_ON).github_origin();
+
+    edge
+}
+
+fn guard_with_gh_repo(edge: &Edge, gh_repo: &str, command: &str) -> Child {
+    edge.hook_cmd(
+        "command-guard",
+        &bash_event("PreToolUse", &edge.main, command),
+    )
+    .env("GH_REPO", gh_repo)
+    .run()
+}
+
+fn mcp_merge_event_for(cwd: &Path, owner: &str, repo: &str) -> Value {
+    json!({
+        "session_id": "s1",
+        "hook_event_name": "PreToolUse",
+        "cwd": cwd,
+        "tool_name": "mcp__github-official__merge_pull_request",
+        "tool_input": { "owner": owner, "repo": repo, "pullNumber": 3 },
+    })
+}
+
+#[test]
+fn it_should_let_through_gh_pr_merge_with_gh_repo_of_the_hook_environment_at_another_repository() {
+    let edge = github_project();
+
+    let output = guard_with_gh_repo(&edge, "other/tools", "gh pr merge 7");
+
+    assert_eq!(denial(&output), None, "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_deny_gh_pr_merge_with_gh_repo_of_the_hook_environment_at_this_repository() {
+    let edge = github_project();
+
+    let output = guard_with_gh_repo(&edge, "acme/widgets", "gh pr merge 7");
+
+    assert!(denial(&output).is_some(), "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_let_the_flag_at_another_repository_win_over_gh_repo_of_the_hook_environment() {
+    let edge = github_project();
+
+    let output = guard_with_gh_repo(&edge, "acme/widgets", "gh pr merge 7 -R other/tools");
+
+    assert_eq!(denial(&output), None, "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_let_the_flag_at_this_repository_win_over_gh_repo_of_the_hook_environment() {
+    let edge = github_project();
+
+    let output = guard_with_gh_repo(&edge, "other/tools", "gh pr merge 7 -R acme/widgets");
+
+    assert!(denial(&output).is_some(), "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_deny_gh_pr_merge_of_another_repository_when_git_fails_reading_the_origin() {
+    let (edge, gh) = with_provider();
+    let path = path_with_git_failing_on(&edge, &gh, "remote.origin.url");
+    let event = bash_event("PreToolUse", &edge.main, "gh pr merge 7 -R other/tools");
+
+    let output = hook_on_path(&edge, "command-guard", &event, &path);
+
+    assert!(denial(&output).is_some(), "stdout: {}", output.stdout);
+}
+
+#[test]
+fn it_should_deny_the_mcp_merge_of_this_project_pointing_to_omhl_merge() {
+    let edge = github_project();
+
+    let output = edge.hook(
+        "mcp-merge-guard",
+        &mcp_merge_event_for(&edge.main, "acme", "widgets"),
+    );
+
+    assert!(denial(&output).is_some_and(|reason| reason.contains("omhl merge")));
+}
+
+#[test]
+fn it_should_deny_the_mcp_merge_of_another_repository_when_git_fails_reading_the_origin() {
+    let (edge, gh) = with_provider();
+    let path = path_with_git_failing_on(&edge, &gh, "remote.origin.url");
+    let event = mcp_merge_event_for(&edge.main, "other", "tools");
+
+    let output = hook_on_path(&edge, "mcp-merge-guard", &event, &path);
+
+    assert!(denial(&output).is_some(), "stdout: {}", output.stdout);
+}

@@ -1,7 +1,6 @@
 use std::process::ExitCode;
 
-use omhl::adapters::cli;
-use omhl::guard::ROLE_VARIABLE;
+use omhl::{adapters::cli, guard::ROLE_VARIABLE};
 
 fn main() -> ExitCode {
     let parent_pid = std::os::unix::process::parent_id();
@@ -18,6 +17,7 @@ fn main() -> ExitCode {
         role: std::env::var_os(ROLE_VARIABLE).map(|value| value.to_string_lossy().into_owned()),
         plugin_root: plugin_root.as_deref(),
         session: std::env::var_os("CLAUDE_CODE_SESSION_ID"),
+        gh_repo: std::env::var("GH_REPO").ok(),
         claude: omhl::project::ClaudeEnv::from_process(),
     };
     cli::run(

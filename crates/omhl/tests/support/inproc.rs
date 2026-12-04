@@ -24,6 +24,7 @@ pub fn run_inproc_at(project_dir: &Path, xdg: &Path, args: &[&str], stdin: &str)
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
     let argv = ["omhl", "--project-dir"]
         .into_iter()

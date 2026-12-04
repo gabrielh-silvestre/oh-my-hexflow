@@ -445,11 +445,25 @@ impl Engine<'_> {
             )?;
         }
         let call = (!resume).then(|| provider.merge(&repo, pr.number, &head, strategy));
-        let read = provider.state(&repo, pr.number).map_err(failure)?;
         let call_failure = match call {
             Some(Ok(call)) if !call.success => Some(call.stderr),
             Some(Err(error)) => Some(error.to_string()),
             _ => None,
+        };
+        let read = match (provider.state(&repo, pr.number), &call_failure) {
+            (Ok(read), _) => read,
+            // A causa está no erro do gh; a leitura falha vem depois, como consequência.
+            (Err(error), Some(stderr)) => {
+                let stderr = match stderr.trim() {
+                    "" => "gh pr merge failed with no output",
+                    text => text,
+                };
+                return Err(merge_refused(&format!(
+                    "{stderr}; the state read that followed also failed: {}",
+                    failure(error).message()
+                )));
+            }
+            (Err(error), None) => return Err(failure(error)),
         };
         match (read.state, call_failure) {
             (PrState::Merged, _) if read.base_branch != expected => {

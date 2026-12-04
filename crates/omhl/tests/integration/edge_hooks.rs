@@ -105,6 +105,7 @@ fn guard(cwd: &Path, command: &str, runner: &FakeRunner) -> GuardOutcome {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
 
     command_guard(&event, &access, &env).expect("the guard answers")
@@ -361,8 +362,18 @@ const BROKEN: &str = "version = 1\ncolour = true\n";
 const PROVIDER_OFF: &str = "version = 1\n";
 
 fn merge_guard(cwd: &Path) -> Result<GuardOutcome, AppError> {
+    merge_guard_for(cwd, Some("acme"), Some("widgets"))
+}
+
+fn merge_guard_for(
+    cwd: &Path,
+    owner: Option<&str>,
+    repo: Option<&str>,
+) -> Result<GuardOutcome, AppError> {
     let event = MergeToolEvent {
         cwd: cwd.to_path_buf(),
+        owner: owner.map(str::to_owned),
+        repo: repo.map(str::to_owned),
     };
 
     merge_tool_guard(&event)
@@ -637,6 +648,286 @@ fn it_should_warn_that_the_default_branch_could_not_be_read_for_a_dashed_name_on
 
     assert!(
         context_text(&outcome).contains(UNREAD),
+        "{}",
+        context_text(&outcome)
+    );
+}
+
+// CA-001 a CA-006 e CA-017 do merge-and-release-guards: o alvo do merge
+
+const ACCEPTED_FLAG_FORM: &str = "-R/--repo [HOST/]OWNER/REPO";
+const ACCEPTED_URL_FORM: &str = "https://HOST/OWNER/REPO/pull/N";
+
+fn merge_deny(dir: &TempDir, command: &str) -> Option<String> {
+    let (runner, _received) = gh_answering(trunk());
+
+    guard(dir.path(), command, &runner).deny
+}
+
+fn without_origin() -> TempDir {
+    let dir = repo(Some(PROVIDER_ON));
+    git_ok(dir.path(), &["remote", "remove", "origin"]);
+
+    dir
+}
+
+fn origin_on_another_host() -> TempDir {
+    let dir = repo(Some(PROVIDER_ON));
+    git_ok(
+        dir.path(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://ghe.example.com/acme/widgets.git",
+        ],
+    );
+
+    dir
+}
+
+fn assert_each_denied(dir: &TempDir, commands: &[&str]) {
+    for command in commands {
+        assert!(merge_deny(dir, command).is_some(), "{command}");
+    }
+}
+
+fn assert_each_let_through(dir: &TempDir, commands: &[&str]) {
+    for command in commands {
+        assert_eq!(merge_deny(dir, command), None, "{command}");
+    }
+}
+
+#[test]
+fn it_should_deny_gh_pr_merge_without_any_target() {
+    let dir = repo(Some(PROVIDER_ON));
+
+    let deny = merge_deny(&dir, "gh pr merge 12");
+
+    assert!(deny.is_some());
+}
+
+#[test]
+fn it_should_let_through_merges_of_another_repository_in_each_target_form() {
+    let dir = repo(Some(PROVIDER_ON));
+    let commands = [
+        "gh pr merge 7 -R other/tools",
+        "gh pr merge 7 --repo other/tools",
+        "gh pr merge 7 --repo=other/tools",
+        "gh pr merge 7 -Rother/tools",
+        "gh pr merge 7 -R github.com/other/tools",
+        "gh pr merge https://github.com/other/tools/pull/7",
+        "GH_REPO=other/tools gh pr merge 7",
+        "GH_REPO=acme/widgets gh pr merge 7 -R other/tools",
+        "gh pr merge 7 -R ghe.example.com/acme/widgets",
+    ];
+
+    assert_each_let_through(&dir, &commands);
+}
+
+#[test]
+fn it_should_deny_merges_of_this_repository_in_each_target_form() {
+    let dir = repo(Some(PROVIDER_ON));
+    let commands = [
+        "gh pr merge 7 -R acme/widgets",
+        "gh pr merge 7 --repo acme/widgets",
+        "gh pr merge 7 --repo=acme/widgets",
+        "gh pr merge 7 -Racme/widgets",
+        "gh pr merge 7 -R github.com/acme/widgets",
+        "gh pr merge https://github.com/acme/widgets/pull/7",
+        "GH_REPO=acme/widgets gh pr merge 7",
+        "GH_REPO=other/tools gh pr merge 7 -R acme/widgets",
+    ];
+
+    assert_each_denied(&dir, &commands);
+}
+
+#[test]
+fn it_should_deny_this_repository_written_with_another_case_suffix_or_www_host() {
+    let dir = repo(Some(PROVIDER_ON));
+    let commands = [
+        "gh pr merge 7 -R Acme/Widgets.git/",
+        "gh pr merge 7 -R GitHub.com/acme/widgets",
+        "gh pr merge 12 -R www.github.com/acme/widgets",
+        "gh pr merge 12 -R WWW.GitHub.com/acme/widgets",
+        "gh pr merge https://www.github.com/acme/widgets/pull/12",
+        "GH_REPO=www.github.com/acme/widgets gh pr merge 12",
+    ];
+
+    assert_each_denied(&dir, &commands);
+}
+
+#[test]
+fn it_should_deny_each_malformed_target() {
+    let dir = repo(Some(PROVIDER_ON));
+    let commands = [
+        "gh pr merge 7 -R owner",
+        "gh pr merge 7 -R a/b/c/d",
+        "gh pr merge https://github.com/other/tools",
+    ];
+
+    assert_each_denied(&dir, &commands);
+}
+
+#[test]
+fn it_should_deny_another_repository_when_origin_is_missing() {
+    let dir = without_origin();
+
+    let deny = merge_deny(&dir, "gh pr merge 7 -R other/tools");
+
+    assert!(deny.is_some());
+}
+
+#[test]
+fn it_should_deny_another_repository_when_origin_is_on_another_host() {
+    let dir = origin_on_another_host();
+
+    let deny = merge_deny(&dir, "gh pr merge 7 -R other/tools");
+
+    assert!(deny.is_some());
+}
+
+#[test]
+fn it_should_let_through_each_help_form_without_origin() {
+    let dir = without_origin();
+    let commands = [
+        "gh pr merge --help",
+        "gh pr merge -h",
+        "gh pr merge --help=true",
+    ];
+
+    assert_each_let_through(&dir, &commands);
+}
+
+#[test]
+fn it_should_let_through_gh_pr_merge_help_even_when_the_target_is_this_repository() {
+    let dir = repo(Some(PROVIDER_ON));
+
+    let deny = merge_deny(&dir, "gh pr merge -R acme/widgets --help");
+
+    assert_eq!(deny, None);
+}
+
+#[test]
+fn it_should_deny_merges_of_this_project_that_only_look_like_help_or_disable_auto() {
+    let dir = repo(Some(PROVIDER_ON));
+    let commands = [
+        "gh pr merge 12 --help=false -R acme/widgets",
+        "gh pr merge --disable-auto 12",
+    ];
+
+    assert_each_denied(&dir, &commands);
+}
+
+#[test]
+fn it_should_list_the_accepted_target_forms_when_denying_a_malformed_target() {
+    let dir = repo(Some(PROVIDER_ON));
+
+    let reason = merge_deny(&dir, "gh pr merge 7 -R owner").unwrap_or_default();
+
+    assert!(reason.contains(ACCEPTED_FLAG_FORM), "{reason}");
+    assert!(reason.contains(ACCEPTED_URL_FORM), "{reason}");
+}
+
+#[test]
+fn it_should_point_to_omhl_merge_when_denying_the_merge_of_this_project() {
+    let dir = repo(Some(PROVIDER_ON));
+
+    let reason = merge_deny(&dir, "gh pr merge 7 -R acme/widgets").unwrap_or_default();
+
+    assert!(reason.contains("omhl merge"), "{reason}");
+}
+
+#[test]
+fn it_should_deny_the_mcp_merge_of_this_project_with_case_differences() {
+    let dir = repo(Some(PROVIDER_ON));
+
+    let outcome =
+        merge_guard_for(dir.path(), Some("ACME"), Some("Widgets")).expect("the guard answers");
+
+    assert!(outcome.deny.is_some());
+}
+
+#[test]
+fn it_should_let_through_the_mcp_merge_of_another_repository() {
+    let dir = repo(Some(PROVIDER_ON));
+
+    let outcome =
+        merge_guard_for(dir.path(), Some("other"), Some("tools")).expect("the guard answers");
+
+    assert_eq!(outcome.deny, None);
+}
+
+#[test]
+fn it_should_deny_the_mcp_merge_of_another_repository_when_origin_is_missing() {
+    let dir = without_origin();
+
+    let outcome =
+        merge_guard_for(dir.path(), Some("other"), Some("tools")).expect("the guard answers");
+
+    assert!(outcome.deny.is_some());
+}
+
+#[test]
+fn it_should_deny_the_mcp_merge_of_another_repository_when_origin_is_on_another_host() {
+    let dir = origin_on_another_host();
+
+    let outcome =
+        merge_guard_for(dir.path(), Some("other"), Some("tools")).expect("the guard answers");
+
+    assert!(outcome.deny.is_some());
+}
+
+#[test]
+fn it_should_deny_the_mcp_merge_listing_the_accepted_forms_when_the_call_names_no_repository() {
+    let dir = repo(Some(PROVIDER_ON));
+
+    let outcome = merge_guard_for(dir.path(), None, None).expect("the guard answers");
+
+    let reason = outcome.deny.unwrap_or_default();
+    assert!(reason.contains(ACCEPTED_FLAG_FORM), "{reason}");
+    assert!(reason.contains(ACCEPTED_URL_FORM), "{reason}");
+}
+
+// CA-009 e CA-010: o aviso de escrita pelo MCP e o aviso de push
+
+const NOT_THROUGH_HOOKS: &str = "does not go through the git hooks";
+const BRANCH_PROTECTION: &str = "branch protection";
+const HOOKS_BLOCK: &str = "only the installed git hooks block a direct push";
+
+#[test]
+fn it_should_say_only_the_github_branch_protection_blocks_an_mcp_write_to_a_protected_branch() {
+    let dir = repo(Some(PROVIDER_ON));
+    let (runner, _received) = gh_answering(trunk());
+
+    let text = context_text(&write(dir.path(), "acme", Some("main"), &runner));
+
+    assert!(text.contains(NOT_THROUGH_HOOKS), "{text}");
+    assert!(text.contains(BRANCH_PROTECTION), "{text}");
+    assert!(!text.contains(HOOKS_BLOCK), "{text}");
+}
+
+#[test]
+fn it_should_say_only_the_github_branch_protection_blocks_an_mcp_write_without_branch() {
+    let dir = repo(Some(PROVIDER_ON));
+    let (runner, _received) = gh_answering(trunk());
+
+    let text = context_text(&write(dir.path(), "acme", None, &runner));
+
+    assert!(text.contains(NOT_THROUGH_HOOKS), "{text}");
+    assert!(text.contains(BRANCH_PROTECTION), "{text}");
+    assert!(!text.contains(HOOKS_BLOCK), "{text}");
+}
+
+#[test]
+fn it_should_keep_saying_the_installed_git_hooks_block_a_direct_git_push() {
+    let dir = repo(Some(PROVIDER_ON));
+    let (runner, _received) = gh_answering(trunk());
+
+    let outcome = guard(dir.path(), "git push origin main", &runner);
+
+    assert!(
+        context_text(&outcome).contains(HOOKS_BLOCK),
         "{}",
         context_text(&outcome)
     );

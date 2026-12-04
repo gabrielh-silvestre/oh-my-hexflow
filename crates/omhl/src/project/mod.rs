@@ -14,6 +14,8 @@ pub struct Env<'e> {
     pub role: Option<String>,
     pub plugin_root: Option<&'e std::ffi::OsStr>,
     pub session: Option<std::ffi::OsString>,
+    /// `GH_REPO` do ambiente do hook: o alvo de `gh pr merge` sem `-R` nem URL.
+    pub gh_repo: Option<String>,
     pub claude: ClaudeEnv,
 }
 

@@ -108,6 +108,7 @@ Um check não pede nada ao terminal. Use `ssh -o BatchMode=yes`, `sudo -n` e um 
 - **Teto de 1 MiB na stdin.** A barreira falha fechada.
 - **A barreira efetiva da `main` é o `pre-push`.** Um push sem o hook instalado só é barrado pelo ruleset da `main`, que exige o status `ci` do pull request.
 - **Push sem nada a atestar.** Quando o push só apaga refs ou só manda tags, o hook imprime `✔ before-push · nothing to attest in this push; no check ran` e sai com 0. O JSON vem só com `--format json`.
+- **O repositório avaliado é o da pasta da sessão.** O gate de push e o aviso de push avaliam o repositório da pasta da sessão, não o alvo de `git -C <dir>` nem de `cd <dir> &&`.
 - **`git push --dry-run` roda os checks.** O git chama o `pre-push` também no `--dry-run`, então os checks rodam e as attestations são gravadas como num push de verdade.
 - **A branch de um plano também segue o padrão.** Use `tipo/wi-<id>__<slug>`.
 - **Comando parado que só trata `TERM`.** Se a interrupção deixa o grupo do comando órfão, o kernel manda `SIGHUP` antes do `TERM` do guardião. Um comando parado que só trata `TERM` e `INT` morre pelo `SIGHUP` sem limpar o subgrupo. Quem cria subgrupo trata também `HUP`.

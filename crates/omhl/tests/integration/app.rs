@@ -1764,6 +1764,7 @@ fn it_should_report_no_marker_when_discovering_outside_a_project() {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
 
     let error = match Runtime::discover(dir.path(), None, &env) {
@@ -1789,6 +1790,7 @@ fn it_should_open_the_database_from_the_environment_default() {
         plugin_root: None,
         claude: Default::default(),
         session: None,
+        gh_repo: None,
     };
     let runtime = match Runtime::discover(project.dir(), None, &env) {
         Ok(runtime) => runtime,

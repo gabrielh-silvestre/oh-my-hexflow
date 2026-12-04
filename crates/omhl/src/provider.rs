@@ -316,5 +316,48 @@ pub fn repo_from_origin_url(url: &str, host: &str) -> Option<RepoRef> {
     })
 }
 
+/// Alvo de um merge: `[HOST/]OWNER/REPO` ou `https://HOST/OWNER/REPO/pull/N`. `Some(true)` é outro
+/// repositório, `Some(false)` é este; `None` é um alvo que não lê no formato estrito.
+pub fn targets_other_repo(target: &str, origin: &RepoRef) -> Option<bool> {
+    let (host, path) = match target.strip_prefix("https://") {
+        Some(rest) => {
+            let (repo, number) = rest.rsplit_once("/pull/")?;
+            number.parse::<u64>().ok()?;
+            repo.split_once('/')?
+        }
+        None => {
+            let target = target.strip_suffix('/').unwrap_or(target);
+            match target.matches('/').count() {
+                1 => (origin.host.as_str(), target),
+                2 => target.split_once('/')?,
+                _ => return None,
+            }
+        }
+    };
+    let strict = |word: &str| {
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    if !strict(host) {
+        return None;
+    }
+    // O gh normaliza o host assim (minúsculas, sem `www.`) antes de escolher o repositório.
+    let host = host.to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    // Reusa a normalização de `.git` e da `/` final que o origin já tem.
+    let repo = repo_from_origin_url(&format!("https://{host}/{path}"), host)?;
+    if !repo.path.iter().all(|word| strict(word)) {
+        return None;
+    }
+    // Host igual só na caixa conta como este projeto: na dúvida, nega.
+    Some(
+        !(repo.host.eq_ignore_ascii_case(&origin.host)
+            && repo.path[0].eq_ignore_ascii_case(&origin.path[0])
+            && repo.path[1].eq_ignore_ascii_case(&origin.path[1])),
+    )
+}
+
 #[cfg(test)]
 mod tests;

@@ -104,7 +104,7 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`, the hint a
 - `merge-refused` (exit 1): GitHub did not merge (the pull request is closed, or the call failed with it still open); the message carries the stderr of the GitHub CLI.
 - `merge-pending` (exit 1): the merge is pending (merge queue or auto-merge); `context.state` is `open` and the work item stays open. Run the command again after the merge.
 - `pull-request-record-exists` (exit 1): a node already has the computed id of the pull request record. Nothing is overwritten; ask the owner.
-- `merge-through-omhl` (hook denial, not an exit code): with the integration on, the `command-guard` hook denies `gh pr merge` in Bash and the `mcp-merge-guard` hook denies the MCP merge tool. Run `omhl merge <work-item> [--squash|--rebase]`; the owner can still merge on GitHub.
+- `merge-through-omhl` (hook denial, not an exit code): with the integration on, the `command-guard` hook denies `gh pr merge` in Bash and the `mcp-merge-guard` hook denies the MCP merge tool when the target is this project's repository, is missing, does not read as `-R/--repo [HOST/]OWNER/REPO` or `https://HOST/OWNER/REPO/pull/N`, or origin cannot be read; the merge of another repository's pull request and `gh pr merge --help` pass. Run `omhl merge <work-item> [--squash|--rebase]`; the owner can still merge on GitHub.
 
 ## Examples
 

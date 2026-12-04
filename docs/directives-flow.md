@@ -245,6 +245,8 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
   - A substituição sem fechamento (`$(` sem `)`) não é relida (M15).
   - As grafias indexadas do nome do papel (`OMHL_ROLE[0]=x`, `read 'OMHL_ROLE[0]'`, `unset 'OMHL_ROLE[0]'`, `printf -v 'OMHL_ROLE[0]'`) não são negadas.
   - As formas aritméticas e compostas atribuem o papel sem negação: `let OMHL_ROLE=...`, `(( OMHL_ROLE=... ))`, `select OMHL_ROLE in ...` e `coproc OMHL_ROLE { ...; }`.
+  - O `eval` e o `env -S` mudam o papel sem negação: o texto que eles montam não é relido.
+  - Com o `GH_REPO` da sessão já apontando para outro repositório, um comando que troca o `GH_REPO` na mesma linha (`export GH_REPO=<este projeto>; gh pr merge 12`) passa pelo guarda do merge, que lê o valor da sessão; é uma forma montada de propósito, fora do escopo do agente honesto (decisão do dono, 2026-12-04). O guarda lê o `GH_REPO` do processo do hook, então um `GH_REPO` exportado pelo perfil do shell com outro valor, ou um `env -u GH_REPO`, também fica fora do que ele vê.
   - Dois hooks `PreToolUse` que devolvem `updatedInput` para o mesmo comando: só uma das reescritas vale (N4).
 - A spec vive no diretório principal, fora do git. Ela não vai com um clone e some com o diretório.
 - Uma branch `wi-` criada fora do Claude Code não passa pelo `branch-birth`. Se uma branch criada fora dele for apagada antes do próximo `session-start` e sem nenhum evento de spec no meio, também não deixa marca: é o residual do congelamento. Dentro do Claude Code, o hook roda também quando a linha do `Bash` falha depois de criar a branch.
