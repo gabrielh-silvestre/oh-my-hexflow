@@ -5,7 +5,7 @@ use support::inproc::run_inproc;
 
 // ---------------------------------------------------------------- chaves do `load` lidas pelo hook (CA-7 iv)
 
-// O texto das notas que o hook `session-start` monta com elas está em `tests/hook.rs` (`PENDING_NOTE`, `ORPHAN_NOTE`).
+// O texto das notas que o hook `session-start` monta com elas está em `tests/e2e/hook.rs` (`PENDING_NOTE`, `ORPHAN_NOTE`).
 
 fn load_report() -> Value {
     let project = cycle::load_full();

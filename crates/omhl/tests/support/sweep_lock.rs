@@ -3,8 +3,9 @@ use std::fs::{self, OpenOptions};
 use nix::fcntl::{Flock, FlockArg};
 
 /// `sweep_strays()` e `check sweep` varrem o `/proc` inteiro: em paralelo, um teste mataria o neto de
-/// outro. O `check run` só varre a própria raiz, então não precisa desta trava. O flock só protege
-/// contra outro `cargo` concorrente (os binários de um mesmo `cargo test` já rodam em sequência).
+/// outro. O `check run` só varre a própria raiz, então não precisa desta trava. `serialize_sweeps` abre o
+/// arquivo da trava de novo a cada chamada, então a trava serializa as threads do mesmo binário de teste e
+/// também outros processos.
 /// O arquivo fica em `temp_dir()`, com nome fixo e criado com a umask do processo: só coordena com quem vê o mesmo `TMPDIR`.
 pub fn serialize_sweeps() -> Flock<fs::File> {
     lock_sweeps(FlockArg::LockExclusive)

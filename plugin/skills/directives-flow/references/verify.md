@@ -32,9 +32,6 @@ With `✘ verify · chain broken` (in JSON, `ok: false`), record nothing new in 
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). An unknown option is a clap usage error, with exit 2 and no code. A broken chain is **not** an error: it exits 1 with the report `✘ verify · chain broken` on stdout and nothing on stderr (in JSON, `ok: false`); an error of the verification itself (such as no `.omhl.toml` marker) keeps the error path above, with an empty stdout. The errors common to all commands are in [errors.md](errors.md).
 
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

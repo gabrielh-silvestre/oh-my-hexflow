@@ -41,9 +41,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `probe-failed` (exit 1): git did not answer (outside a repository, or in one with no commits). Run inside a checkout with at least one commit.
 - `invalid-workflow-config` (exit 1): the `.omhl/workflow.toml` of the main directory is not accepted (a bad key or value, an unsupported version, a symbolic link, a file that is not UTF-8 or one above the size limit). The gate refuses before asking anything, except for the repair pull request (`--base` naming a diff that only fixes the file), and the error never turns a native check on or off. The other exception is `close --abandon` (`--abandon`), which does not evaluate the gate. Fix the file; `omhl load --dry-run` details it.
 - `main-dir-unknown` (exit 1): the main directory could not be resolved from this checkout. Check the repository.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 - `gate-inconsistent` (exit 1): another write reached the database while the gate was reading it, so the answer would mix two states. Run the command again.
 
 ## Examples

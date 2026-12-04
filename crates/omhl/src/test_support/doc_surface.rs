@@ -34,8 +34,9 @@ const COUNTED_NOUNS: &[&str] = &[
     "formas",
 ];
 const MEASURE_UNITS: &str = "ms|milissegundos?|µs|s|segundos?|minutos?|horas?|dias?|kib|mib|gib|kb|mb|gb|bytes?|núcleos?|threads?";
-const TIME_CONTEXT: &str = r"(?i)secs|timeout|duration|millis|from_secs|_s\b";
-const SIZE_CONTEXT: &str = r"(?i)bytes|size|max|limit|cap";
+// Fronteira de letra só à esquerda: `usize` não é contexto, `max_bytes` e `capacity` são.
+const TIME_CONTEXT: &str = r"(?i)(?:^|[^A-Za-z])(?:secs|timeout|duration|millis)|_s\b";
+const SIZE_CONTEXT: &str = r"(?i)(?:^|[^A-Za-z])(?:bytes|size|max|limit|cap)";
 const PARALLEL_CONTEXT: &str = r"(?i)threads|cores|jobs|parallel";
 const MAX_DOC_BLOCK_LINES: usize = 3;
 const MIN_COPIED_IDENTIFIERS: usize = 3;
@@ -93,6 +94,37 @@ pub struct Backing {
     parallel: HashSet<String>,
 }
 
+fn product_value(expression: &str) -> Option<String> {
+    expression
+        .split('*')
+        .map(|factor| factor.trim().replace('_', "").parse::<u128>().ok())
+        .try_fold(1u128, |total, factor| total.checked_mul(factor?))
+        .map(|total| total.to_string())
+}
+
+/// Número em comentário de configuração não tem nada no código por trás.
+fn without_hash_comment(line: &str) -> &str {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut previous = ' ';
+    for (index, character) in line.char_indices() {
+        match (quote, character) {
+            (Some('"'), _) if escaped => escaped = false,
+            (Some('"'), '\\') => escaped = true,
+            (Some(open), _) if character == open => quote = None,
+            // Aspa só abre string no início de um valor: `don't` não abre.
+            (None, '"' | '\'') if previous.is_whitespace() || "=:[,{".contains(previous) => {
+                quote = Some(character)
+            }
+            (None, '#') => return &line[..index],
+            _ => {}
+        }
+        previous = character;
+    }
+
+    line
+}
+
 impl Backing {
     pub fn from_code(code: &str) -> Self {
         let mut backing = Self::default();
@@ -103,6 +135,10 @@ impl Backing {
 
     pub fn add_code(&mut self, code: &str) {
         let number = Regex::new(r"\b\d[\d_]*").expect("valid number pattern");
+        let product = Regex::new(r"(^|[^.\w])(\d[\d_]*(?:\s*\*\s*\d[\d_]*)+)")
+            .expect("valid product pattern");
+        // Placeholder SQL (`?1`, `$2`) é posição de parâmetro, não medida.
+        let placeholder = Regex::new(r"[?$]\d+").expect("valid placeholder pattern");
         let families = [
             (Regex::new(TIME_CONTEXT), &mut self.time),
             (Regex::new(SIZE_CONTEXT), &mut self.size),
@@ -118,13 +154,20 @@ impl Backing {
             .map(|line| line.split(" //").next().unwrap_or(line));
 
         for line in lines {
+            let line = placeholder.replace_all(line, "");
+            let products: Vec<String> = product
+                .captures_iter(&line)
+                .filter_map(|found| product_value(&found[2]))
+                .collect();
+            let rest = product.replace_all(&line, "${1}");
+            let values: Vec<String> = number
+                .find_iter(&rest)
+                .map(|token| token.as_str().replace('_', ""))
+                .chain(products)
+                .collect();
             for (context, numbers) in &mut families {
-                if context.is_match(line) {
-                    numbers.extend(
-                        number
-                            .find_iter(line)
-                            .map(|token| token.as_str().replace('_', "")),
-                    );
+                if context.is_match(&line) {
+                    numbers.extend(values.iter().cloned());
                 }
             }
         }
@@ -710,7 +753,19 @@ pub fn scan_repo(root: &Path) -> Vec<Finding> {
         .collect();
     let mut backed = Backing::default();
     for path in backing_files(root) {
-        backed.add_code(&read(&path));
+        let code = read(&path);
+        let is_config = path
+            .extension()
+            .is_some_and(|found| found == "toml" || found == "yaml" || found == "yml");
+        let code = if is_config {
+            code.lines()
+                .map(without_hash_comment)
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            code
+        };
+        backed.add_code(&code);
     }
     let scanner = Scanner::new(defined, backed, test_literals);
 

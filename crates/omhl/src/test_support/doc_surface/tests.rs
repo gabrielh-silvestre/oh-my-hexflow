@@ -486,3 +486,152 @@ fn it_should_not_restate_the_code_in_the_repository_documentation() {
         lines.join("\n")
     );
 }
+
+fn measure_rules_backed_by(code: &str, doc: &str) -> Vec<(usize, Rule)> {
+    Scanner::new(set(&[]), Backing::from_code(code), Vec::new())
+        .rust_findings("a.rs", doc)
+        .into_iter()
+        .map(|found| (found.line, found.rule))
+        .collect()
+}
+
+#[test]
+fn it_should_not_back_a_size_measure_with_a_number_typed_usize_or_isize() {
+    for code in ["let count: usize = 4096;\n", "let offset: isize = 4096;\n"] {
+        let found = measure_rules_backed_by(code, "/// Limite de 4096 bytes.\n");
+
+        assert_eq!(found, [(1, Rule::Measure)], "{code}");
+    }
+}
+
+#[test]
+fn it_should_back_a_size_measure_with_the_size_words_of_the_code() {
+    let code = "let max_bytes = 1001;\nconst MAX_SIZE: u64 = 1002;\nlet size_limit = 1003;\nlet capacity = 1004;\n";
+    let doc = "/// Limite de 1001 bytes.\nfn a() {}\n/// Limite de 1002 bytes.\nfn b() {}\n/// Limite de 1003 bytes.\nfn c() {}\n/// Limite de 1004 bytes.\n";
+
+    let found = measure_rules_backed_by(code, doc);
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_back_a_time_measure_with_the_value_of_a_literal_product() {
+    let code = "const WEEK_SECS: u64 = 7 * 24 * 60 * 60;\n";
+
+    let found = measure_rules_backed_by(
+        code,
+        "/// Expira em 604800 segundos.\n/// Expira em 7 dias.\n",
+    );
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_not_back_a_time_measure_with_a_single_factor_of_a_product() {
+    let code = "const WEEK_SECS: u64 = 7 * 24 * 60 * 60;\n";
+
+    let found = measure_rules_backed_by(code, "/// Espera 24 segundos.\n/// Espera 60 segundos.\n");
+
+    assert_eq!(found, [(1, Rule::Measure), (2, Rule::Measure)]);
+}
+
+#[test]
+fn it_should_back_a_size_measure_with_the_value_of_a_literal_product() {
+    let code = "const MAX_BYTES: usize = 4 * 1024 * 1024;\n";
+
+    let found = measure_rules_backed_by(code, "/// Limite de 4 MiB.\n");
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_not_back_a_measure_with_an_sql_placeholder() {
+    let code = "const SQL: &str = \"UPDATE jobs SET timeout_secs = ?1, wait_secs = $2\";\n";
+
+    let found = measure_rules_backed_by(code, "/// Espera 1 segundos.\n/// Espera 2 segundos.\n");
+
+    assert_eq!(found, [(1, Rule::Measure), (2, Rule::Measure)]);
+}
+
+/// Varre um repositório com a doc `Espera 45 segundos.` e um único arquivo de backing.
+fn scan_with_backing_file(relative: &str, content: &str) -> Vec<Finding> {
+    let root = tempfile::tempdir().expect("temp dir");
+    write(
+        root.path(),
+        "crates/c/src/lib.rs",
+        "/// Espera 45 segundos.\nfn f() {}\n",
+    );
+    write(root.path(), relative, content);
+
+    scan_repo(root.path())
+}
+
+fn unbacked_doc() -> [Finding; 1] {
+    [finding("crates/c/src/lib.rs", 1, Rule::Measure)]
+}
+
+#[test]
+fn it_should_not_back_a_measure_with_a_trailing_comment_of_a_toml_file() {
+    let found = scan_with_backing_file("crates/c/config.toml", "timeout_secs = 1 # 45 seconds\n");
+
+    assert_eq!(found, unbacked_doc());
+}
+
+#[test]
+fn it_should_not_back_a_measure_with_a_trailing_comment_of_a_yaml_file() {
+    let found = scan_with_backing_file("crates/c/config.yml", "timeout_secs: 1 # 45 seconds\n");
+
+    assert_eq!(found, unbacked_doc());
+}
+
+#[test]
+fn it_should_back_a_measure_with_a_quoted_toml_string_that_contains_a_hash() {
+    let found = scan_with_backing_file("crates/c/config.toml", "timeout_secs = \"#45\"\n");
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_keep_a_number_after_a_hash_in_a_rust_source() {
+    let found = scan_with_backing_file(
+        "crates/c/src/wait.rs",
+        "let timeout_secs = 1; let wait_secs = 2 # 45;\n",
+    );
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_back_a_measure_with_a_toml_string_whose_hash_follows_an_escaped_quote() {
+    let found = scan_with_backing_file("crates/c/config.toml", "timeout_secs = \"a\\\"#45\"\n");
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_not_back_a_measure_with_a_yaml_comment_after_an_apostrophe() {
+    let found = scan_with_backing_file("crates/c/config.yml", "timeout_secs: don't # 45\n");
+
+    assert_eq!(found, unbacked_doc());
+}
+
+#[test]
+fn it_should_back_a_measure_with_the_value_of_an_integer_product() {
+    let found = measure_rules_backed_by(
+        "const WAIT_SECS: u64 = 5 * 2;\n",
+        "/// Espera 10 segundos.\n",
+    );
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_not_read_the_fraction_of_a_decimal_factor_as_an_integer_factor() {
+    // lido como `5 * 2`, o `1.5 * 2` daria 10, como no teste de controle acima
+    let found = measure_rules_backed_by(
+        "const WAIT_SECS: f64 = 1.5 * 2;\n",
+        "/// Espera 10 segundos.\n",
+    );
+
+    assert_eq!(found, [(1, Rule::Measure)]);
+}

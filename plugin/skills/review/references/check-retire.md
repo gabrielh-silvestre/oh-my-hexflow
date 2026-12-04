@@ -27,9 +27,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `origin-main-unreadable` (exit 1): the local `origin/main` could not be read (no `origin` remote, no `refs/remotes/origin/main`, a git error or a timeout). Nothing is recorded and the file is never taken as absent. Add the remote or run `git fetch origin`, then repeat.
 - `check-not-found` (exit 1): the id is not a live check of the project (this includes one already retired). Check the id.
 - `INVALID_INPUT` (exit 1): the id has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
-- `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the marker `outside-claude-code`; nothing is recorded and the error does not show the value (empty `path`). Remove the variable or run `omhl` in a Claude Code session.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 - `check-loosening-refused` (exit 1): retiring a check is the owner's task, not the agent's. Ask the owner to retire it with `--owner-override`, run outside Claude Code.
 - `owner-override` (exit 1): `--owner-override` was passed inside Claude Code (`CLAUDECODE=1`). Nothing is read from stdin and nothing is recorded. The owner runs it in a terminal outside Claude Code.
 

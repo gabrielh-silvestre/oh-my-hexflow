@@ -89,6 +89,11 @@ const UNIT_FORBIDDEN_PATHS: &[&[&str]] = &[
     &[CARGO_BIN_EXE],
     &["thread", "sleep"],
     &["recv_timeout"],
+    &["wait_timeout"],
+    &["wait_timeout_while"],
+    &["wait_timeout_ms"],
+    &["park_timeout"],
+    &["park_timeout_ms"],
     &["Hexlog", "open"],
 ];
 const TESTS_LAYOUT: &[&str] = &["integration", "fixtures", "proptest-regressions"];
@@ -1070,9 +1075,14 @@ fn flatten_tokens(stream: TokenStream, flat: &mut Vec<(String, usize)>) {
 }
 
 fn boundary_findings(source: &str) -> Result<Vec<Finding>, String> {
+    let stream = tokenize(source)?;
+    let imports_sleep = imports_thread_sleep(&stream.to_string());
     let mut flat = Vec::new();
-    flatten_tokens(tokenize(source)?, &mut flat);
-    let mut found = Vec::new();
+    flatten_tokens(stream, &mut flat);
+    let mut found = sleep_alias_findings(&flat);
+    if imports_sleep {
+        found.extend(bare_sleep_findings(&flat));
+    }
     for path in UNIT_FORBIDDEN_PATHS {
         let pattern: Vec<&str> = path
             .iter()
@@ -1099,6 +1109,91 @@ fn boundary_findings(source: &str) -> Result<Vec<Finding>, String> {
         }
     }
     Ok(found)
+}
+
+/// Se o código traz `sleep` de `std::thread` por caminho, grupo (`{self, sleep}`) ou glob.
+fn imports_thread_sleep(code: &str) -> bool {
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+
+    code.contains("std::thread::sleep")
+        || code.contains("std::thread::*")
+        || grouped_refs(&code, "std::thread::", &["sleep"]) > 0
+        || grouped_refs(&code, "std::", &["thread::sleep", "thread::*"]) > 0
+}
+
+/// Itens de topo de cada `<prefix>{...}` que começam por um dos módulos.
+fn grouped_refs(code: &str, prefix: &str, modules: &[&str]) -> usize {
+    let opener = format!("{prefix}{{");
+    let mut count = 0;
+    let mut rest = code;
+    while let Some(at) = rest.find(&opener) {
+        let group = &rest[at + opener.len()..];
+        count += group_items(group)
+            .iter()
+            .filter(|item| starts_with_module(item, modules))
+            .count();
+        rest = group;
+    }
+
+    count
+}
+
+/// Itens de topo de um grupo, lido a partir do texto logo depois da chave de abertura.
+fn group_items(group: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut depth = 0;
+    let mut item_start = 0;
+    for (index, c) in group.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => {
+                items.push(&group[item_start..index]);
+                break;
+            }
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(&group[item_start..index]);
+                item_start = index + 1;
+            }
+            _ => {}
+        }
+    }
+
+    items
+}
+
+fn starts_with_module(item: &str, modules: &[&str]) -> bool {
+    modules.iter().any(|module| {
+        item.strip_prefix(module).is_some_and(|after| {
+            after
+                .chars()
+                .next()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        })
+    })
+}
+
+/// Cada `sleep as <apelido>`: o apelido esconderia a chamada da regra.
+fn sleep_alias_findings(flat: &[(String, usize)]) -> Vec<Finding> {
+    flat.windows(2)
+        .filter(|pair| pair[0].0 == "sleep" && pair[1].0 == "as")
+        .map(|pair| Finding {
+            line: pair[0].1,
+            what: "sleep as".to_owned(),
+        })
+        .collect()
+}
+
+/// Cada `sleep` que não vem logo depois de `::`: a chamada solta, já que o caminho tem regra própria.
+fn bare_sleep_findings(flat: &[(String, usize)]) -> Vec<Finding> {
+    flat.iter()
+        .enumerate()
+        .filter(|(index, token)| token.0 == "sleep" && (*index == 0 || flat[index - 1].0 != ":"))
+        .map(|(_, token)| Finding {
+            line: token.1,
+            what: "sleep".to_owned(),
+        })
+        .collect()
 }
 
 /// Se `source` declara `#[cfg(test)] mod tests;` no nível da raiz do arquivo.
@@ -1685,6 +1780,17 @@ fn it_should_keep_unit_test_sources_inside_the_crate_boundary() {
         "fn f() { let _ = env!(\"CARGO_BIN_EXE_omhl\"); }",
         "fn f() { std::thread::sleep(d); }",
         "fn f() { receiver.recv_timeout(d); }",
+        "use std::thread::sleep; fn f() { sleep(d); }",
+        "use std::thread::{self, sleep}; fn f() { sleep(d); }",
+        "use std::thread::*; fn f() { sleep(d); }",
+        "use std::{thread::*}; fn f() { sleep(d); }",
+        "use std::thread::sleep as nap; fn f() { nap(d); }",
+        "use std::thread::{sleep as nap}; fn f() { nap(d); }",
+        "fn f() { condvar.wait_timeout(guard, d); }",
+        "fn f() { condvar.wait_timeout_while(guard, d, g); }",
+        "fn f() { condvar.wait_timeout_ms(guard, 1); }",
+        "fn f() { std::thread::park_timeout(d); }",
+        "fn f() { std::thread::park_timeout_ms(1); }",
         "fn f() { Hexlog::open(&config, deps); }",
     ];
     let accepted = [
@@ -1693,6 +1799,7 @@ fn it_should_keep_unit_test_sources_inside_the_crate_boundary() {
         "fn f() { let open = 1; Hexlog::new(); }",
         "// Command::new(\"x\") and thread::sleep in a comment",
         "fn f() { sleep_ms(1); }",
+        "fn f() { let word = \"sleep\"; sleep(d); }",
     ];
 
     let mut failures = prove_both_sides(

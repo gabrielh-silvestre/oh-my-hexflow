@@ -28,9 +28,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 
 - `projection-failed` (exit 1): the projection could not be written. The detail carries the path and the code of the cause: `not-generated` (the folder already has a file without the generated header, which the command never overwrites: move it) or `too-many-work-items` (there are too many work items for the projection).
 - `no-project-root` (exit 1): there is no project root to write the folder. Run inside the project.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

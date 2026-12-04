@@ -27,8 +27,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `supersedes-cycle` (exit 1): the successor is already superseded by the retired one, directly or through others. Choose another successor.
 - `guideline-retire-by-command` (exit 1): the retirement came through `omhl append`. Only this command records it.
 - `INVALID_INPUT` (exit 1): an id has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
-- `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the `outside-claude-code` marker; nothing is recorded and the error does not show the value (empty `path`). Remove the variable or run `omhl` in a Claude Code session.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

@@ -31,8 +31,6 @@ Text on stdout, exit 0, also when there is nothing to delete: `✔ byproduct pru
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). An unknown option or a missing argument is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](../../directives-flow/references/errors.md).
 
 - `byproduct-prune-failed` (exit 1): the database or the outputs folder could not be read, or an expired file could not be deleted (no write permission on the folder, for example). Check the permissions of `blobs/by-db/` next to the database and run the command again. `omhl check run` does not show this error: its pruning has no error channel, and this command is what reveals it.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 
