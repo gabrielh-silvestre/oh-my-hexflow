@@ -17,7 +17,7 @@ const CLASSES: [&str; 3] = [
     "Exclusive to this repository",
 ];
 const COLUMNS: [&str; 4] = ["Behavior", "Class", "Where it lives", "Today"];
-const NAMED_BEHAVIORS: [&str; 14] = [
+const NAMED_BEHAVIORS: [&str; 13] = [
     "lock of the spec",
     "role hook",
     "session start",
@@ -26,7 +26,6 @@ const NAMED_BEHAVIORS: [&str; 14] = [
     "branch name format",
     "prefix",
     "commit mark",
-    "hooks of `wt`",
     "git hooks",
     "github",
     "language",
