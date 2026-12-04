@@ -69,10 +69,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `spec-store-unusable` (exit 1): there is a retro and the work item's spec folder could not be read, or there is more than one `wi-<id>__*` folder. Fix the folder in the main directory.
 - `invalid-workflow-config` (exit 1): the `.omhl/workflow.toml` of the main directory is not accepted. `close` refuses before it evaluates the gate and before it records anything, with a retro or without one, and the error never turns a native check on or off. Two paths do not refuse: `--abandon`, and the repair pull request (`--base` naming a diff that only fixes the file). Fix the file; `omhl load --dry-run` details it.
 - `main-dir-unknown` (exit 1): the main directory could not be resolved from this checkout. Check the repository.
-- `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the marker `outside-claude-code`; nothing is recorded and the error does not show the value (empty `path`). Remove the variable or run `omhl` in a Claude Code session.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 - `gate-inconsistent` (exit 1): another write reached the database while the gate was reading it, so the answer would mix two states. Run the command again.
 
 ## Examples

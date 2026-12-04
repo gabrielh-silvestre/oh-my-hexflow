@@ -105,9 +105,6 @@ An error goes to stderr, as text (`✘ code · message`; with `--format json`, a
 - `invalid-arguments` at `/where/<index>` (exit 1): the `--where` pair at position `<index>` breaks a rule: no `=` or an empty field; a field the type does not declare; a field that is not text; a value outside the `enum`; a field repeated with different values (the pointer is that of the second pair); or, without `--type`, no candidate type satisfies it. Fix the pair.
 - `where-eq-too-many` (exit 1): `--where` has more than 8 pairs (only identical repeated pairs pass, since a type does not declare that many text fields). Reduce the pairs.
 - `where-eq-value-too-long` (exit 1): the value of a `--where` exceeds 256 characters. Use a smaller value.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

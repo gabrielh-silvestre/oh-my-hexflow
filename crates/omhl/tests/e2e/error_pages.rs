@@ -5,6 +5,7 @@
 use crate::support;
 
 use std::fs;
+use std::path::PathBuf;
 
 use clap::CommandFactory;
 use omhl::adapters::cli::Cli;
@@ -834,4 +835,118 @@ fn it_should_name_a_hook_command_without_its_no_page_entry() {
     let gaps = command_gaps(&catalog, &leaves);
 
     assert_eq!(gaps, ["hook without NO_PAGE: hook spec-lock"]);
+}
+
+/// Códigos que só o `errors.md` lista: repeti-los no `## Errors` de uma página de comando volta a duplicar o catálogo.
+const ERRORS_PAGE_ONLY: [&str; 4] = [
+    "invalid-project-dir",
+    "no-marker",
+    "db-inside-project",
+    "invalid-session-id",
+];
+
+/// Os códigos de `ERRORS_PAGE_ONLY` listados como item no `## Errors` da página `name`.
+fn errors_page_only_bullets(name: &str, text: &str) -> Vec<String> {
+    if name == "errors.md" {
+        return Vec::new();
+    }
+
+    section(text, "Errors")
+        .lines()
+        .flat_map(|line| {
+            ERRORS_PAGE_ONLY
+                .iter()
+                .filter(move |code| {
+                    ["- ", "* ", "+ "]
+                        .iter()
+                        .any(|marker| line.trim_start().starts_with(&format!("{marker}`{code}`")))
+                })
+                .map(move |code| format!("{name}: {code}"))
+        })
+        .collect()
+}
+
+#[test]
+fn it_should_flag_a_common_code_listed_in_the_errors_section_of_a_command_page() {
+    for marker in ["- ", "* ", "+ "] {
+        let text = format!(
+            "# get\n\n## Errors\n\n{marker}`no-marker` (exit 1): no marker.\n\n## Examples\n\nnone\n"
+        );
+
+        let found = errors_page_only_bullets("get.md", &text);
+
+        assert_eq!(found, vec!["get.md: no-marker".to_owned()], "{marker:?}");
+    }
+}
+
+#[test]
+fn it_should_flag_a_common_code_when_the_errors_section_is_the_last_of_the_page() {
+    let text = "# get\n\n## Errors\n\n- `INVALID_INPUT` (exit 1): bad id.\n- `invalid-session-id` (exit 1): bad session.\n";
+
+    let found = errors_page_only_bullets("get.md", text);
+
+    assert_eq!(found, vec!["get.md: invalid-session-id".to_owned()]);
+}
+
+#[test]
+fn it_should_accept_a_common_code_mentioned_outside_the_errors_section() {
+    let text = "# merge\n\n## Usage\n\n- `db-inside-project` shows up when --db is inside.\n\n## Errors\n\n- `INVALID_INPUT` (exit 1): bad id.\n";
+
+    let found = errors_page_only_bullets("merge.md", text);
+
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn it_should_accept_the_common_codes_listed_in_the_errors_page() {
+    let text = "# errors\n\n## Errors\n\n- `invalid-project-dir` (exit 1): missing dir.\n";
+
+    let found = errors_page_only_bullets("errors.md", text);
+
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// Nome e caminho de cada página `.md` em `plugin/skills/*/references/`, de toda skill.
+fn reference_pages() -> Vec<(String, PathBuf)> {
+    let skills =
+        fs::read_dir(repo_root().join("plugin/skills")).expect("the skills directory is readable");
+    let mut pages = Vec::new();
+    for skill in skills {
+        let references = skill
+            .expect("the skill entry is readable")
+            .path()
+            .join("references");
+        let Ok(entries) = fs::read_dir(&references) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.expect("the directory entry is readable").path();
+            if path.extension().is_some_and(|ext| ext == "md") {
+                let name = path
+                    .file_name()
+                    .expect("a page has a file name")
+                    .to_string_lossy()
+                    .into_owned();
+                pages.push((name, path));
+            }
+        }
+    }
+
+    pages
+}
+
+#[test]
+fn it_should_keep_the_common_codes_out_of_the_errors_section_of_every_command_page() {
+    let found: Vec<String> = reference_pages()
+        .iter()
+        .flat_map(|(name, path)| {
+            let text = fs::read_to_string(path).expect("the page is readable");
+            errors_page_only_bullets(name, &text)
+        })
+        .collect();
+
+    assert!(
+        found.is_empty(),
+        "common codes listed in a command page; keep them only in errors.md: {found:?}"
+    );
 }

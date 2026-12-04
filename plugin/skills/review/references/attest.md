@@ -38,8 +38,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `outcome-immutable` (exit 1): the commit already has another outcome recorded for the pair. Make a new commit, or accept the recorded outcome.
 - `snapshot-dirty` (exit 1): the tree has an uncommitted change. Commit and repeat.
 - `probe-failed` (exit 1): git did not answer (outside a repository, for example). Run inside a checkout.
-- `invalid-session-id` (exit 1): `CLAUDE_CODE_SESSION_ID` is set but empty, is not UTF-8, exceeds 100 UTF-16 units or equals the marker `outside-claude-code`; nothing is recorded and the error does not show the value (empty `path`). Remove the variable or run `omhl` in a Claude Code session.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 - `INVALID_INPUT` (exit 1): an id has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
 - `attestation-id-mismatch` (exit 1): the attestation id does not match the one built from the snapshot, check and work item. Let `omhl attest` build the id.
 - `attestation-id-too-long` (exit 1): the attestation id built from the snapshot, check and work item exceeds the maximum length. Use shorter check or work item ids.

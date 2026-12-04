@@ -46,8 +46,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `byproduct-corrupt` (exit 1): the output file could not be read back intact (an invalid hash, or the SHA-256 does not match the hash). Run the check again.
 - `byproduct-unreadable` (exit 1): the output file exists but reading it failed (an I/O error, permission denied included). Fix the permissions of the output store, then repeat.
 - `INVALID_INPUT` (exit 1): the `<CHECK>` has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

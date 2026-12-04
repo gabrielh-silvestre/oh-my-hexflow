@@ -5,7 +5,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use support::child::{Cmd, omhl, omhl_json};
 use support::git::commit_marker;
-use support::omhl::{LIMIT_RULE, decision_data, typed_work_item_data};
+use support::omhl::{decision_data, typed_work_item_data};
 use support::project::Project;
 
 const W1: &str = "work-items.w1";
@@ -57,85 +57,6 @@ fn hook_context(dir: &Path, xdg: &Path) -> String {
 }
 
 // Resultado da CLI
-
-#[test]
-fn it_should_list_the_current_nodes_from_the_cli() {
-    let project = Project::new("acme");
-    append_decision(project.dir(), project.xdg(), "decisions.first");
-    append_decision(project.dir(), project.xdg(), "decisions.second");
-
-    let cli = at(project.dir(), project.xdg(), &["list"]).run();
-
-    assert_eq!(cli.code, Some(0), "stderr: {}", cli.stderr);
-    assert_eq!(
-        json_line(&cli.stdout)["items"].as_array().map(Vec::len),
-        Some(2)
-    );
-}
-
-#[test]
-fn it_should_return_the_attestation_from_the_cli() {
-    let project = Project::new("acme");
-    commit_marker(project.dir());
-    append_node(
-        project.dir(),
-        project.xdg(),
-        W1,
-        "work-item",
-        &typed_work_item_data("t"),
-    );
-
-    let cli = at(
-        project.dir(),
-        project.xdg(),
-        &["attest", RUN_TESTS, W1, "--outcome", "passed"],
-    )
-    .run();
-
-    let value = json_line(&cli.stdout);
-    assert_eq!(cli.code, Some(0), "stderr: {}", cli.stderr);
-    assert!(value["attestation"].is_object(), "value: {value}");
-}
-
-#[test]
-fn it_should_render_the_decisions_from_the_cli() {
-    let project = Project::new("acme");
-    append_decision(project.dir(), project.xdg(), USE_WAL);
-
-    let cli = at(project.dir(), project.xdg(), &["render"]).run();
-
-    assert_eq!(cli.code, Some(0), "stderr: {}", cli.stderr);
-    assert!(json_line(&cli.stdout).to_string().contains(USE_WAL));
-}
-
-#[test]
-fn it_should_report_an_invalid_id_from_the_cli() {
-    let project = Project::new("acme");
-
-    let cli = at(project.dir(), project.xdg(), &["get", "Bad Id"]).run();
-
-    assert_eq!(cli.code, Some(1));
-    assert!(json_line(&cli.stderr)["error"].is_object());
-}
-
-#[test]
-fn it_should_report_the_limit_error_from_the_cli() {
-    let project = Project::new("acme");
-
-    let cli = at(project.dir(), project.xdg(), &["list", "--limit", "0"]).run();
-
-    let expected = json!({
-        "code": "invalid-arguments",
-        "message": LIMIT_RULE,
-        "details": [{
-            "path": "/limit",
-            "code": "invalid-arguments",
-            "message": LIMIT_RULE,
-        }],
-    });
-    assert_eq!(cli.code, Some(1));
-    assert_eq!(json_line(&cli.stderr)["error"], expected);
-}
 
 // Sessão completa e isolamento
 

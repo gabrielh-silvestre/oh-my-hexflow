@@ -25,8 +25,6 @@ A JSON line on stdout, exit 0: `consumed`, which is `true` when the mark existed
 An error goes to stderr, as a JSON line, with exit 1. An unknown option or a missing argument is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](../../directives-flow/references/errors.md).
 
 - `probe-failed` (exit 1): git did not answer (outside a repository). Run inside a clone.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

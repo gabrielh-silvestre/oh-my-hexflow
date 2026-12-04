@@ -27,7 +27,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `spec-store-unusable` (exit 1): the specs folder cannot be read or written, exceeded 10 000 entries, or the work item has more than one `wi-<id>__*` folder. Fix the folder in the main directory.
 - `probe-failed` (exit 1): git did not respond (outside a repository). Run inside a checkout.
 - `invalid-workflow-config` (exit 1): `.omhl/workflow.toml` is invalid. The message carries the file and the position; fix it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 

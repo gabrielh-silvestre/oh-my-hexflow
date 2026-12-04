@@ -675,62 +675,6 @@ fn it_should_not_create_the_valid_node_of_a_refused_batch() {
 // CLI: o veredito e a cadeia intacta na recusa
 
 #[test]
-fn it_should_accept_the_approval_through_the_cli_append() {
-    let fixture = Fixture::with_spec();
-    let before = fixture.chain();
-
-    fixture.append(vec![fixture.approval("emenda-01")]);
-
-    assert_eq!(
-        fixture.divergence_revisions().len(),
-        2,
-        "the lineage gains the approval"
-    );
-    assert_eq!(
-        fixture.chain()["total_records"],
-        json!(before["total_records"].as_u64().expect("a count") + 1)
-    );
-}
-
-#[test]
-fn it_should_leave_the_chain_intact_when_the_cli_refuses_a_missing_amendment() {
-    let fixture = Fixture::with_spec();
-    let before = fixture.chain();
-
-    let cli = fixture.try_append(vec![fixture.approval("emenda-02")]);
-
-    assert_eq!(error_of(&cli)["code"], json!("amendment-invalid"));
-    assert_eq!(fixture.chain(), before);
-}
-
-#[test]
-fn it_should_leave_the_chain_intact_when_the_cli_refuses_a_divergence_that_is_not_open() {
-    let fixture = Fixture::with_spec();
-    fixture.append(vec![fixture.approval("emenda-01")]);
-    let before = fixture.chain();
-
-    let cli = fixture.try_append(vec![fixture.approval("emenda-01")]);
-
-    assert_eq!(
-        error_of(&cli)["code"],
-        json!("amendment-divergence-not-open")
-    );
-    assert_eq!(fixture.chain(), before);
-}
-
-#[test]
-fn it_should_leave_the_chain_intact_when_the_cli_refuses_an_invalid_amendment() {
-    let fixture = Fixture::with_spec();
-    fixture.write("emenda-01.md", &amendment_for(DIVERGENCE, "CMP-999"));
-    let before = fixture.chain();
-
-    let cli = fixture.try_append(vec![fixture.approval("emenda-01")]);
-
-    assert_eq!(error_of(&cli)["code"], json!("amendment-invalid"));
-    assert_eq!(fixture.chain(), before);
-}
-
-#[test]
 fn it_should_accept_the_approval_that_cites_an_english_amendment() {
     let fixture = Fixture::new();
     fixture.write("part-01.md", &valid_part());

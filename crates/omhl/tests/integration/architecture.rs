@@ -126,6 +126,11 @@ const UNIT_FORBIDDEN_WHOLE: &[&str] = &[
     "process::Command",
     "thread::sleep",
     "recv_timeout",
+    "wait_timeout",
+    "wait_timeout_while",
+    "wait_timeout_ms",
+    "park_timeout",
+    "park_timeout_ms",
     "Hexlog::open",
     "Omhl",
     "App",
@@ -2038,7 +2043,30 @@ fn unit_boundary_refs_except(source: &str, allowed: &[&str]) -> Result<usize, St
         .filter(|text| text.contains(CARGO_BIN_EXE))
         .count();
 
-    Ok(whole + prefix + in_literals)
+    Ok(whole + prefix + in_literals + imported_sleep_refs(&code))
+}
+
+/// Chamadas `sleep(` soltas quando `sleep` vem de `std::thread` (caminho, grupo ou glob).
+fn imported_sleep_refs(code: &str) -> usize {
+    let imported = occurrences(code, "std::thread::sleep", true) > 0
+        || occurrences(code, "std::thread::*", false) > 0
+        || grouped_refs(code, "std::thread::", &["sleep"]) > 0
+        || grouped_refs(code, "std::", &["thread::sleep", "thread::*"]) > 0;
+    // um apelido (`sleep as nap`) esconderia a chamada: o próprio apelido já conta
+    let aliases = occurrences(code, "sleep as ", false);
+    if !imported {
+        return aliases;
+    }
+
+    code.match_indices("sleep(")
+        .filter(|(at, _)| {
+            code[..*at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_ident(c) && c != ':')
+        })
+        .count()
+        + aliases
 }
 
 /// Se `source` declara `#[cfg(test)] mod tests;` (atributo e `mod` colados, com qualquer quebra de linha).
@@ -2170,6 +2198,17 @@ fn it_should_keep_unit_test_sources_inside_the_crate_boundary() {
             "fn f() { let _ = env!(\"CARGO_BIN_EXE_omhl\"); }",
             "fn f() { std::thread::sleep(d); }",
             "fn f() { receiver.recv_timeout(d); }",
+            "use std::thread::sleep; fn f() { sleep(d); }",
+            "use std::thread::{self, sleep}; fn f() { sleep(d); }",
+            "use std::thread::*; fn f() { sleep(d); }",
+            "use std::{thread::*}; fn f() { sleep(d); }",
+            "use std::thread::sleep as nap; fn f() { nap(d); }",
+            "use std::thread::{sleep as nap}; fn f() { nap(d); }",
+            "fn f() { condvar.wait_timeout(guard, d); }",
+            "fn f() { condvar.wait_timeout_while(guard, d, g); }",
+            "fn f() { condvar.wait_timeout_ms(guard, 1); }",
+            "fn f() { std::thread::park_timeout(d); }",
+            "fn f() { std::thread::park_timeout_ms(1); }",
             "fn f() { Hexlog::open(&config, deps); }",
             "fn f(omhl: Omhl<'_>) {}",
             "fn f(app: &App) {}",
@@ -2180,6 +2219,7 @@ fn it_should_keep_unit_test_sources_inside_the_crate_boundary() {
             "fn f() { let open = 1; Hexlog::new(); }",
             "// Command::new(\"x\") and thread::sleep in a comment",
             "fn f() { sleep_ms(1); }",
+            "fn f() { let word = \"sleep\"; sleep(d); }",
             "fn f(error: AppError, deps: OmhlDeps) {}",
         ],
     );

@@ -37,9 +37,6 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `spec-store-unusable` (exit 1): there is a retro and the work item's spec folder could not be read, or there is more than one `wi-<id>__*` folder. Fix the folder in the main directory.
 - `invalid-workflow-config` (exit 1): there is a retro and `.omhl/workflow.toml` is invalid. Fix the file.
 - `probe-failed` (exit 1): there is a retro and git did not answer (outside a repository, for example). Run inside a checkout. Without a retro the command does not read git.
-- `no-marker` (exit 1): there is no `.omhl.toml` in the folder or above it. Run inside the project; on a branch older than the marker, rebase onto `main`.
-- `db-inside-project` (exit 1): `--db` points inside the project. Use a path outside it.
-- `invalid-project-dir` (exit 1): `--project-dir` does not exist. The CLI does not climb to a project in a folder above: fix the path.
 
 ## Examples
 
