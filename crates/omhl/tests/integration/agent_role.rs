@@ -3,7 +3,7 @@ use crate::support;
 use std::fs;
 
 use hexlog::{AppendItem, AppendRequest, Author, RecordId};
-use omhl::error::OmhlError;
+use omhl::error::{OmhlError, RuleCode};
 use omhl::facade::Omhl;
 use serde_json::{Value, json};
 use support::delivery_gate::{
@@ -352,6 +352,21 @@ fn it_should_accept_a_gap_with_kind_appended_by_omhl_analyst() {
     let result = appended_count(&mut omhl, role_author(ANALYST), vec![gap]);
 
     assert_eq!(result, Ok(1));
+}
+
+#[test]
+fn it_should_refuse_a_confirmed_premise_appended_by_omhl_analyst() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let premise = node_item(
+        PREMISE,
+        "premise",
+        confirmed_technical_premise_data("person:ana"),
+    );
+
+    let code = refused_code(&mut omhl, role_author(ANALYST), vec![premise]);
+
+    assert_eq!(code, RECORD_FORBIDDEN);
 }
 
 #[test]
@@ -1405,17 +1420,27 @@ fn it_should_refuse_a_ported_role_creating_a_divergence_that_is_not_open() {
     ];
     let reviewers = [CODE_REVIEWER, "omhl:security-reviewer", VERIFIER];
 
-    let codes: Vec<&str> = reviewers
+    let errors: Vec<OmhlError> = reviewers
         .iter()
         .flat_map(|role| closed.iter().map(move |data| (role, data)))
         .map(|(role, data)| {
             let divergence = node_item(DIVERGENCE, "divergence", data.clone());
 
-            refused_code(&mut omhl, role_author(role), vec![divergence])
+            append_as(&mut omhl, role_author(role), vec![divergence])
+                .expect_err("the append is refused")
         })
         .collect();
 
-    assert_eq!(codes, vec![RECORD_FORBIDDEN; 9]);
+    assert_eq!(
+        errors,
+        vec![
+            OmhlError::rule(
+                RuleCode::RoleRecordForbidden,
+                "/items/0/body/data/resolution"
+            );
+            9
+        ]
+    );
 }
 
 // Dono depois de confirmar ou fechar: o critic e o verifier não reescrevem
