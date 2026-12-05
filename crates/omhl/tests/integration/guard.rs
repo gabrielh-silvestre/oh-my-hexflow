@@ -1667,6 +1667,41 @@ fn it_should_refuse_a_confirmed_premise_without_a_confirmation_from_the_cli() {
     );
 }
 
+#[test]
+fn it_should_refuse_a_confirmed_premise_without_a_confirmation_from_a_hook() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    seed_pull_request(&mut omhl);
+    let item = node_item("premises.p-1", "premise", confirmed_premise_data());
+    let hook = Author {
+        agent: "hook".to_owned(),
+        model: None,
+        client: "hook".to_owned(),
+    };
+
+    let result = appended(&mut omhl, hook, vec![item]);
+
+    assert_eq!(
+        result,
+        Err(rule(RuleCode::ConfirmationRequired, CONFIRMED_BY_POINTER))
+    );
+}
+
+#[test]
+fn it_should_refuse_a_confirmed_premise_without_a_confirmation_from_the_executor() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    seed_pull_request(&mut omhl);
+    let item = node_item("premises.p-1", "premise", confirmed_premise_data());
+
+    let result = appended(&mut omhl, executor_author(), vec![item]);
+
+    assert_eq!(
+        result,
+        Err(rule(RuleCode::ConfirmationRequired, CONFIRMED_BY_POINTER))
+    );
+}
+
 // R2
 
 #[test]
