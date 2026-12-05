@@ -260,6 +260,19 @@ fn it_should_prefer_the_exact_name_over_a_prefix() {
 }
 
 #[test]
+fn it_should_prefer_the_exact_name_over_two_matching_prefixes() {
+    let policy = config_with(&[
+        ("poc/*", ExceptionMode::Skip),
+        ("poc/deep/*", ExceptionMode::DryRun),
+        ("poc/deep/keep", ExceptionMode::DryRunWithMark),
+    ]);
+
+    let mode = policy.exception_for("poc/deep/keep");
+
+    assert_eq!(mode, Some(ExceptionMode::DryRunWithMark));
+}
+
+#[test]
 fn it_should_prefer_the_longest_prefix() {
     let policy = config_with(&[
         ("poc/*", ExceptionMode::Skip),

@@ -87,3 +87,7 @@ impl Project {
         self.xdg.path().join("omhl").join("omhl.db")
     }
 }
+
+pub fn database_exists(xdg: &Path) -> bool {
+    xdg.join("omhl").exists()
+}
