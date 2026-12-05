@@ -2,7 +2,7 @@ use crate::support;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::process::Command;
+use std::process::{Command, ExitCode};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -11,10 +11,15 @@ use hexlog::ChainHead;
 use omhl::ports::git::GitProbe;
 use omhl::ports::specs::{FreezeMarkWrite, SpecStore};
 use serde_json::{Value, json};
+use support::agent_author;
 use support::appfx::AppFixture;
 use support::check_run_tree::node_wire;
-use support::git::GitRepo;
-use support::omhl::{acme, decision_data, work_item_data};
+use support::forge::forge;
+use support::git::{GitRepo, commit_marker};
+use support::hook::json_line;
+use support::inproc::run_cli_at;
+use support::omhl::{acme, decision_data, node_item, work_item_data};
+use support::project::Project;
 use tempfile::TempDir;
 
 const FOLDER: &str = "wi-w1__login";
@@ -432,4 +437,117 @@ fn it_should_accept_a_spec_stale_amendment_approval_and_leave_a_frozen_spec_unch
     let accepted = response.expect("amendment approval is accepted");
     assert_eq!(accepted["records"].as_array().map(Vec::len), Some(1));
     assert_eq!(fixture.spec_files(), before_files);
+}
+
+#[test]
+fn it_should_show_the_approved_amendment_in_spec_validate_after_a_spec_stale_approval() {
+    let project = Project::new("acme");
+    commit_marker(project.dir());
+    let premise = json!({
+        "text": "t",
+        "kind": "business",
+        "work_item": W1,
+        "status": "confirmed",
+        "confirmed_by": {
+            "by": "person:ana",
+            "question": "Is it right?",
+            "answer": "Yes, it is.",
+        },
+    });
+    forge(
+        &project,
+        agent_author(),
+        vec![
+            node_item(W1, "work-item", work_item_data("t")),
+            node_item(BUSINESS_PREMISE, "premise", premise),
+            node_item(DIVERGENCE, "divergence", spec_stale_data("emenda-01")),
+        ],
+    );
+    let spec_dir = project.dir().join(".omhl/specs").join(FOLDER);
+    fs::create_dir_all(&spec_dir).expect("spec dir is created");
+    fs::write(
+        spec_dir.join("parte-01.md"),
+        [
+            "## Objetivo",
+            "",
+            "Permitir o login.",
+            "",
+            "## Diretivas e premissas aplicáveis",
+            "",
+            "- premises.login-rule",
+            "",
+            "## Comportamentos",
+            "",
+            "- CMP-001: o sistema autentica o usuário.",
+            "",
+            "## Critérios de aceitação",
+            "",
+            "- CA-001: login válido devolve sessão.",
+            "",
+            "## Fora de escopo",
+            "",
+            "Logout.",
+            "",
+        ]
+        .join("\n"),
+    )
+    .expect("parte-01.md is written");
+    fs::write(
+        spec_dir.join("emenda-01.md"),
+        format!("{}\n", amendment_for(DIVERGENCE).join("\n")),
+    )
+    .expect("emenda-01.md is written");
+
+    let (code, out, err) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "spec", "validate", W1],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(err, "");
+    assert_eq!(
+        json_line(&out),
+        json!({
+            "ok": true,
+            "parts": ["parte-01.md"],
+            "amendments": [{
+                "name": "emenda-01.md",
+                "state": "approved",
+                "violations": [],
+            }],
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_an_amendment_approval_when_the_spec_folder_is_missing() {
+    let fixture = AmendmentFixture::new();
+    fs::remove_dir_all(fixture.repo.path().join(".omhl/specs").join(FOLDER))
+        .expect("spec folder is removed");
+    let before = fixture.head();
+
+    let error = fixture
+        .app
+        .append_as_user(json!({ "items": [fixture.approval("emenda-01")] }))
+        .expect_err("missing spec folder is refused");
+    let after = fixture.head();
+
+    assert_eq!(
+        error,
+        json!({
+            "error": {
+                "code": "amendment-invalid",
+                "message": "the amendment file does not exist in the spec folder of the work item",
+                "details": [{
+                    "path": "/items/0/body/data/amendment",
+                    "code": "amendment-not-found",
+                    "message": "the amendment file does not exist in the spec folder of the work item",
+                }],
+            }
+        })
+    );
+    assert_eq!(after, before);
 }

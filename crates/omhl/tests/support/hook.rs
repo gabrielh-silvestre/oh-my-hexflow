@@ -38,6 +38,21 @@ pub fn bash_call_with(tool_input: &Value, agent_type: Option<&str>) -> String {
     event.to_string()
 }
 
+/// PreToolUse hook payload for any tool (`Write`, `Edit`, `Bash`, etc.).
+pub fn pre_tool_use(tool: &str, cwd: Option<&Path>, tool_input: &Value) -> String {
+    let mut event = json!({
+        "session_id": "s1",
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": tool_input,
+    });
+    if let Some(cwd) = cwd {
+        event["cwd"] = json!(cwd);
+    }
+
+    event.to_string()
+}
+
 pub fn run_agent_role_in(plugin_root: &Path, stdin: &str) -> Child {
     omhl(&["hook", "agent-role"])
         .env("CLAUDE_PLUGIN_ROOT", plugin_root)
