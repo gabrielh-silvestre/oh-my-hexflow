@@ -3,8 +3,12 @@ use crate::support;
 use std::fs;
 
 use serde_json::{Value, json};
+use support::agent_author;
 use support::appfx::AppFixture;
-use support::omhl::{premise_data, pull_request_data, work_item_data};
+use support::forge::forge;
+use support::inproc::run_inproc;
+use support::omhl::{check_data, node_item, premise_data, pull_request_data, work_item_data};
+use support::project::Project;
 
 const HEADER: &str = "<!-- omhl: generated file, do not edit -->";
 const PROJECTION: &str = ".omhl/projection";
@@ -266,4 +270,408 @@ fn it_should_exclude_retired_nodes() {
     let text = projected_file(&fx, FILE_A);
     assert!(text.contains("### premises.p1"));
     assert!(!text.contains("premises.p2"));
+}
+
+#[test]
+fn it_should_exclude_a_relation_with_a_retired_endpoint() {
+    let fx = AppFixture::new();
+    add_work_item(&fx, WORK_ITEM_A, "First");
+    add_premise(&fx, "premises.p1", "Answer.", WORK_ITEM_A);
+    add(
+        &fx,
+        "gaps.g1",
+        "gap",
+        &json!({
+            "question": "Which rule?",
+            "context": "Need a rule.",
+            "work_item": WORK_ITEM_A,
+            "kind": "business",
+        }),
+    );
+    fx.append_as_user(json!({
+        "items": [{
+            "body": {
+                "kind": "relation",
+                "relation_type": "answers",
+                "from": "premises.p1",
+                "to": "gaps.g1",
+            }
+        }]
+    }))
+    .expect("the relation is appended");
+    retire(&fx, "gaps.g1");
+
+    projected(&fx);
+
+    let text = projected_file(&fx, FILE_A);
+    assert!(!text.contains("## Relations"), "{text}");
+    assert!(!text.contains("gaps.g1"), "{text}");
+}
+
+#[test]
+fn it_should_write_work_item_sections_in_documented_order() {
+    let fx = AppFixture::new();
+    add_work_item(&fx, WORK_ITEM_A, "First");
+    add_premise(&fx, "premises.p1", "Main.", WORK_ITEM_A);
+    add(
+        &fx,
+        "decisions.d1",
+        "decision",
+        &json!({
+            "text": "Decided.",
+            "evidence": [{ "source": "docs/a.md", "summary": "Doc." }],
+            "work_item": WORK_ITEM_A,
+        }),
+    );
+    add(
+        &fx,
+        "premises.p2",
+        "premise",
+        &json!({
+            "text": "Late.",
+            "status": "assumed",
+            "kind": "business",
+            "origin": "late",
+            "work_item": WORK_ITEM_A,
+        }),
+    );
+    add(
+        &fx,
+        "gaps.g1",
+        "gap",
+        &json!({
+            "question": "Which rule?",
+            "context": "Need a rule.",
+            "work_item": WORK_ITEM_A,
+            "kind": "business",
+        }),
+    );
+    add(
+        &fx,
+        "divergences.div1",
+        "divergence",
+        &json!({
+            "source_ref": "spec#ac-1",
+            "kind": "missing",
+            "text": "Missing.",
+            "evidence": [{ "source": "spec.md", "summary": "Spec." }],
+            "resolution": "open",
+            "work_item": WORK_ITEM_A,
+        }),
+    );
+    fx.append_as_user(json!({
+        "items": [{
+            "body": {
+                "kind": "relation",
+                "relation_type": "answers",
+                "from": "premises.p1",
+                "to": "gaps.g1",
+            }
+        }]
+    }))
+    .expect("the relation is appended");
+
+    projected(&fx);
+
+    let text = projected_file(&fx, FILE_A);
+    assert_eq!(
+        text,
+        r#"<!-- omhl: generated file, do not edit -->
+# First
+
+- id: work-items.a
+- type: work-item
+- status: open
+
+## Premises
+
+### premises.p1
+
+- status: "assumed"
+- text: "Main."
+
+## Late premises
+
+### premises.p2
+
+- kind: "business"
+- origin: "late"
+- status: "assumed"
+- text: "Late."
+
+## Decisions
+
+### decisions.d1
+
+- evidence:
+```json
+[
+  {
+    "source": "docs/a.md",
+    "summary": "Doc."
+  }
+]
+```
+- text: "Decided."
+
+## Gaps
+
+### gaps.g1
+
+- context: "Need a rule."
+- kind: "business"
+- question: "Which rule?"
+
+## Divergences
+
+### divergences.div1
+
+- evidence:
+```json
+[
+  {
+    "source": "spec.md",
+    "summary": "Spec."
+  }
+]
+```
+- kind: "missing"
+- resolution: "open"
+- source_ref: "spec#ac-1"
+- text: "Missing."
+
+## Relations
+
+- answers: premises.p1 -> gaps.g1
+"#
+    );
+}
+
+#[test]
+fn it_should_keep_premises_of_a_closed_work_item() {
+    let project = Project::new("acme");
+    let items = vec![
+        node_item(
+            WORK_ITEM_A,
+            "work-item",
+            json!({
+                "title": "Closed",
+                "status": "closed",
+                "gate": {
+                    "name": "delivery-gate",
+                    "passed": true,
+                    "chain_head_seq": 1,
+                    "snapshot": { "kind": "git-commit", "id": "c81d0e5b7a4f92336e1d8b05a7f4c29e60b13d58" },
+                },
+            }),
+        ),
+        node_item(
+            "premises.p1",
+            "premise",
+            premise_data("Kept.", Some(WORK_ITEM_A)),
+        ),
+    ];
+    forge(&project, agent_author(), items);
+
+    let run = run_inproc(&project, &["project"], "");
+
+    assert_eq!(run.stderr, "");
+    let text = fs::read_to_string(project.dir().join(PROJECTION).join(FILE_A))
+        .expect("closed work-item file is written");
+    assert!(text.contains("### premises.p1"), "{text}");
+}
+
+#[test]
+fn it_should_truncate_a_projected_file_over_256_kib_with_the_marker_and_keep_main_premises() {
+    let fx = AppFixture::new();
+    add_work_item(&fx, WORK_ITEM_A, "First");
+    add_premise(&fx, "premises.p1", "Main premise.", WORK_ITEM_A);
+    let big_text = "x".repeat(2_000);
+    let evidence = vec![json!({ "source": "docs", "summary": big_text }); 6];
+    let batch: Vec<Value> = (1..=25)
+        .map(|n| {
+            json!({
+                "body": {
+                    "kind": "node",
+                    "id": format!("decisions.d{n:02}"),
+                    "type": "decision",
+                    "data": {
+                        "text": big_text,
+                        "evidence": evidence,
+                        "work_item": WORK_ITEM_A,
+                    },
+                }
+            })
+        })
+        .collect();
+    fx.append_as_user(json!({ "items": batch }))
+        .expect("decisions batch is appended");
+
+    projected(&fx);
+
+    let text = projected_file(&fx, FILE_A);
+    assert!(text.len() <= 256 * 1024, "len={}", text.len());
+    assert!(text.ends_with("<!-- omhl: truncated -->\n"), "{text}");
+    assert!(text.contains("### premises.p1"), "{text}");
+}
+
+#[test]
+fn it_should_refuse_a_hand_written_gitignore_as_not_generated() {
+    let fx = AppFixture::new();
+    fx.ext()
+        .file(&format!("{PROJECTION}/.gitignore"), "my rules\n");
+
+    let error = refused(&fx);
+
+    assert_eq!(
+        error,
+        json!({
+            "error": {
+                "code": "projection-failed",
+                "message": "the projection could not be written",
+                "details": [{
+                    "path": ".omhl/projection/.gitignore",
+                    "code": "not-generated",
+                    "message": "the file was not generated by omhl",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_more_than_1100_entries_in_the_projection_directory() {
+    let fx = AppFixture::new();
+    for index in 0..1_101 {
+        fx.ext().file(&format!("{PROJECTION}/e{index:04}.txt"), "");
+    }
+
+    let error = refused(&fx);
+
+    assert_eq!(
+        error,
+        json!({
+            "error": {
+                "code": "projection-failed",
+                "message": "the projection could not be written",
+                "details": [{
+                    "path": ".omhl/projection",
+                    "code": "too-many-entries",
+                    "message": "the projection directory cannot be listed",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_to_project_more_than_one_thousand_work_items() {
+    let fx = AppFixture::new();
+    let items: Vec<Value> = (0..1_001)
+        .map(|index| {
+            json!({
+                "body": {
+                    "kind": "node",
+                    "id": format!("work-items.w{index:04}"),
+                    "type": "work-item",
+                    "data": work_item_data(&format!("Work {index:04}")),
+                }
+            })
+        })
+        .collect();
+    items.chunks(50).for_each(|batch| {
+        fx.append_as_user(json!({ "items": batch }))
+            .expect("the work-item batch is appended");
+    });
+
+    let error = refused(&fx);
+
+    assert_eq!(
+        error,
+        json!({
+            "error": {
+                "code": "projection-failed",
+                "message": "the projection could not be written",
+                "details": [{
+                    "path": ".omhl/projection",
+                    "code": "too-many-work-items",
+                    "message": "there are more work items than the projection allows",
+                }],
+            }
+        })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn it_should_write_projected_files_as_read_only_0444() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = AppFixture::new();
+    add_work_item(&fx, WORK_ITEM_A, "First");
+
+    projected(&fx);
+
+    let mode = fs::metadata(fx.ext().root().join(PROJECTION).join(FILE_A))
+        .expect("projected file metadata is readable")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o444);
+}
+
+#[test]
+fn it_should_exclude_checks_and_guidelines() {
+    let fx = AppFixture::new();
+    add_work_item(&fx, WORK_ITEM_A, "First");
+    add(
+        &fx,
+        "checks.c1",
+        "check",
+        &check_data("before-commit", "Run c1.", true),
+    );
+    add(
+        &fx,
+        "guidelines.g1",
+        "guideline",
+        &json!({
+            "text": "Guideline.",
+            "kind": "business",
+            "confirmed_by": { "by": "person:ana", "question": "Adopt?", "answer": "Yes." },
+        }),
+    );
+
+    let report = projected(&fx);
+
+    assert_eq!(report["written"], json!([FILE_A]));
+    let text = projected_file(&fx, FILE_A);
+    assert!(!text.contains("checks.c1"), "{text}");
+    assert!(!text.contains("guidelines.g1"), "{text}");
+}
+
+#[test]
+fn it_should_exclude_a_shadowed_node_from_the_projection() {
+    let project = Project::new("acme");
+    let items = vec![
+        node_item(WORK_ITEM_A, "work-item", work_item_data("First")),
+        node_item(
+            "checks.run-tests",
+            "premise",
+            premise_data("Shadowed.", Some(WORK_ITEM_A)),
+        ),
+        node_item(
+            "premises.kept",
+            "premise",
+            premise_data("Kept.", Some(WORK_ITEM_A)),
+        ),
+    ];
+    forge(&project, agent_author(), items);
+
+    let run = run_inproc(&project, &["project"], "");
+
+    assert_eq!(run.stderr, "");
+    let text = fs::read_to_string(project.dir().join(PROJECTION).join(FILE_A))
+        .expect("work-item file is written");
+    assert!(text.contains("### premises.kept"), "{text}");
+    assert!(!text.contains("### checks.run-tests"), "{text}");
 }
