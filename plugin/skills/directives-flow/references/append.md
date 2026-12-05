@@ -8,7 +8,7 @@
 
 ## When to use
 
-To record in the project database: work item, premise, gap, divergence, guideline and relation. It is the only generic write command; the records that have their own command (`omhl attest`, `omhl guideline retire`) do not go through here. Under Claude Code the CLI records `agent: "claude"`. The guard refuses the whole request if an item breaks a rule: nothing is recorded halfway.
+To record in the project database: work item, premise, gap, divergence, decision, guideline and relation. It is the only generic write command; the records that have their own command (`omhl attest`, `omhl guideline retire`) do not go through here. Under Claude Code the CLI records `agent: "claude"`. The guard refuses the whole request if an item breaks a rule: nothing is recorded halfway.
 
 ## Inputs
 

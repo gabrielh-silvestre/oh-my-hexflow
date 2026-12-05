@@ -322,6 +322,21 @@ fn it_should_refuse_a_change_from_feat_to_chore_and_keep_the_recorded_type() {
 }
 
 #[test]
+fn it_should_accept_a_change_from_feat_to_chore_with_owner_override() {
+    let repo = repo_on_develop();
+    let fixture = fixture_for(&repo);
+    let base = open(&fixture, W1, &work_item_with_type("Ship it", "feat"));
+    let mut item = node(W1, "work-item", &work_item_with_type("Ship it", "chore"));
+    item["base"] = json!(base);
+
+    fixture
+        .append_as_owner(json!({ "items": [item] }))
+        .expect("the owner override accepts a loosening type change");
+
+    assert_eq!(type_of(&fixture, W1), json!("chore"));
+}
+
+#[test]
 fn it_should_allow_a_change_from_chore_to_feat_and_from_feat_to_fix() {
     let repo = repo_on_develop();
     let fixture = fixture_for(&repo);
