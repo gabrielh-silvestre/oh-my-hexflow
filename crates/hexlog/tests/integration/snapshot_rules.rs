@@ -287,3 +287,23 @@ fn it_should_still_verify_a_database_written_before_the_git_tree_kind_existed() 
     assert_eq!(after.total_records, 3);
     assert!(after.breaks.is_empty());
 }
+
+#[test]
+fn it_should_return_data_snapshot_and_external_id_when_getting_a_node() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    let item = with_external(
+        with_snapshot(
+            node("a.one", "strict-note", json!({"text": "hello"})),
+            commit('a'),
+        ),
+        "ext-1",
+    );
+    hexlog.append(&request("acme", None, vec![item])).unwrap();
+
+    let view = hexlog.get(&tenant("acme"), &sid("a.one")).unwrap().unwrap();
+
+    assert_eq!(view.data, json!({"text": "hello"}));
+    assert_eq!(view.snapshot, Some(commit('a')));
+    assert_eq!(view.external_id, Some(ExternalId::parse("ext-1").unwrap()));
+}
