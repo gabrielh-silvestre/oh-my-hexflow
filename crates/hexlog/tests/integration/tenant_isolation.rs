@@ -190,3 +190,59 @@ fn it_should_isolate_get_and_lineage_reads_by_tenant() {
     assert_eq!(foreign_revisions, Vec::new());
     assert_eq!(own_node.unwrap().record_id, beta_id);
 }
+
+#[test]
+fn it_should_verify_each_tenant_against_only_its_own_batches() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    hexlog.ensure_tenant(&tenant("beta")).unwrap();
+    hexlog
+        .append(&request(
+            "acme",
+            Some("k1"),
+            vec![
+                node("a.one", "note", json!({})),
+                node("a.two", "note", json!({})),
+            ],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "acme",
+            Some("k2"),
+            vec![node("a.three", "note", json!({}))],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "acme",
+            Some("k3"),
+            vec![node("a.four", "note", json!({}))],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "beta",
+            Some("k1"),
+            vec![node("b.one", "note", json!({}))],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "beta",
+            Some("k2"),
+            vec![
+                node("b.two", "note", json!({})),
+                node("b.three", "note", json!({})),
+            ],
+        ))
+        .unwrap();
+
+    let acme_report = hexlog.verify_chain(&tenant("acme"), None).unwrap();
+    let beta_report = hexlog.verify_chain(&tenant("beta"), None).unwrap();
+
+    assert!(acme_report.ok);
+    assert_eq!(acme_report.total_records, 4);
+    assert!(beta_report.ok);
+    assert_eq!(beta_report.total_records, 3);
+}

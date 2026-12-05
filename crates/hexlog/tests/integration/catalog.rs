@@ -1,11 +1,29 @@
+use crate::support;
+
 use std::sync::mpsc;
 use std::time::Duration;
 
-use hexlog::{Catalog, DataViolation, TypeDef, TypeName};
+use hexlog::chain::{canonical, sha256hex};
+use hexlog::{
+    Catalog, DataViolation, ErrorCode, RelationTypeDef, RelationTypeName, TypeDef, TypeName,
+};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use support::{
+    Harness, append_one, assert_refusal, node, on_small_stack, relation, relation_query, request,
+    sid, tenant,
+};
 
 fn type_name(text: &str) -> TypeName {
     TypeName::parse(text).unwrap()
+}
+
+fn relation_name(text: &str) -> RelationTypeName {
+    RelationTypeName::parse(text).unwrap()
+}
+
+fn hash_of(document: &Value) -> String {
+    sha256hex(&canonical(document).unwrap()).as_str().to_owned()
 }
 
 fn type_def(name: &str, schema: Value) -> TypeDef {
@@ -13,6 +31,16 @@ fn type_def(name: &str, schema: Value) -> TypeDef {
         name: type_name(name),
         schema,
         requires_snapshot: false,
+        equivalent: None,
+    }
+}
+
+fn relation_def(name: &str) -> RelationTypeDef {
+    RelationTypeDef {
+        name: relation_name(name),
+        from: None,
+        to: None,
+        acyclic: false,
         equivalent: None,
     }
 }
@@ -84,4 +112,287 @@ fn it_should_validate_a_shared_ref_dag_in_polynomial_time() {
     assert!(all_of_valid.is_empty());
     assert_eq!(all_of_invalid, pairs(&[("/v", "minimum")]));
     assert_eq!(any_of_invalid, pairs(&[("/v", "any-of")]));
+}
+
+#[test]
+fn it_should_expose_type_definitions_through_an_opened_hexlog() {
+    let harness = Harness::new();
+    let strict_schema = json!({"type": "object", "properties": {"a": {"type": "string"}}});
+    let catalog = Catalog::new(
+        vec![
+            TypeDef {
+                name: type_name("strict"),
+                schema: strict_schema.clone(),
+                requires_snapshot: true,
+                equivalent: None,
+            },
+            type_def("plain", json!({"type": "object"})),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+
+    let hexlog = harness.open_with(&harness.config(), catalog);
+    let exposed = hexlog.catalog();
+    let observed = (
+        exposed
+            .type_def(&type_name("strict"))
+            .unwrap()
+            .requires_snapshot,
+        exposed
+            .type_def(&type_name("plain"))
+            .unwrap()
+            .requires_snapshot,
+        exposed
+            .type_hash(&type_name("strict"))
+            .map(|hash| hash.as_str().to_owned()),
+        exposed.type_hash(&type_name("missing")).cloned(),
+    );
+
+    assert_eq!(
+        observed,
+        (
+            true,
+            false,
+            Some(hash_of(
+                &json!({"name": "strict", "schema": strict_schema, "requires_snapshot": true})
+            )),
+            None,
+        )
+    );
+}
+
+#[test]
+fn it_should_expose_relation_type_definitions_through_an_opened_hexlog() {
+    let harness = Harness::new();
+    let catalog = Catalog::new(
+        vec![type_def("strict", json!({"type": "object"}))],
+        vec![
+            RelationTypeDef {
+                name: relation_name("after"),
+                from: Some(vec![type_name("strict")]),
+                to: None,
+                acyclic: true,
+                equivalent: None,
+            },
+            relation_def("links"),
+        ],
+    )
+    .unwrap();
+
+    let hexlog = harness.open_with(&harness.config(), catalog);
+    let exposed = hexlog.catalog();
+    let observed = (
+        exposed
+            .relation_type_def(&relation_name("after"))
+            .unwrap()
+            .acyclic,
+        exposed
+            .relation_type_def(&relation_name("links"))
+            .unwrap()
+            .acyclic,
+        exposed
+            .relation_type_hash(&relation_name("after"))
+            .map(|hash| hash.as_str().to_owned()),
+        exposed
+            .relation_type_hash(&relation_name("missing"))
+            .cloned(),
+    );
+
+    assert_eq!(
+        observed,
+        (
+            true,
+            false,
+            Some(hash_of(
+                &json!({"name": "after", "from": ["strict"], "acyclic": true})
+            )),
+            None,
+        )
+    );
+}
+
+#[derive(Deserialize)]
+struct JsonCatalog {
+    types: Vec<TypeDef>,
+    relations: Vec<RelationTypeDef>,
+}
+
+fn catalog_from_json(raw: &str) -> Catalog {
+    let model: JsonCatalog = serde_json::from_str(raw).unwrap();
+    Catalog::new(model.types, model.relations).unwrap()
+}
+
+#[test]
+fn it_should_enforce_requires_snapshot_loaded_from_json_definitions() {
+    let harness = Harness::new();
+    let catalog = catalog_from_json(
+        r#"{
+          "types": [
+            {"name": "strict-note", "schema": {"type": "object"}, "requires_snapshot": true}
+          ],
+          "relations": []
+        }"#,
+    );
+    let mut hexlog = harness.open_acme_with(&harness.config(), catalog);
+
+    let error = hexlog
+        .append(&request(
+            "acme",
+            None,
+            vec![node("a.one", "strict-note", json!({}))],
+        ))
+        .unwrap_err();
+
+    assert_refusal(
+        &error,
+        ErrorCode::InvalidRecord,
+        "snapshot-required",
+        "/items/0/snapshot",
+    );
+}
+
+#[test]
+fn it_should_enforce_endpoint_type_constraints_loaded_from_json_definitions() {
+    let harness = Harness::new();
+    let catalog = catalog_from_json(
+        r#"{
+          "types": [
+            {"name": "note", "schema": {"type": "object"}},
+            {"name": "task", "schema": {"type": "object"}}
+          ],
+          "relations": [
+            {"name": "after", "from": ["note"], "acyclic": true, "equivalent": null}
+          ]
+        }"#,
+    );
+    let mut hexlog = harness.open_acme_with(&harness.config(), catalog);
+    append_one(&mut hexlog, node("a.task", "task", json!({})));
+    append_one(&mut hexlog, node("a.note", "note", json!({})));
+
+    let error = hexlog
+        .append(&request(
+            "acme",
+            None,
+            vec![relation("after", "a.task", "a.note")],
+        ))
+        .unwrap_err();
+
+    assert_refusal(
+        &error,
+        ErrorCode::InvalidRecord,
+        "endpoint-type",
+        "/items/0/body/from",
+    );
+}
+
+#[test]
+fn it_should_accept_endpoints_of_any_type_when_relation_lists_are_null() {
+    let harness = Harness::new();
+    let catalog = catalog_from_json(
+        r#"{
+          "types": [
+            {"name": "note", "schema": {"type": "object"}},
+            {"name": "task", "schema": {"type": "object"}}
+          ],
+          "relations": [
+            {"name": "links", "from": null, "to": null, "equivalent": null}
+          ]
+        }"#,
+    );
+    let mut hexlog = harness.open_acme_with(&harness.config(), catalog);
+    append_one(&mut hexlog, node("a.note", "note", json!({})));
+    append_one(&mut hexlog, node("a.task", "task", json!({})));
+
+    append_one(&mut hexlog, relation("links", "a.note", "a.task"));
+
+    let stored = hexlog
+        .relations(&tenant("acme"), &relation_query())
+        .unwrap();
+    let endpoints: Vec<(&str, &str)> = stored
+        .iter()
+        .map(|view| (view.from.as_str(), view.to.as_str()))
+        .collect();
+    assert_eq!(endpoints, [("a.note", "a.task")]);
+}
+
+#[test]
+fn it_should_iterate_over_every_type_definition_of_the_catalog() {
+    let harness = Harness::new();
+    let types = ["alpha", "beta", "gamma"]
+        .into_iter()
+        .map(|name| type_def(name, json!({"type": "object"})))
+        .collect();
+    let catalog = Catalog::new(types, Vec::new()).unwrap();
+    let hexlog = harness.open_with(&harness.config(), catalog);
+
+    let mut names: Vec<&str> = hexlog
+        .catalog()
+        .type_defs()
+        .map(|def| def.name.as_str())
+        .collect();
+    names.sort_unstable();
+
+    assert_eq!(names, ["alpha", "beta", "gamma"]);
+}
+
+#[test]
+fn it_should_write_a_node_and_a_relation_whose_type_and_relation_type_share_a_name() {
+    let harness = Harness::new();
+    let catalog = Catalog::new(
+        vec![type_def("same", json!({"type": "object"}))],
+        vec![relation_def("same")],
+    )
+    .unwrap();
+    let mut hexlog = harness.open_acme_with(&harness.config(), catalog);
+    append_one(&mut hexlog, node("a.one", "same", json!({})));
+    append_one(&mut hexlog, node("a.two", "same", json!({})));
+
+    append_one(&mut hexlog, relation("same", "a.one", "a.two"));
+
+    let found_node = hexlog.get(&tenant("acme"), &sid("a.one")).unwrap().unwrap();
+    let found_relations = hexlog
+        .relations(&tenant("acme"), &relation_query())
+        .unwrap();
+    let endpoints: Vec<(&str, &str)> = found_relations
+        .iter()
+        .map(|view| (view.from.as_str(), view.to.as_str()))
+        .collect();
+    assert_eq!(found_node.type_name.as_str(), "same");
+    assert_eq!(endpoints, [("a.one", "a.two")]);
+}
+
+#[test]
+fn it_should_refuse_a_ref_chain_deeper_than_1024_with_max_depth_exceeded() {
+    let error = on_small_stack(|| {
+        let mut defs = Map::new();
+        defs.insert("d0".to_owned(), json!({"type": "integer"}));
+        for level in 1..1_050 {
+            let target = format!("#/$defs/d{}", level - 1);
+            defs.insert(format!("d{level}"), json!({"$ref": target}));
+        }
+        let schema = json!({
+            "type": "object",
+            "properties": {"v": {"$ref": "#/$defs/d1049"}},
+            "$defs": defs
+        });
+        let catalog = Catalog::new(vec![type_def("t", schema)], vec![]).unwrap();
+        let harness = Harness::new();
+        let mut hexlog = harness.open_acme_with(&harness.config(), catalog);
+
+        hexlog
+            .append(&request(
+                "acme",
+                None,
+                vec![node("a.one", "t", json!({"v": 1}))],
+            ))
+            .unwrap_err()
+    });
+
+    assert_refusal(
+        &error,
+        ErrorCode::InvalidRecord,
+        "max-depth-exceeded",
+        "/items/0/body/data",
+    );
 }

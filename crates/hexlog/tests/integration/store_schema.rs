@@ -1,99 +1,14 @@
-use std::path::Path;
 use std::time::Duration;
 
-use futures_executor::block_on;
 use hexlog::{Config, Deps, ErrorCode, Hexlog, IdGenerator};
 use serde_json::json;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
-use sqlx::{Connection, Row};
 use uuid::Uuid;
 
 use crate::support;
 use support::catalog::reference_catalog;
-use support::{Harness, assert_refusal, node, request, revise, tenant};
+use support::{Harness, Raw, append_one, assert_refusal, node, request, revise, sid, tenant};
 
-const INSERT_RECORD: &str = "INSERT INTO records \
-    (tenant, seq, id, prev_hash, hash, body, at, type, lineage_kind, lineage_key, retired, revises, def_hash) \
-    VALUES (?, ?, ?, ?, ?, '{}', '2026-11-07T12:00:00.000Z', 'note', 'node', ?, 0, ?, ?)";
-
-struct Raw {
-    conn: SqliteConnection,
-}
-
-impl Raw {
-    fn open(path: &Path) -> Raw {
-        let options = SqliteConnectOptions::new()
-            .filename(path)
-            .foreign_keys(true);
-        Raw {
-            conn: block_on(SqliteConnection::connect_with(&options)).expect("raw connection opens"),
-        }
-    }
-
-    fn create(path: &Path) -> Raw {
-        let options = SqliteConnectOptions::new()
-            .filename(path)
-            .create_if_missing(true);
-        Raw {
-            conn: block_on(SqliteConnection::connect_with(&options))
-                .expect("raw connection creates"),
-        }
-    }
-
-    fn close(self) {
-        block_on(self.conn.close()).expect("raw connection closes");
-    }
-
-    fn run(&mut self, sql: &'static str) -> Result<(), sqlx::Error> {
-        block_on(sqlx::raw_sql(sql).execute(&mut self.conn)).map(|_| ())
-    }
-
-    fn journal_mode(&mut self) -> String {
-        block_on(sqlx::query_scalar::<_, String>("PRAGMA journal_mode").fetch_one(&mut self.conn))
-            .expect("journal_mode reads")
-    }
-
-    fn record_row(&mut self, tenant: &str, seq: i64) -> (String, String) {
-        let row = block_on(
-            sqlx::query("SELECT hash, def_hash FROM records WHERE tenant = ? AND seq = ?")
-                .bind(tenant)
-                .bind(seq)
-                .fetch_one(&mut self.conn),
-        )
-        .expect("record row exists");
-        (
-            row.try_get::<String, _>(0).expect("hash"),
-            row.try_get::<String, _>(1).expect("def_hash"),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn insert_record(
-        &mut self,
-        tenant: &str,
-        seq: i64,
-        id: &str,
-        prev_hash: &str,
-        hash: &str,
-        lineage_key: &str,
-        revises: Option<&str>,
-        def_hash: &str,
-    ) -> Result<(), sqlx::Error> {
-        block_on(
-            sqlx::query(INSERT_RECORD)
-                .bind(tenant)
-                .bind(seq)
-                .bind(id)
-                .bind(prev_hash)
-                .bind(hash)
-                .bind(lineage_key)
-                .bind(revises)
-                .bind(def_hash)
-                .execute(&mut self.conn),
-        )
-        .map(|_| ())
-    }
-}
+const REOPEN_ROUNDS: u64 = 100;
 
 fn db_failure<T>(result: Result<T, sqlx::Error>) -> sqlx::Error {
     match result {
@@ -412,4 +327,112 @@ fn it_should_refuse_a_database_with_user_version_1_and_no_tables() {
         .unwrap();
 
     assert_refusal(&error, ErrorCode::StoreError, "schema-missing", "");
+}
+
+#[test]
+fn it_should_report_busy_when_another_connection_holds_the_write_lock() {
+    let harness = Harness::new();
+    let config = Config {
+        busy_timeout: Duration::from_millis(50),
+        ..harness.config()
+    };
+    let mut hexlog = harness.open_acme_with(&config, reference_catalog());
+    append_one(&mut hexlog, node("a.one", "note", json!({})));
+    let mut holder = Raw::open(&harness.db_path());
+    holder.run("BEGIN IMMEDIATE").unwrap();
+
+    let error = hexlog
+        .append(&request(
+            "acme",
+            None,
+            vec![node("a.two", "note", json!({}))],
+        ))
+        .unwrap_err();
+    holder.run("ROLLBACK").unwrap();
+
+    assert_refusal(&error, ErrorCode::Busy, "busy", "");
+    assert_eq!(hexlog.chain_head(&tenant("acme")).unwrap().seq, 1);
+}
+
+#[test]
+fn it_should_accept_a_new_write_after_a_non_constraint_error() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    append_one(&mut hexlog, node("a.one", "note", json!({})));
+    let mut raw = Raw::open(&harness.db_path());
+    raw.run("ALTER TABLE batches RENAME TO batches_gone")
+        .unwrap();
+
+    let error = hexlog
+        .append(&request(
+            "acme",
+            Some("k1"),
+            vec![node("a.two", "note", json!({}))],
+        ))
+        .unwrap_err();
+    raw.run("ALTER TABLE batches_gone RENAME TO batches")
+        .unwrap();
+    let outcome = hexlog
+        .append(&request(
+            "acme",
+            Some("k1"),
+            vec![node("a.two", "note", json!({}))],
+        ))
+        .unwrap();
+
+    assert_refusal(&error, ErrorCode::StoreError, "1", "");
+    assert_eq!(outcome.chain_head.seq, 2);
+    assert_eq!(hexlog.chain_head(&tenant("acme")).unwrap().seq, 2);
+}
+
+#[test]
+fn it_should_refuse_a_typed_read_when_a_stored_row_has_a_corrupt_value() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    append_one(&mut hexlog, node("a.one", "note", json!({})));
+    drop(hexlog);
+    let mut raw = Raw::open(&harness.db_path());
+    let (hash_one, _) = raw.record_row("acme", 1);
+    raw.insert_record(
+        "acme",
+        2,
+        "acme:0192a000-0000-7000-8000-000000000099",
+        &hash_one,
+        "ZZ",
+        "a.corrupt",
+        None,
+        "ZZ",
+    )
+    .unwrap();
+    raw.close();
+    let mut reopened = harness.open();
+
+    let error = reopened
+        .get(&tenant("acme"), &sid("a.corrupt"))
+        .unwrap_err();
+
+    assert_refusal(&error, ErrorCode::StoreError, "corrupt-row", "");
+}
+
+#[test]
+fn it_should_reopen_the_same_database_repeatedly_without_a_lock_error() {
+    let harness = Harness::new();
+    let config = Config {
+        busy_timeout: Duration::from_millis(50),
+        ..harness.config()
+    };
+    drop(harness.open_acme_with(&config, reference_catalog()));
+
+    for round in 0..REOPEN_ROUNDS {
+        let mut hexlog = harness.open_with(&config, reference_catalog());
+        append_one(
+            &mut hexlog,
+            node(&format!("item.n{round}"), "note", json!({})),
+        );
+    }
+
+    let mut last = harness.open_with(&config, reference_catalog());
+    let head_seq = last.chain_head(&tenant("acme")).unwrap().seq;
+
+    assert_eq!(head_seq, REOPEN_ROUNDS);
 }
