@@ -282,6 +282,46 @@ fn it_should_refuse_closing_a_work_item_through_append() {
 }
 
 #[test]
+fn it_should_refuse_a_work_item_carrying_abandonment() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let mut with_abandonment = work_item_data("Ship it");
+    with_abandonment["abandonment"] = json!({ "reason": "obsolete", "note": "replaced" });
+
+    let error = refusal(
+        &mut omhl,
+        vec![node_item("work-items.wi-1", "work-item", with_abandonment)],
+    );
+
+    assert_eq!(
+        error,
+        rule(RuleCode::UseCloseWorkItem, "/items/0/body/data/abandonment")
+    );
+}
+
+#[test]
+fn it_should_refuse_a_pull_request_carrying_delivery_failure() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let base = seed_pull_request(&mut omhl);
+    let mut with_failure = pull_request_data("Add gate");
+    with_failure["delivery_failure"] = json!({ "note": "reverted" });
+
+    let error = refusal(
+        &mut omhl,
+        vec![revision_item(PR_7, "pull-request", with_failure, &base)],
+    );
+
+    assert_eq!(
+        error,
+        rule(
+            RuleCode::UseCloseWorkItem,
+            "/items/0/body/data/delivery_failure"
+        )
+    );
+}
+
+#[test]
 fn it_should_accept_a_revision_that_keeps_the_work_item_open() {
     let harness = OmhlHarness::new(FakeProbe::failing());
     let mut omhl = harness.open();
@@ -632,6 +672,25 @@ fn it_should_refuse_a_premise_or_a_decision_linked_to_a_missing_work_item() {
     );
 }
 
+#[test]
+fn it_should_refuse_a_premise_whose_work_item_is_created_in_the_same_batch() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let work_item = node_item("work-items.wi-1", "work-item", work_item_data("Ship it"));
+    let premise = node_item(
+        "premises.p-1",
+        "premise",
+        premise_data("tests are fast", Some("work-items.wi-1")),
+    );
+
+    let error = refusal(&mut omhl, vec![work_item, premise]);
+
+    assert_eq!(
+        error,
+        rule(RuleCode::WorkItemNotFound, "/items/1/body/data/work_item")
+    );
+}
+
 fn gap_data(work_item: Option<&str>) -> Value {
     let mut data = json!({ "question": "Who deploys?", "context": "the spec does not say" });
     if let Some(id) = work_item {
@@ -891,6 +950,29 @@ fn it_should_refuse_an_attestation_whose_work_item_id_is_not_a_work_item() {
     let attestation = attestation_item(&snap('a'), RUN_TESTS, "decisions.d1");
 
     let error = refusal(&mut omhl, vec![attestation]);
+
+    assert_eq!(error, rule(RuleCode::WorkItemNotFound, WORK_ITEM_POINTER));
+}
+
+#[test]
+fn it_should_refuse_a_premise_whose_work_item_id_is_not_a_work_item() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    append_ok(
+        &mut omhl,
+        vec![node_item(
+            "decisions.d1",
+            "decision",
+            decision_data("use sqlite", None),
+        )],
+    );
+    let premise = node_item(
+        "premises.p-1",
+        "premise",
+        premise_data("tests are fast", Some("decisions.d1")),
+    );
+
+    let error = refusal(&mut omhl, vec![premise]);
 
     assert_eq!(error, rule(RuleCode::WorkItemNotFound, WORK_ITEM_POINTER));
 }

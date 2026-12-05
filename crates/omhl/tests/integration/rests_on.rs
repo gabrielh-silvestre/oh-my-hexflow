@@ -612,6 +612,7 @@ fn it_should_refuse_a_supersedes_cycle_with_cause_and_next_step() {
 
     let error = dispatch_refused(&mut app, &[relation_wire("supersedes", TARGET, SOURCE)]);
 
+    assert_eq!(error["error"]["code"], json!("CYCLE_REJECTED"));
     assert_eq!(has_cause_and_next_step(&error), (true, true));
 }
 
@@ -624,6 +625,7 @@ fn it_should_refuse_a_rests_on_to_a_missing_node_with_cause_and_next_step() {
 
     let error = dispatch_refused(&mut app, &[relation_wire("rests-on", SOURCE, TARGET)]);
 
+    assert_eq!(error["error"]["code"], json!("INVALID_RECORD"));
     assert_eq!(has_cause_and_next_step(&error), (true, true));
 }
 

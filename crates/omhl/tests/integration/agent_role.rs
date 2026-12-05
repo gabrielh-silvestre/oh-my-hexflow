@@ -355,6 +355,21 @@ fn it_should_accept_a_gap_with_kind_appended_by_omhl_analyst() {
 }
 
 #[test]
+fn it_should_refuse_a_confirmed_premise_appended_by_omhl_analyst() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let premise = node_item(
+        PREMISE,
+        "premise",
+        confirmed_technical_premise_data("person:ana"),
+    );
+
+    let code = refused_code(&mut omhl, role_author(ANALYST), vec![premise]);
+
+    assert_eq!(code, RECORD_FORBIDDEN);
+}
+
+#[test]
 fn it_should_refuse_a_work_item_appended_by_any_ported_role() {
     let harness = OmhlHarness::new(FakeProbe::failing());
     let mut omhl = harness.open();
