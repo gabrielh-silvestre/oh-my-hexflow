@@ -1,5 +1,6 @@
 use crate::support;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
 use std::sync::mpsc;
@@ -145,6 +146,19 @@ impl AmendmentFixture {
             .omhl()
             .chain_head(&acme())
             .expect("the chain head is read")
+    }
+
+    fn spec_files(&self) -> BTreeMap<String, Vec<u8>> {
+        let dir = self.repo.path().join(".omhl/specs").join(FOLDER);
+        fs::read_dir(&dir)
+            .expect("spec directory is readable")
+            .map(|entry| {
+                let entry = entry.expect("spec directory entry is readable");
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let bytes = fs::read(entry.path()).expect("spec file is readable");
+                (name, bytes)
+            })
+            .collect()
     }
 }
 
@@ -403,4 +417,19 @@ fn it_should_refuse_an_amendment_approval_when_the_amendment_cites_another_diver
         })
     );
     assert_eq!(after, before);
+}
+
+#[test]
+fn it_should_accept_a_spec_stale_amendment_approval_and_leave_a_frozen_spec_unchanged() {
+    let fixture = AmendmentFixture::new();
+    fixture.repo.git(&["branch", "feat/wi-w1__login"]);
+    let before_files = fixture.spec_files();
+
+    let response = fixture
+        .app
+        .append_as_user(json!({ "items": [fixture.approval("emenda-01")] }));
+
+    let accepted = response.expect("amendment approval is accepted");
+    assert_eq!(accepted["records"].as_array().map(Vec::len), Some(1));
+    assert_eq!(fixture.spec_files(), before_files);
 }
