@@ -6,9 +6,9 @@ use serde_json::json;
 use support::catalog::{catalog_of, reference_catalog};
 use support::tamper::Tamper;
 use support::{
-    DEFAULT_INSTANT, FixedClock, Harness, all, append_one, assert_fork_rejected, assert_refusal,
-    detail_pairs, nested_data, node, node_lineage, on_small_stack, page, request, retire, revise,
-    sid, tenant, ty, unused_record_id,
+    DEFAULT_INSTANT, FixedClock, Harness, Raw, all, append_one, assert_fork_rejected,
+    assert_refusal, detail_pairs, nested_data, node, node_lineage, on_small_stack, page, request,
+    retire, revise, sid, tenant, ty, unused_record_id,
 };
 
 #[test]
@@ -118,6 +118,46 @@ fn it_should_copy_type_and_def_hash_from_the_latest_record_when_retiring() {
         &["acme", "2"],
     );
     assert_eq!(stored, [format!("note {original_hash}")]);
+}
+
+#[test]
+fn it_should_copy_def_hash_from_the_latest_revision_when_retiring() {
+    let harness = Harness::new();
+    let original_hash = reference_catalog()
+        .type_hash(&ty("note"))
+        .unwrap()
+        .as_str()
+        .to_owned();
+    let mut hexlog = harness.open_acme();
+    let first = append_one(&mut hexlog, node("a.one", "note", json!({"text": "one"})));
+    drop(hexlog);
+    let revised_catalog = catalog_of(vec![(
+        "note",
+        json!({"type": "object", "description": "changed before revision"}),
+    )]);
+    let revised_hash = revised_catalog
+        .type_hash(&ty("note"))
+        .unwrap()
+        .as_str()
+        .to_owned();
+    let mut hexlog = harness.open_with(&harness.config(), revised_catalog);
+    let second = append_one(
+        &mut hexlog,
+        revise(node("a.one", "note", json!({"text": "two"})), &first),
+    );
+    drop(hexlog);
+    let retired_catalog = catalog_of(vec![(
+        "note",
+        json!({"type": "object", "description": "changed before retirement"}),
+    )]);
+    let mut hexlog = harness.open_with(&harness.config(), retired_catalog);
+
+    append_one(&mut hexlog, retire("a.one", &second));
+
+    drop(hexlog);
+    let (_, def_hash) = Raw::open(&harness.db_path()).record_row("acme", 3);
+    assert_ne!(revised_hash, original_hash);
+    assert_eq!(def_hash, revised_hash);
 }
 
 #[test]
@@ -489,6 +529,22 @@ fn it_should_fail_with_internal_and_write_nothing_when_the_clock_returns_a_malfo
 }
 
 #[test]
+fn it_should_fail_with_internal_and_create_no_tenant_when_the_clock_returns_a_malformed_instant() {
+    let mut harness = Harness::new();
+    harness.clock = FixedClock::at("2026-11-07 12:00:00");
+    let mut hexlog = harness.open();
+
+    let error = hexlog.ensure_tenant(&tenant("acme")).unwrap_err();
+
+    drop(hexlog);
+    harness.clock = FixedClock::default();
+    let mut reopened = harness.open();
+    let info = reopened.ensure_tenant(&tenant("acme")).unwrap();
+    assert_refusal(&error, ErrorCode::Internal, "clock-format", "");
+    assert!(info.created);
+}
+
+#[test]
 fn it_should_stamp_every_record_of_a_batch_with_the_same_instant_and_contiguous_seq() {
     let harness = Harness::new();
     let mut hexlog = harness.open_acme();
@@ -556,4 +612,90 @@ fn it_should_report_the_anchor_as_chain_head_of_an_empty_tenant_and_the_last_rec
         }
     );
     assert_eq!(after, outcome.chain_head);
+}
+
+#[test]
+fn it_should_refuse_an_integer_beyond_safe_integer_range() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    let unsafe_int = 1_i64 << 53;
+
+    let error = hexlog
+        .append(&request(
+            "acme",
+            None,
+            vec![node("a.one", "note", json!({"count": unsafe_int}))],
+        ))
+        .unwrap_err();
+
+    assert_refusal(
+        &error,
+        ErrorCode::InvalidRecord,
+        "number-not-safe-integer",
+        "/items/0/body/data/count",
+    );
+}
+
+#[test]
+fn it_should_prepend_a_prefix_to_every_detail_path() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    let error = hexlog
+        .append(&request(
+            "acme",
+            None,
+            vec![
+                node("a.one", "strict-note", json!({})),
+                node("a.two", "strict-note", json!({})),
+            ],
+        ))
+        .unwrap_err();
+
+    let prefixed = error.at("/batch/0");
+
+    assert_eq!(
+        detail_pairs(&prefixed),
+        [
+            ("/batch/0/items/0/snapshot", "snapshot-required"),
+            ("/batch/0/items/1/snapshot", "snapshot-required"),
+        ]
+    );
+}
+
+#[test]
+fn it_should_keep_detail_paths_unchanged_when_prefixing_with_an_empty_string() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    let error = hexlog
+        .append(&request(
+            "acme",
+            None,
+            vec![
+                node("a.one", "strict-note", json!({})),
+                node("a.two", "strict-note", json!({})),
+            ],
+        ))
+        .unwrap_err();
+
+    let prefixed = error.at("");
+
+    assert_eq!(
+        detail_pairs(&prefixed),
+        [
+            ("/items/0/snapshot", "snapshot-required"),
+            ("/items/1/snapshot", "snapshot-required"),
+        ]
+    );
+}
+
+#[test]
+fn it_should_return_an_empty_list_for_an_unwritten_lineage() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+
+    let records = hexlog
+        .lineage_records(&tenant("acme"), &node_lineage("a.missing"))
+        .unwrap();
+
+    assert_eq!(records, Vec::new());
 }
