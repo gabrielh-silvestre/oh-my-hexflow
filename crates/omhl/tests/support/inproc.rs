@@ -19,15 +19,9 @@ pub fn run_inproc_at(project_dir: &Path, xdg: &Path, args: &[&str], stdin: &str)
     Run { stdout, stderr }
 }
 
-/// Runs `omhl` in process via `cli::run` and returns `(exit_code, stdout, stderr)`.
-pub fn run_cli_at(
-    project_dir: &Path,
-    xdg: &Path,
-    claude_code: bool,
-    args: &[&str],
-    stdin: &str,
-) -> (ExitCode, String, String) {
-    let env = Env {
+/// Builds the base `Env` used by `run_cli_at` so callers can override individual fields.
+pub fn base_env(xdg: &Path, claude_code: bool) -> Env<'_> {
+    Env {
         xdg_data_home: Some(xdg.as_os_str()),
         home: None,
         git_index_file: None,
@@ -38,7 +32,16 @@ pub fn run_cli_at(
         claude: Default::default(),
         session: None,
         gh_repo: None,
-    };
+    }
+}
+
+/// Runs `omhl` in process via `cli::run` with a caller-provided `Env`.
+pub fn run_cli_with_env(
+    project_dir: &Path,
+    env: &Env<'_>,
+    args: &[&str],
+    stdin: &str,
+) -> (ExitCode, String, String) {
     let argv = ["omhl", "--project-dir"]
         .into_iter()
         .map(OsString::from)
@@ -46,11 +49,22 @@ pub fn run_cli_at(
         .chain(args.iter().map(OsString::from));
     let (mut out, mut err) = (Vec::new(), Vec::new());
 
-    let code = cli::run(argv, &mut stdin.as_bytes(), &mut out, &mut err, &env);
+    let code = cli::run(argv, &mut stdin.as_bytes(), &mut out, &mut err, env);
 
     (
         code,
         String::from_utf8_lossy(&out).into_owned(),
         String::from_utf8_lossy(&err).into_owned(),
     )
+}
+
+/// Runs `omhl` in process via `cli::run` and returns `(exit_code, stdout, stderr)`.
+pub fn run_cli_at(
+    project_dir: &Path,
+    xdg: &Path,
+    claude_code: bool,
+    args: &[&str],
+    stdin: &str,
+) -> (ExitCode, String, String) {
+    run_cli_with_env(project_dir, &base_env(xdg, claude_code), args, stdin)
 }

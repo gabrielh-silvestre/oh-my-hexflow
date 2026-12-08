@@ -11,6 +11,7 @@ use support::tidy::{Remote, TidyFixture};
 
 const STAGES: [&str; 4] = ["worktree", "switch", "fast-forward", "branch"];
 const LOCK_REASON: &str = "held by the owner";
+const ASK: &str = "ask the user what to do with what is left before removing anything";
 
 fn success(output: &Output) -> Value {
     assert_eq!(
@@ -234,6 +235,33 @@ fn it_should_keep_a_worktree_with_an_untracked_file_and_still_close() {
 }
 
 #[test]
+fn it_should_list_at_most_twenty_status_lines_when_the_worktree_is_dirty() {
+    let fixture = TidyFixture::in_default_worktree(Remote::MergeCommit);
+    fixture.before(
+        "before-remove",
+        &format!(
+            "i=1; while [ $i -le 21 ]; do printf 'x\\n' > \"{}/file-$(printf %02d $i).txt\"; i=$((i+1)); done",
+            fixture.cwd.display()
+        ),
+    );
+
+    let merged = fixture.merge_json(&[]);
+
+    let reason = reason_of(&success(&merged), "worktree");
+    let status = (1..=20)
+        .map(|n| format!("?? file-{n:02}.txt"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let worktree = fixture.cwd.display().to_string();
+    assert_eq!(
+        reason,
+        format!("the worktree {worktree} stays: modified or untracked files: {status}; {ASK}")
+    );
+    assert!(fixture.cwd.is_dir());
+    assert_eq!(fixture.merge.work_item_status(), json!("closed"));
+}
+
+#[test]
 fn it_should_keep_a_locked_worktree_and_say_the_lock_reason() {
     let fixture = TidyFixture::in_default_worktree(Remote::MergeCommit);
     let path = fixture.cwd.display().to_string();
@@ -411,6 +439,27 @@ fn it_should_skip_the_switch_and_the_branch_deletion_when_the_tree_blocks_the_sw
     assert!(!reason_of(&report, "switch").is_empty());
     assert!(!reason_of(&report, "branch").is_empty());
     assert_eq!(current_branch(&fixture), W1_BRANCH);
+    assert!(fixture.rev(&branch_ref()).is_some());
+}
+
+#[test]
+fn it_should_skip_the_branch_deletion_when_the_worktree_stays() {
+    let fixture = TidyFixture::in_default_worktree(Remote::MergeCommit);
+    fixture.before(
+        "before-remove",
+        &format!("printf 'x\\n' > '{}/notes.txt'", fixture.cwd.display()),
+    );
+
+    let merged = fixture.merge_json(&[]);
+
+    let report = success(&merged);
+    assert_eq!(result_of(&report, "branch"), json!("skipped"));
+    assert_eq!(
+        reason_of(&report, "branch"),
+        format!("the branch {W1_BRANCH} is still in use, so git branch -d was not run")
+    );
+    assert!(!fixture.called("branch -d"), "{:?}", fixture.git_calls());
+    assert!(!fixture.called("branch -D"), "{:?}", fixture.git_calls());
     assert!(fixture.rev(&branch_ref()).is_some());
 }
 
@@ -644,6 +693,7 @@ fn it_should_keep_the_branch_when_only_origin_main_exists() {
     fixture.merge_json(&[]);
 
     assert!(!fixture.called("branch -d"), "{:?}", fixture.git_calls());
+    assert!(!fixture.called("branch -D"), "{:?}", fixture.git_calls());
     assert!(fixture.rev(&branch_ref()).is_some());
 }
 
@@ -681,4 +731,46 @@ fn it_should_keep_a_branch_ahead_of_the_integration_when_a_tag_with_its_name_is_
     );
     let tip = fixture.rev(&branch_ref()).expect("the branch is kept");
     assert_eq!(fixture.git(&["log", "-1", "--format=%s", &tip]), "ahead");
+}
+
+#[test]
+fn it_should_prune_a_prunable_worktree_for_the_branch() {
+    let fixture = TidyFixture::in_main_checkout(Remote::MergeCommit);
+    let pruned_path = fixture.main_dir().join(".worktrees/pruned");
+    let pruned_arg = pruned_path.display().to_string();
+    fixture.git(&["worktree", "add", "-q", "-f", &pruned_arg, W1_BRANCH]);
+    std::fs::remove_dir_all(&pruned_path).expect("pruned worktree directory is deleted");
+
+    let merged = fixture.merge_json(&[]);
+
+    let report = success(&merged);
+    assert_eq!(result_of(&report, "worktree"), json!("done"));
+    assert!(
+        fixture.called("worktree prune"),
+        "{:?}",
+        fixture.git_calls()
+    );
+    let listed = fixture.git(&["worktree", "list", "--porcelain"]);
+    assert!(!listed.contains("pruned"), "{listed}");
+}
+
+#[test]
+fn it_should_fail_the_branch_stage_and_exit_zero_when_ancestry_check_fails() {
+    let fixture = TidyFixture::in_default_worktree(Remote::MergeCommit);
+    fixture.git(&["switch", "-q", "-c", "other"]);
+    fixture.git(&["branch", "-q", "-D", "main"]);
+
+    let merged = fixture.merge_json(&[]);
+
+    let report = success(&merged);
+    let branch_stage = stage(&report, "branch");
+    assert_eq!(branch_stage["result"], json!("failed"), "{branch_stage}");
+    let reason = branch_stage["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.starts_with(&format!(
+            "git merge-base --is-ancestor failed for {W1_BRANCH}, so it stays:"
+        )),
+        "{reason}"
+    );
+    assert!(fixture.rev(&branch_ref()).is_some());
 }

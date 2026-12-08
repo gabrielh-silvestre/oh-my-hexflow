@@ -46,7 +46,7 @@ With `--format json` it is a JSON line with three fields:
 
 Closing a work item that was already merged:
 
-- A merged work item never closes with `--abandon`, unless the merge is one `--failed-delivery` does not cover. It closes with `--failed-delivery --note`, with the owner's literal phrase in the `--note`.
+- A merged work item closes with `--failed-delivery --note`, with the owner's literal phrase in the `--note`. `--abandon` accepts it too: the command does not check whether the branch was merged, and it is the deliberate way to end a work item whose branch was merged but whose delivery still did not happen.
 - The limit: `--failed-delivery` does not cover squash or rebase merges or a project without `branch.integration`. There the owner uses `--abandon`, and the `--reason` says how the merge happened.
 - The retro is required only after `--failed-delivery`: propose one improvement per item, and one improvement per failed `refuse` question saying how it got past the brake before the merge, as in [fechamento.md](fechamento.md). `--abandon` has no required retro.
 
