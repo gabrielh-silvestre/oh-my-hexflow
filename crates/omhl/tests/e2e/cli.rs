@@ -46,6 +46,7 @@ fn it_should_print_the_version_and_exit_zero() {
     let output = run(&["--version"]);
 
     assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, b"");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         format!("omhl {}\n", env!("CARGO_PKG_VERSION"))
@@ -57,14 +58,19 @@ fn it_should_print_usage_and_exit_two_for_any_other_argument() {
     let none = run(&[]);
     let bogus = run(&["--bogus"]);
 
-    for output in [none, bogus] {
-        assert_eq!(output.status.code(), Some(2));
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("Usage:"),
-            "stderr carries the clap usage"
-        );
-        assert!(output.stdout.is_empty(), "stdout stays empty");
-    }
+    assert_eq!(none.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&none.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&none.stderr).lines().next(),
+        Some("Usage: omhl [OPTIONS] <COMMAND>")
+    );
+
+    assert_eq!(bogus.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&bogus.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&bogus.stderr),
+        "error: unexpected argument '--bogus' found\n\nUsage: omhl [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+    );
 }
 
 // Apoio
@@ -134,6 +140,11 @@ fn it_should_list_the_commands_in_help() {
 
     let words = first_help_words(&output.stdout);
     assert_eq!(output.code, Some(0));
+    assert_eq!(output.stderr, "");
+    assert_eq!(
+        output.stdout.lines().next(),
+        Some("Usage: omhl [OPTIONS] <COMMAND>")
+    );
     for command in COMMANDS {
         assert!(words.contains(&command), "help lists {command}");
     }
@@ -147,6 +158,10 @@ fn it_should_exit_two_for_an_unknown_subcommand() {
 
     assert_eq!(output.code, Some(2));
     assert!(output.stdout.is_empty(), "stdout stays empty");
+    assert_eq!(
+        output.stderr,
+        "error: unrecognized subcommand 'bogus'\n\nUsage: omhl [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+    );
 }
 
 #[test]
@@ -155,6 +170,10 @@ fn it_should_refuse_mcp_as_an_unknown_subcommand() {
 
     assert_eq!(output.code, Some(2));
     assert!(output.stdout.is_empty(), "stdout stays empty");
+    assert_eq!(
+        output.stderr,
+        "error: unrecognized subcommand 'mcp'\n\nUsage: omhl [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+    );
 }
 
 // Formato da saída
@@ -1088,6 +1107,20 @@ fn it_should_let_the_format_after_the_subcommand_win() {
 }
 
 #[test]
+fn it_should_exit_two_with_a_clap_error_when_the_format_is_given_twice_before_the_subcommand() {
+    let project = Project::new("acme");
+
+    let output = in_project_raw(&project, &["--format", "json", "--format", "human", "list"]).run();
+
+    assert_eq!(output.code, Some(2));
+    assert!(output.stdout.is_empty(), "stdout stays empty");
+    assert_eq!(
+        output.stderr,
+        "error: the argument '--format <FORMAT>' cannot be used multiple times\n\nUsage: omhl [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+    );
+}
+
+#[test]
 fn it_should_exit_two_for_an_unknown_format() {
     let project = Project::new("acme");
 
@@ -1095,6 +1128,10 @@ fn it_should_exit_two_for_an_unknown_format() {
 
     assert_eq!(output.code, Some(2));
     assert!(output.stdout.is_empty(), "stdout stays empty");
+    assert_eq!(
+        output.stderr,
+        "error: invalid value 'xml' for '--format <FORMAT>'\n  [possible values: agent, human, json]\n\nFor more information, try '--help'.\n"
+    );
 }
 
 const JSON_ONLY_COMMANDS: [&[&str]; 5] = [

@@ -447,6 +447,10 @@ fn it_should_reject_the_removed_text_format_with_a_usage_exit() {
 
     assert_eq!(output.code, Some(2));
     assert_eq!(output.stdout, "");
+    assert_eq!(
+        output.stderr,
+        "error: invalid value 'text' for '--format <FORMAT>'\n  [possible values: agent, human, json]\n\nFor more information, try '--help'.\n"
+    );
 }
 
 #[test]
