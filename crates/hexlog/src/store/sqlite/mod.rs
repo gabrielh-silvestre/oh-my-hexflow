@@ -10,8 +10,6 @@ use crate::error::HexlogError;
 use crate::ids::{Hash, TenantId};
 
 mod ddl;
-#[cfg(test)]
-mod tests;
 mod tx;
 
 use tx::{Tx, run_in};

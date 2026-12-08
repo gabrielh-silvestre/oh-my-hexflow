@@ -1,8 +1,7 @@
 use std::fs;
 
+use hexlog::compile_schema;
 use serde_json::Value;
-
-use super::compile;
 
 const SUITE_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -43,7 +42,7 @@ fn it_should_pass_the_filtered_official_suite_without_skips() {
     for (file, groups) in &files {
         for group in groups {
             let description = group["description"].as_str().unwrap();
-            let compiled = match compile(&group["schema"]) {
+            let compiled = match compile_schema(&group["schema"]) {
                 Ok(compiled) => compiled,
                 Err(details) => {
                     failures.push(format!("{file} / {description}: refused {details:?}"));
@@ -63,10 +62,5 @@ fn it_should_pass_the_filtered_official_suite_without_skips() {
         }
     }
 
-    assert!(
-        failures.is_empty(),
-        "{} failures:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert_eq!(failures, Vec::<String>::new());
 }

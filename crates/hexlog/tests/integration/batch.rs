@@ -1,7 +1,10 @@
 use crate::support;
 
+use futures_executor::block_on;
 use hexlog::{AppendItem, AppendRequest, Author, Catalog, ErrorCode, HexlogError};
 use serde_json::json;
+use sqlx::Connection;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use support::catalog::{catalog_of, reference_catalog};
 use support::{Harness, assert_refusal, author, detail_pairs, node, request, tenant};
 
@@ -217,4 +220,73 @@ fn it_should_report_type_not_found_before_aggregating_data_violations() {
         detail_pairs(&error),
         [("/items/1/body/type", "type-not-found")]
     );
+}
+
+#[test]
+fn it_should_append_records_and_batch_atomically() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    let stored = hexlog
+        .append(&request(
+            "acme",
+            Some("k1"),
+            vec![
+                node("a.one", "note", json!({})),
+                node("a.two", "note", json!({})),
+            ],
+        ))
+        .unwrap();
+    drop(hexlog);
+    let options = SqliteConnectOptions::new().filename(harness.db_path());
+    let mut conn = block_on(SqliteConnection::connect_with(&options)).unwrap();
+    block_on(
+        sqlx::raw_sql(
+            "CREATE TRIGGER inject_failure BEFORE INSERT ON records \
+             WHEN NEW.seq = 4 BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .execute(&mut conn),
+    )
+    .unwrap();
+    block_on(conn.close()).unwrap();
+    let mut hexlog = harness.open();
+
+    let error = hexlog
+        .append(&request(
+            "acme",
+            Some("k2"),
+            vec![
+                node("a.three", "note", json!({})),
+                node("a.four", "note", json!({})),
+            ],
+        ))
+        .unwrap_err();
+
+    assert_refusal(&error, ErrorCode::StoreError, "1811", "");
+    assert_eq!(stored.records.len(), 2);
+    let mut seqs = Vec::new();
+    hexlog
+        .scan_records(&tenant("acme"), |record| seqs.push(record.seq))
+        .unwrap();
+    assert_eq!(seqs, [1, 2]);
+    drop(hexlog);
+    let read_options = SqliteConnectOptions::new()
+        .filename(harness.db_path())
+        .read_only(true);
+    let mut read_conn = block_on(SqliteConnection::connect_with(&read_options)).unwrap();
+    let kept = block_on(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT item_count FROM batches WHERE tenant = 'acme' AND key = 'k1'",
+        )
+        .fetch_optional(&mut read_conn),
+    )
+    .unwrap();
+    let dropped = block_on(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT item_count FROM batches WHERE tenant = 'acme' AND key = 'k2'",
+        )
+        .fetch_optional(&mut read_conn),
+    )
+    .unwrap();
+    assert_eq!(kept, Some(2));
+    assert_eq!(dropped, None);
 }
