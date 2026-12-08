@@ -4,6 +4,7 @@ pub mod agent_examples;
 pub mod appfx;
 pub mod busy;
 pub mod check_run_tree;
+pub mod checks;
 pub mod child;
 pub mod cycle;
 pub mod delivery_gate;
