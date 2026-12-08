@@ -1679,6 +1679,8 @@ fn it_should_include_the_extension_warning_in_session_start_context() {
     );
 }
 
+const GIT_HOOKS_MISSING_NOTICE: &str = "git-hooks-missing: this project declares [git] hooks = true but the clone has no omhl git hooks; installing the git hooks is an action of the person: the agent runs omhl hooks install only when the person asks";
+
 #[test]
 fn it_should_include_the_git_hooks_notice_in_session_start_context_and_system_message() {
     let project = bare_project();
@@ -1693,7 +1695,6 @@ fn it_should_include_the_git_hooks_notice_in_session_start_context_and_system_me
     let system_message = envelope["systemMessage"]
         .as_str()
         .expect("systemMessage is a string");
-    let notice = "git-hooks-missing: this project declares [git] hooks = true but the clone has no omhl git hooks;";
-    assert!(context.contains(notice), "{context}");
-    assert!(system_message.contains(notice), "{system_message}");
+    assert!(context.contains(GIT_HOOKS_MISSING_NOTICE), "{context}");
+    assert_eq!(system_message, GIT_HOOKS_MISSING_NOTICE);
 }

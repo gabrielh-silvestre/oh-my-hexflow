@@ -178,6 +178,8 @@ fn it_should_wire_the_subagent_start_hook_for_the_plugin_agents_with_a_ten_secon
 
     let group = event_group(&hooks, "SubagentStart", "^oh-my-hexflow:");
 
+    assert_eq!(group["hooks"][0]["type"], json!("command"));
+    assert_eq!(group["hooks"][0]["command"], json!("sh"));
     assert_eq!(group["hooks"][0]["args"][1], json!("subagent-start"));
     assert_eq!(group["hooks"][0]["timeout"], json!(10));
 }
@@ -305,6 +307,16 @@ fn it_should_pass_stdin_and_stdout_through_to_omhl_for_each_binary_hook() {
             format!("args:hook {name}\nin:{{\"a\":1}}\nin:second line\n"),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn it_should_pass_stderr_through_to_omhl_for_each_binary_hook() {
+    for name in ["spec-lock", "agent-role", "session-start"] {
+        let run = run_with_fake_omhl(name, "echo 'err line' >&2\nexit 0\n", "");
+
+        assert_eq!(run.code, Some(0), "{name}");
+        assert_eq!(run.stderr, "err line\n", "{name}");
     }
 }
 
@@ -599,6 +611,11 @@ fn it_should_warn_that_omhl_is_missing_on_every_session_in_any_project() {
             .expect("additionalContext is a string");
         assert_eq!(first.code, Some(0), "marked={marked}");
         assert_eq!(message, context, "marked={marked}");
+        assert_eq!(
+            warning["hookSpecificOutput"]["hookEventName"],
+            json!("SessionStart"),
+            "marked={marked}"
+        );
         for expected in [
             TARBALL,
             TARBALL_SHA256,
