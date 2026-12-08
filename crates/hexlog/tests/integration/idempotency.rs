@@ -116,3 +116,54 @@ fn it_should_replay_even_when_the_clock_returns_a_malformed_instant() {
         hexlog.chain_head(&tenant("acme")).unwrap()
     );
 }
+
+#[test]
+fn it_should_replay_a_multi_item_batch_with_its_records_in_order() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    let req = request(
+        "acme",
+        Some("K1"),
+        vec![
+            node("a.one", "note", json!({"n": 1})),
+            node("a.two", "note", json!({"n": 2})),
+            node("a.three", "note", json!({"n": 3})),
+        ],
+    );
+    let first = hexlog.append(&req).unwrap();
+
+    let replay = hexlog.append(&req).unwrap();
+
+    let seqs: Vec<u64> = replay.records.iter().map(|record| record.seq).collect();
+    assert!(replay.replayed);
+    assert_eq!(replay.records, first.records);
+    assert_eq!(seqs, [1, 2, 3]);
+}
+
+#[test]
+fn it_should_replay_a_key_whose_items_differ_only_in_number_notation() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    let first = hexlog
+        .append(&request(
+            "acme",
+            Some("K1"),
+            vec![node("a.one", "note", json!({"n": 1}))],
+        ))
+        .unwrap();
+
+    let replay = hexlog
+        .append(&request(
+            "acme",
+            Some("K1"),
+            vec![node("a.one", "note", json!({"n": 1.0}))],
+        ))
+        .unwrap();
+
+    assert!(replay.replayed);
+    assert_eq!(replay.records, first.records);
+    assert_eq!(
+        hexlog.chain_head(&tenant("acme")).unwrap(),
+        first.chain_head
+    );
+}

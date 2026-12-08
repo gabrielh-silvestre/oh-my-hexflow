@@ -1,6 +1,6 @@
 # oh-my-hexflow
 
-Plugin de desenvolvimento opinativo, construído sobre grafos, e o motor `hexlog` que os guarda. Termo em inglês (o mesmo identificador do código), definição em pt-BR.
+Plugin de desenvolvimento opinativo, construído sobre grafos, e o motor HexCore (hoje o crate `hexlog`) que os guarda. Termo em inglês (o mesmo identificador do código), definição em pt-BR.
 
 ## Language
 

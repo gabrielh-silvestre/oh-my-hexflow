@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use support::catalog::reference_catalog;
 use support::tamper::Tamper;
 use support::{
-    DEFAULT_INSTANT, Harness, commit, node, relation, request, retire, retire_relation, revise,
-    rty, tenant, ty, with_external, with_snapshot,
+    DEFAULT_INSTANT, FixedClock, Harness, commit, node, relation, request, retire, retire_relation,
+    revise, rty, tenant, ty, with_external, with_snapshot,
 };
 
 const TEXT_WITH_ESCAPES: &str = "é\u{1}\"\\";
@@ -185,4 +185,22 @@ fn chained_hashes(empty_head: &ChainHead, bodies: &[String]) -> Vec<String> {
             previous.clone()
         })
         .collect()
+}
+
+#[test]
+fn it_should_start_a_new_tenant_chain_at_the_published_ts_anchor() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../fixtures/golden_records.json")).unwrap();
+    let expected_anchor = fixture["anchor"]["anchor"].as_str().unwrap();
+    let anchor_tenant = fixture["anchor"]["tenant"].as_str().unwrap();
+    let created_at = fixture["anchor"]["created_at"].as_str().unwrap();
+    let mut harness = Harness::new();
+    harness.clock = FixedClock::at(created_at);
+    let mut hexlog = harness.open();
+    hexlog.ensure_tenant(&tenant(anchor_tenant)).unwrap();
+
+    let head = hexlog.chain_head(&tenant(anchor_tenant)).unwrap();
+
+    assert_eq!(head.seq, 0);
+    assert_eq!(head.hash.as_str(), expected_anchor);
 }

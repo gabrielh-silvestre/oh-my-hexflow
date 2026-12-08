@@ -12,7 +12,7 @@ use hexlog::{
 use serde_json::json;
 use support::catalog::reference_catalog;
 use support::tamper::{Inspect, Tamper};
-use support::{Harness, append_one, node, node_lineage, request, revise, sid, tenant};
+use support::{FixedClock, Harness, append_one, node, node_lineage, request, revise, sid, tenant};
 
 const ROUNDS: usize = 50;
 const OPENERS: usize = 8;
@@ -345,4 +345,65 @@ fn it_should_open_a_fresh_database_from_many_threads_without_error() {
         assert_eq!(triggers, SEVEN_TRIGGERS, "round {round}");
         assert_eq!(version, ["1"], "round {round}");
     }
+}
+
+#[test]
+fn it_should_accept_and_verify_out_of_order_timestamps_from_two_writers() {
+    let harness = Harness::new();
+    drop(harness.open_acme());
+    let later_clock = FixedClock::at("2026-11-07T14:00:00.000Z");
+    let earlier_clock = FixedClock::at("2026-11-07T12:00:00.000Z");
+    let config = harness.config();
+    let mut writer_one = Hexlog::open(
+        &config,
+        Deps {
+            clock: &later_clock,
+            ids: &harness.ids,
+            catalog: reference_catalog(),
+            native: &harness.native,
+        },
+    )
+    .unwrap();
+    let mut writer_two = Hexlog::open(
+        &config,
+        Deps {
+            clock: &earlier_clock,
+            ids: &harness.ids,
+            catalog: reference_catalog(),
+            native: &harness.native,
+        },
+    )
+    .unwrap();
+
+    writer_one
+        .append(&request(
+            "acme",
+            None,
+            vec![node("a.one", "note", json!({}))],
+        ))
+        .unwrap();
+    writer_two
+        .append(&request(
+            "acme",
+            None,
+            vec![node("a.two", "note", json!({}))],
+        ))
+        .unwrap();
+
+    let mut stamps = Vec::new();
+    writer_two
+        .scan_records(&tenant("acme"), |record| {
+            stamps.push((record.seq, record.at))
+        })
+        .unwrap();
+    let report = writer_two.verify_chain(&tenant("acme"), None).unwrap();
+
+    assert_eq!(
+        stamps,
+        [
+            (1, "2026-11-07T14:00:00.000Z".to_owned()),
+            (2, "2026-11-07T12:00:00.000Z".to_owned()),
+        ]
+    );
+    assert_eq!((report.ok, report.total_breaks), (true, 0));
 }
