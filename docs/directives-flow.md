@@ -73,7 +73,7 @@ A confirmação é um rastro, não uma prova.
 
 ## 4. O arquivo `.omhl/workflow.toml`
 
-Um exemplo para copiar está em [plugin/examples/README.md](../plugin/examples/README.md). A referência completa das chaves é o [plugin/examples/workflow.toml](../plugin/examples/workflow.toml); a tabela abaixo lista só as chaves da spec e dos checks.
+Um exemplo para copiar está em [plugin/examples/README.md](../plugin/examples/README.md). O [plugin/examples/workflow.toml](../plugin/examples/workflow.toml) é um exemplo comentado e não traz todas as chaves; a tabela abaixo lista só as chaves da spec e dos checks.
 
 | Chave | Efeito |
 |---|---|
