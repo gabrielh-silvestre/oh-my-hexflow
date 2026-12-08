@@ -8,8 +8,10 @@ use hexlog::{
 };
 use serde_json::{Value, json};
 
+use super::forge::forge;
+use super::project::Project;
 use super::raw::RawHarness;
-use super::{FakeProbe, author, sid, tenant, tname};
+use super::{FakeProbe, agent_author, author, sid, tenant, tname};
 
 /// Work item de apoio dos testes da camada de invariantes (aberto, ver `seed_pull_request`).
 pub const PR_7: &str = "work-items.pr-7";
@@ -161,6 +163,14 @@ pub fn work_item_data(title: &str) -> Value {
 /// Com tipo sem átomo: o `close` não procura o branch, e a fixture não tem um que dê o tipo.
 pub fn typed_work_item_data(title: &str) -> Value {
     json!({ "title": title, "status": "open", "type": "chore" })
+}
+
+pub fn forge_open_work_item(project: &Project, data: Value) {
+    forge(
+        project,
+        agent_author(),
+        vec![node_item("work-items.w1", "work-item", data)],
+    );
 }
 
 /// Troca o `status` por `closed` e acrescenta o objeto `gate` que o schema exige nesse estado.

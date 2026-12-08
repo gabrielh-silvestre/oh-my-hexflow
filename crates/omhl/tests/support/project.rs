@@ -86,6 +86,14 @@ impl Project {
     pub fn db_path(&self) -> PathBuf {
         self.xdg.path().join("omhl").join("omhl.db")
     }
+
+    pub fn with_broken_gitfile(workflow: &str) -> Project {
+        let project = Project::new("acme");
+        project.write_workflow(workflow);
+        fs::write(project.dir().join(".git"), "corrupt\n").expect("broken gitfile is written");
+
+        project
+    }
 }
 
 pub fn database_exists(xdg: &Path) -> bool {

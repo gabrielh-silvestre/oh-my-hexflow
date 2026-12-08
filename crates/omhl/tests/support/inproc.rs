@@ -68,3 +68,10 @@ pub fn run_cli_at(
 ) -> (ExitCode, String, String) {
     run_cli_with_env(project_dir, &base_env(xdg, claude_code), args, stdin)
 }
+
+/// The hook takes the project from the cwd of the event on stdin, never from --project-dir.
+pub fn hook_env() -> Env<'static> {
+    let mut env = base_env(Path::new("/"), true);
+    env.xdg_data_home = None;
+    env
+}
