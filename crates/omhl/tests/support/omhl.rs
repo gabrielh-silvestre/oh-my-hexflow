@@ -1,3 +1,5 @@
+use std::process::ExitCode;
+
 use ::omhl::error::OmhlError;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::graphs;
@@ -9,6 +11,8 @@ use hexlog::{
 use serde_json::{Value, json};
 
 use super::forge::forge;
+use super::hook::json_line;
+use super::inproc::run_cli_at;
 use super::project::Project;
 use super::raw::RawHarness;
 use super::{FakeProbe, agent_author, author, sid, tenant, tname};
@@ -377,4 +381,39 @@ pub fn enum_values(type_name: &str, field: &str) -> String {
         .map(|value| value.as_str().expect("the enum value is text"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+pub fn find_warning<'a>(output: &'a Value, code: &str) -> &'a Value {
+    output["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .find(|warning| warning["code"] == code)
+        .expect("matching warning")
+}
+
+pub fn assert_invalid_workflow_refusal(project: &Project, command: &[&str], reason: &str) {
+    let (code, stdout, stderr) = run_cli_at(project.dir(), project.xdg(), false, command, "");
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    let full_message = format!(
+        "{}: {reason}",
+        project.dir().join(".omhl/workflow.toml").display()
+    );
+    assert_eq!(
+        json_line(&stderr),
+        json!({
+            "error": {
+                "code": "invalid-workflow-config",
+                "message": full_message,
+                "details": [{
+                    "path": "/workflow",
+                    "code": "invalid-workflow-config",
+                    "message": full_message,
+                    "next_step": "fix the workflow file named in the message; `omhl load --dry-run` details the problem",
+                }],
+            }
+        })
+    );
 }
