@@ -323,7 +323,7 @@ fn it_should_print_the_session_context_with_format_json_as_without_the_flag() {
 // ---------------------------------------------------------------- help (CA-8)
 
 #[test]
-fn it_should_list_the_twenty_three_agent_commands_in_the_root_help() {
+fn it_should_list_the_twenty_four_agent_commands_in_the_root_help() {
     let help = omhl(&["--help"]).run().stdout;
 
     assert_eq!(listed_under(&help, "agent"), sorted_paths(&ACTIVE));
