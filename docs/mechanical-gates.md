@@ -151,7 +151,7 @@ Medição incremental de 2026-12-03: `target/` compartilhado e aquecido, perfil 
 | `compile-build` | 29,7 e 36,6 | 48 | 200 |
 | `lint` | 24,1 e 22,8 | 32 | 149 |
 
-Se o timeout estourar muitas vezes, revise o valor. A imutabilidade do `failed` por `timed_out` é mantida de propósito; uma issue futura pode permitir a substituição.
+Se o timeout estourar muitas vezes, revise o valor. Um `failed` que o `check run` gravou sem `exit_code` (corte pelo prazo ou morte por sinal) não é imutável: o próximo `check run` na mesma árvore grava uma nova revisão da mesma attestation. Os outros desfechos continuam imutáveis, inclusive um `failed` gravado à mão.
 
 ### Medição fria no CI
 

@@ -32,7 +32,8 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `event-not-runnable` (exit 1): a check with `run` is bound to `before-publishing-review-comments`, an instruction event that runs no command. Remove `run` or bind the check to `before-commit`, `before-push` or `before-merge`.
 - `check-loosening-refused` (exit 1): the revised check turns blocking off, removes its run or moves a blocking check out of the required events. Keep it blocking, with its run and on a required event, or ask the owner to retire it and declare a new one.
 - `owner-override` (exit 1): `--owner-override` was passed inside Claude Code (`CLAUDECODE=1`). Nothing is read from stdin and nothing is recorded. The owner runs it in a terminal outside Claude Code.
-- `invalid-workflow-config` (exit 1): `.omhl/workflow.toml` cannot be read or parsed; the message names the file and the reason. Fix the file.
+
+A `.omhl/workflow.toml` that cannot be read or parsed is not an error of this command: the load goes on with the default configuration, exits 0 and reports a warning with the code `invalid-workflow-config`, the path `.omhl/workflow.toml` and the reason in the message. Fix the file.
 
 ## Examples
 

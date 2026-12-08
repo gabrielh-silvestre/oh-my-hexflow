@@ -3,6 +3,7 @@ use crate::support;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 
 use hexlog::{AppendItem, AppendOutcome, AppendRequest, Author, Snapshot};
@@ -15,9 +16,13 @@ use omhl::facade::{Omhl, OmhlDeps};
 use omhl::ports::blob::BlobStore;
 use omhl::probe::HeadFacts;
 use serde_json::{Value, json};
+use support::checks::{blob_path, store_blob};
+use support::hook::json_line;
+use support::inproc::run_cli_at;
 use support::omhl::{
     acme, attestation_id_for, check_data, node_item, with_snapshot, work_item_data,
 };
+use support::project::Project;
 use support::raw::RawHarness;
 use support::runner::FakeRunner;
 use support::{
@@ -558,5 +563,74 @@ fn it_should_prune_2000_attestations_in_200_pairs_within_the_ceiling() {
             elapsed < PRUNE_CEILING
         ),
         (Some(1800), Some(200), true)
+    );
+}
+
+#[test]
+fn it_should_refuse_byproduct_prune_with_byproduct_prune_failed_when_blobs_root_is_a_file() {
+    let project = Project::with_git("acme");
+    let blobs_parent = project.xdg().join("omhl");
+    fs::create_dir_all(&blobs_parent).expect("omhl xdg dir is created");
+    fs::write(blobs_parent.join("blobs"), "not a dir\n").expect("blocking file written");
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["byproduct", "prune", "--format", "json"],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_eq!(
+        json_line(&stderr),
+        json!({
+            "error": {
+                "code": "byproduct-prune-failed",
+                "message": "the stored outputs could not be pruned",
+                "details": [],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_byproduct_prune_with_byproduct_prune_failed_when_a_stale_blob_cannot_be_removed()
+ {
+    let project = Project::with_git("acme");
+    let hash = store_blob(&project, b"ok\n", b"");
+    let path = blob_path(&project, hash.as_str());
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("blob opens")
+        .set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60))
+        .expect("blob is aged past the retention");
+    let shard = path.parent().expect("the blob has a folder");
+    // Root ignores the folder mode, so the removal only fails for a regular user.
+    fs::set_permissions(shard, fs::Permissions::from_mode(0o500)).expect("folder is locked");
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["byproduct", "prune", "--format", "json"],
+        "",
+    );
+
+    // Unlocked before the asserts so a failure does not leave a folder the cleanup cannot delete.
+    fs::set_permissions(shard, fs::Permissions::from_mode(0o700)).expect("folder is unlocked");
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_eq!(
+        json_line(&stderr),
+        json!({
+            "error": {
+                "code": "byproduct-prune-failed",
+                "message": "the stored outputs could not be pruned",
+                "details": [],
+            }
+        })
     );
 }
