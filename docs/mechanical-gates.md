@@ -106,7 +106,7 @@ Um check não pede nada ao terminal. Use `ssh -o BatchMode=yes`, `sudo -n` e um 
 ## 7. Limites do `pre-push` e da `main`
 
 - **Teto de 1 MiB na stdin.** A barreira falha fechada.
-- **A barreira efetiva da `main` é o `pre-push`.** Um push sem o hook instalado só é barrado pelo ruleset da `main`, que exige o status `ci` do pull request.
+- **A barreira efetiva da `main` é o `pre-push`.** Um push sem o hook instalado só é barrado pelo ruleset da `main`, que exige no pull request os seis statuses do workflow `ci` (`style`, `compile`, `unit`, `integration`, `e2e` e `doctest`).
 - **Push sem nada a atestar.** Quando o push só apaga refs ou só manda tags, o hook imprime `✔ before-push · nothing to attest in this push; no check ran` e sai com 0. O JSON vem só com `--format json`.
 - **O repositório avaliado é o da pasta da sessão.** O gate de push e o aviso de push avaliam o repositório da pasta da sessão, não o alvo de `git -C <dir>` nem de `cd <dir> &&`.
 - **`git push --dry-run` roda os checks.** O git chama o `pre-push` também no `--dry-run`, então os checks rodam e as attestations são gravadas como num push de verdade.
@@ -170,7 +170,7 @@ Os orçamentos ficam como referência do custo de um build frio no runner: um bu
 
 O `CARGO_PROFILE_DEV_DEBUG=line-tables-only` do [ci.yml](../.github/workflows/ci.yml) venceu uma comparação pareada no run 44418203022 do work item `perf3`: com o `target/` aquecido e só dois crates recompilando, a variante com `line-tables-only` foi mais rápida em 5 de 5 pares (cerca de 15,5 contra 18,5 de parede), mediana de 15,4% a menos.
 
-A técnica descartada no mesmo run foi `TMPDIR=/dev/shm` na suíte inteira do CI: ela encurtou a parede (cerca de 67 a 71 contra 75 a 85), mas todas as rodadas com ela falharam (status 101), e nenhum par valeu. Hoje o passo `test-lib-shm` do CI roda só o `--lib` com `TMPDIR=/dev/shm`, no perfil dev; ele difere do gate de propósito, como diz `.omhl/checks/test-suite.md`.
+A técnica descartada no mesmo run foi `TMPDIR=/dev/shm` na suíte inteira do CI: ela encurtou a parede (cerca de 67 a 71 contra 75 a 85), mas todas as rodadas com ela falharam (status 101), e nenhum par valeu. Hoje o passo `test-lib-shm` do job `unit` do CI roda só o `--lib` com `TMPDIR=/dev/shm`, no perfil dev; ele difere do gate de propósito, como diz `.omhl/checks/test-suite.md`.
 
 ## 9. Modelo de ameaça do veredito
 

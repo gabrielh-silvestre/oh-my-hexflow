@@ -2,15 +2,40 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: write
   actions: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  # Só publica depois de um ci verde, no push, do commit da tag.
+  state:
+    name: release-state
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+      commit: ${{ steps.decide.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Decide release action
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-state.sh
+
   ci-gate:
+    needs: state
+    if: needs.state.outputs.action != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -18,20 +43,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: ci is green on the tagged commit
+      - name: ci is green on the merge commit
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ needs.state.outputs.commit }}
         run: |
           set -uo pipefail
-          # Numa tag anotada o GITHUB_SHA pode ser o objeto da tag; o ci roda no commit.
-          sha=$(git rev-parse "HEAD^{commit}") || { echo "::error::ci gate: the tagged commit could not be read"; exit 1; }
+          sha="$COMMIT_SHA"
           deadline=$((SECONDS + 1800))
           fail() { echo "::error::ci gate for $sha: $1"; exit 1; }
           while :; do
-            # Um gh travado não pode consumir a espera de 30 minutos.
             runs=$(timeout 60 gh run list --repo "$GITHUB_REPOSITORY" --workflow ci --event push --commit "$sha" --limit 50 --json databaseId,createdAt,status,conclusion) \
               || fail "ci state unknown, the gh call failed (auth, rate limit, network or server error)"
-            # O run da lista traz o estado da última tentativa.
             state=$(jq -r 'if type != "array" then error("not a list")
               elif length == 0 then "missing"
               else sort_by(.createdAt) | last | "\(.status) \(.conclusion // "")" end' <<<"$runs") \
@@ -42,9 +65,8 @@ jobs:
               completed*)
                 fail "ci state: $state" ;;
             esac
-            # Sem run ainda, espera: o tag pode chegar antes do GitHub criar o run do merge.
             if [ "$SECONDS" -ge "$deadline" ]; then
-              [ "$state" = missing ] && fail "no push run of ci on this commit after 30 minutes (ci state: missing); the likely cause is that the tagged commit was never pushed to main or develop"
+              [ "$state" = missing ] && fail "no push run of ci on this commit after 30 minutes (ci state: missing); the likely cause is that the commit was never pushed to main"
               fail "ci still not finished after 30 minutes (ci state: $state)"
             fi
             echo "ci on $sha is $state; waiting"
@@ -52,22 +74,14 @@ jobs:
           done
 
   release:
-    needs: ci-gate
+    needs: [state, ci-gate]
+    if: needs.state.outputs.action != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # A tag e o Cargo.toml andam juntos: tag errada não vira release.
-      - name: Tag matches Cargo.toml
-        run: |
-          version=$(awk '/^\[/ { s = ($0 == "[workspace.package]") } s && /^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' Cargo.toml)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version v$version"
-            exit 1
-          fi
 
       - name: Toolchain
         run: |
@@ -85,12 +99,15 @@ jobs:
       - name: Binary is static
         run: file target/x86_64-unknown-linux-musl/release/omhl | grep -E 'statically linked|static-pie linked'
 
-      - name: Binary reports the tag version
+      - name: Binary reports the Cargo.toml version
+        env:
+          EXPECTED_VERSION: ${{ needs.state.outputs.version }}
         run: |
-          expected="omhl ${GITHUB_REF_NAME#v}"
+          set -euo pipefail
+          expected="omhl ${EXPECTED_VERSION}"
           actual=$(target/x86_64-unknown-linux-musl/release/omhl --version)
           if [ "$actual" != "$expected" ]; then
-            echo "::error::omhl --version printed '$actual', expected '$expected'"
+            echo "::error::omhl --version printed '${actual}', expected '${expected}'"
             exit 1
           fi
 
@@ -99,9 +116,30 @@ jobs:
           tar -czf omhl-x86_64-unknown-linux-musl.tar.gz -C target/x86_64-unknown-linux-musl/release omhl
           sha256sum omhl-x86_64-unknown-linux-musl.tar.gz > omhl-x86_64-unknown-linux-musl.tar.gz.sha256
 
-      # Uma chamada só: release sem os dois arquivos nunca existe.
+      - name: Remove draft releases for this tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.state.outputs.tag }}
+        run: bash .github/scripts/remove-draft-releases.sh "$RELEASE_TAG"
+
+      - name: Create tag on publish
+        if: needs.state.outputs.action == 'publish'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.state.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.state.outputs.commit }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/${RELEASE_TAG}" \
+            -f sha="${RELEASE_COMMIT}"
+
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" omhl-x86_64-unknown-linux-musl.tar.gz omhl-x86_64-unknown-linux-musl.tar.gz.sha256
+          RELEASE_TAG: ${{ needs.state.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "$RELEASE_TAG" \
+            omhl-x86_64-unknown-linux-musl.tar.gz omhl-x86_64-unknown-linux-musl.tar.gz.sha256

@@ -810,6 +810,284 @@ fn position(text: &str, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("`{needle}` is missing"))
 }
 
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Lines of one workflow job, from the id line through the step block.
+fn workflow_job<'a>(workflow: &'a str, job_id: &str) -> &'a str {
+    let marker = format!("\n  {job_id}:");
+    let after_marker = position(workflow, &marker) + marker.len();
+    let rest = &workflow[after_marker..];
+    let end = rest
+        .match_indices("\n  ")
+        .find_map(|(idx, _)| {
+            let line = rest[idx + 3..].lines().next().unwrap_or("");
+            if line.ends_with(':')
+                && !line.contains(' ')
+                && line
+                    .chars()
+                    .filter(|c| *c != ':')
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                Some(idx)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+fn workflow_job_ids(workflow: &str) -> Vec<&str> {
+    let jobs_start = position(workflow, "\njobs:\n") + "\njobs:\n".len();
+    workflow[jobs_start..]
+        .lines()
+        .filter_map(|line| {
+            if !line.starts_with("  ") || line.starts_with("    ") {
+                return None;
+            }
+            let id = line.trim().strip_suffix(':')?;
+            (!id.is_empty()).then_some(id)
+        })
+        .collect()
+}
+
+fn job_has_directive(job_body: &str, key: &str) -> bool {
+    let prefix = format!("    {key}:");
+    job_body
+        .lines()
+        .any(|line| line == prefix || line.starts_with(&format!("{prefix} ")))
+}
+
+struct BashRun {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_bash_script(script: &str, args: &[&str], cwd: &Path, path_dir: Option<&Path>) -> BashRun {
+    run_bash_script_with_env(script, args, cwd, path_dir, &[])
+}
+
+fn run_bash_script_with_env(
+    script: &str,
+    args: &[&str],
+    cwd: &Path,
+    path_dir: Option<&Path>,
+    extra_env: &[(&str, &str)],
+) -> BashRun {
+    let mut command = Command::new("bash");
+    command
+        .arg(repo_root().join(script))
+        .args(args)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = path_dir {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let merged = format!("{}:{}", dir.display(), path.to_string_lossy());
+        command.env("PATH", merged);
+    }
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let output = command.output().expect("the script runs");
+    BashRun {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+fn write_executable(path: &Path, body: &str) {
+    fs::write(
+        path,
+        format!("#!/usr/bin/env bash\nset -euo pipefail\n{body}"),
+    )
+    .expect("script body is written");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("script is executable");
+}
+
+fn workspace_cargo_toml(version: &str) -> String {
+    format!("[workspace.package]\nversion = \"{version}\"\n")
+}
+
+fn write_cargo_version(work: &Path, version: &str) {
+    fs::write(work.join("Cargo.toml"), workspace_cargo_toml(version)).expect("cargo.toml");
+}
+
+fn write_ls_remote(work: &Path, exit_code: &str, output: Option<&str>) {
+    fs::write(work.join("git-ls-remote.ec"), exit_code).expect("ls-remote ec");
+    if let Some(out) = output {
+        fs::write(work.join("git-ls-remote.out"), out).expect("ls-remote out");
+    }
+}
+
+fn gh_slurp_pages(pages: &[&str]) -> String {
+    let inner: Vec<String> = pages.iter().map(|page| format!("[{page}]")).collect();
+    format!("[{}]", inner.join(","))
+}
+
+fn write_gh_releases_slurp(work: &Path, json: &str) {
+    fs::write(work.join("gh-releases.json"), json).expect("releases json");
+}
+
+fn combined_output(run: &BashRun) -> String {
+    format!("{}{}", run.stdout, run.stderr)
+}
+
+const GH_LIST_RELEASES_LOG: &str = "api --paginate --slurp repos/owner/repo/releases\n";
+
+const RELEASES_JSON_UNREADABLE_RELEASE_STATE: &str =
+    "::error::release state unknown, releases JSON cannot be read\n";
+
+fn run_coverage_proof(list_body: &str, log_body: &str, allow_empty: bool) -> BashRun {
+    let work = TempDir::new().expect("work dir");
+    let list = work.path().join("list.txt");
+    let log = work.path().join("log.txt");
+    fs::write(&list, list_body).expect("list");
+    fs::write(&log, log_body).expect("log");
+    let log_path = log.to_str().expect("log path");
+    let list_path = list.to_str().expect("list path");
+    if allow_empty {
+        run_bash_script(
+            ".github/scripts/coverage-proof.sh",
+            &["--allow-empty", log_path, list_path],
+            work.path(),
+            None,
+        )
+    } else {
+        run_bash_script(
+            ".github/scripts/coverage-proof.sh",
+            &[log_path, list_path],
+            work.path(),
+            None,
+        )
+    }
+}
+
+fn release_state_dirs(version: &str) -> (TempDir, TempDir) {
+    let work = TempDir::new().expect("work dir");
+    let bin = TempDir::new().expect("bin dir");
+    write_cargo_version(work.path(), version);
+    (work, bin)
+}
+
+fn install_fake_git(bin_dir: &Path, work: &Path, rev_parse_sha: &str) {
+    let log = work.join("git.log");
+    let rev_out = work.join("git-rev-parse.out");
+    fs::write(&rev_out, rev_parse_sha).expect("rev-parse output");
+    let body = format!(
+        r#"
+log="{}"
+rev_out="{}"
+ls_ec="{}"
+ls_out="{}"
+printf '%s\n' "$@" >> "$log"
+if [[ "${{1:-}}" == "rev-parse" ]]; then
+  cat "$rev_out"
+  exit 0
+fi
+if [[ "${{1:-}}" == "ls-remote" ]]; then
+  [[ -f "$ls_out" ]] && cat "$ls_out"
+  exit "$(tr -d '[:space:]' < "$ls_ec")"
+fi
+echo "unexpected git invocation: $*" >&2
+exit 1
+"#,
+        log.display(),
+        rev_out.display(),
+        work.join("git-ls-remote.ec").display(),
+        work.join("git-ls-remote.out").display(),
+    );
+    write_executable(&bin_dir.join("git"), &body);
+}
+
+fn install_fake_gh(bin_dir: &Path, work: &Path) {
+    let log = work.join("gh.log");
+    let body = format!(
+        r#"
+log="{}"
+releases="{}"
+fail_list="{}"
+fail_delete="{}"
+echo "$*" >> "$log"
+if [[ "$1" == "api" && "$2" == "-X" && "$3" == "DELETE" ]]; then
+  [[ -f "$fail_delete" ]] && exit 1
+  exit 0
+fi
+if [[ "$1" == "api" ]]; then
+  [[ -f "$fail_list" ]] && exit 1
+  if [[ -f "$releases" ]]; then
+    cat "$releases"
+    exit 0
+  fi
+  exit 1
+fi
+exit 1
+"#,
+        log.display(),
+        work.join("gh-releases.json").display(),
+        work.join("gh-list-fail").display(),
+        work.join("gh-delete-fail").display(),
+    );
+    write_executable(&bin_dir.join("gh"), &body);
+}
+
+fn tool_log(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+fn run_release_state(work: &Path, bin: &Path) -> (BashRun, PathBuf) {
+    let output = work.join("github_output");
+    let run = run_bash_script_with_env(
+        ".github/scripts/release-state.sh",
+        &[],
+        work,
+        Some(bin),
+        &[
+            ("GITHUB_REPOSITORY", "owner/repo"),
+            (
+                "GITHUB_OUTPUT",
+                output
+                    .to_str()
+                    .expect("the github output path is valid utf-8"),
+            ),
+        ],
+    );
+    (run, output)
+}
+
+fn run_remove_draft_releases(work: &Path, bin: &Path, tag: &str) -> BashRun {
+    run_bash_script_with_env(
+        ".github/scripts/remove-draft-releases.sh",
+        &[tag],
+        work,
+        Some(bin),
+        &[("GITHUB_REPOSITORY", "owner/repo")],
+    )
+}
+
+const HEAD_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OTHER_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn fake_cargo(body: &str) -> TempDir {
+    let bin = TempDir::new().expect("bin directory is created");
+    let fake = bin.path().join("cargo");
+    fs::write(&fake, format!("#!/bin/sh\n{body}")).expect("fake cargo is written");
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755))
+        .expect("fake cargo is executable");
+    bin
+}
+
+fn fake_cargo_with_metadata(packages: &Value) -> TempDir {
+    let json_body =
+        serde_json::to_string(&json!({ "packages": packages })).expect("metadata json serializes");
+    let body = format!("cat <<'CARGO_METADATA_EOF'\n{json_body}\nCARGO_METADATA_EOF\n");
+    fake_cargo(&body)
+}
+
 #[test]
 fn it_should_name_both_release_files_in_the_workflow_the_readme_and_the_hook() {
     let sources = [
@@ -827,7 +1105,8 @@ fn it_should_name_both_release_files_in_the_workflow_the_readme_and_the_hook() {
 #[test]
 fn it_should_build_the_release_as_a_cold_locked_musl_binary_within_thirty_minutes() {
     let workflow = repo_text(".github/workflows/release.yml");
-    let timeout: u32 = workflow
+    let release_job = workflow_job(&workflow, "release");
+    let timeout: u32 = release_job
         .lines()
         .find_map(|line| line.trim().strip_prefix("timeout-minutes:"))
         .expect("the job has a timeout")
@@ -835,25 +1114,29 @@ fn it_should_build_the_release_as_a_cold_locked_musl_binary_within_thirty_minute
         .parse()
         .expect("the timeout is a number");
 
-    assert!(workflow.contains("x86_64-unknown-linux-musl"));
-    assert!(workflow.contains("musl-tools"));
-    assert!(workflow.contains("--locked"));
+    assert!(release_job.contains("x86_64-unknown-linux-musl"));
+    assert!(release_job.contains("musl-tools"));
+    assert!(release_job.contains("--locked"));
     assert!(timeout >= 30, "timeout {timeout}");
-    assert!(!workflow.contains("rust-cache"));
+    assert!(!release_job.contains("rust-cache"));
 }
 
 #[test]
-fn it_should_check_the_tag_before_building() {
-    let workflow = repo_text(".github/workflows/release.yml");
+fn it_should_reject_a_non_semver_workspace_version_before_querying_the_remote_tag() {
+    let script = repo_text(".github/scripts/release-state.sh");
 
-    assert!(position(&workflow, "Tag matches Cargo.toml") < position(&workflow, "cargo build"));
+    assert!(position(&script, "^[0-9]+\\.[0-9]+\\.[0-9]+$") < position(&script, "git ls-remote"));
 }
 
 #[test]
 fn it_should_create_the_release_once_after_the_checks_with_both_files_and_no_upload() {
     let workflow = repo_text(".github/workflows/release.yml");
     let create = position(&workflow, "gh release create");
-    let create_line = workflow[create..].lines().next().expect("a create line");
+    let create_run = {
+        let slice = &workflow[create..];
+        let end = slice.find("\n      - name:").unwrap_or(slice.len());
+        &slice[..end]
+    };
 
     assert_eq!(workflow.matches("gh release create").count(), 1);
     assert!(!workflow.contains("gh release upload"));
@@ -861,8 +1144,9 @@ fn it_should_create_the_release_once_after_the_checks_with_both_files_and_no_upl
     assert!(position(&workflow, "--version") < create);
     assert!(position(&workflow, "tar -czf") < create);
     assert!(position(&workflow, "sha256sum") < create);
-    assert!(create_line.contains(TARBALL));
-    assert!(create_line.contains(TARBALL_SHA256));
+    assert!(create_run.contains(TARBALL));
+    assert!(create_run.contains(TARBALL_SHA256));
+    assert!(create_run.contains("--verify-tag"));
 }
 
 /// O texto de `heading` até o próximo título de qualquer nível.
@@ -1179,9 +1463,747 @@ fn it_should_grant_actions_read_next_to_contents_write() {
 }
 
 #[test]
-fn it_should_count_only_push_runs_of_the_tagged_commit() {
+fn it_should_wait_for_green_ci_push_runs_on_the_merge_commit() {
     let workflow = repo_text(".github/workflows/release.yml");
+    let ci_gate = workflow_job(&workflow, "ci-gate");
 
-    assert!(workflow.contains("--event push") || workflow.contains("event=push"));
-    assert!(workflow.contains("--commit") || workflow.contains("head_sha"));
+    assert!(ci_gate.contains("--event push"));
+    assert!(ci_gate.contains("--commit"));
+}
+
+#[test]
+fn it_should_run_the_release_workflow_on_main_without_a_tag_trigger() {
+    let workflow = repo_text(".github/workflows/release.yml");
+    let on_block = &workflow[..position(&workflow, "\npermissions:")];
+
+    assert!(on_block.contains("branches: [main]"));
+    assert_eq!(on_block.matches("tags:").count(), 0);
+}
+
+#[test]
+fn it_should_create_the_tag_after_the_package_is_hashed_and_publish_last() {
+    let workflow = repo_text(".github/workflows/release.yml");
+    let release_job = workflow_job(&workflow, "release");
+
+    let sha = position(release_job, "sha256sum");
+    let tag_ref = position(release_job, "git/refs");
+    let publish = position(release_job, "gh release create");
+
+    assert!(sha < tag_ref);
+    assert!(tag_ref < publish);
+    assert_eq!(
+        release_job[publish..].matches("gh release create").count(),
+        1
+    );
+}
+
+#[test]
+fn it_should_remove_draft_releases_for_the_tag_before_creating_it() {
+    let workflow = repo_text(".github/workflows/release.yml");
+    let release_job = workflow_job(&workflow, "release");
+
+    let remove_step = position(release_job, "Remove draft releases for this tag");
+    let script_call = position(release_job, "remove-draft-releases.sh \"$RELEASE_TAG\"");
+    let tag_ref = position(release_job, "git/refs");
+
+    assert!(remove_step < script_call);
+    assert!(script_call < tag_ref);
+}
+
+#[test]
+fn it_should_serialize_release_runs_without_cancelling_one_in_progress() {
+    let workflow = repo_text(".github/workflows/release.yml");
+    let concurrency =
+        &workflow[position(&workflow, "\nconcurrency:")..position(&workflow, "\njobs:")];
+
+    assert!(concurrency.contains("group: release"));
+    assert!(concurrency.contains("cancel-in-progress: false"));
+}
+
+#[test]
+fn it_should_keep_release_job_names_disjoint_from_ci_job_names() {
+    let ci = repo_text(".github/workflows/ci.yml");
+    let release = repo_text(".github/workflows/release.yml");
+    let ci_ids = workflow_job_ids(&ci);
+
+    for id in &ci_ids {
+        let marker = format!("\n  {id}:");
+        assert!(!release.contains(&marker), "job id {id}");
+        assert!(!release.contains(&format!("name: {id}")), "job name {id}");
+    }
+}
+
+#[test]
+fn it_should_split_ci_into_the_six_check_type_jobs_with_matching_names() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let expected = ["style", "compile", "unit", "integration", "e2e", "doctest"];
+
+    assert_eq!(workflow_job_ids(&workflow), expected);
+    for id in expected {
+        let job = workflow_job(&workflow, id);
+        let name = job
+            .lines()
+            .find_map(|line| line.strip_prefix("    name: "))
+            .expect("job name");
+        assert_eq!(name, id);
+    }
+}
+
+#[test]
+fn it_should_avoid_job_level_conditions_on_every_ci_job() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+
+    for id in workflow_job_ids(&workflow) {
+        let job = workflow_job(&workflow, id);
+        assert!(!job_has_directive(job, "if"), "{id}");
+    }
+}
+
+#[test]
+fn it_should_run_every_ci_job_without_needs() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+
+    for id in workflow_job_ids(&workflow) {
+        let job = workflow_job(&workflow, id);
+        assert!(!job_has_directive(job, "needs"), "{id}");
+    }
+}
+
+#[test]
+fn it_should_run_every_ci_job_without_a_matrix() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+
+    for id in workflow_job_ids(&workflow) {
+        let job = workflow_job(&workflow, id);
+        assert!(!job_has_directive(job, "strategy"), "{id}");
+        assert!(!job.contains("matrix:"), "{id}");
+    }
+}
+
+#[test]
+fn it_should_leave_pull_request_unfiltered_in_ci_triggers() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let on_start = position(&workflow, "\non:\n");
+    let push_start = position(&workflow, "\n  push:\n");
+    let pull_block = &workflow[on_start..push_start];
+
+    assert_eq!(pull_block.matches("branches:").count(), 0);
+    assert_eq!(pull_block.matches("paths:").count(), 0);
+}
+
+#[test]
+fn it_should_cancel_in_progress_ci_runs_only_for_pull_requests() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let before_jobs = &workflow[..position(&workflow, "\njobs:\n")];
+
+    assert_eq!(before_jobs.matches("\nconcurrency:\n").count(), 1);
+    assert!(before_jobs.contains("group: ci-${{ github.ref }}"));
+    assert!(before_jobs.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
+}
+
+#[test]
+fn it_should_prove_coverage_on_unit_integration_e2e_and_doctest_jobs() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let proof = ".github/scripts/coverage-proof.sh";
+
+    for id in ["unit", "integration", "e2e", "doctest"] {
+        let job = workflow_job(&workflow, id);
+        assert!(job.contains(proof), "{id}");
+    }
+    let doctest = workflow_job(&workflow, "doctest");
+    assert!(doctest.contains("coverage-proof.sh --allow-empty"));
+    for id in ["unit", "integration", "e2e"] {
+        let job = workflow_job(&workflow, id);
+        assert!(!job.contains("--allow-empty"), "{id}");
+    }
+}
+
+#[test]
+fn it_should_keep_the_test_lib_shm_step_on_the_unit_job() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let unit = workflow_job(&workflow, "unit");
+
+    assert!(unit.contains("name: test-lib-shm"));
+}
+
+#[test]
+fn it_should_guard_unselected_test_targets_on_the_compile_job() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let compile = workflow_job(&workflow, "compile");
+
+    assert!(compile.contains(".github/scripts/unselected-test-targets.sh"));
+}
+
+#[test]
+fn it_should_accept_coverage_proof_when_every_listed_test_passed() {
+    let run = run_coverage_proof(
+        "crate::a: test\ncrate::b: test\n",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        false,
+    );
+
+    assert_eq!(run.code, Some(0));
+}
+
+#[test]
+fn it_should_reject_coverage_proof_when_a_test_was_ignored() {
+    let run = run_coverage_proof(
+        "crate::a: test\n",
+        "test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        false,
+    );
+
+    assert_eq!(run.code, Some(1));
+}
+
+#[test]
+fn it_should_reject_coverage_proof_when_a_test_failed() {
+    let run = run_coverage_proof(
+        "crate::a: test\n",
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        false,
+    );
+
+    assert_eq!(run.code, Some(1));
+}
+
+#[test]
+fn it_should_reject_coverage_proof_when_listed_and_passed_counts_differ() {
+    let run = run_coverage_proof(
+        "crate::a: test\ncrate::b: test\n",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        false,
+    );
+
+    assert_eq!(run.code, Some(1));
+}
+
+#[test]
+fn it_should_reject_coverage_proof_when_nothing_is_listed() {
+    let run = run_coverage_proof(
+        "",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        false,
+    );
+
+    assert_eq!(run.code, Some(1));
+}
+
+#[test]
+fn it_should_allow_empty_coverage_proof_when_nothing_is_listed() {
+    let run = run_coverage_proof(
+        "",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        true,
+    );
+
+    assert_eq!(run.code, Some(0));
+}
+
+#[test]
+fn it_should_reject_coverage_proof_when_the_log_file_is_missing() {
+    let work = TempDir::new().expect("work dir");
+    let list = work.path().join("list.txt");
+    fs::write(&list, "crate::a: test\n").expect("list");
+
+    let run = run_bash_script(
+        ".github/scripts/coverage-proof.sh",
+        &["/no/such/log.txt", list.to_str().expect("list path")],
+        work.path(),
+        None,
+    );
+
+    assert_eq!(run.code, Some(1));
+}
+
+#[test]
+fn it_should_accept_only_ci_covered_test_targets_from_cargo_metadata() {
+    let packages = json!([
+        {
+            "name": "hexlog",
+            "targets": [
+                { "name": "hexlog", "kind": ["lib"], "test": true },
+                { "name": "hexlog", "kind": ["bin"], "test": true },
+                { "name": "integration", "kind": ["test"], "test": true }
+            ]
+        },
+        {
+            "name": "omhl",
+            "targets": [
+                { "name": "omhl", "kind": ["lib"], "test": true },
+                { "name": "e2e", "kind": ["test"], "test": true }
+            ]
+        }
+    ]);
+    let bin = fake_cargo_with_metadata(&packages);
+    let work = TempDir::new().expect("work dir");
+
+    let run = run_bash_script(
+        ".github/scripts/unselected-test-targets.sh",
+        &[],
+        work.path(),
+        Some(bin.path()),
+    );
+
+    assert_eq!(run.code, Some(0));
+}
+
+#[test]
+fn it_should_name_an_unselected_test_target_when_metadata_lists_one() {
+    let packages = json!([{
+        "name": "other",
+        "targets": [{ "name": "orphan", "kind": ["test"], "test": true }]
+    }]);
+    let bin = fake_cargo_with_metadata(&packages);
+    let work = TempDir::new().expect("work dir");
+
+    let run = run_bash_script(
+        ".github/scripts/unselected-test-targets.sh",
+        &[],
+        work.path(),
+        Some(bin.path()),
+    );
+
+    let combined = format!("{}{}", run.stdout, run.stderr);
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined,
+        "::error::unselected test target not covered by ci jobs: other orphan test\n"
+    );
+}
+
+#[test]
+fn it_should_reject_an_e2e_test_target_outside_the_omhl_package() {
+    let packages = json!([{
+        "name": "hexlog",
+        "targets": [{ "name": "e2e", "kind": ["test"], "test": true }]
+    }]);
+    let bin = fake_cargo_with_metadata(&packages);
+    let work = TempDir::new().expect("work dir");
+
+    let run = run_bash_script(
+        ".github/scripts/unselected-test-targets.sh",
+        &[],
+        work.path(),
+        Some(bin.path()),
+    );
+
+    assert_eq!(run.code, Some(1));
+}
+
+#[test]
+fn it_should_exit_one_when_cargo_metadata_fails() {
+    let bin = fake_cargo("echo metadata failed >&2\nexit 1\n");
+    let work = TempDir::new().expect("work dir");
+
+    let run = run_bash_script(
+        ".github/scripts/unselected-test-targets.sh",
+        &[],
+        work.path(),
+        Some(bin.path()),
+    );
+
+    assert_eq!(run.code, Some(1));
+}
+
+#[test]
+fn it_should_not_install_zsh_on_the_unit_job() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let unit = workflow_job(&workflow, "unit");
+
+    assert_eq!(unit.matches("install -y zsh").count(), 0);
+}
+
+#[test]
+fn it_should_install_zsh_on_the_e2e_job() {
+    let workflow = repo_text(".github/workflows/ci.yml");
+    let e2e = workflow_job(&workflow, "e2e");
+
+    assert_eq!(e2e.matches("install -y zsh").count(), 1);
+}
+
+#[test]
+fn it_should_choose_publish_when_the_remote_tag_is_missing() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(work.path(), "2", None);
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(tool_log(&work.path().join("gh.log")), "");
+    assert_eq!(
+        fs::read_to_string(&output_path).expect("github output"),
+        format!("action=publish\nversion=1.0.0\ntag=v1.0.0\ncommit={HEAD_SHA}\n")
+    );
+}
+
+#[test]
+fn it_should_choose_none_when_a_published_release_already_has_the_tag() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{HEAD_SHA} refs/tags/v1.0.0\n")),
+    );
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[r#"{"id":1,"tag_name":"v1.0.0","draft":false}"#]),
+    );
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(
+        fs::read_to_string(&output_path).expect("github output"),
+        format!("action=none\nversion=1.0.0\ntag=v1.0.0\ncommit={HEAD_SHA}\n")
+    );
+}
+
+#[test]
+fn it_should_choose_resume_when_the_tag_matches_this_commit_and_only_a_draft_exists() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{HEAD_SHA} refs/tags/v1.0.0\n")),
+    );
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[r#"{"id":1,"tag_name":"v1.0.0","draft":true}"#]),
+    );
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(
+        fs::read_to_string(&output_path).expect("github output"),
+        format!("action=resume\nversion=1.0.0\ntag=v1.0.0\ncommit={HEAD_SHA}\n")
+    );
+}
+
+#[test]
+fn it_should_fail_when_the_remote_tag_points_at_another_commit_without_a_published_release() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{OTHER_SHA} refs/tags/v1.0.0\n")),
+    );
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[r#"{"id":1,"tag_name":"v1.0.0","draft":true}"#]),
+    );
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        format!("::error::tag v1.0.0 points to {OTHER_SHA}, this commit is {HEAD_SHA}\n")
+    );
+    assert_eq!(fs::read_to_string(&output_path).unwrap_or_default(), "");
+}
+
+#[test]
+fn it_should_resolve_an_annotated_tag_to_the_peeled_commit_for_resume() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!(
+            "cccccccccccccccccccccccccccccccccccccccc refs/tags/v1.0.0\n{HEAD_SHA} refs/tags/v1.0.0^{{}}\n"
+        )),
+    );
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[r#"{"id":1,"tag_name":"v1.0.0","draft":true}"#]),
+    );
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(
+        fs::read_to_string(&output_path).expect("github output"),
+        format!("action=resume\nversion=1.0.0\ntag=v1.0.0\ncommit={HEAD_SHA}\n")
+    );
+}
+
+#[test]
+fn it_should_fail_when_the_workspace_version_is_not_plain_semver() {
+    let (work, bin) = release_state_dirs("1.2.3-rc1");
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        "::error::Cargo.toml workspace version is not semver: 1.2.3-rc1\n"
+    );
+    assert_eq!(tool_log(&work.path().join("git.log")), "");
+    assert_eq!(tool_log(&work.path().join("gh.log")), "");
+    assert_eq!(fs::read_to_string(&output_path).unwrap_or_default(), "");
+}
+
+#[test]
+fn it_should_fail_when_ls_remote_exits_with_an_unexpected_code() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(work.path(), "1", None);
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        "::error::tag state unknown, git ls-remote exited 1\n"
+    );
+    assert_eq!(tool_log(&work.path().join("gh.log")), "");
+    assert_eq!(fs::read_to_string(&output_path).unwrap_or_default(), "");
+}
+
+#[test]
+fn it_should_fail_when_listing_releases_fails_for_an_existing_tag() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{HEAD_SHA} refs/tags/v1.0.0\n")),
+    );
+    fs::write(work.path().join("gh-list-fail"), "").expect("gh list fails");
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        "::error::release state unknown, gh api releases failed\n"
+    );
+    assert_eq!(fs::read_to_string(&output_path).unwrap_or_default(), "");
+}
+
+#[test]
+fn it_should_fail_when_the_releases_response_is_not_a_json_array() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{HEAD_SHA} refs/tags/v1.0.0\n")),
+    );
+    write_gh_releases_slurp(work.path(), "null");
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        RELEASES_JSON_UNREADABLE_RELEASE_STATE
+    );
+    assert_eq!(fs::read_to_string(&output_path).unwrap_or_default(), "");
+}
+
+#[test]
+fn it_should_fail_when_the_releases_response_is_a_flat_list_instead_of_pages() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{HEAD_SHA} refs/tags/v1.0.0\n")),
+    );
+    write_gh_releases_slurp(
+        work.path(),
+        r#"[{"id":1,"tag_name":"v1.0.0","draft":true}]"#,
+    );
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        RELEASES_JSON_UNREADABLE_RELEASE_STATE
+    );
+    assert_eq!(fs::read_to_string(&output_path).unwrap_or_default(), "");
+}
+
+#[test]
+fn it_should_fail_when_a_listed_release_omits_the_draft_field() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{HEAD_SHA} refs/tags/v1.0.0\n")),
+    );
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[r#"{"id":1,"tag_name":"v1.0.0"}"#]),
+    );
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        RELEASES_JSON_UNREADABLE_RELEASE_STATE
+    );
+    assert_eq!(fs::read_to_string(&output_path).unwrap_or_default(), "");
+}
+
+#[test]
+fn it_should_choose_none_when_the_published_release_is_on_a_later_releases_page() {
+    let (work, bin) = release_state_dirs("1.0.0");
+    write_ls_remote(
+        work.path(),
+        "0",
+        Some(&format!("{HEAD_SHA} refs/tags/v1.0.0\n")),
+    );
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[
+            r#"{"id":1,"tag_name":"v0.9.0","draft":false}"#,
+            r#"{"id":2,"tag_name":"v1.0.0","draft":false}"#,
+        ]),
+    );
+    install_fake_git(bin.path(), work.path(), HEAD_SHA);
+    install_fake_gh(bin.path(), work.path());
+
+    let (run, output_path) = run_release_state(work.path(), bin.path());
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(
+        fs::read_to_string(&output_path).expect("github output"),
+        format!("action=none\nversion=1.0.0\ntag=v1.0.0\ncommit={HEAD_SHA}\n")
+    );
+}
+
+#[test]
+fn it_should_delete_only_draft_releases_matching_the_tag() {
+    let work = TempDir::new().expect("work dir");
+    let bin = TempDir::new().expect("bin dir");
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[concat!(
+            r#"{"id":42,"tag_name":"v1.0.0","draft":true},"#,
+            r#"{"id":99,"tag_name":"v1.0.0","draft":false},"#,
+            r#"{"id":7,"tag_name":"v2.0.0","draft":true}"#,
+        )]),
+    );
+    install_fake_gh(bin.path(), work.path());
+
+    let run = run_remove_draft_releases(work.path(), bin.path(), "v1.0.0");
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(
+        tool_log(&work.path().join("gh.log")),
+        format!("{GH_LIST_RELEASES_LOG}api -X DELETE repos/owner/repo/releases/42\n")
+    );
+}
+
+#[test]
+fn it_should_skip_deletes_when_no_draft_matches_the_tag() {
+    let work = TempDir::new().expect("work dir");
+    let bin = TempDir::new().expect("bin dir");
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[r#"{"id":99,"tag_name":"v1.0.0","draft":false}"#]),
+    );
+    install_fake_gh(bin.path(), work.path());
+
+    let run = run_remove_draft_releases(work.path(), bin.path(), "v1.0.0");
+
+    assert_eq!(run.code, Some(0));
+    assert_eq!(tool_log(&work.path().join("gh.log")), GH_LIST_RELEASES_LOG);
+}
+
+#[test]
+fn it_should_fail_when_listing_releases_fails_before_draft_removal() {
+    let work = TempDir::new().expect("work dir");
+    let bin = TempDir::new().expect("bin dir");
+    fs::write(work.path().join("gh-list-fail"), "").expect("gh list fails");
+    install_fake_gh(bin.path(), work.path());
+
+    let run = run_remove_draft_releases(work.path(), bin.path(), "v1.0.0");
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        "::error::cannot list releases to remove drafts\n"
+    );
+    let gh_log = tool_log(&work.path().join("gh.log"));
+    assert_eq!(gh_log, GH_LIST_RELEASES_LOG);
+    assert_eq!(gh_log.matches("DELETE").count(), 0);
+}
+
+#[test]
+fn it_should_fail_when_draft_removal_cannot_parse_the_releases_json() {
+    let work = TempDir::new().expect("work dir");
+    let bin = TempDir::new().expect("bin dir");
+    write_gh_releases_slurp(work.path(), "null");
+    install_fake_gh(bin.path(), work.path());
+
+    let run = run_remove_draft_releases(work.path(), bin.path(), "v1.0.0");
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        "::error::releases JSON cannot be read\n"
+    );
+    assert_eq!(tool_log(&work.path().join("gh.log")), GH_LIST_RELEASES_LOG);
+}
+
+#[test]
+fn it_should_fail_when_deleting_a_draft_release_fails() {
+    let work = TempDir::new().expect("work dir");
+    let bin = TempDir::new().expect("bin dir");
+    write_gh_releases_slurp(
+        work.path(),
+        &gh_slurp_pages(&[r#"{"id":42,"tag_name":"v1.0.0","draft":true}"#]),
+    );
+    fs::write(work.path().join("gh-delete-fail"), "").expect("gh delete fails");
+    install_fake_gh(bin.path(), work.path());
+
+    let run = run_remove_draft_releases(work.path(), bin.path(), "v1.0.0");
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        combined_output(&run),
+        "::error::failed to delete draft release 42\n"
+    );
+}
+
+#[test]
+fn it_should_fail_when_the_draft_removal_script_gets_no_tag_argument() {
+    let work = TempDir::new().expect("work dir");
+    let bin = TempDir::new().expect("bin dir");
+    install_fake_gh(bin.path(), work.path());
+
+    let run = run_bash_script_with_env(
+        ".github/scripts/remove-draft-releases.sh",
+        &[],
+        work.path(),
+        Some(bin.path()),
+        &[("GITHUB_REPOSITORY", "owner/repo")],
+    );
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(combined_output(&run), "::error::tag argument is required\n");
 }
