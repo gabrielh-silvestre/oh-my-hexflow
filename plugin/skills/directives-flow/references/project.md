@@ -26,7 +26,7 @@ The files are read-only and start with the header `omhl: generated file, do not 
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). An unknown option is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](errors.md).
 
-- `projection-failed` (exit 1): the projection could not be written. The detail carries the path and the code of the cause: `not-generated` (the folder already has a file without the generated header, which the command never overwrites: move it) or `too-many-work-items` (there are too many work items for the projection).
+- `projection-failed` (exit 1): the projection could not be written. The detail carries the path and the code of the cause: `not-generated` (the folder already has a file without the generated header, which the command never overwrites: move it), `too-many-work-items` (there are too many work items for the projection), `too-many-entries` (the projection folder has more entries than the command lists: clean it), `symlink` (a path the command reads or writes is a symbolic link, which it does not follow: `.omhl`, the folder, its `.gitignore`, its lock or a projected file), `not-regular-file` (one of those paths is not the regular file or the directory the command expects there), `projection-busy` (another process is writing the projection: run again) or `io-error` (the file system refused the operation).
 - `no-project-root` (exit 1): there is no project root to write the folder. Run inside the project.
 
 ## Examples

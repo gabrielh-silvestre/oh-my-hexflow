@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use hexlog::{ChainHead, RelationQuery, Snapshot, SnapshotKind};
@@ -956,7 +957,20 @@ fn it_should_refuse_more_than_eight_where_eq_pairs() {
 
     let error = refuse(&mut app, &where_action("divergence", &pairs));
 
-    assert_eq!(error.code(), "where-eq-too-many");
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "where-eq-too-many",
+                "message": "where-eq-too-many at /filter/where_eq",
+                "details": [{
+                    "path": "/filter/where_eq",
+                    "code": "where-eq-too-many",
+                    "message": "where-eq-too-many",
+                }],
+            }
+        })
+    );
 }
 
 #[test]
@@ -978,7 +992,20 @@ fn it_should_refuse_a_where_eq_value_longer_than_256_characters() {
 
     let error = refuse(&mut app, &where_action("divergence", &[("text", &value)]));
 
-    assert_eq!(error.code(), "where-eq-value-too-long");
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "where-eq-value-too-long",
+                "message": "where-eq-value-too-long at /filter/where_eq/0",
+                "details": [{
+                    "path": "/filter/where_eq/0",
+                    "code": "where-eq-value-too-long",
+                    "message": "where-eq-value-too-long",
+                }],
+            }
+        })
+    );
 }
 
 // Regras do filtro do `list`
@@ -1619,6 +1646,62 @@ fn it_should_list_only_the_item_of_an_exact_id_prefix() {
     let ids = filter_ids(&mut app, None, Some("divergences.d2"), &[]);
 
     assert_eq!(ids, ["divergences.d2"]);
+}
+
+#[test]
+fn it_should_respect_the_dot_boundary_in_id_prefix() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let items = vec![
+        node_wire(
+            "work-items.a",
+            "work-item",
+            &json!({ "title": "A", "status": "open" }),
+        ),
+        node_wire(
+            "work-items.ab",
+            "work-item",
+            &json!({ "title": "AB", "status": "open" }),
+        ),
+    ];
+    run(&mut app, &append_action(items));
+
+    let ids = filter_ids(&mut app, None, Some("work-items.a"), &[]);
+
+    assert_eq!(ids, ["work-items.a"]);
+}
+
+#[test]
+fn it_should_accept_a_limit_of_two_hundred() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    run(
+        &mut app,
+        &append_action(vec![decision_wire("decisions.d1")]),
+    );
+    let action = paged(filter_action(None, None, &[]), Some(200), None);
+
+    let page = run(&mut app, &action);
+
+    assert_eq!(item_ids(&page), ["decisions.d1"]);
+}
+
+#[test]
+fn it_should_paginate_list_at_fifty_nodes_per_page_by_default() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let expected: Vec<String> = (1..=50).map(|n| format!("decisions.d{n:02}")).collect();
+    let first_fifty: Vec<Value> = expected.iter().map(|id| decision_wire(id)).collect();
+    run(&mut app, &append_action(first_fifty));
+    run(
+        &mut app,
+        &append_action(vec![decision_wire("decisions.d51")]),
+    );
+
+    let page = run(&mut app, &list_action(None, None, None));
+
+    assert_eq!(item_ids(&page), expected);
+    assert_eq!(page["next_after_seq"], json!(50));
 }
 
 #[test]
@@ -2493,5 +2576,218 @@ fn it_should_never_render_work_items_or_attestations() {
     assert_eq!(
         (text.contains(W1), text.contains("attestations.")),
         (false, false)
+    );
+}
+
+#[test]
+fn it_should_omit_tail_nodes_with_a_notice_when_render_exceeds_the_budget() {
+    let fixture = Fixture::clean();
+    let empty_native = FakeNative::enabling(&[]);
+    let mut app = fixture.open().with_native_resolver(&empty_native);
+    open_work_item(&mut app);
+    let long_text = "x".repeat(450);
+    let decisions: Vec<Value> = (1..=17)
+        .map(|n| {
+            node_wire(
+                &format!("decisions.d{n:02}"),
+                "decision",
+                &decision_data(&long_text, None),
+            )
+        })
+        .collect();
+    run(&mut app, &append_action(decisions));
+    run(
+        &mut app,
+        &append_action(vec![
+            node_wire(
+                "premises.main",
+                "premise",
+                &json!({
+                    "text": "Main.",
+                    "status": "assumed",
+                    "kind": "technical",
+                    "work_item": W1,
+                }),
+            ),
+            node_wire(
+                "premises.late",
+                "premise",
+                &json!({
+                    "text": "x".repeat(500),
+                    "status": "assumed",
+                    "kind": "business",
+                    "origin": "late",
+                    "work_item": W1,
+                }),
+            ),
+        ]),
+    );
+
+    let rendered = run(&mut app, &Action::Render);
+
+    let text = rendered["text"].as_str().expect("the render carries text");
+    assert_eq!(rendered["omitted"], json!(1));
+    assert!(
+        text.ends_with("\n\n[1 more nodes omitted for size; run `omhl list` to read them]\n"),
+        "{text}"
+    );
+    assert!(text.contains("### premises.main\n"), "{text}");
+    assert!(!text.contains("### premises.late"), "{text}");
+}
+
+fn run_broken_verify(format: &str) -> (ExitCode, String, String) {
+    let project = support::project::Project::new("acme");
+    let body = json!({
+        "items": [{
+            "body": {
+                "kind": "node",
+                "id": USE_WAL,
+                "type": "decision",
+                "data": decision_data("TAMPERTARGET1234", None),
+            }
+        }]
+    })
+    .to_string();
+    run_inproc(&project, &["append"], &body);
+    replace_db_bytes(&project.db_path(), b"TAMPERTARGET1234", b"TAMPERTARGET9999");
+    let env = Env {
+        xdg_data_home: Some(project.xdg().as_os_str()),
+        home: None,
+        git_index_file: None,
+        parent_pid: 1,
+        claude_code: false,
+        role: None,
+        plugin_root: None,
+        claude: Default::default(),
+        session: None,
+        gh_repo: None,
+    };
+    let argv = [
+        "omhl",
+        "--project-dir",
+        project.dir().to_str().expect("utf8 path"),
+        "--format",
+        format,
+        "verify",
+    ]
+    .into_iter()
+    .map(OsString::from);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+
+    let code = cli::run(argv, &mut "".as_bytes(), &mut out, &mut err, &env);
+
+    (
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+#[test]
+fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_agent_verify() {
+    let (code, out, err) = run_broken_verify("agent");
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "✘ verify · chain broken · 1 record · 1 break
+  - hash-mismatch · seq 1
+Next: write nothing to the database and trust no attestation; tell the owner the reason and seq of the first break.
+"
+    );
+}
+
+#[test]
+fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_human_verify() {
+    let (code, out, err) = run_broken_verify("human");
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "✘ verify · chain broken · 1 record · 1 break
+
+  - hash-mismatch · seq 1
+
+Next: write nothing to the database and trust no attestation; tell the owner the reason and seq of the first break.
+"
+    );
+}
+
+#[test]
+fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_json_verify() {
+    let (code, out, err) = run_broken_verify("json");
+
+    let parsed: Value = serde_json::from_str(&out).expect("verify prints valid JSON");
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(err, "");
+    assert_eq!(out.lines().count(), 1);
+    assert!(parsed["chain_head"].is_string(), "{parsed}");
+    assert_eq!(
+        parsed,
+        json!({
+            "ok": false,
+            "total_records": 1,
+            "chain_head": parsed["chain_head"],
+            "breaks": [{ "reason": "hash-mismatch", "seq": 1 }],
+            "total_breaks": 1,
+        })
+    );
+}
+
+#[test]
+fn it_should_keep_the_render_unchanged_when_a_work_item_is_abandoned() {
+    let fixture =
+        Fixture::new(FakeProbe::clean(snap('a')).with_head_facts(support::wi_head_facts()));
+    let mut app = fixture.open();
+    open_work_item(&mut app);
+    let before = run(&mut app, &Action::Render);
+    run(
+        &mut app,
+        &Action::Abandon {
+            work_item: W1.to_owned(),
+            reason: "superseded".to_owned(),
+            note: "Replaced by a newer work item.".to_owned(),
+        },
+    );
+
+    let after = run(&mut app, &Action::Render);
+
+    assert_eq!(after, before);
+}
+
+#[test]
+fn it_should_never_render_pull_requests_gaps_or_divergences() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    seed_divergences(&mut app);
+    run(
+        &mut app,
+        &append_action(vec![
+            node_wire("work-items.pr1", "pull-request", &pull_request_data("PR")),
+            node_wire(
+                "gaps.g1",
+                "gap",
+                &json!({
+                    "question": "Which rule?",
+                    "context": "Need a rule.",
+                    "work_item": W1,
+                    "kind": "business",
+                }),
+            ),
+        ]),
+    );
+
+    let rendered = run(&mut app, &Action::Render);
+
+    let text = rendered["text"].as_str().expect("the render carries text");
+    assert_eq!(
+        (
+            text.contains("work-items.pr1"),
+            text.contains("gaps.g1"),
+            text.contains("divergences.d1"),
+        ),
+        (false, false, false)
     );
 }
