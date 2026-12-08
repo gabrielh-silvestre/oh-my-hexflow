@@ -61,9 +61,9 @@ The order is fixed, and each step refuses the command without running the next o
 2. `head`: the local `HEAD` must be the head commit of the pull request.
 3. `base`: the base of the pull request must be the declared `branch.integration` or, without it, the default branch of the provider.
 4. `checks`: the `before-merge` checks run in process, as in `omhl check run --event before-merge`.
-5. `ci`: the CI of the commit is read and attested as `checks.ci-green-before-merge` at `HEAD` (`passed`, or `passed_with_warning` with no CI seen and `provider.require_ci` off, or with a red check passed by `--force`).
-6. `gate`: the delivery gate, as in `omhl close`.
-7. `merge`: `gh pr merge <n> --match-head-commit <sha>` with the strategy flag, then the pull request is read again.
+5. `ci`: the CI of the commit is read and its outcome kept for step 7 (`passed`, or `passed_with_warning` with no CI seen and `provider.require_ci` off, or with a red check passed by `--force`). Nothing is attested yet.
+6. `gate`: the delivery gate, as in `omhl close`, counting the CI outcome of step 5.
+7. `merge`: a pull request with auto-merge on stops the command here, with the merge pending. Otherwise the outcome of step 5 is attested as `checks.ci-green-before-merge` at `HEAD`, so a command refused before this point leaves no CI attestation; then `gh pr merge <n> --match-head-commit <sha>` runs with the strategy flag and the pull request is read again.
 8. `close`: the work item closes and the `pull-request` node (`work-items.<work-item>.github-<number>`) is recorded in the same write.
 9. `tidy`: after the close, the clone is tidied without forcing anything, in four stages, each `done`, `skipped` with the reason, `not-needed`, or `failed` with the reason:
    - `worktree`: the worktree of the branch, found by `git worktree list --porcelain` wherever it is, is removed with `git worktree remove` (never `--force`); a dirty worktree (up to 20 lines of `git status --porcelain`) or a locked one (with the lock reason) stays, and you ask the user what to do with what is left; a stale entry is cleaned by `git worktree prune`, which covers the whole repository: it also drops the administrative files of any other unlocked worktree whose folder is missing (its commits and branch stay), so lock a worktree that lives on a removable disk; the main worktree is never removed. The files git ignores go away with the folder without asking.
