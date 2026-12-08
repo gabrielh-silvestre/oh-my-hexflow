@@ -16,6 +16,7 @@ concurrency:
   # Em push para main ou develop o run em andamento não é cancelado; cada job na develop grava o cache que os PRs restauram.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Só style, compile e unit bloqueiam o merge do PR no GitHub (rulesets da main e da develop); os outros rodam sem bloquear, e o omhl merge espera todos.
 jobs:
   style:
     name: style

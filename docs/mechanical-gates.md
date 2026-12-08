@@ -106,7 +106,7 @@ Um check não pede nada ao terminal. Use `ssh -o BatchMode=yes`, `sudo -n` e um 
 ## 7. Limites do `pre-push` e da `main`
 
 - **Teto de 1 MiB na stdin.** A barreira falha fechada.
-- **A barreira efetiva da `main` é o `pre-push`.** Um push sem o hook instalado só é barrado pelo ruleset da `main`, que exige no pull request os seis statuses do workflow `ci` (`style`, `compile`, `unit`, `integration`, `e2e` e `doctest`).
+- **A barreira efetiva da `main` é o `pre-push`.** Um push sem o hook instalado só é barrado pelo ruleset da `main`, que exige no pull request os statuses `style`, `compile` e `unit` do workflow `ci`; os jobs `integration`, `e2e` e `doctest` rodam sem bloquear o merge no GitHub.
 - **Push sem nada a atestar.** Quando o push só apaga refs ou só manda tags, o hook imprime `✔ before-push · nothing to attest in this push; no check ran` e sai com 0. O JSON vem só com `--format json`.
 - **O repositório avaliado é o da pasta da sessão.** O gate de push e o aviso de push avaliam o repositório da pasta da sessão, não o alvo de `git -C <dir>` nem de `cd <dir> &&`.
 - **`git push --dry-run` roda os checks.** O git chama o `pre-push` também no `--dry-run`, então os checks rodam e as attestations são gravadas como num push de verdade.
