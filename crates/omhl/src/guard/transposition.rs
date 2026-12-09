@@ -22,6 +22,13 @@ pub(super) fn skips_guideline_confirmation(guard: &mut Guard<'_, '_>, node: &Nod
     };
     is_loader_guideline(guard.hexlog, guard.tenant, node.id, &current.data).unwrap_or(false)
         && only_axis_fields_changed(node.data, &current.data)
+        && force_of(&current.data) == FORCE_IN_FORCE
+        && force_of(node.data) == FORCE_IN_FORCE
+        && matches!(
+            (transposition_of(&current.data), transposition_of(node.data)),
+            (TRANSPOSITION_PARTIAL, TRANSPOSITION_FULL)
+                | (TRANSPOSITION_FULL, TRANSPOSITION_PARTIAL)
+        )
 }
 
 pub(super) fn check_guideline_axes(
