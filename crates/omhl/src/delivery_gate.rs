@@ -345,7 +345,7 @@ pub fn anchor_questions(work_item: &SemanticId) -> Vec<GateQuestion> {
     vec![
         GateQuestion {
             next_step: Some(
-                "record a rests-on from the decision to a confirmed guideline or premise",
+                "if a confirmed guideline or premise genuinely supports the decision, record a rests-on to it; otherwise leave this warning open and report it to the owner",
             ),
             ..GateQuestion::new(
                 DECISIONS_ANCHORED_LABEL,
@@ -355,7 +355,7 @@ pub fn anchor_questions(work_item: &SemanticId) -> Vec<GateQuestion> {
         },
         GateQuestion {
             next_step: Some(
-                "ask the human to confirm the target (premise: set status confirmed with confirmed_by) or rest the decision on a confirmed one",
+                "if the target genuinely supports the decision, ask the human to confirm it (premise: set status confirmed with confirmed_by) or rest the decision on another confirmed anchor that does; otherwise leave this warning open and report it to the owner",
             ),
             ..GateQuestion::new(
                 ANCHORS_CONFIRMED_LABEL,

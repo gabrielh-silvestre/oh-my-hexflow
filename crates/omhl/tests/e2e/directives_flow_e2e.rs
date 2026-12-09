@@ -559,7 +559,9 @@ fn it_should_serialize_the_next_step_only_on_a_failing_question() {
         (failing["passed"].clone(), failing["next_step"].clone()),
         (
             json!(false),
-            json!("record a rests-on from the decision to a confirmed guideline or premise")
+            json!(
+                "if a confirmed guideline or premise genuinely supports the decision, record a rests-on to it; otherwise leave this warning open and report it to the owner"
+            )
         )
     );
     assert_eq!(passing.get("next_step"), None);

@@ -88,7 +88,7 @@ fn it_should_exit_one_with_close_warnings_on_stderr_and_empty_stdout() {
                     "code": "warn",
                     "message": "the gate question did not pass",
                     "context": { "label": "decisions-anchored" },
-                    "next_step": "record a rests-on from the decision to a confirmed guideline or premise",
+                    "next_step": "if a confirmed guideline or premise genuinely supports the decision, record a rests-on to it; otherwise leave this warning open and report it to the owner",
                 }],
             }
         })

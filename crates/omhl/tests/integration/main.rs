@@ -61,6 +61,7 @@ mod load;
 mod load_parse;
 mod load_plan;
 mod load_scan;
+mod loader_guideline_exemption;
 mod mcp_guard_hooks;
 mod mechanical_order;
 mod merge_flow;

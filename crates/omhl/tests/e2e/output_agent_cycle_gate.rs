@@ -8,9 +8,8 @@ use support::cycle::{
 use support::project::Project;
 
 const RECORD_ID: &str = r"acme:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-const RESTS_ON_STEP: &str =
-    "record a rests-on from the decision to a confirmed guideline or premise";
-const CONFIRM_STEP: &str = "ask the human to confirm the target (premise: set status confirmed with confirmed_by) or rest the decision on a confirmed one";
+const RESTS_ON_STEP: &str = "if a confirmed guideline or premise genuinely supports the decision, record a rests-on to it; otherwise leave this warning open and report it to the owner";
+const CONFIRM_STEP: &str = "if the target genuinely supports the decision, ask the human to confirm it (premise: set status confirmed with confirmed_by) or rest the decision on another confirmed anchor that does; otherwise leave this warning open and report it to the owner";
 const RETRO_STEP: &str =
     "propose one improvement per item to the owner and change nothing without the answer";
 const DIRTY_ERROR: &str = "{\"error\":{\"code\":\"snapshot-dirty\",\"details\":[{\"code\":\"snapshot-dirty\",\"message\":\"snapshot-dirty\",\"path\":\"/snapshot\"}],\"message\":\"snapshot-dirty at /snapshot\"}}\n";
