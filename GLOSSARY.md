@@ -105,15 +105,15 @@ O conjunto de textos e configuração do host onde uma diretiva transposta passa
 _Avoid_: environment (use Host), plugin (o harness pode incluir arquivo do projeto)
 
 **Harness adjustment**:
-O node `harness-adjustment` que descreve o trecho colocado no harness, liga-se à guideline de origem por `transposes` e, no fechamento entregue, carrega o `commit` que fixou a mudança.
+O node `harness-adjustment` que descreve o trecho colocado no harness e se liga à guideline de origem por `transposes`.
 _Avoid_: patch, diff
 
 **Transposition**:
-O processo de levar uma guideline do `.omhl/guidelines/` para o harness com rastreio no grafo (ajustes, eixos `force` e `transposition`, declaração do dono).
+O processo de levar uma guideline para o harness com rastreio no grafo e declaração do dono.
 _Avoid_: migration, copy
 
 **Force**:
-O eixo `force` de uma guideline (`in-force` ou `retired`): `retired` tira a diretiva do contexto injetado e de listagens filtradas para aplicação.
+O eixo `force` de uma guideline (`in-force` ou `retired`), que indica se a diretiva está em vigor ou retirada.
 _Avoid_: status (work item), enabled
 
 **Transposition state**:

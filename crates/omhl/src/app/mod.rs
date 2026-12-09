@@ -49,7 +49,6 @@ pub use self::edge_hooks::{
     branch_birth, command_guard, merge_tool_guard, write_tool_warning,
 };
 pub use self::engine::{NOTE_TEXT_MAX, page_max};
-/// Default `list` page size.
 pub const DEFAULT_PAGE_LIMIT: u32 = read::PAGE_LIMIT;
 pub use self::language::{
     LanguageRungs, language_line, resolve_language, settings_language, user_settings_language,

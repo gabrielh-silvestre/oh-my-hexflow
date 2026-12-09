@@ -87,7 +87,6 @@ pub(crate) fn commit_reachable_from_head<'a>(
     }
 }
 
-/// Git ancestry for adjustment commits; the repository is opened only when a pin is checked.
 pub(crate) fn lazy_commit_reachable_from_head<'a>(
     project_root: Option<&'a Path>,
     closing_head: &'a str,
