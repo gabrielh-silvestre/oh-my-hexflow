@@ -4,7 +4,7 @@ use hexlog::{
 };
 use serde_json::Value;
 
-use super::append::Guard;
+use super::append::{GUIDELINE_RETIRE_CLIENT, Guard};
 use super::role::{
     CLAUDE, CRITIC, Revision, contradicts_retirement_allowed, creation_allowed, known_role,
     matrix_lists, node_allowed, revision_allowed,
@@ -53,6 +53,11 @@ impl Guard<'_, '_> {
         data: &Value,
         base: Option<&RecordId>,
     ) -> Result<(), OmhlError> {
+        if self.author.client == GUIDELINE_RETIRE_CLIENT && known_role(&self.author.agent).is_some()
+        {
+            let pointer = if base.is_some() { "base" } else { "body/type" };
+            return Err(refusal(RuleCode::RoleRetirementForbidden, index, pointer));
+        }
         let role = known_role(&self.author.agent);
         if role.is_some_and(|role| !node_allowed(role, type_name, data)) {
             return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/type"));

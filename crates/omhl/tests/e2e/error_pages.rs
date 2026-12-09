@@ -103,7 +103,12 @@ const CATALOG: &[Command] = &[
             "check-label-invalid",
             "confirmation-invalid",
             "confirmation-required",
+            "adjustment-commit-invalid",
+            "guideline-retired",
             "guideline-retire-by-command",
+            "transposition-confirmation-required",
+            "transposition-confirmation-reused",
+            "transposition-transition-invalid",
             "kind-invalid",
             "kind-missing",
             "origin-immutable",
@@ -185,6 +190,8 @@ const CATALOG: &[Command] = &[
     Command {
         words: "close",
         codes: &[
+            "adjustment-commit-missing",
+            "adjustment-commit-not-ancestor",
             "close-refused",
             "close-warnings",
             "delivery-not-integrated",
@@ -207,6 +214,8 @@ const CATALOG: &[Command] = &[
     Command {
         words: "merge",
         codes: &[
+            "adjustment-commit-missing",
+            "adjustment-commit-not-ancestor",
             "branch-not-work-item",
             "ci-not-green",
             "ci-required-missing",
@@ -323,12 +332,11 @@ const CATALOG: &[Command] = &[
         words: "guideline retire",
         codes: &[
             "guideline-not-found",
-            "guideline-not-orphaned",
+            "guideline-retired",
             "successor-is-self",
             "successor-not-current",
             "supersedes-cycle",
             "guideline-retire-by-command",
-            "origin-main-unreadable",
         ],
         not_on_page: &[],
         in_output: &[],

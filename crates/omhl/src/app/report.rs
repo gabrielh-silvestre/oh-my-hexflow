@@ -1,5 +1,6 @@
 use hexlog::{
     FieldName, NodeView, Origin, RelationQuery, RelationTypeName, RelationView, Scalar, SemanticId,
+    TenantId,
 };
 use serde_json::{Value, json};
 
@@ -7,6 +8,7 @@ use super::engine::{Engine, parse_at};
 use super::error::AppError;
 use super::output;
 use super::read::{all_nodes, nodes_matching};
+use crate::facade::Omhl;
 use crate::gate::QuestionClass;
 use crate::ports::workflow::read_policy;
 use crate::workflow::config::WorkflowConfig;
@@ -204,7 +206,13 @@ impl Engine<'_> {
             };
             relations.extend(self.omhl.relations(&self.tenant, &query)?);
         }
-        let facts = gap_facts(&premises, &guidelines, &relations);
+        let facts = gap_facts(
+            &mut self.omhl,
+            &self.tenant,
+            &premises,
+            &guidelines,
+            &relations,
+        )?;
 
         Ok((premises, facts))
     }
@@ -227,11 +235,20 @@ fn divergence_fact(view: &NodeView) -> Option<DivergenceFact> {
 }
 
 fn gap_facts(
+    omhl: &mut Omhl<'_>,
+    tenant: &TenantId,
     premises: &[NodeView],
     guidelines: &[NodeView],
     relations: &[RelationView],
-) -> GapFacts {
-    let mut nodes: Vec<Fact> = premises.iter().chain(guidelines).map(tenant_fact).collect();
+) -> Result<GapFacts, AppError> {
+    let mut nodes: Vec<Fact> = Vec::new();
+    for view in premises {
+        nodes.push(tenant_fact(view, false));
+    }
+    for view in guidelines {
+        let loader = omhl.is_loader_guideline(tenant, &view.id, &view.data)?;
+        nodes.push(tenant_fact(view, loader));
+    }
     for relation in relations {
         for (id, origin) in [
             (&relation.from, relation.from_origin),
@@ -257,15 +274,15 @@ fn gap_facts(
         })
         .collect();
 
-    GapFacts { nodes, edges }
+    Ok(GapFacts { nodes, edges })
 }
 
-fn tenant_fact(view: &NodeView) -> Fact {
+fn tenant_fact(view: &NodeView, loader: bool) -> Fact {
     Fact {
         id: view.id.as_str().to_owned(),
         type_name: view.type_name.as_str().to_owned(),
         native: false,
-        loader: view.author.client == "loader",
+        loader,
         data: view.data.clone(),
     }
 }

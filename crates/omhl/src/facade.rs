@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use hexlog::{
     AppendOutcome, AppendRequest, Author, Catalog, ChainHead, ChainReport, Clock, Config, Deps,
@@ -7,6 +8,10 @@ use hexlog::{
     Snapshot, TenantId, TenantInfo, TypeName,
 };
 
+use crate::close_adjustments::{
+    CloseAdjustmentError, CloseAdjustmentRefusal, ClosingTransposition,
+    plan_delivered_close_transpositions,
+};
 use crate::delivery_gate::{
     Abandonment, CloseRefusal, FailedDelivery, Forcing, GATE_NAME, GateSnapshots,
     PullRequestRecord, abandonment_request, anchor_questions, close_verdict, closing_request,
@@ -115,6 +120,7 @@ pub struct Closing<'a> {
 pub enum CloseError {
     Omhl(OmhlError),
     Refused(CloseRefusal),
+    Adjustment(CloseAdjustmentRefusal),
     /// O id do nó do PR já existe.
     RecordExists(SemanticId),
 }
@@ -130,6 +136,7 @@ pub struct Omhl<'d> {
     probe: &'d dyn SnapshotProbe,
     session: &'d SessionSource,
     page_size: u32,
+    project_root: Option<PathBuf>,
 }
 
 impl<'d> Omhl<'d> {
@@ -146,7 +153,12 @@ impl<'d> Omhl<'d> {
             probe: deps.probe,
             session: deps.session,
             page_size: config.limits.page_default,
+            project_root: None,
         })
+    }
+
+    pub(crate) fn set_project_root(&mut self, root: impl Into<PathBuf>) {
+        self.project_root = Some(root.into());
     }
 
     pub fn ensure_tenant(&mut self, tenant: &TenantId) -> Result<TenantInfo, OmhlError> {
@@ -211,6 +223,15 @@ impl<'d> Omhl<'d> {
         lineage: &Lineage,
     ) -> Result<Vec<RevisionView>, OmhlError> {
         Ok(self.hexlog.lineage_records(tenant, lineage)?)
+    }
+
+    pub fn is_loader_guideline(
+        &mut self,
+        tenant: &TenantId,
+        id: &SemanticId,
+        data: &serde_json::Value,
+    ) -> Result<bool, OmhlError> {
+        crate::loader_guideline::is_loader_guideline(&mut self.hexlog, tenant, id, data)
     }
 
     pub fn list(
@@ -421,7 +442,36 @@ impl<'d> Omhl<'d> {
         review_required: bool,
         closing: &Closing<'_>,
     ) -> Result<ClosedWorkItem, CloseError> {
-        self.close_work_item_with(
+        let project_root = self.project_root.clone();
+        let reachable = crate::close_adjustments::lazy_commit_reachable_from_head(
+            project_root.as_deref(),
+            snapshots.head_commit.id(),
+        );
+        self.close_work_item_checked(
+            tenant,
+            work_item,
+            snapshots,
+            enabled,
+            requirements,
+            review_required,
+            closing,
+            &reachable,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn close_work_item_checked(
+        &mut self,
+        tenant: &TenantId,
+        work_item: &SemanticId,
+        snapshots: &GateSnapshots,
+        enabled: &NativeConfig,
+        requirements: &WorkRequirements,
+        review_required: bool,
+        closing: &Closing<'_>,
+        commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
+    ) -> Result<ClosedWorkItem, CloseError> {
+        self.close_work_item_with_checked(
             tenant,
             work_item,
             snapshots,
@@ -430,12 +480,13 @@ impl<'d> Omhl<'d> {
             review_required,
             closing,
             None,
+            commit_reachable,
         )
     }
 
     /// O mesmo fechamento, com o nó do PR do `omhl merge` na mesma gravação.
     #[allow(clippy::too_many_arguments)]
-    pub fn close_work_item_with(
+    pub(crate) fn close_work_item_with_checked(
         &mut self,
         tenant: &TenantId,
         work_item: &SemanticId,
@@ -445,15 +496,17 @@ impl<'d> Omhl<'d> {
         review_required: bool,
         closing: &Closing<'_>,
         pull_request: Option<&PullRequestRecord>,
+        commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
     ) -> Result<ClosedWorkItem, CloseError> {
         let session = self.session.resolve()?;
-        let (current, report) = self.evaluate_closing(
+        let (current, report, transpositions) = self.evaluate_delivered_closing(
             tenant,
             work_item,
             snapshots,
             enabled,
             requirements,
             review_required,
+            commit_reachable,
         )?;
         if let Some(record) = pull_request {
             // Lido sob a mesma cabeça que o gate leu: a gravação direta nunca sobrescreve um nó.
@@ -474,6 +527,7 @@ impl<'d> Omhl<'d> {
             &report,
             &snapshots.head_commit,
             forcing.as_ref(),
+            &transpositions,
             pull_request,
         );
         let outcome = self.append_closing(&request, &session)?;
@@ -497,14 +551,44 @@ impl<'d> Omhl<'d> {
         review_required: bool,
         delivery: &FailedDelivery<'_>,
     ) -> Result<(ClosedWorkItem, Vec<FailedQuestion>), CloseError> {
-        let session = self.session.resolve()?;
-        let (current, report) = self.evaluate_closing(
+        let project_root = self.project_root.clone();
+        let reachable = crate::close_adjustments::lazy_commit_reachable_from_head(
+            project_root.as_deref(),
+            snapshots.head_commit.id(),
+        );
+        self.close_with_failed_delivery_checked(
             tenant,
             work_item,
             snapshots,
             enabled,
             requirements,
             review_required,
+            delivery,
+            &reachable,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn close_with_failed_delivery_checked(
+        &mut self,
+        tenant: &TenantId,
+        work_item: &SemanticId,
+        snapshots: &GateSnapshots,
+        enabled: &NativeConfig,
+        requirements: &WorkRequirements,
+        review_required: bool,
+        delivery: &FailedDelivery<'_>,
+        commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
+    ) -> Result<(ClosedWorkItem, Vec<FailedQuestion>), CloseError> {
+        let session = self.session.resolve()?;
+        let (current, report, transpositions) = self.evaluate_delivered_closing(
+            tenant,
+            work_item,
+            snapshots,
+            enabled,
+            requirements,
+            review_required,
+            commit_reachable,
         )?;
         let failed = delivery_verdict(&report).map_err(CloseError::Refused)?;
         let request = failed_delivery_request(
@@ -514,6 +598,7 @@ impl<'d> Omhl<'d> {
             &snapshots.head_commit,
             &failed,
             delivery,
+            &transpositions,
         );
         let outcome = self.append_closing(&request, &session)?;
         let closed = ClosedWorkItem {
@@ -525,7 +610,8 @@ impl<'d> Omhl<'d> {
         Ok((closed, failed))
     }
 
-    fn evaluate_closing(
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_delivered_closing(
         &mut self,
         tenant: &TenantId,
         work_item: &SemanticId,
@@ -533,7 +619,8 @@ impl<'d> Omhl<'d> {
         enabled: &NativeConfig,
         requirements: &WorkRequirements,
         review_required: bool,
-    ) -> Result<(NodeView, GateReport), CloseError> {
+        commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
+    ) -> Result<(NodeView, GateReport, Vec<ClosingTransposition>), CloseError> {
         let current = self.ensure_open(tenant, work_item)?;
         let head_commit = guard::probe_refusal(&self.probe.probe(), &snapshots.head_commit);
         let head_tree = guard::probe_refusal(
@@ -543,6 +630,12 @@ impl<'d> Omhl<'d> {
         if let Some(code) = head_commit.or(head_tree) {
             return Err(OmhlError::rule(code, "/snapshot").into());
         }
+        let transpositions =
+            plan_delivered_close_transpositions(self, tenant, work_item, commit_reachable)
+                .map_err(|error| match error {
+                    CloseAdjustmentError::Refusal(refusal) => CloseError::Adjustment(refusal),
+                    CloseAdjustmentError::Omhl(error) => CloseError::Omhl(error),
+                })?;
         let report = self.gate_report(
             tenant,
             work_item,
@@ -552,7 +645,7 @@ impl<'d> Omhl<'d> {
             review_required,
         )?;
 
-        Ok((current, report))
+        Ok((current, report, transpositions))
     }
 
     /// Não avalia o gate: o `snapshot` é o `HEAD` lido pela sonda, sem conferir a árvore.

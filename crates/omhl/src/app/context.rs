@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use hexlog::{NativeNodes, NodeView, RelationQuery, RelationTypeName, SemanticId, TenantId};
 use serde_json::{Value, json};
 
@@ -7,7 +9,7 @@ use crate::facade::Omhl;
 use crate::graphs;
 use crate::native::NativeBase;
 use crate::probe::NativeRefusal;
-use crate::render::{CONTEXT_BUDGET, RenderInput, render};
+use crate::render::{CONTEXT_BUDGET, RenderInput, render_with_loader_guidelines};
 use crate::workflow::config::NativeConfig;
 
 const INVALID_WORKFLOW_NOTICE: &str = "WARNING: .omhl/workflow.toml is not accepted (invalid-workflow-config): gate-delivery and close refuse until it is fixed and no native check is printed meanwhile; run omhl load --dry-run for details";
@@ -31,6 +33,12 @@ pub(super) fn render_context(
         &all_nodes(omhl, tenant, "work-item")?,
     );
     let after = after_pairs(omhl, tenant)?;
+    let mut loader_guidelines = HashSet::new();
+    for view in &guidelines {
+        if omhl.is_loader_guideline(tenant, &view.id, &view.data)? {
+            loader_guidelines.insert(view.id.as_str().to_owned());
+        }
+    }
     let input = RenderInput {
         tenant: tenant.as_str(),
         native: &NativeBase,
@@ -43,7 +51,7 @@ pub(super) fn render_context(
         after: &after,
     };
 
-    let rendered = render(&input, CONTEXT_BUDGET);
+    let rendered = render_with_loader_guidelines(&input, Some(&loader_guidelines), CONTEXT_BUDGET);
 
     Ok(json!({ "text": rendered.text, "omitted": rendered.omitted }))
 }

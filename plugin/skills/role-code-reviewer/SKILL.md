@@ -15,7 +15,7 @@ stages:
       - "omhl list --type divergence --where work_item=work-items.<id> --where resolution=open"
       - "omhl list --type decision --where work_item=work-items.<id>"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl get premises.<name>"
       - "omhl get guidelines.<name>"
       - "omhl append"

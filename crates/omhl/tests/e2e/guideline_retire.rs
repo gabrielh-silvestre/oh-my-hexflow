@@ -50,21 +50,33 @@ fn it_should_retire_a_guideline_with_its_successor_from_the_command_line() {
     );
 }
 
+fn get_guideline(project: &Project, id: &str) -> Value {
+    let output = omhl_in(project, &["get", id]).run();
+    assert_eq!(output.code, Some(0), "get stderr: {}", output.stderr);
+    json_line(&output.stdout)
+}
+
 #[test]
-fn it_should_refuse_from_the_command_line_while_the_toml_file_exists() {
+fn it_should_retire_from_the_command_line_while_the_toml_file_exists() {
     let project = loaded_project();
     publish_origin_main(project.dir());
 
     let output = omhl_in(&project, &["guideline", "retire", TONE]).run();
 
-    assert_eq!(output.code, Some(1), "stderr: {}", output.stderr);
-    let error = json_line(&output.stderr)["error"].clone();
-    assert_eq!(error["code"], json!("guideline-not-orphaned"));
-    assert_eq!(error["details"][0]["path"], json!("/id"));
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(
+        json_line(&output.stdout),
+        json!({ "retired": TONE, "superseded_by": null })
+    );
+    assert_eq!(
+        get_guideline(&project, TONE)["node"]["data"]["force"],
+        json!("retired")
+    );
 }
 
 #[test]
-fn it_should_print_origin_main_unreadable_in_the_default_text_of_guideline_retire() {
+fn it_should_retire_a_guideline_in_default_text_when_the_file_is_gone_but_origin_main_was_not_pushed()
+ {
     let project = loaded_project();
     fs::remove_file(project.dir().join(".omhl/guidelines/tone.toml"))
         .expect("the guideline file is removed");
@@ -74,10 +86,15 @@ fn it_should_print_origin_main_unreadable_in_the_default_text_of_guideline_retir
         .xdg(project.xdg())
         .run();
 
-    assert!(
-        output.stderr.starts_with("✘ origin-main-unreadable · "),
-        "stderr: {}",
-        output.stderr
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(output.stderr, "");
+    assert_eq!(
+        output.stdout.trim_end(),
+        format!("✔ guideline retire · retired {TONE}")
+    );
+    assert_eq!(
+        get_guideline(&project, TONE)["node"]["data"]["force"],
+        json!("retired")
     );
 }
 
@@ -110,14 +127,20 @@ fn retire_in(project: &Project, sub: &std::path::Path, args: &[&str]) -> Value {
 }
 
 #[test]
-fn it_should_refuse_a_guideline_retire_under_a_nested_root_while_origin_main_has_the_file() {
+fn it_should_retire_a_guideline_under_a_nested_root_while_origin_main_has_the_file() {
     let (project, sub) = nested_root_with(".omhl/guidelines/tone.toml", TONE_TOML);
     publish_origin_main(project.dir());
     fs::remove_file(sub.join(".omhl/guidelines/tone.toml")).expect("the file is removed");
 
     let code = retire_in(&project, &sub, &["guideline", "retire", TONE]);
 
-    assert_eq!(code, json!("guideline-not-orphaned"));
+    assert_eq!(code, json!("retired"));
+    let get = omhl_json(&["get", TONE]).cwd(&sub).xdg(project.xdg()).run();
+    assert_eq!(get.code, Some(0), "get stderr: {}", get.stderr);
+    assert_eq!(
+        json_line(&get.stdout)["node"]["data"]["force"],
+        json!("retired")
+    );
 }
 
 #[test]

@@ -2,14 +2,14 @@ use crate::support;
 
 use std::fs;
 
-use hexlog::{AppendRequest, ErrorCode};
+use hexlog::{AppendRequest, ErrorCode, RecordId};
 use omhl::error::OmhlError;
 use omhl::extensions::loosening::check_loosens;
 use omhl::mechanical::spec::{CheckSpec, SpecError};
 use omhl::mechanical::spec_digest;
 use serde_json::{Value, json};
 use support::appfx::AppFixture;
-use support::omhl::{OmhlHarness, acme, node_item};
+use support::omhl::{OmhlHarness, acme, node_item, revision_item};
 use support::{FakeProbe, loader_author, snap};
 
 const SECRET_MARKER: &str = "SECRET-MARKER-9f3";
@@ -31,6 +31,28 @@ fn check_toml(how: &str, after: &[&str]) -> String {
 
 fn guideline_toml(text: &str) -> String {
     format!("kind = \"business\"\ntext = \"{text}\"\n")
+}
+
+fn loaded_guideline_data(text: &str) -> Value {
+    json!({
+        "text": text,
+        "kind": "business",
+        "force": "in-force",
+        "transposition": "not-transposed",
+    })
+}
+
+fn forge_guideline_revision(fx: &AppFixture, id: &str, data: Value) {
+    let base = RecordId::parse(
+        fx.get(id)["record_id"]
+            .as_str()
+            .expect("the guideline has a record id"),
+    )
+    .expect("valid record id");
+    fx.forge(
+        loader_author(),
+        vec![revision_item(id, "guideline", data, &base)],
+    );
 }
 
 fn check_data(how: &str) -> Value {
@@ -157,7 +179,7 @@ fn it_should_create_checks_and_guidelines() {
     assert_eq!(fx.get("checks.a")["data"], check_data("Run A"));
     assert_eq!(
         fx.get("guidelines.tone")["data"],
-        json!({"text": "Be brief", "kind": "business"})
+        loaded_guideline_data("Be brief")
     );
 }
 
@@ -1135,4 +1157,102 @@ fn it_should_refuse_moving_a_blocking_check_from_before_push_to_the_instruction_
     let error = refused(&fx);
 
     assert_eq!(refused_code(&error), "check-loosening-refused");
+}
+
+const GUIDELINE_TONE: &str = "guidelines.tone";
+
+#[test]
+fn it_should_skip_a_declared_guideline_whose_stored_node_is_force_retired() {
+    let fx = AppFixture::new();
+    fx.ext().guideline("tone", &guideline_toml("Be brief"));
+    loaded(&fx, false);
+    fx.guideline_retire(GUIDELINE_TONE, None)
+        .expect("the guideline is retired");
+    let records_before = total_records(&fx);
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(
+        report["skipped"],
+        json!([{"id": GUIDELINE_TONE, "code": "extension-retired"}])
+    );
+    assert_eq!(total_records(&fx), records_before);
+}
+
+#[test]
+fn it_should_keep_transposition_axes_when_a_guideline_file_changes() {
+    let fx = AppFixture::new();
+    fx.ext().guideline("tone", &guideline_toml("Be brief"));
+    loaded(&fx, false);
+    forge_guideline_revision(
+        &fx,
+        GUIDELINE_TONE,
+        json!({
+            "text": "Be brief",
+            "kind": "business",
+            "transposition": "partially-transposed",
+            "transposition_confirmed_by": {
+                "by": "person:owner",
+                "question": "Is it done?",
+                "answer": "Yes.",
+            },
+        }),
+    );
+    fx.ext().guideline("tone", &guideline_toml("Be brief v2"));
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(report["revised"], json!([GUIDELINE_TONE]));
+    assert_eq!(
+        fx.get(GUIDELINE_TONE)["data"],
+        json!({
+            "text": "Be brief v2",
+            "kind": "business",
+            "force": "in-force",
+            "transposition": "partially-transposed",
+            "transposition_confirmed_by": {
+                "by": "person:owner",
+                "question": "Is it done?",
+                "answer": "Yes.",
+            },
+        })
+    );
+}
+
+#[test]
+fn it_should_not_revise_a_guideline_on_load_when_the_file_is_unchanged_but_axes_are_stored() {
+    let fx = AppFixture::new();
+    fx.ext().guideline("tone", &guideline_toml("Be brief"));
+    loaded(&fx, false);
+    forge_guideline_revision(
+        &fx,
+        GUIDELINE_TONE,
+        json!({
+            "text": "Be brief",
+            "kind": "business",
+            "transposition": "transposed",
+        }),
+    );
+    let records_before = total_records(&fx);
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(report["unchanged"], json!([GUIDELINE_TONE]));
+    assert_eq!(report["revised"], json!([]));
+    assert_eq!(total_records(&fx), records_before);
+}
+
+#[test]
+fn it_should_not_report_a_force_retired_guideline_as_an_orphan_when_its_file_is_gone() {
+    let fx = AppFixture::new();
+    fx.ext().guideline("tone", &guideline_toml("Be brief"));
+    loaded(&fx, false);
+    fx.guideline_retire(GUIDELINE_TONE, None)
+        .expect("the guideline is retired");
+    fs::remove_file(fx.ext().root().join(".omhl/guidelines/tone.toml"))
+        .expect("the guideline file is removed");
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(report["orphans"], json!([]));
 }

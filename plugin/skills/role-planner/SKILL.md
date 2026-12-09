@@ -15,7 +15,7 @@ stages:
       - "omhl list --type work-item"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
       - "omhl list --type gap --where work_item=work-items.<id>"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl report answers --work-item work-items.<id>"
       - "omhl get work-items.<id>"
       - "omhl spec init work-items.<id> <slug>"

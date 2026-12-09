@@ -57,4 +57,13 @@ impl GateSource for HexlogSource<'_, '_> {
 
         Ok(self.hexlog.relations(tenant, &query)?)
     }
+
+    fn loader_guideline(
+        &mut self,
+        tenant: &TenantId,
+        id: &hexlog::SemanticId,
+        data: &serde_json::Value,
+    ) -> Result<bool, crate::error::OmhlError> {
+        crate::loader_guideline::is_loader_guideline(self.hexlog, tenant, id, data)
+    }
 }

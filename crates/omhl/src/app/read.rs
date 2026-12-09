@@ -3,7 +3,7 @@ use hexlog::{FieldName, ListFilter, NodeView, PageRequest, Scalar, TenantId, Typ
 use super::error::AppError;
 use crate::facade::Omhl;
 
-const PAGE_LIMIT: u32 = 50;
+pub(crate) const PAGE_LIMIT: u32 = 50;
 
 /// Todos os nodes vigentes do tipo, página a página.
 pub(super) fn all_nodes(

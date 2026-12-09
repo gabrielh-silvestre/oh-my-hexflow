@@ -749,6 +749,188 @@ fn marker_item(marker: &Marker) -> String {
     )
 }
 
+const GUIDELINE_LIST_SNIPPET: &str = "omhl list --type guideline";
+const FORCE_IN_FORCE: &str = "--where force=in-force";
+const TRANSPOSITION_NOT_TRANSPOSED: &str = "--where transposition=not-transposed";
+const FILTERED_GUIDELINE_LIST: &str =
+    "omhl list --type guideline --where force=in-force --where transposition=not-transposed";
+const ANCHOR_GUIDELINE_LIST: &str = "omhl list --type guideline --where force=in-force";
+const ROLE_ARCHITECT_SKILL: &str = "skills/role-architect/SKILL.md";
+
+fn guideline_list_line_is_anchor(relative: &str, line: &str) -> bool {
+    relative == "agents/architect.md"
+        && (line.contains("rests-on") || line.contains("Find the anchors"))
+}
+
+fn yaml_quoted_command(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    trimmed
+        .strip_prefix("- \"")
+        .and_then(|rest| rest.strip_suffix('"'))
+}
+
+fn acceptable_architect_role_view_guideline_command(command: &str) -> bool {
+    command == FILTERED_GUIDELINE_LIST || command == ANCHOR_GUIDELINE_LIST
+}
+
+fn architect_role_view_both_commands_offenders(text: &str) -> Vec<String> {
+    let mut offenders = Vec::new();
+    let mut stage_number = None::<u32>;
+    let mut stage_text = String::new();
+
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("- stage:") {
+            if let Some(stage) = stage_number {
+                offenders.extend(missing_architect_guideline_commands_in_stage(
+                    stage,
+                    &stage_text,
+                ));
+            }
+            stage_number = rest.trim().parse().ok();
+            stage_text.clear();
+        } else if stage_number.is_some() {
+            stage_text.push_str(line);
+            stage_text.push('\n');
+        }
+    }
+
+    if let Some(stage) = stage_number {
+        offenders.extend(missing_architect_guideline_commands_in_stage(
+            stage,
+            &stage_text,
+        ));
+    }
+
+    offenders
+}
+
+fn missing_architect_guideline_commands_in_stage(stage: u32, body: &str) -> Vec<String> {
+    if !body.contains(GUIDELINE_LIST_SNIPPET) {
+        return Vec::new();
+    }
+
+    let mut missing = Vec::new();
+    if !body.contains(FILTERED_GUIDELINE_LIST) {
+        missing.push("omhl list --type guideline --where force=in-force --where transposition=not-transposed");
+    }
+    if !body.contains(ANCHOR_GUIDELINE_LIST) {
+        missing.push("omhl list --type guideline --where force=in-force");
+    }
+
+    missing
+        .into_iter()
+        .map(|command| format!("{ROLE_ARCHITECT_SKILL} stage {stage}: missing `{command}`"))
+        .collect()
+}
+
+fn scan_guideline_list_lines(relative: &str, text: &str) -> Vec<String> {
+    let mut offenders = Vec::new();
+
+    for (index, line) in text.lines().enumerate() {
+        if relative == ROLE_ARCHITECT_SKILL {
+            let Some(command) = yaml_quoted_command(line) else {
+                continue;
+            };
+            if !command.contains(GUIDELINE_LIST_SNIPPET) {
+                continue;
+            }
+            let line_no = index + 1;
+            if !acceptable_architect_role_view_guideline_command(command) {
+                offenders.push(format!(
+                    "{relative}:{line_no}: must be exactly the filtered or anchor-only guideline list command"
+                ));
+            }
+            continue;
+        }
+
+        if !line.contains(GUIDELINE_LIST_SNIPPET) {
+            continue;
+        }
+
+        let line_no = index + 1;
+        let label = format!("{relative}:{line_no}");
+
+        if guideline_list_line_is_anchor(relative, line) {
+            let wrong_transposition = line.contains(TRANSPOSITION_NOT_TRANSPOSED);
+            let missing_force = !line.contains(FORCE_IN_FORCE);
+            if wrong_transposition || missing_force {
+                offenders.push(format!(
+                    "{label}: anchor search needs {FORCE_IN_FORCE} without a transposition filter"
+                ));
+            }
+        } else {
+            let missing =
+                !line.contains(FORCE_IN_FORCE) || !line.contains(TRANSPOSITION_NOT_TRANSPOSED);
+            if missing {
+                offenders.push(format!(
+                    "{label}: directive list needs force=in-force and transposition=not-transposed"
+                ));
+            }
+        }
+    }
+
+    offenders
+}
+
+fn guideline_list_filter_offenders() -> Vec<String> {
+    let plugin = plugin_dir();
+    let mut offenders = Vec::new();
+
+    for entry in fs::read_dir(plugin.join("agents"))
+        .expect("plugin/agents must exist")
+        .flatten()
+    {
+        let path = entry.path();
+        if !path.extension().is_some_and(|extension| extension == "md") {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .expect("agent file has a name")
+            .to_string_lossy()
+            .into_owned();
+        let relative = format!("agents/{name}");
+        let text = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{relative} must be readable: {error}"));
+        offenders.extend(scan_guideline_list_lines(&relative, &text));
+    }
+
+    for entry in fs::read_dir(plugin.join("skills"))
+        .expect("plugin/skills must exist")
+        .flatten()
+    {
+        let skill_dir = entry.path();
+        let dir_name = entry.file_name().to_string_lossy().into_owned();
+        if !dir_name.starts_with("role-") {
+            continue;
+        }
+        let skill_path = skill_dir.join("SKILL.md");
+        if !skill_path.is_file() {
+            continue;
+        }
+        let relative = format!("skills/{dir_name}/SKILL.md");
+        let text = fs::read_to_string(&skill_path)
+            .unwrap_or_else(|error| panic!("{relative} must be readable: {error}"));
+        offenders.extend(scan_guideline_list_lines(&relative, &text));
+    }
+
+    offenders.sort();
+    offenders
+}
+
+fn list_reference_filtered_guideline_offenders() -> Vec<String> {
+    let page = read_plugin("skills/directives-flow/references/list.md");
+
+    if page.contains(FILTERED_GUIDELINE_LIST) {
+        Vec::new()
+    } else {
+        vec![
+            "plugin/skills/directives-flow/references/list.md: missing the filtered guideline list command"
+                .to_owned(),
+        ]
+    }
+}
+
 #[test]
 fn it_should_accept_the_shipped_phrase_markers() {
     let files = marker_files();
@@ -822,4 +1004,26 @@ fn it_should_reject_a_marker_whose_file_is_not_given() {
         found,
         ["marker phrases missing: [AC-X in skills/x/SKILL.md: alpha]"]
     );
+}
+
+#[test]
+fn it_should_filter_every_directive_guideline_list_in_agents_and_role_views() {
+    let offenders = guideline_list_filter_offenders();
+
+    assert_eq!(offenders, Vec::<String>::new());
+}
+
+#[test]
+fn it_should_list_both_guideline_commands_in_every_architect_role_view_stage() {
+    let view = read_plugin(ROLE_ARCHITECT_SKILL);
+    let offenders = architect_role_view_both_commands_offenders(&view);
+
+    assert_eq!(offenders, Vec::<String>::new());
+}
+
+#[test]
+fn it_should_show_the_filtered_guideline_list_in_the_list_reference() {
+    let offenders = list_reference_filtered_guideline_offenders();
+
+    assert_eq!(offenders, Vec::<String>::new());
 }

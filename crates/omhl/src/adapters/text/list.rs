@@ -4,6 +4,7 @@ use super::base::{Entry, NodeContainer, Profile, Region, Shape, Specialization, 
 use super::doc::{Closing, Fact, Line, items, opt_text, text};
 use super::error;
 use super::vocab::{BLOCKING, NON_BLOCKING, plural, seq_label};
+use crate::app::output::guideline_list_axes;
 
 pub static PROFILE: Profile = Profile {
     label: "",
@@ -40,6 +41,8 @@ pub static PROFILE: Profile = Profile {
         Entry::data("premise", "text", Shape::Literal),
         Entry::data("work-item", "status", Shape::Closed),
         Entry::data("work-item", "title", Shape::Literal),
+        Entry::data("guideline", "force", Shape::Closed),
+        Entry::data("guideline", "transposition", Shape::Closed),
         Entry::data("guideline", "kind", Shape::Closed).optional(),
         Entry::data("guideline", "text", Shape::Literal),
         Entry::data("decision", "text", Shape::Literal),
@@ -125,6 +128,8 @@ fn node_facts(node: &Value) -> Vec<Fact> {
     let data = &node["data"];
     match node_type.as_str() {
         "check" => facts.extend(check_facts(data)),
+        "guideline" => facts.extend(guideline_facts(data)),
+        "harness-adjustment" => facts.extend(harness_adjustment_facts(data)),
         other => {
             facts.extend(shown_keys(other).iter().filter_map(|(label, key)| {
                 opt_text(data, key).map(|value| Fact::same(label, value))
@@ -132,6 +137,31 @@ fn node_facts(node: &Value) -> Vec<Fact> {
         }
     }
 
+    facts
+}
+
+fn harness_adjustment_facts(data: &Value) -> Vec<Fact> {
+    let mut facts = Vec::new();
+    if let Some(work_item) = data.get("work_item").and_then(Value::as_str) {
+        facts.push(Fact::same("work_item", work_item.to_owned()));
+    }
+    if let Some(text) = data.get("text").and_then(Value::as_str) {
+        facts.push(Fact::same("text", text.to_owned()));
+    }
+    facts
+}
+
+fn guideline_facts(data: &Value) -> Vec<Fact> {
+    let (force, transposition) = guideline_list_axes(data);
+    let mut facts = vec![
+        Fact::same("force", force),
+        Fact::same("transposition", transposition),
+    ];
+    facts.extend(
+        shown_keys("guideline")
+            .iter()
+            .filter_map(|(label, key)| opt_text(data, key).map(|value| Fact::same(label, value))),
+    );
     facts
 }
 

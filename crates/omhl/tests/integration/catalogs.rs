@@ -297,7 +297,7 @@ fn field_set(fields: &[&str]) -> BTreeSet<String> {
 }
 
 /// Os campos de cada tipo do catálogo: os de texto, que o `where` compara, e os outros.
-const WHERE_FIELDS: [(&str, &[&str], &[&str]); 9] = [
+const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
     (
         "check",
         &["how", "concern", "variant"],
@@ -327,7 +327,12 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 9] = [
         &["text", "status", "work_item", "kind", "origin"],
         &["confirmed_by"],
     ),
-    ("guideline", &["text", "kind"], &["confirmed_by"]),
+    (
+        "guideline",
+        &["text", "kind", "force", "transposition"],
+        &["confirmed_by", "transposition_confirmed_by"],
+    ),
+    ("harness-adjustment", &["text", "work_item", "commit"], &[]),
     ("decision", &["text", "work_item"], &["evidence"]),
     ("gap", &["question", "context", "work_item", "kind"], &[]),
     (

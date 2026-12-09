@@ -70,6 +70,8 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `invalid-workflow-config` (exit 1): the `.omhl/workflow.toml` of the main directory is not accepted. `close` refuses before it evaluates the gate and before it records anything, with a retro or without one, and the error never turns a native check on or off. Two paths do not refuse: `--abandon`, and the repair pull request (`--base` naming a diff that only fixes the file). Fix the file; `omhl load --dry-run` details it.
 - `main-dir-unknown` (exit 1): the main directory could not be resolved from this checkout. Check the repository.
 - `gate-inconsistent` (exit 1): another write reached the database while the gate was reading it, so the answer would mix two states. Run the command again.
+- `adjustment-commit-missing` (exit 1): a harness adjustment of the work item has no `commit`. Revise the adjustment with the commit that made it, then close again.
+- `adjustment-commit-not-ancestor` (exit 1): a harness adjustment commit is not an ancestor of the closing `HEAD`. Pin a commit of this delivery, or close with `--abandon`.
 
 ## Examples
 

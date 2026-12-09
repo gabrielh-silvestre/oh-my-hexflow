@@ -153,14 +153,14 @@ fn it_should_print_the_origin_of_a_late_premise_in_the_agent_get() {
 }
 
 #[test]
-fn it_should_print_kind_and_text_for_a_guideline_in_the_agent_list() {
+fn it_should_print_force_transposition_kind_and_text_for_a_guideline_in_the_agent_list() {
     let project = query_project();
 
     let line = list_line(&project, GUIDELINE);
 
     assert_eq!(
         line,
-        "guidelines.bind-params · guideline · seq 4 · architecture · Every query binds its parameters."
+        "guidelines.bind-params · guideline · seq 4 · in-force · not-transposed · architecture · Every query binds its parameters."
     );
 }
 
