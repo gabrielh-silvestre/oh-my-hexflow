@@ -320,7 +320,7 @@ fn new_production_codes() -> Vec<String> {
 }
 
 /// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
-const ALLOWED_INT1: [&str; 42] = [
+const ALLOWED_INT1: [&str; 49] = [
     "merge",
     "post-merge",
     "branch-birth",
@@ -367,6 +367,14 @@ const ALLOWED_INT1: [&str; 42] = [
     "process-table-unreadable",
     // recusa do --owner-override dentro do Claude Code (agent-role-guidance)
     "owner-override",
+    // close/merge harness adjustment (§5) e retire/append de diretivas (§4–§6)
+    "adjustment-commit-missing",
+    "adjustment-commit-not-ancestor",
+    "adjustment-commit-invalid",
+    "guideline-retired",
+    "transposition-confirmation-required",
+    "transposition-confirmation-reused",
+    "transposition-transition-invalid",
 ];
 
 /// Os eventos de check aceitos pelo catálogo do tipo `checks`.

@@ -3,7 +3,6 @@ use crate::support;
 use hexlog::{Author, Lineage};
 use serde_json::{Value, json};
 use support::appfx::{AppFixture, RETIRE_SLUG_MARK};
-use support::git::git_ok;
 use support::guideline_retire::{BRIEF, TONE};
 use support::omhl::{acme, decision_data, work_item_data};
 use support::sid;
@@ -23,6 +22,9 @@ const FORMER_NATIVE_GUIDELINE: &str = "guidelines.commit-policy";
 const W1: &str = "work-items.w1";
 const DECISION: &str = "decisions.d1";
 const DECISIONS_ANCHORED: &str = "decisions-anchored";
+const ANCHORS_CONFIRMED: &str = "anchors-confirmed";
+const RETIRE_ADJ: &str = "harness-adjustments.retire-adj";
+const RETIRE_WI: &str = "work-items.retire-adj";
 
 // Apoio
 
@@ -65,129 +67,6 @@ fn node_wire(id: &str, type_name: &str, data: &Value) -> Value {
     json!({ "body": { "kind": "node", "id": id, "type": type_name, "data": data } })
 }
 
-// Recusas de pré-condição
-
-#[test]
-fn it_should_refuse_while_the_toml_file_exists_in_origin_main() {
-    let fx = AppFixture::new();
-    fx.write_guideline_file("tone");
-    fx.load(false).expect("the guideline loads");
-    fx.publish_origin_main();
-
-    let error = refused(fx.guideline_retire(TONE, None));
-
-    assert_eq!(
-        code_and_pointer(&error),
-        (json!("guideline-not-orphaned"), json!("/id"))
-    );
-}
-
-#[test]
-fn it_should_refuse_when_the_file_is_in_origin_main_but_deleted_from_the_working_tree() {
-    let fx = AppFixture::new();
-    fx.write_guideline_file("tone");
-    fx.load(false).expect("the guideline loads");
-    fx.publish_origin_main();
-    fx.remove_guideline_file("tone");
-
-    let error = refused(fx.guideline_retire(TONE, None));
-
-    assert_eq!(
-        code_and_pointer(&error),
-        (json!("guideline-not-orphaned"), json!("/id"))
-    );
-}
-
-#[test]
-fn it_should_refuse_when_the_file_is_absent_from_origin_main_but_present_in_the_working_tree() {
-    let fx = AppFixture::new();
-    fx.load_orphaned_guidelines(&["tone"]);
-    fx.write_guideline_file("tone");
-
-    let error = refused(fx.guideline_retire(TONE, None));
-
-    assert_eq!(
-        code_and_pointer(&error),
-        (json!("guideline-not-orphaned"), json!("/id"))
-    );
-}
-
-#[test]
-fn it_should_refuse_as_not_orphaned_when_the_file_is_local_in_a_repository_without_origin() {
-    let fx = AppFixture::new();
-    fx.write_guideline_file("tone");
-    fx.load(false).expect("the guideline loads");
-    git_ok(fx.ext().root(), &["init", "-q", "-b", "main"]);
-
-    let error = refused(fx.guideline_retire(TONE, None));
-
-    assert_eq!(
-        code_and_pointer(&error),
-        (json!("guideline-not-orphaned"), json!("/id"))
-    );
-}
-
-#[test]
-fn it_should_refuse_with_origin_main_unreadable_in_a_folder_without_git() {
-    let fx = AppFixture::new();
-    fx.write_guideline_file("tone");
-    fx.load(false).expect("the guideline loads");
-    fx.remove_guideline_file("tone");
-
-    let error = refused(fx.guideline_retire(TONE, None));
-
-    assert_eq!(
-        code_and_pointer(&error),
-        (json!("origin-main-unreadable"), json!("/id"))
-    );
-}
-
-#[test]
-fn it_should_refuse_with_origin_main_unreadable_in_a_repository_without_the_origin_main_ref() {
-    let fx = AppFixture::new();
-    fx.load_orphaned_guidelines(&["tone"]);
-    git_ok(
-        fx.ext().root(),
-        &["update-ref", "-d", "refs/remotes/origin/main"],
-    );
-
-    let error = refused(fx.guideline_retire(TONE, None));
-
-    assert_eq!(
-        code_and_pointer(&error),
-        (json!("origin-main-unreadable"), json!("/id"))
-    );
-}
-
-#[test]
-fn it_should_record_nothing_when_origin_main_is_unreadable() {
-    let fx = AppFixture::new();
-    fx.load_orphaned_guidelines(&["tone"]);
-    git_ok(
-        fx.ext().root(),
-        &["update-ref", "-d", "refs/remotes/origin/main"],
-    );
-    let before = total_records(&fx);
-
-    let _ = fx.guideline_retire(TONE, None);
-
-    assert_eq!(total_records(&fx), before);
-}
-
-#[test]
-fn it_should_keep_the_guideline_current_when_the_toml_file_exists() {
-    let fx = AppFixture::new();
-    fx.write_guideline_file("tone");
-    fx.load(false).expect("the guideline loads");
-    fx.publish_origin_main();
-    let before = total_records(&fx);
-
-    let _ = fx.guideline_retire(TONE, None);
-
-    assert_eq!(fx.get(TONE)["id"], json!(TONE));
-    assert_eq!(total_records(&fx), before);
-}
-
 #[test]
 fn it_should_refuse_a_former_native_guideline_as_not_found_when_not_loaded() {
     let fx = AppFixture::new();
@@ -223,7 +102,7 @@ fn it_should_refuse_an_already_retired_guideline_as_not_found() {
 
     assert_eq!(
         code_and_pointer(&error),
-        (json!("guideline-not-found"), json!("/id"))
+        (json!("guideline-retired"), json!("/id"))
     );
 }
 
@@ -338,39 +217,86 @@ fn it_should_write_nothing_when_the_supersedes_cycle_is_refused() {
 #[test]
 fn it_should_refuse_a_guideline_retirement_with_cause_and_next_step_without_echoing_the_slug() {
     let fx = AppFixture::new();
+    fx.write_guideline_file("tone");
+    fx.write_guideline_file("brief");
+    fx.load(false).expect("the guidelines load");
+    fx.guideline_retire(TONE, None)
+        .expect("the guideline is retired");
+    fx.remove_guideline_file("tone");
 
-    let errors = fx.guideline_retire_refusals();
+    let not_found = refused(fx.guideline_retire(GHOST, None));
+    let already_retired = refused(fx.guideline_retire(TONE, None));
+    let successor_missing = refused(fx.guideline_retire(BRIEF, Some(GHOST)));
+    let successor_self = refused(fx.guideline_retire(BRIEF, Some(BRIEF)));
 
-    let outcomes: Vec<(String, bool)> = errors
-        .iter()
-        .map(|error| {
-            let message = error["error"]["message"].as_str().unwrap_or_default();
-            let next_step = error["error"]["details"][0]["next_step"]
-                .as_str()
-                .unwrap_or_default();
-            let complete = !message.is_empty()
-                && !next_step.is_empty()
-                && !error.to_string().contains(RETIRE_SLUG_MARK);
-
-            (
-                error["error"]["code"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                complete,
-            )
-        })
-        .collect();
     assert_eq!(
-        outcomes,
-        [
-            ("guideline-not-found".to_owned(), true),
-            ("guideline-not-orphaned".to_owned(), true),
-            ("successor-not-current".to_owned(), true),
-            ("successor-is-self".to_owned(), true),
-            ("supersedes-cycle".to_owned(), true),
-        ]
+        code_and_pointer(&not_found),
+        (json!("guideline-not-found"), json!("/id"))
     );
+    assert_eq!(
+        code_and_pointer(&already_retired),
+        (json!("guideline-retired"), json!("/id"))
+    );
+    assert_eq!(
+        code_and_pointer(&successor_missing),
+        (json!("successor-not-current"), json!("/by"))
+    );
+    assert_eq!(
+        code_and_pointer(&successor_self),
+        (json!("successor-is-self"), json!("/by"))
+    );
+    assert!(
+        !not_found["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(
+        !not_found["error"]["details"][0]["next_step"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(!not_found.to_string().contains(RETIRE_SLUG_MARK));
+    assert!(
+        !already_retired["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(
+        !already_retired["error"]["details"][0]["next_step"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(!already_retired.to_string().contains(RETIRE_SLUG_MARK));
+    assert!(
+        !successor_missing["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(
+        !successor_missing["error"]["details"][0]["next_step"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(!successor_missing.to_string().contains(RETIRE_SLUG_MARK));
+    assert!(
+        !successor_self["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(
+        !successor_self["error"]["details"][0]["next_step"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(!successor_self.to_string().contains(RETIRE_SLUG_MARK));
 }
 
 // Retirada
@@ -428,7 +354,7 @@ fn it_should_skip_the_retired_id_on_the_next_load() {
         report["skipped"],
         json!([{"id": TONE, "code": "extension-retired"}])
     );
-    assert_eq!(fx.list("guideline"), json!([]));
+    assert_eq!(fx.get(TONE)["data"]["force"], json!("retired"));
 }
 
 #[test]
@@ -444,7 +370,7 @@ fn it_should_write_supersedes_and_the_retirement_in_one_batch() {
         (fx.relation_edges("supersedes"), total_records(&fx)),
         (vec![(BRIEF.to_owned(), TONE.to_owned())], before + 2)
     );
-    assert_eq!(fx.get(TONE)["id"], Value::Null);
+    assert_eq!(fx.get(TONE)["data"]["force"], json!("retired"));
 }
 
 #[test]
@@ -474,10 +400,10 @@ fn it_should_author_the_retirement_with_the_retire_client_and_the_real_agent() {
         .lineage_records(&acme(), &Lineage::Node(sid(TONE)))
         .expect("the lineage is read");
 
-    let retirement = revisions.last().expect("the lineage has a retirement");
-    assert!(retirement.retired);
+    let revision = revisions.last().expect("the lineage has a retire revision");
+    assert!(!revision.retired);
     assert_eq!(
-        retirement.author,
+        revision.author,
         Author {
             agent: "user".to_owned(),
             model: None,
@@ -501,7 +427,7 @@ fn it_should_keep_the_chain_valid_after_retiring_a_guideline() {
 }
 
 #[test]
-fn it_should_retire_a_guideline_that_decisions_rest_on_and_then_fail_the_anchor() {
+fn it_should_retire_a_guideline_that_decisions_rest_on_and_then_fail_anchors_confirmed() {
     let fx = AppFixture::new();
     fx.load_orphaned_guidelines(&["tone"]);
     let work_item = node_wire(W1, "work-item", &typed_work_item("Ship it"));
@@ -513,35 +439,122 @@ fn it_should_retire_a_guideline_that_decisions_rest_on_and_then_fail_the_anchor(
     });
     fx.append_as_user(json!({ "items": [decision, rests_on] }))
         .expect("the decision resting on the guideline is accepted");
-    let anchored_before = question_passed(&fx.gate_delivery(W1), DECISIONS_ANCHORED);
+    let gate_before = fx.gate_delivery(W1);
+    assert!(question_passed(&gate_before, DECISIONS_ANCHORED));
+    let anchors_before = question_passed(&gate_before, ANCHORS_CONFIRMED);
 
     fx.guideline_retire(TONE, None)
         .expect("the engine accepts retiring a guideline with decisions resting on it");
-    let anchored_after = question_passed(&fx.gate_delivery(W1), DECISIONS_ANCHORED);
+    let gate_after = fx.gate_delivery(W1);
+    assert!(question_passed(&gate_after, DECISIONS_ANCHORED));
+    let anchors_after = question_passed(&gate_after, ANCHORS_CONFIRMED);
 
-    assert_eq!((anchored_before, anchored_after), (true, false));
+    assert_eq!((anchors_before, anchors_after), (true, false));
 }
 
 #[test]
-fn it_should_refuse_with_origin_main_unreadable_when_origin_is_declared_but_never_fetched() {
+fn it_should_retire_a_toml_backed_guideline_while_the_file_exists_on_origin_main() {
     let fx = AppFixture::new();
-    fx.load_orphaned_guidelines(&["tone"]);
-    let root = fx.ext().root();
-    git_ok(root, &["update-ref", "-d", "refs/remotes/origin/main"]);
-    git_ok(
-        root,
-        &[
-            "remote",
-            "add",
-            "origin",
-            "https://example.invalid/acme.git",
-        ],
-    );
+    fx.write_guideline_file("brief");
+    fx.write_guideline_file("tone");
+    fx.load(false).expect("the guidelines load");
+    fx.publish_origin_main();
 
-    let error = refused(fx.guideline_retire(TONE, None));
+    let report = fx.guideline_retire(TONE, Some(BRIEF));
 
     assert_eq!(
-        code_and_pointer(&error),
-        (json!("origin-main-unreadable"), json!("/id"))
+        report,
+        Ok(json!({ "retired": TONE, "superseded_by": BRIEF }))
     );
+    assert_eq!(fx.get(TONE)["data"]["force"], json!("retired"));
+    assert_eq!(fx.get(TONE)["id"], json!(TONE));
+}
+
+#[test]
+fn it_should_keep_transposes_after_retiring_a_guideline() {
+    let fx = AppFixture::new();
+    fx.write_guideline_file("tone");
+    fx.load(false).expect("the guideline loads");
+    let work_item = node_wire(RETIRE_WI, "work-item", &typed_work_item("Retire adj"));
+    let adjustment = node_wire(
+        RETIRE_ADJ,
+        "harness-adjustment",
+        &json!({
+            "text": "Adjustment before retire.",
+            "work_item": RETIRE_WI,
+        }),
+    );
+    let transposes = json!({
+        "body": {
+            "kind": "relation",
+            "relation_type": "transposes",
+            "from": RETIRE_ADJ,
+            "to": TONE,
+        }
+    });
+    fx.append_as_user(json!({ "items": [work_item] }))
+        .expect("the work item is accepted");
+    fx.append_as_user(json!({ "items": [adjustment, transposes] }))
+        .expect("the adjustment is accepted");
+
+    fx.guideline_retire(TONE, None)
+        .expect("the guideline is retired");
+
+    assert_eq!(
+        fx.relation_edges("transposes"),
+        vec![(RETIRE_ADJ.to_owned(), TONE.to_owned())]
+    );
+    assert_eq!(fx.get(TONE)["data"]["force"], json!("retired"));
+}
+
+#[test]
+fn it_should_refuse_changing_force_to_retired_through_append_from_the_main_session() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    let base = fx.get(TONE)["record_id"].clone();
+
+    let error = refused(fx.append_as_user(json!({
+        "items": [{
+            "body": {
+                "kind": "node",
+                "id": TONE,
+                "type": "guideline",
+                "base": base,
+                "data": {
+                    "text": "Be brief (tone)",
+                    "kind": "business",
+                    "force": "retired",
+                },
+            }
+        }]
+    })));
+
+    assert_eq!(error["error"]["code"], json!("guideline-retire-by-command"));
+}
+
+#[test]
+fn it_should_refuse_reactivating_a_force_retired_guideline_through_append() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    fx.guideline_retire(TONE, None)
+        .expect("the guideline is retired");
+    let base = fx.get(TONE)["record_id"].clone();
+
+    let error = refused(fx.append_as_user(json!({
+        "items": [{
+            "body": {
+                "kind": "node",
+                "id": TONE,
+                "type": "guideline",
+                "base": base,
+                "data": {
+                    "text": "Be brief (tone)",
+                    "kind": "business",
+                    "force": "in-force",
+                },
+            }
+        }]
+    })));
+
+    assert_eq!(error["error"]["code"], json!("reactivation-unsupported"));
 }

@@ -20,6 +20,7 @@ pub fn namespace_of(type_name: &str) -> Option<&'static str> {
         "decision" => Some("decisions"),
         "gap" => Some(GAP_NAMESPACE),
         "divergence" => Some(DIVERGENCE_NAMESPACE),
+        "harness-adjustment" => Some("harness-adjustments"),
         "attestation" => Some("attestations"),
         "work-item" | "pull-request" => Some("work-items"),
         _ => None,

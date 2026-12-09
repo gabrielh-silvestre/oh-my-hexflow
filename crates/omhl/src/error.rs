@@ -86,6 +86,11 @@ pub enum RuleCode {
     RestsOnArchitecture,
     RestsOnTargetType,
     GuidelineRetireByCommand,
+    GuidelineRetired,
+    TranspositionConfirmationRequired,
+    TranspositionConfirmationReused,
+    TranspositionTransitionInvalid,
+    AdjustmentCommitInvalid,
     RoleUnknown,
     RoleRecordForbidden,
     RoleRevisionForbidden,
@@ -131,6 +136,11 @@ impl RuleCode {
             RuleCode::RestsOnArchitecture => "rests-on-architecture",
             RuleCode::RestsOnTargetType => "rests-on-target-type",
             RuleCode::GuidelineRetireByCommand => "guideline-retire-by-command",
+            RuleCode::GuidelineRetired => "guideline-retired",
+            RuleCode::TranspositionConfirmationRequired => "transposition-confirmation-required",
+            RuleCode::TranspositionConfirmationReused => "transposition-confirmation-reused",
+            RuleCode::TranspositionTransitionInvalid => "transposition-transition-invalid",
+            RuleCode::AdjustmentCommitInvalid => "adjustment-commit-invalid",
             RuleCode::RoleUnknown => "role-unknown",
             RuleCode::RoleRecordForbidden => "role-record-forbidden",
             RuleCode::RoleRevisionForbidden => "role-revision-forbidden",
@@ -182,6 +192,26 @@ impl RuleCode {
             RuleCode::GuidelineRetireByCommand => Some(Guidance {
                 cause: "a guideline can only be retired by the retire command",
                 next_step: "retire a guideline with omhl guideline retire",
+            }),
+            RuleCode::GuidelineRetired => Some(Guidance {
+                cause: "a retired guideline cannot be transposed, anchored or have its transposition changed",
+                next_step: "point the record at a guideline in force",
+            }),
+            RuleCode::TranspositionConfirmationRequired => Some(Guidance {
+                cause: "declaring or revoking a complete transposition needs the owner's confirmation",
+                next_step: "add transposition_confirmed_by with by person:<name> and the owner's literal question and answer",
+            }),
+            RuleCode::TranspositionConfirmationReused => Some(Guidance {
+                cause: "the confirmation is a copy of the one already stored; each declaration or revocation needs a new answer from the owner",
+                next_step: "ask the owner again and record the new literal question and answer",
+            }),
+            RuleCode::AdjustmentCommitInvalid => Some(Guidance {
+                cause: "a harness adjustment commit must be 40 to 64 lowercase hexadecimal characters",
+                next_step: "pin the full lowercase SHA of the commit that made the adjustment",
+            }),
+            RuleCode::TranspositionTransitionInvalid => Some(Guidance {
+                cause: "this change of transposition is not allowed through append",
+                next_step: "declare transposed only from partially-transposed and revoke only from transposed; the close writes partially-transposed",
             }),
             RuleCode::RoleUnknown => Some(Guidance {
                 cause: "OMHL_ROLE must be one of the seven omhl roles and is only accepted under Claude Code",

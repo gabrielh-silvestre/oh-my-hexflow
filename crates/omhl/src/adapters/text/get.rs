@@ -74,6 +74,8 @@ pub static PROFILE: Profile = Profile {
             .under("confirmed_by")
             .optional(),
         Entry::data("guideline", "text", Shape::Literal),
+        Entry::data("guideline", "force", Shape::Closed),
+        Entry::data("guideline", "transposition", Shape::Closed),
         Entry::data("guideline", "kind", Shape::Closed).optional(),
         Entry::data("guideline", "by", Shape::Closed)
             .under("confirmed_by")
@@ -83,6 +85,15 @@ pub static PROFILE: Profile = Profile {
             .optional(),
         Entry::data("guideline", "answer", Shape::Literal)
             .under("confirmed_by")
+            .optional(),
+        Entry::data("guideline", "by", Shape::Closed)
+            .under("transposition_confirmed_by")
+            .optional(),
+        Entry::data("guideline", "question", Shape::Literal)
+            .under("transposition_confirmed_by")
+            .optional(),
+        Entry::data("guideline", "answer", Shape::Literal)
+            .under("transposition_confirmed_by")
             .optional(),
         Entry::data("decision", "text", Shape::Literal),
         Entry::data("decision", "work_item", Shape::Literal).optional(),
@@ -227,6 +238,31 @@ impl Specialization for Get {
                 label,
                 value,
             }));
+        }
+        if let Some(adjustments) = value["adjustments"].as_array()
+            && !adjustments.is_empty()
+        {
+            lines.push(Line::Item {
+                depth: 0,
+                marker: Marker::None,
+                parts: vec!["adjustments".to_owned()],
+                join: Join::Dot,
+            });
+            for entry in adjustments {
+                let commit = entry["commit"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "none".to_owned());
+                let holds = entry["holds"].as_bool().unwrap_or(false);
+                lines.push(Line::Raw {
+                    depth: 1,
+                    text: format!(
+                        "{} · work_item: {} · commit: {commit} · holds: {holds}",
+                        text(entry, "id"),
+                        text(entry, "work_item")
+                    ),
+                });
+            }
         }
 
         lines

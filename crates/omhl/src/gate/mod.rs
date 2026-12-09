@@ -52,6 +52,7 @@ pub struct TargetCheck {
 pub struct TargetFact<'a> {
     pub type_name: Option<&'a str>,
     pub native: bool,
+    pub loader_guideline: bool,
     pub author_client: &'a str,
     pub data: &'a Value,
 }
@@ -154,6 +155,15 @@ pub trait GateSource {
         tenant: &TenantId,
         relation_type: &RelationTypeName,
     ) -> Result<Vec<RelationView>, OmhlError>;
+    fn loader_guideline(
+        &mut self,
+        tenant: &TenantId,
+        id: &SemanticId,
+        data: &Value,
+    ) -> Result<bool, OmhlError> {
+        let _ = (tenant, id, data);
+        Ok(false)
+    }
 }
 
 pub fn evaluate<S: GateSource>(
@@ -342,12 +352,16 @@ fn anchored<S: GateSource>(
         None => ids_where(nodes, |id| current.iter().all(|r| r.from != *id)),
         Some(check) => {
             let scope = scope_nodes(source, tenant, &check.scope)?;
-            ids_where(nodes, |id| {
-                current
-                    .iter()
-                    .filter(|r| r.from == *id)
-                    .any(|r| !target_confirmed(r, &scope, &check.confirmed))
-            })
+            let mut failing = Vec::new();
+            for node in nodes {
+                let bad = current.iter().filter(|r| r.from == node.id).any(|r| {
+                    !target_confirmed(source, tenant, r, &scope, &check.confirmed).unwrap_or(true)
+                });
+                if bad {
+                    failing.push(node.id);
+                }
+            }
+            failing
         }
     };
 
@@ -381,28 +395,34 @@ fn scope_nodes<S: GateSource>(
     Ok(nodes)
 }
 
-fn target_confirmed(
+fn target_confirmed<S: GateSource>(
+    source: &mut S,
+    tenant: &TenantId,
     relation: &RelationView,
     scope: &HashMap<SemanticId, NodeView>,
     confirmed: &Predicate,
-) -> bool {
+) -> Result<bool, OmhlError> {
     if relation.to_origin == Origin::Native {
-        return (confirmed.0)(&TargetFact {
+        return Ok((confirmed.0)(&TargetFact {
             type_name: None,
             native: true,
+            loader_guideline: false,
             author_client: "",
             data: &Value::Null,
-        });
+        }));
     }
 
-    scope.get(&relation.to).is_some_and(|node| {
-        (confirmed.0)(&TargetFact {
-            type_name: Some(node.type_name.as_str()),
-            native: false,
-            author_client: &node.author.client,
-            data: &node.data,
-        })
-    })
+    let Some(node) = scope.get(&relation.to) else {
+        return Ok(false);
+    };
+    let loader_guideline = source.loader_guideline(tenant, &node.id, &node.data)?;
+    Ok((confirmed.0)(&TargetFact {
+        type_name: Some(node.type_name.as_str()),
+        native: false,
+        loader_guideline,
+        author_client: &node.author.client,
+        data: &node.data,
+    }))
 }
 
 fn named_relations<S: GateSource>(

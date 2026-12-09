@@ -488,7 +488,7 @@ fn it_should_tell_every_agent_to_apply_the_listed_guidelines() {
     for agent in agents() {
         assert!(
             squash(&agent.body).contains(
-                "`omhl list --type guideline` lists the guidelines of the repository; apply the listed guidelines to your work."
+                "`omhl list --type guideline --where force=in-force --where transposition=not-transposed` lists the directives still applied in session context; apply the listed guidelines to your work."
             ),
             "{}: the guidelines sentence is missing",
             agent.role

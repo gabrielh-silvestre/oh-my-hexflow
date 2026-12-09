@@ -41,6 +41,24 @@ fn it_should_render_each_rule_code_as_its_contract_string() {
             RuleCode::GuidelineRetireByCommand,
             "guideline-retire-by-command",
         ),
+        (RuleCode::GuidelineRetired, "guideline-retired"),
+        (
+            RuleCode::TranspositionConfirmationRequired,
+            "transposition-confirmation-required",
+        ),
+        (
+            RuleCode::TranspositionConfirmationReused,
+            "transposition-confirmation-reused",
+        ),
+        (
+            RuleCode::TranspositionTransitionInvalid,
+            "transposition-transition-invalid",
+        ),
+        (
+            RuleCode::AdjustmentCommitInvalid,
+            "adjustment-commit-invalid",
+        ),
+        (RuleCode::CheckLabelInvalid, "check-label-invalid"),
         (RuleCode::RoleUnknown, "role-unknown"),
         (RuleCode::RoleRecordForbidden, "role-record-forbidden"),
         (RuleCode::RoleRevisionForbidden, "role-revision-forbidden"),

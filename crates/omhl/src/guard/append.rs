@@ -12,10 +12,12 @@ use crate::error::{OmhlError, RuleCode};
 use crate::extensions::loosening::check_loosens;
 use crate::extensions::parse::GUIDELINE_KINDS;
 use crate::graphs::{WORK_ITEM_TYPES, namespace_of};
+use crate::guideline_axes::{FORCE_RETIRED, force_of};
+use crate::loader_guideline::only_axis_fields_changed;
 use crate::mechanical::is_mechanical;
 use crate::probe::{ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 
-const LOADER_CLIENT: &str = "loader";
+pub(crate) const LOADER_CLIENT: &str = "loader";
 
 pub(crate) const GUIDELINE_RETIRE_CLIENT: &str = "guideline-retire";
 
@@ -66,6 +68,8 @@ impl<'i> NodeItem<'i> {
 pub(super) struct Endpoint {
     pub(super) type_name: String,
     pub(super) kind: Option<String>,
+    pub(super) work_item: Option<String>,
+    pub(super) force: Option<String>,
 }
 
 pub(super) struct Guard<'a, 'd> {
@@ -111,16 +115,19 @@ pub(crate) fn check_append(
             from,
             to,
         } = &item.body
-            && relation_type.as_str() == "rests-on"
         {
-            guard.check_rests_on(index, from, to)?;
+            match relation_type.as_str() {
+                "rests-on" => guard.check_rests_on(index, from, to)?,
+                "transposes" => guard.check_transposes(index, from, to)?,
+                _ => {}
+            }
         }
     }
 
     Ok(())
 }
 
-pub(super) fn status_of(data: &Value) -> Option<&str> {
+pub(crate) fn status_of(data: &Value) -> Option<&str> {
     data.get("status").and_then(Value::as_str)
 }
 
@@ -170,6 +177,8 @@ impl Guard<'_, '_> {
             Endpoint {
                 type_name: node.type_name.to_owned(),
                 kind: node.field("kind").map(str::to_owned),
+                work_item: node.field("work_item").map(str::to_owned),
+                force: (node.type_name == "guideline").then(|| force_of(node.data).to_owned()),
             },
         );
         if node.type_name == "decision"
@@ -194,9 +203,21 @@ impl Guard<'_, '_> {
                 self.check_human_confirmation(node)
             }
             "guideline" => {
-                check_guideline_kind(node)?;
+                let retire_revision = self.guideline_retire_axis_only_revision(node);
+                if !retire_revision {
+                    check_guideline_kind(node)?;
+                }
                 self.check_reactivation(node)?;
-                self.check_human_confirmation(node)
+                super::transposition::check_guideline_axes(self, node)?;
+                if retire_revision {
+                    Ok(())
+                } else {
+                    self.check_human_confirmation(node)
+                }
+            }
+            "harness-adjustment" => {
+                super::transposition::check_harness_adjustment(self, node)?;
+                self.check_reactivation(node)
             }
             "check" => {
                 check_check_labels(node)?;
@@ -209,6 +230,16 @@ impl Guard<'_, '_> {
             }
             _ => Ok(()),
         }
+    }
+
+    fn guideline_retire_axis_only_revision(&mut self, node: &NodeItem<'_>) -> bool {
+        if self.author.client != GUIDELINE_RETIRE_CLIENT || node.base.is_none() {
+            return false;
+        }
+        let Ok(Some(current)) = self.hexlog.get(self.tenant, node.id) else {
+            return false;
+        };
+        force_of(node.data) == FORCE_RETIRED && only_axis_fields_changed(node.data, &current.data)
     }
 
     fn check_work_item(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
@@ -224,8 +255,13 @@ impl Guard<'_, '_> {
     }
 
     /// Só a diretiva de extension, que o `loader` grava, vale sem `confirmed_by`; a premissa do `loader` o exige.
-    fn check_human_confirmation(&self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
+    fn check_human_confirmation(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
         if self.author.client == LOADER_CLIENT && node.type_name == "guideline" {
+            return Ok(());
+        }
+        if node.type_name == "guideline"
+            && super::transposition::skips_guideline_confirmation(self, node)
+        {
             return Ok(());
         }
 
@@ -310,7 +346,18 @@ impl Guard<'_, '_> {
             .map(|node| (node.type_name.as_str(), node.kind.as_deref()));
 
         rests_on_allowed(&source.type_name, target)
-            .map_err(|code| OmhlError::rule(code, &format!("/items/{index}/body/to")))
+            .map_err(|code| OmhlError::rule(code, &format!("/items/{index}/body/to")))?;
+        super::transposition::check_rests_on_target_retired(self, index, to)
+    }
+
+    fn check_transposes(
+        &mut self,
+        index: usize,
+        from: &SemanticId,
+        to: &SemanticId,
+    ) -> Result<(), OmhlError> {
+        super::transposition::check_transposes_target(self, index, to)?;
+        super::transposition::check_adjustment_work_item_open(self, index, from)
     }
 
     pub(super) fn endpoint_of(&mut self, id: &SemanticId) -> Result<Option<Endpoint>, OmhlError> {
@@ -328,6 +375,13 @@ impl Guard<'_, '_> {
                 .get("kind")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            work_item: view
+                .data
+                .get("work_item")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            force: (view.type_name.as_str() == "guideline")
+                .then(|| force_of(&view.data).to_owned()),
         }))
     }
 

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use hexlog::chain::fingerprint;
 use hexlog::{
     AppendItem, AppendRequest, Detail, ErrorCode, HexlogError, IdempotencyKey, ItemBody, Lineage,
@@ -14,7 +16,7 @@ use crate::extensions::collect::collect;
 use crate::extensions::loosening::check_loosens;
 use crate::extensions::model::{Extension, ExtensionIssue, ExtensionKind};
 use crate::extensions::plan::{
-    ExistingNode, ExistingRelation, Plan, PlanInput, PlannedChange, plan,
+    ExistingNode, ExistingRelation, Plan, PlanInput, PlannedChange, plan_with_loader_guideline_ids,
 };
 use crate::facade::Omhl;
 use crate::graphs;
@@ -63,6 +65,7 @@ fn reconcile(
         .map(|check| check.id.to_owned())
         .collect();
     let existing_nodes = existing_nodes(omhl, tenant, extensions, &natives)?;
+    let loader_guideline_ids = loader_guideline_ids(omhl, tenant, &existing_nodes)?;
     let existing_relations = existing_relations(omhl, tenant)?;
     let input = PlanInput {
         extensions,
@@ -71,7 +74,8 @@ fn reconcile(
         native_check_ids: &natives,
     };
 
-    let plan = plan(&input).map_err(|issues| AppError::extensions_invalid(&issues, 0))?;
+    let plan = plan_with_loader_guideline_ids(&input, Some(&loader_guideline_ids))
+        .map_err(|issues| AppError::extensions_invalid(&issues, 0))?;
     if !owner_override {
         refuse_loosening(&plan, &existing_nodes)?;
     }
@@ -107,7 +111,9 @@ fn existing_nodes(
     let mut nodes = Vec::new();
     for kind in [ExtensionKind::Check, ExtensionKind::Guideline] {
         let live = all_nodes(omhl, tenant, kind.type_name())?;
-        nodes.extend(live.into_iter().map(live_node));
+        for view in live {
+            nodes.push(live_node(view));
+        }
     }
     let mut ids: Vec<&str> = extensions
         .iter()
@@ -134,6 +140,24 @@ fn live_node(view: NodeView) -> ExistingNode {
         retired: false,
         author_client: view.author.client,
     }
+}
+
+fn loader_guideline_ids(
+    omhl: &mut Omhl<'_>,
+    tenant: &TenantId,
+    nodes: &[ExistingNode],
+) -> Result<HashSet<String>, AppError> {
+    let mut ids = HashSet::new();
+    for node in nodes {
+        if node.retired || node.type_name != ExtensionKind::Guideline.type_name() {
+            continue;
+        }
+        let id = SemanticId::parse(&node.id)?;
+        if omhl.is_loader_guideline(tenant, &id, &node.data)? {
+            ids.insert(node.id.clone());
+        }
+    }
+    Ok(ids)
 }
 
 fn retired_node(

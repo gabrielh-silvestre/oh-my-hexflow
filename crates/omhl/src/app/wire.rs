@@ -13,7 +13,7 @@ use super::error::AppError;
 
 const REQUEST_KEYS: [&str; 2] = ["key", "items"];
 const ITEM_KEYS: [&str; 4] = ["body", "base", "snapshot", "external_id"];
-const NODE_KEYS: [&str; 4] = ["kind", "id", "type", "data"];
+const NODE_KEYS: [&str; 5] = ["kind", "id", "type", "data", "base"];
 const RELATION_KEYS: [&str; 4] = ["kind", "relation_type", "from", "to"];
 const RETIREMENT_KEYS: [&str; 2] = ["kind", "lineage"];
 const LINEAGE_NODE_KEYS: [&str; 2] = ["kind", "id"];
@@ -42,11 +42,15 @@ pub fn append_request(
 
 fn append_item(item: &Value, pointer: String) -> Result<AppendItem, AppError> {
     let fields = Fields::object(item, pointer)?.only(&ITEM_KEYS)?;
-    let base = fields.optional_parsed("base", RecordId::parse)?;
+    let mut base = fields.optional_parsed("base", RecordId::parse)?;
     let external_id = fields.optional_parsed("external_id", ExternalId::parse)?;
+    let (body, body_base) = item_body(fields.required("body")?, fields.child("body"))?;
+    if base.is_none() {
+        base = body_base;
+    }
 
     Ok(AppendItem {
-        body: item_body(fields.required("body")?, fields.child("body"))?,
+        body,
         base,
         snapshot: snapshot(&fields)?,
         external_id,
@@ -75,34 +79,41 @@ fn snapshot(item: &Fields<'_>) -> Result<Option<Snapshot>, AppError> {
         .map_err(|error| fields.refused(error))
 }
 
-fn item_body(body: &Value, pointer: String) -> Result<ItemBody, AppError> {
+fn item_body(body: &Value, pointer: String) -> Result<(ItemBody, Option<RecordId>), AppError> {
     let fields = Fields::object(body, pointer)?;
     match fields.kind(&["node", "relation", "retirement"])? {
         "node" => node_body(&fields.only(&NODE_KEYS)?),
         "relation" => {
             let (relation_type, from, to) = relation_ends(&fields.only(&RELATION_KEYS)?)?;
 
-            Ok(ItemBody::Relation {
-                relation_type,
-                from,
-                to,
-            })
+            Ok((
+                ItemBody::Relation {
+                    relation_type,
+                    from,
+                    to,
+                },
+                None,
+            ))
         }
-        _ => retirement_body(&fields.only(&RETIREMENT_KEYS)?),
+        _ => retirement_body(&fields.only(&RETIREMENT_KEYS)?).map(|body| (body, None)),
     }
 }
 
-fn node_body(fields: &Fields<'_>) -> Result<ItemBody, AppError> {
+fn node_body(fields: &Fields<'_>) -> Result<(ItemBody, Option<RecordId>), AppError> {
     let data = fields.required("data")?;
     if !data.is_object() {
         return Err(fields.wrong_type("data"));
     }
+    let base = fields.optional_parsed("base", RecordId::parse)?;
 
-    Ok(ItemBody::Node {
-        id: fields.parsed("id", fields.text("id")?, SemanticId::parse)?,
-        type_name: fields.parsed("type", fields.text("type")?, TypeName::parse)?,
-        data: data.clone(),
-    })
+    Ok((
+        ItemBody::Node {
+            id: fields.parsed("id", fields.text("id")?, SemanticId::parse)?,
+            type_name: fields.parsed("type", fields.text("type")?, TypeName::parse)?,
+            data: data.clone(),
+        },
+        base,
+    ))
 }
 
 fn retirement_body(fields: &Fields<'_>) -> Result<ItemBody, AppError> {

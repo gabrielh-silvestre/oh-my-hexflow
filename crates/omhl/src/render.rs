@@ -1,8 +1,10 @@
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use hexlog::{NodeView, SemanticId};
 use serde_json::Value;
 
+use crate::guideline_axes::visible_in_session;
 use crate::native::NativeBase;
 use crate::workflow::config::NativeConfig;
 use crate::workflow::gap::{is_confirmed_guideline, is_confirmed_premise};
@@ -31,6 +33,14 @@ pub struct Rendered {
 }
 
 pub fn render(input: &RenderInput<'_>, budget: usize) -> Rendered {
+    render_with_loader_guidelines(input, None, budget)
+}
+
+pub fn render_with_loader_guidelines(
+    input: &RenderInput<'_>,
+    loader_guidelines: Option<&HashSet<String>>,
+    budget: usize,
+) -> Rendered {
     let mut text = String::new();
     // Byte offset where each tenant node starts, in display order: the cut points of the budget.
     let mut cuts = Vec::new();
@@ -44,7 +54,7 @@ pub fn render(input: &RenderInput<'_>, budget: usize) -> Rendered {
         .cloned()
         .collect();
     push_checks(&mut text, &mut cuts, input, &after);
-    push_guidelines(&mut text, &mut cuts, input);
+    push_guidelines(&mut text, &mut cuts, input, loader_guidelines);
     push_tail_section(
         &mut text,
         &mut cuts,
@@ -133,14 +143,25 @@ fn push_checks(
     });
 }
 
-fn push_guidelines(text: &mut String, cuts: &mut Vec<usize>, input: &RenderInput<'_>) {
+fn push_guidelines(
+    text: &mut String,
+    cuts: &mut Vec<usize>,
+    input: &RenderInput<'_>,
+    loader_guidelines: Option<&HashSet<String>>,
+) {
     begin_unit(text);
     text.push_str("## Guidelines\n");
     let cut_at = text.len();
-    let mut nodes = visible_sorted(input.guidelines);
-    // Estável: dentro de cada grupo a ordem por id se mantém.
+    let mut nodes: Vec<&NodeView> = visible_sorted(input.guidelines)
+        .into_iter()
+        .filter(|node| visible_in_session(&node.data))
+        .collect();
     nodes.sort_by_key(|node| kind_rank(&node.data));
-    push_tenant_nodes(text, cuts, cut_at, &nodes, push_guideline);
+    let empty_loader_guidelines = HashSet::new();
+    let loader_guidelines = loader_guidelines.unwrap_or(&empty_loader_guidelines);
+    push_tenant_nodes(text, cuts, cut_at, &nodes, |text, node| {
+        push_guideline(text, node, loader_guidelines.contains(node.id.as_str()));
+    });
 }
 
 /// As sem `kind` (legadas) por último: o corte do orçamento vem do fim.
@@ -291,8 +312,9 @@ fn push_after(text: &mut String, id: &str, after: &[(SemanticId, SemanticId)]) {
     text.push('\n');
 }
 
-fn push_guideline(text: &mut String, node: &NodeView) {
-    let confirmed = is_confirmed_guideline(false, node.author.client == "loader", &node.data);
+fn push_guideline(text: &mut String, node: &NodeView, loader_from_set: bool) {
+    let loader = loader_from_set || node.author.client == "loader";
+    let confirmed = is_confirmed_guideline(false, loader, &node.data);
     begin_block(text, node.id.as_str());
     push_line(text, "confirmed", if confirmed { "true" } else { "false" });
     if let Some(kind) = node.data["kind"].as_str() {

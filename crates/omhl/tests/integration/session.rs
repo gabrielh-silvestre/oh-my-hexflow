@@ -310,7 +310,7 @@ fn it_should_record_the_session_on_a_guideline_retirement() {
 
     fx.dispatch(&raw_session(SESSION), &retire);
 
-    assert_eq!(fx.last_stamp(), Stamp::new(GUIDELINE, true, SESSION));
+    assert_eq!(fx.last_stamp(), Stamp::new(GUIDELINE, false, SESSION));
 }
 
 #[test]

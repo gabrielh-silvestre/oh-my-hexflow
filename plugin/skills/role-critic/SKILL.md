@@ -22,7 +22,7 @@ stages:
       - "omhl spec validate work-items.<id>"
       - "omhl list --type decision --where work_item=work-items.<id>"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl append"
     records: {nodes: [decision], relations: [supports, contradicts, rests-on], retire: []}
   - stage: 7

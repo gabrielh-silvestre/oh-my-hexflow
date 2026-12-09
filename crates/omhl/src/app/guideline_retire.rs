@@ -1,14 +1,11 @@
-use hexlog::{
-    AppendItem, AppendRequest, ItemBody, Lineage, NodeView, RelationTypeName, SemanticId,
-};
+use hexlog::{AppendItem, AppendRequest, ItemBody, NodeView, RelationTypeName, SemanticId};
 use serde_json::{Value, json};
 
 use super::action::Caller;
-use super::check_retire::file_on_origin_main;
-use super::engine::{Engine, parse_at, require_project_root};
+use super::engine::{Engine, parse_at};
 use super::error::AppError;
-use crate::extensions::collect::extension_file_exists;
 use crate::extensions::model::ExtensionKind;
+use crate::guideline_axes::{FORCE_RETIRED, force_of};
 
 impl Engine<'_> {
     pub(super) fn guideline_retire(
@@ -17,15 +14,12 @@ impl Engine<'_> {
         guideline: &str,
         by: Option<&str>,
     ) -> Result<Value, AppError> {
-        let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
         let id = parse_at(SemanticId::parse, guideline, "/id")?;
         let node = self
             .current_guideline(&id)?
             .ok_or_else(|| AppError::guideline_not_found("/id"))?;
-        if extension_file_exists(ExtensionKind::Guideline, &root, id.as_str())
-            || file_on_origin_main(ExtensionKind::Guideline, &root, &id, "/id")?
-        {
-            return Err(AppError::guideline_not_orphaned("/id"));
+        if force_of(&node.data) == FORCE_RETIRED {
+            return Err(AppError::guideline_retired("/id"));
         }
         let successor = by.map(|by| self.successor(&id, by)).transpose()?;
 
@@ -42,9 +36,13 @@ impl Engine<'_> {
                 external_id: None,
             });
         }
+        let mut data = node.data.clone();
+        data["force"] = json!(FORCE_RETIRED);
         items.push(AppendItem {
-            body: ItemBody::Retirement {
-                lineage: Lineage::Node(id.clone()),
+            body: ItemBody::Node {
+                id: node.id.clone(),
+                type_name: node.type_name,
+                data,
             },
             base: Some(node.record_id),
             snapshot: None,
@@ -78,6 +76,9 @@ impl Engine<'_> {
             return Err(AppError::successor_is_self("/by"));
         }
         match self.current_guideline(&successor)? {
+            Some(node) if force_of(&node.data) == FORCE_RETIRED => {
+                Err(AppError::successor_not_current("/by"))
+            }
             Some(_) => Ok(successor),
             None => Err(AppError::successor_not_current("/by")),
         }

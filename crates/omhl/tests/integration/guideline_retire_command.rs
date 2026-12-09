@@ -24,12 +24,6 @@ fn get_guideline(sub: &Path, xdg: &Path) -> Value {
     json_line(&stdout)
 }
 
-fn list_store(sub: &Path, xdg: &Path) -> Value {
-    let (code, stdout, stderr) = run_cli_at(sub, xdg, false, &["--format", "json", "list"], "");
-    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
-    json_line(&stdout)
-}
-
 #[derive(Clone, Copy)]
 enum FileLocation {
     WorkingTree,
@@ -73,10 +67,8 @@ fn setup_nested_repo(location: FileLocation) -> (TempDir, PathBuf, TempDir) {
 }
 
 #[test]
-fn it_should_refuse_guideline_retire_in_nested_root_when_file_exists_in_working_tree() {
+fn it_should_retire_guideline_in_nested_root_when_file_exists_in_working_tree() {
     let (_outer, sub, xdg) = setup_nested_repo(FileLocation::WorkingTree);
-    let in_force = get_guideline(&sub, xdg.path());
-    let store = list_store(&sub, xdg.path());
 
     let (code, stdout, stderr) = run_cli_at(
         &sub,
@@ -86,20 +78,24 @@ fn it_should_refuse_guideline_retire_in_nested_root_when_file_exists_in_working_
         "",
     );
 
-    assert_eq!(code, ExitCode::from(1));
-    assert_eq!(stdout, "");
-    let error = json_line(&stderr);
-    assert_eq!(error["error"]["code"], json!("guideline-not-orphaned"));
-    assert_eq!(error["error"]["details"][0]["path"], json!("/id"));
-    assert_eq!(get_guideline(&sub, xdg.path()), in_force);
-    assert_eq!(list_store(&sub, xdg.path()), store);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(
+        json_line(&stdout),
+        json!({
+            "retired": GUIDELINE_ID,
+            "superseded_by": null,
+        })
+    );
+    assert_eq!(
+        get_guideline(&sub, xdg.path())["node"]["data"]["force"],
+        json!("retired")
+    );
 }
 
 #[test]
-fn it_should_refuse_guideline_retire_in_nested_root_when_file_exists_in_origin_main() {
+fn it_should_retire_guideline_in_nested_root_when_file_exists_in_origin_main() {
     let (_outer, sub, xdg) = setup_nested_repo(FileLocation::OriginMain);
-    let in_force = get_guideline(&sub, xdg.path());
-    let store = list_store(&sub, xdg.path());
 
     let (code, stdout, stderr) = run_cli_at(
         &sub,
@@ -109,13 +105,19 @@ fn it_should_refuse_guideline_retire_in_nested_root_when_file_exists_in_origin_m
         "",
     );
 
-    assert_eq!(code, ExitCode::from(1));
-    assert_eq!(stdout, "");
-    let error = json_line(&stderr);
-    assert_eq!(error["error"]["code"], json!("guideline-not-orphaned"));
-    assert_eq!(error["error"]["details"][0]["path"], json!("/id"));
-    assert_eq!(get_guideline(&sub, xdg.path()), in_force);
-    assert_eq!(list_store(&sub, xdg.path()), store);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(
+        json_line(&stdout),
+        json!({
+            "retired": GUIDELINE_ID,
+            "superseded_by": null,
+        })
+    );
+    assert_eq!(
+        get_guideline(&sub, xdg.path())["node"]["data"]["force"],
+        json!("retired")
+    );
 }
 
 #[test]

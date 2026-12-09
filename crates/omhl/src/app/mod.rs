@@ -1,3 +1,4 @@
+mod adjustments;
 mod agent_role;
 mod attest;
 mod byproduct_prune;
@@ -47,7 +48,8 @@ pub use self::edge_hooks::{
     BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
     branch_birth, command_guard, merge_tool_guard, write_tool_warning,
 };
-pub use self::engine::{DEFAULT_PAGE_LIMIT, NOTE_TEXT_MAX, page_max};
+pub use self::engine::{NOTE_TEXT_MAX, page_max};
+pub const DEFAULT_PAGE_LIMIT: u32 = read::PAGE_LIMIT;
 pub use self::language::{
     LanguageRungs, language_line, resolve_language, settings_language, user_settings_language,
 };
@@ -118,7 +120,9 @@ impl<'d> App<'d> {
     }
 
     pub fn with_project_root(mut self, root: impl Into<PathBuf>) -> App<'d> {
-        self.engine.project_root = Some(root.into());
+        let root = root.into();
+        self.engine.omhl.set_project_root(root.clone());
+        self.engine.project_root = Some(root);
         self
     }
 

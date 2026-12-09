@@ -503,8 +503,10 @@ impl Engine<'_> {
             author: &author,
             note: gate_note,
         };
+        let reachable =
+            crate::close_adjustments::commit_reachable_from_head(&git, snapshots.head_commit.id());
         self.omhl
-            .close_work_item_with(
+            .close_work_item_with_checked(
                 &self.tenant,
                 work_item,
                 &snapshots,
@@ -513,6 +515,7 @@ impl Engine<'_> {
                 review_required,
                 &closing,
                 Some(&record),
+                &reachable,
             )
             .map_err(AppError::from)?;
         progress.finish(json!({ "step": "close", "result": "done" }));

@@ -74,6 +74,11 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `rests-on-architecture` (exit 1): a guideline rests on a guideline of `kind` `architecture`. Rest it on a business one.
 - `rests-on-target-type` (exit 1): a guideline rests on a premise. The `rests-on` relation of a guideline accepts only a guideline.
 - `guideline-retire-by-command` (exit 1): the guideline retirement came through `append`. Use `omhl guideline retire`.
+- `guideline-retired` (exit 1): the record points at a guideline whose `force` is `retired`. Point the record at a guideline in force.
+- `transposition-confirmation-required` (exit 1): declaring or revoking a complete transposition needs the owner's confirmation. Add `transposition_confirmed_by` with `by` `person:<name>` and the owner's literal question and answer.
+- `transposition-confirmation-reused` (exit 1): the confirmation copies one already stored; each declaration or revocation needs a new answer from the owner. Ask the owner again and record the new literal question and answer.
+- `transposition-transition-invalid` (exit 1): this change of transposition is not allowed through `append`. Declare `transposed` only from `partially-transposed` and revoke only from `transposed`; close writes `partially-transposed`.
+- `adjustment-commit-invalid` (exit 1): a harness adjustment `commit` must be 40 to 64 lowercase hexadecimal characters. Pin the full lowercase SHA of the commit that made the adjustment.
 - `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven roles, or was set outside Claude Code. Fix or remove the variable.
 - `role-record-forbidden` (exit 1): the role records a node type or relation that is not its own, a divergence created outside `open`, or a relation from a node of another role or a nonexistent one. Record only what the role line allows.
 - `role-revision-forbidden` (exit 1): the role revises a node of another, an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
