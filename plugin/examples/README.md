@@ -33,3 +33,6 @@ It reports every problem and warning by file. When it is clean, run `omhl load`.
 - `checks/node-test.toml`: a test check that runs `npm test` before push.
 - `checks/python-test.toml`: a test check that runs `pytest` before push.
 - `workflows/interview-native-run.toml`: a full `workflow.toml` with the interview threshold and weights, and a native check turned on with its own command.
+- `guidelines/measure-before-performance-ceiling.toml`: an `architecture` guideline for performance ceilings in specs; off until copied into `.omhl/guidelines/`.
+- `guidelines/one-decision-per-turn.toml`: a `business` guideline for one decision per turn; off until copied into `.omhl/guidelines/`.
+- `guidelines/commit-policy.toml`: a `business` guideline for commit and push policy; off until copied into `.omhl/guidelines/`.

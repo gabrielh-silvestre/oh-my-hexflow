@@ -1,2 +1,2 @@
 kind = "architecture"
-text = "Code, identifiers, error messages and tests are written in English, and nothing in them uses an emoji."
+text = "Code, identifiers, error messages and tests are written in English and use no emoji. Test data may contain emoji when the test needs it, and the status symbols of the output (✔, ⚠, ✘) do not count as emoji."
