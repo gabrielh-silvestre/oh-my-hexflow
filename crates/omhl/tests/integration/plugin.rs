@@ -184,6 +184,94 @@ fn it_should_wire_the_subagent_start_hook_for_the_plugin_agents_with_a_ten_secon
     assert_eq!(group["hooks"][0]["timeout"], json!(10));
 }
 
+fn is_wrapped_hook(entry: &Value) -> bool {
+    entry.get("command").and_then(Value::as_str) == Some("sh")
+        && entry
+            .get("args")
+            .and_then(Value::as_array)
+            .and_then(|args| args.first())
+            .and_then(Value::as_str)
+            == Some(PLUGIN_ROOT_ARG)
+}
+
+fn violation_message(event: &str, group: usize, entry_index: usize, entry: &Value) -> String {
+    let compact = serde_json::to_string(entry).expect("entry serializes");
+
+    format!(
+        "hook {event}[{group}].hooks[{entry_index}] does not run through omhl-hook.sh: {compact}. Every plugin hook runs as sh {PLUGIN_ROOT_ARG} <name>, because omhl-hook.sh exits cleanly when omhl is absent and a direct omhl call would fail the hook."
+    )
+}
+
+fn with_planted_pre_tool_use_entry(entry: &Value) -> (Value, usize) {
+    let mut hooks = plugin_file("hooks/hooks.json");
+    let pre_tool_use = hooks["hooks"]["PreToolUse"]
+        .as_array_mut()
+        .expect("PreToolUse is a list");
+    let group_index = pre_tool_use.len();
+    pre_tool_use.push(json!({ "matcher": "Bash", "hooks": [entry] }));
+
+    (hooks, group_index)
+}
+
+fn wrapper_violations(hooks: &Value) -> Vec<String> {
+    let mut violations = Vec::new();
+    let events = hooks["hooks"].as_object().expect("hooks is an object");
+
+    for (event, groups) in events {
+        let groups = groups.as_array().expect("an event is a list");
+        for (g, group) in groups.iter().enumerate() {
+            let entries = group["hooks"].as_array().expect("a group has hooks");
+            for (h, entry) in entries.iter().enumerate() {
+                if !is_wrapped_hook(entry) {
+                    violations.push(violation_message(event, g, h, entry));
+                }
+            }
+        }
+    }
+
+    violations
+}
+
+#[test]
+fn it_should_run_every_shipped_hook_entry_through_the_sh_wrapper() {
+    let hooks = plugin_file("hooks/hooks.json");
+
+    let violations = wrapper_violations(&hooks);
+
+    assert_eq!(violations, Vec::<String>::new());
+}
+
+#[test]
+fn it_should_refuse_a_planted_hook_entry_that_calls_omhl_directly() {
+    let planted_entry = json!({
+        "type": "command",
+        "command": "omhl",
+        "args": ["hook", "planted"],
+        "timeout": 5
+    });
+    let (hooks, group_index) = with_planted_pre_tool_use_entry(&planted_entry);
+    let expected = violation_message("PreToolUse", group_index, 0, &planted_entry);
+
+    let violations = wrapper_violations(&hooks);
+
+    assert_eq!(violations, vec![expected]);
+}
+
+#[test]
+fn it_should_refuse_a_planted_sh_entry_that_skips_the_wrapper() {
+    let planted_entry = json!({
+        "type": "command",
+        "command": "sh",
+        "args": ["-c", "omhl hook planted"]
+    });
+    let (hooks, group_index) = with_planted_pre_tool_use_entry(&planted_entry);
+    let expected = violation_message("PreToolUse", group_index, 0, &planted_entry);
+
+    let violations = wrapper_violations(&hooks);
+
+    assert_eq!(violations, vec![expected]);
+}
+
 #[test]
 fn it_should_declare_an_optional_text_language_option() {
     let manifest = plugin_file(".claude-plugin/plugin.json");

@@ -1,5 +1,9 @@
 # oh-my-hexflow
 
+oh-my-hexflow é um fluxo opinativo de desenvolvimento agentic multiagente construído sobre grafos.
+
+O que diferencia o oh-my-hexflow é registrar decisões, planos e execuções num grafo, para manter as entregas alinhadas — tecnicamente e com o negócio — no longuíssimo prazo.
+
 O vocabulário (record, tenant, node, gate, extension, projection) está em
 [GLOSSARY.md](GLOSSARY.md). Quem desenvolve o plugin encontra o que precisa em
 [CONTRIBUTING.md](CONTRIBUTING.md).

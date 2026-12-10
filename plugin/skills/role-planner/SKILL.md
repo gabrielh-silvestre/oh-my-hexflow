@@ -27,3 +27,15 @@ unused: [render, verify, byproduct, "report recurrences", "report retro", help]
 ```
 
 For the test levels that are on (the `# Test rule: <level>` sections injected at start): write the expected integration test in PO-level language in each `CMP-###`, and the e2e journeys and the critical spots with their criterion as `CMP-###` or `CA-###` items. In deliberate mode, the expanded test plan follows those rules and observability stays a separate item.
+
+When writing the spec: a rule that relies on how an external tool behaves (`git`, `gh`, Claude Code hooks) states the documented behavior on failure, timeout and unusual input. **E2:** a rule that adds a refusal to an action lists every command entry point, alias and alternate flow that performs the refused action—for example, a refusal added to `omhl close` must name the close that [merge](../review/references/merge.md) runs after a provider merge and the `--force`, `--failed-delivery` and `--abandon` paths.
+
+When a spec rule applies to more than one variant, the acceptance criteria exercise each variant at least once. When the variants combine, a pair gets its own criterion if it is critical: the spec or the code treats it differently, a failure in it causes severe or hard-to-undo damage, or it has failed before. The spec says which pairs are critical and why, or why none is.
+
+An acceptance criterion about documentation checks the new sentence itself, not the whole file, and lists what each text must say.
+
+When the spec needs the same statement in more than one file, name one file as the owner of the full text and make the others only point to it.
+
+A spec never asks for a comment or a doc text that only restates the behavior. It may ask for the text a reader needs to use the product, such as the manual of a command. What must hold becomes a test or a check, and commenting is up to whoever writes the code.
+
+**A3:** Working in another project, or the repository passing clean, does not prove that an automatic rule works. The proof is a deliberate violation that the rule refuses, together with a correct case that it accepts.

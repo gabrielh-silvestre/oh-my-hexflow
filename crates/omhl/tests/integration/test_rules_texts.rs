@@ -93,7 +93,7 @@ fn it_should_state_one_integration_test_per_behavior_with_doubles_for_outside_se
     assert_holds(
         &text,
         &[
-            "Each behavior of the spec (each CMP) has at least one integration test",
+            "Each behavior of the spec (each CMP, derived from the premises) has at least one integration test",
             "the happy path and each failure path the spec declares",
             "is replaced by a test double",
             "the SQLite database are part of the environment and are used for real",

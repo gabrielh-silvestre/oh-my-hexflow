@@ -302,6 +302,34 @@ fn it_should_refuse_a_guideline_retirement_with_cause_and_next_step_without_echo
 // Retirada
 
 #[test]
+fn it_should_retire_a_guideline_recorded_without_a_toml_file() {
+    let fx = AppFixture::new();
+    let guideline = node_wire(
+        TONE,
+        "guideline",
+        &json!({
+            "kind": "business",
+            "text": "Keep answers concise.",
+            "confirmed_by": {
+                "by": "person:owner",
+                "question": "Keep answers concise?",
+                "answer": "Yes, keep them concise.",
+            },
+        }),
+    );
+    fx.append_as_user(json!({ "items": [guideline] }))
+        .expect("the guideline is accepted");
+
+    let report = fx.guideline_retire(TONE, None);
+
+    assert_eq!(
+        report,
+        Ok(json!({ "retired": TONE, "superseded_by": null }))
+    );
+    assert_eq!(fx.get(TONE)["data"]["force"], json!("retired"));
+}
+
+#[test]
 fn it_should_retire_and_drop_the_guideline_from_the_context() {
     let fx = AppFixture::new();
     fx.load_orphaned_guidelines(&["tone"]);

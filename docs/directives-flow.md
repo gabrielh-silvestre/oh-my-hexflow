@@ -207,16 +207,7 @@ O agente sugere a promoção; o humano confirma; só então a `guideline` é gra
 
 ## 9. A emenda
 
-Para corrigir um erro da spec depois da aprovação, o agente segue estes passos:
-
-1. Registre uma `divergence` com `resolution` `open` (`omhl append`).
-2. Pergunte ao humano se a spec estava errada.
-3. Se estava, crie a próxima emenda na pasta da spec do work item, com `Write` de um arquivo novo: `amendment-NN.md`, ou `emenda-NN.md` numa pasta que só tem nomes em português. O número conta as duas famílias de nome.
-4. Rode `omhl spec validate <work-item>`. Se a emenda for inválida, abandone-a e crie a emenda de número `NN+1`. Continue a numeração na emenda seguinte (`EMD-002` depois de `EMD-001`), senão ela cai em `item-id-duplicate`.
-5. Mostre a emenda ao humano e peça a aprovação, copiando a pergunta e a resposta literais.
-6. Grave uma nova revisão da mesma divergência (append-only, com `base`) com `resolution` `spec-stale`, `amendment` (o nome do arquivo sem `.md`, como `amendment-01` ou `emenda-01`) e `confirmed_by`.
-
-   O `record_id` da revisão atual vem de `omhl get <id>`.
+Para corrigir um erro da spec depois da aprovação, siga a seção **Correcting the spec after approval** da skill [directives-flow](../plugin/skills/directives-flow/SKILL.md) do plugin — ela é o único dono do passo a passo.
 
 Nunca tente editar a spec nem procure como descongelá-la.
 
