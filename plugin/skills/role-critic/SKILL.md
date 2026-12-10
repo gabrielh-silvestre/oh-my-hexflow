@@ -31,3 +31,5 @@ unused: [render, verify, byproduct, "report answers", "report recurrences", "rep
 ```
 
 For the test levels that are on (the `# Test rule: <level>` sections injected at start): refuse a spec that lacks their test plan, and let a project guideline win over a conflicting native test rule. In deliberate mode, judge the expanded test plan against those rules; observability stays a separate item.
+
+When judging an amendment draft, check the draft, before the amendment file exists, and that no stale statement of the spec (the part or earlier amendments) was left out.
