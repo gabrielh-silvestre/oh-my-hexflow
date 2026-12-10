@@ -32,6 +32,8 @@ When writing the spec: a rule that relies on how an external tool behaves (`git`
 
 When a spec rule applies to more than one variant, the acceptance criteria exercise each variant at least once. When the variants combine, a pair gets its own criterion if it is critical: the spec or the code treats it differently, a failure in it causes severe or hard-to-undo damage, or it has failed before. The spec says which pairs are critical and why, or why none is.
 
+Each variant and each limit (size, budget, time) that an acceptance criterion names is its own case at the outermost execution level that is on in the test rules injected at start: e2e, then integration, then unit; `writing` never hosts a case. Each level exercises what its injected text says. A limit case crosses the real limit, never a double or a lowered limit. When the outermost level that is on cannot reach the variant or cross the real limit, the case goes to the next level that is on and can, and the spec says why. When only unit is on, the case gets a unit test only if it is a critical spot under the unit rule; otherwise, and when no execution level is on, the criterion has no automated case and the spec says so in that criterion.
+
 An acceptance criterion about documentation checks the new sentence itself, not the whole file, and lists what each text must say.
 
 When the spec needs the same statement in more than one file, name one file as the owner of the full text and make the others only point to it.
