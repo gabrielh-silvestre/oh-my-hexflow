@@ -13,7 +13,7 @@ use super::attest::{attestation_data, derived_id};
 use super::engine::{
     Engine, invalid_workflow_warning, read_evaluated_native, require_project_root, run_warnings,
 };
-use super::error::{AppError, CheckDetail};
+use super::error::{AppError, CheckDetail, check_detail_json};
 use super::retry::with_retry;
 use super::work_item::{WorkItemRoute, head_branch, resolve_work_item};
 use crate::byproduct::{self, ByproductHash};
@@ -1067,7 +1067,7 @@ fn finish(
                     .as_ref()
                     .is_some_and(|context| context["blocking"] == false)
         })
-        .map(CheckDetail::to_json)
+        .map(check_detail_json)
         .collect();
     if !failures.is_empty() {
         output["failures"] = json!(failures);

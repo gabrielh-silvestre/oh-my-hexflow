@@ -412,10 +412,7 @@ impl AppError {
     fn per_check(code: &str, message: &str, details: Vec<CheckDetail>) -> AppError {
         let details = details
             .into_iter()
-            .map(|detail| Detail {
-                context: detail.context,
-                ..Detail::new(&detail.check, detail.code, &detail.message)
-            })
+            .map(|detail| Detail::from(&detail))
             .collect();
 
         AppError {
@@ -1007,18 +1004,16 @@ pub(crate) struct CheckDetail {
     pub context: Option<Value>,
 }
 
-impl CheckDetail {
-    pub(crate) fn to_json(&self) -> Value {
-        let mut detail = json!({
-            "path": self.check,
-            "code": self.code,
-            "message": self.message,
-        });
-        if let Some(context) = &self.context {
-            detail["context"] = context.clone();
-        }
+pub(crate) fn check_detail_json(detail: &CheckDetail) -> Value {
+    Detail::from(detail).to_json()
+}
 
-        detail
+impl From<&CheckDetail> for Detail {
+    fn from(detail: &CheckDetail) -> Detail {
+        Detail {
+            context: detail.context.clone(),
+            ..Detail::new(&detail.check, detail.code, &detail.message)
+        }
     }
 }
 

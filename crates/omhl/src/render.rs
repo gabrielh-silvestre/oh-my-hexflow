@@ -112,19 +112,13 @@ fn push_preamble(text: &mut String, tenant: &str, notice: Option<&str>) {
     }
 }
 
-fn is_disabled_native(input: &RenderInput<'_>, id: &str) -> bool {
-    input.native.checks().iter().any(|check| check.id == id) && !input.enabled.checks.contains(id)
-}
-
 fn context_omits_check(input: &RenderInput<'_>, id: &str) -> bool {
-    if is_disabled_native(input, id) {
-        return true;
-    }
-    if input.native.checks().iter().any(|check| check.id == id)
-        && input.enabled.checks.contains(id)
-        && input.enabled.run.contains_key(id)
-    {
-        return true;
+    let is_native = input.native.checks().iter().any(|check| check.id == id);
+    if is_native {
+        if !input.enabled.checks.contains(id) {
+            return true;
+        }
+        return input.enabled.run.contains_key(id);
     }
     input
         .checks
