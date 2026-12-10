@@ -27,3 +27,5 @@ unused: [render, verify, byproduct, "report recurrences", "report retro", help]
 ```
 
 For the test levels that are on (the `# Test rule: <level>` sections injected at start): write the expected integration test in PO-level language in each `CMP-###`, and the e2e journeys and the critical spots with their criterion as `CMP-###` or `CA-###` items. In deliberate mode, the expanded test plan follows those rules and observability stays a separate item.
+
+When writing the spec: a rule that relies on how an external tool behaves (`git`, `gh`, Claude Code hooks) states the documented behavior on failure, timeout and unusual input. **E2:** a rule that adds a refusal to an action lists every command entry point, alias and alternate flow that performs the refused action—for example, a refusal added to `omhl close` must name the close that [merge](../review/references/merge.md) runs after a provider merge and the `--force`, `--failed-delivery` and `--abandon` paths.
