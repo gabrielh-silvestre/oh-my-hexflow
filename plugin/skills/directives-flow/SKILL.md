@@ -22,6 +22,7 @@ The order is that of [cycle.md](references/cycle.md), the source of the cycle in
 - The prefix and the slug give the branch `type/wi-<id>__<slug>`; the prefixes and what each one requires are in [matrix.md](references/matrix.md).
 - The work item carries `title` and `status` `open`: the guard refuses a premise without an open work item.
 - The spec is born with `omhl spec init work-items.<id> <slug>` and is valid when `omhl spec validate work-items.<id>` passes; `feat/` and `fix/` require it.
+- Before `git worktree add`, when an approved spec of this work item depended on other work items that were delivered after its approval, check that spec against what those dependencies delivered; each mismatch goes through `divergence` and amendment (steps under "Correcting the spec after approval").
 - Create the branch only after `omhl gate-worktree --branch <name>` allows it, and only with `git`. Prefer a worktree: `git worktree add -b <branch> <worktree.dir>/<branch with "/" replaced by "-"> <start>`, where `worktree.dir` is the folder declared in `.omhl/workflow.toml` (default `.worktrees`, inside the repository).
 - Without a worktree, `git switch -c <branch>` creates the branch in the current checkout.
 - For the branch `feat/wi-x__login`, the default path is `.worktrees/feat-wi-x__login`.
