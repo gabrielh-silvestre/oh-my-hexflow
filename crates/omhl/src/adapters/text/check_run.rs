@@ -86,6 +86,69 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Data, "message", Shape::Literal)
             .under("warnings")
             .optional(),
+        Entry::new(Region::Data, "path", Shape::Literal)
+            .under("failures")
+            .optional(),
+        Entry::new(Region::Data, "code", Shape::Closed)
+            .under("failures")
+            .optional(),
+        Entry::new(Region::Data, "message", Shape::Derived)
+            .under("failures")
+            .optional(),
+        Entry::new(Region::Data, "kind", Shape::Closed)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "event", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "check", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "branch", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "cwd", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "argv", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "snapshot", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "blocking", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "run", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "timeout_secs", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "concern", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "variant", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "exit_code", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "duration_ms", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "timed_out", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "truncated", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "stdout", Shape::Literal)
+            .under("output_tail")
+            .optional(),
+        Entry::new(Region::Data, "stderr", Shape::Literal)
+            .under("output_tail")
+            .optional(),
     ],
     failure: &[
         Entry::new(Region::Root, "code", Shape::Derived),
@@ -242,8 +305,22 @@ impl Specialization for CheckRun {
 
         items(value, "results")
             .map(result_line)
+            .chain(items(value, "failures").flat_map(detail_lines))
             .chain(items(value, "warnings").map(|warning| warning_line(warning, &event)))
             .collect()
+    }
+
+    fn extras(&self, value: &Value) -> Vec<Line> {
+        let shows_output =
+            items(value, "failures").any(|detail| !detail["context"]["output_tail"].is_null());
+
+        match shows_output {
+            true => vec![Line::Output {
+                depth: 0,
+                text: SECRET_WARNING.to_owned(),
+            }],
+            false => Vec::new(),
+        }
     }
 
     fn closing(&self, value: &Value) -> Closing {
