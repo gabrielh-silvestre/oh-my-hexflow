@@ -171,6 +171,7 @@ fn it_should_tell_the_planner_to_write_the_test_plan_inside_the_spec_items() {
             "in each `CMP-###`, the expected integration test in PO-level language",
             "the critical spots that get a unit test, each with the criterion that makes it critical",
             "Add no new section.",
+            "For each variant and each limit an acceptance criterion names, follow the interface-case rule in the role-planner skill.",
         ],
     );
 }
@@ -279,4 +280,18 @@ fn it_should_point_every_test_role_view_to_the_injected_rules() {
             )],
         );
     }
+}
+
+#[test]
+fn it_should_own_the_interface_case_rule_in_the_role_planner_skill() {
+    let text = read("plugin/skills/role-planner/SKILL.md");
+
+    assert_holds(
+        &text,
+        &[
+            "is its own case at the outermost execution level that is on in the test rules injected at start: e2e, then integration, then unit; `writing` never hosts a case.",
+            "A limit case crosses the real limit, never a double or a lowered limit.",
+            "unit takes it only at a critical spot under the unit rule",
+        ],
+    );
 }
