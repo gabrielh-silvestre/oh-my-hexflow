@@ -15,7 +15,8 @@ stages:
       - "omhl list --type decision --where work_item=work-items.<id>"
       - "omhl get decisions.<name>"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
+      - "omhl list --type guideline --where force=in-force"
       - "omhl append"
     records: {nodes: [decision], relations: [rests-on], retire: []}
   - stage: 7
@@ -23,7 +24,8 @@ stages:
       - "omhl list --type decision --where work_item=work-items.<id>"
       - "omhl get decisions.<name>"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
+      - "omhl list --type guideline --where force=in-force"
       - "omhl append"
     records: {nodes: [decision], relations: [rests-on], retire: []}
 unused: [render, verify, byproduct, "report answers", "report recurrences", "report retro", help]

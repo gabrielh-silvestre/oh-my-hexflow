@@ -1,9 +1,14 @@
 use crate::support;
 
+use std::ffi::OsString;
 use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use hexlog::{RelationQuery, Snapshot, SnapshotKind};
+use hexlog::{ChainHead, RelationQuery, Snapshot, SnapshotKind};
+use omhl::adapters::cli;
 use omhl::app::App;
 use omhl::app::action::{Action, Caller};
 use omhl::app::error::AppError;
@@ -15,11 +20,13 @@ use omhl::probe::{ProbeOutcome, TreeSource};
 use omhl::project::Env;
 use serde_json::{Value, json};
 use support::busy::{AttemptClock, with_write_lock, with_write_lock_until_attempt};
+use support::inproc::run_inproc;
 use support::omhl::{
     DIVERGENCE_TEXT, FIELD_NOT_TEXT, FIELD_NOT_TEXT_ANY, FIELD_REPEATED, FIELD_UNDECLARED,
     ID_PREFIX_RULE, LIMIT_RULE, NO_TYPE_DECLARES_ALL, PREFIX_NAMESPACE_ANY, PREFIX_NAMESPACE_TYPE,
     TYPE_NOT_DEFINED, VALUE_OUTSIDE_ENUM, acme, check_data, decision_data, divergence_wires,
-    divergence_work_item_wires, enum_values, list_refusal, premise_data, work_item_data,
+    divergence_work_item_wires, enum_values, list_refusal, premise_data, pull_request_data,
+    work_item_data,
 };
 use support::project::Project;
 use support::raw::RawHarness;
@@ -296,6 +303,35 @@ fn detail_paths(error: &AppError) -> Vec<String> {
         .collect()
 }
 
+fn head(fixture: &Fixture) -> ChainHead {
+    fixture
+        .omhl()
+        .chain_head(&acme())
+        .expect("the head is read")
+}
+
+fn cli_error_json(stdout: &[u8], stderr: &[u8]) -> Value {
+    assert!(stdout.is_empty());
+    let text = std::str::from_utf8(stderr).expect("utf8 stderr");
+
+    serde_json::from_str(text.trim()).expect("json error")
+}
+
+fn replace_db_bytes(path: &Path, from: &[u8], to: &[u8]) {
+    assert_eq!(
+        from.len(),
+        to.len(),
+        "replacement must preserve byte length"
+    );
+    let mut bytes = fs::read(path).expect("database bytes are read");
+    let offset = bytes
+        .windows(from.len())
+        .position(|window| window == from)
+        .unwrap_or_else(|| panic!("byte sequence {from:?} not found in database"));
+    bytes[offset..offset + from.len()].copy_from_slice(to);
+    fs::write(path, bytes).expect("tampered database is written");
+}
+
 fn append_invalid(path: &str, message: &str) -> Value {
     json!({
         "error": {
@@ -322,6 +358,21 @@ fn it_should_convert_a_node_item() {
 
     assert_eq!(appended["records"].as_array().map(Vec::len), Some(1));
     assert_eq!(stored["node"]["data"], data);
+}
+
+#[test]
+fn it_should_report_replayed_false_and_the_stored_chain_head_on_a_first_write() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+
+    let appended = run(&mut app, &append_action(vec![decision_wire(USE_WAL)]));
+    let stored_head = head(&fixture);
+
+    assert_eq!(appended["replayed"], json!(false));
+    assert_eq!(
+        appended["chain_head"],
+        json!({ "seq": stored_head.seq, "hash": stored_head.hash })
+    );
 }
 
 #[test]
@@ -420,6 +471,40 @@ fn it_should_refuse_a_request_without_items() {
 }
 
 #[test]
+fn it_should_refuse_a_non_object_append_request() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+
+    let error = refuse(&mut app, &raw_append_action(json!([])));
+
+    assert_eq!(error.to_json(), append_invalid("", "wrong type"));
+}
+
+#[test]
+fn it_should_refuse_non_array_items_in_an_append_request() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+
+    let error = refuse(&mut app, &raw_append_action(json!({ "items": {} })));
+
+    assert_eq!(error.to_json(), append_invalid("/items", "wrong type"));
+}
+
+#[test]
+fn it_should_refuse_non_object_node_data_in_an_append_item() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let item = node_wire(USE_WAL, "decision", &json!("not-an-object"));
+
+    let error = refuse(&mut app, &append_action(vec![item]));
+
+    assert_eq!(
+        error.to_json(),
+        append_invalid("/items/0/body/data", "wrong type")
+    );
+}
+
+#[test]
 fn it_should_refuse_a_tenant_key_in_the_request() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
@@ -468,6 +553,49 @@ fn it_should_set_the_author_from_the_caller() {
 }
 
 #[test]
+fn it_should_record_the_user_author_for_a_cli_caller_outside_claude_code() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    run_as(
+        &mut app,
+        &Caller::cli(),
+        &append_action(vec![decision_wire(USE_WAL)]),
+    );
+
+    let node = node_of(&mut app, USE_WAL);
+
+    assert_eq!(node["author"], json!({ "agent": "user", "client": "cli" }));
+}
+
+#[test]
+fn it_should_refuse_appending_a_node_with_a_reserved_native_id() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let item = node_wire(
+        RUN_TESTS,
+        "check",
+        &check_data("before-commit", "run tests", true),
+    );
+
+    let error = refuse(&mut app, &append_action(vec![item]));
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "RESERVED_ID",
+                "message": "semantic id is reserved by a native node",
+                "details": [{
+                    "path": "/items/0/body/id",
+                    "code": "reserved-id",
+                    "message": "semantic id is reserved by a native node",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
 fn it_should_replay_the_same_idempotency_key() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
@@ -479,6 +607,127 @@ fn it_should_replay_the_same_idempotency_key() {
 
     assert_eq!(second["replayed"], json!(true));
     assert_eq!(item_ids(&listed), vec![USE_WAL]);
+}
+
+#[test]
+fn it_should_refuse_reusing_an_idempotency_key_with_different_items() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    run(
+        &mut app,
+        &raw_append_action(json!({ "key": "k1", "items": [decision_wire(USE_WAL)] })),
+    );
+    let head_before = head(&fixture);
+
+    let error = refuse(
+        &mut app,
+        &raw_append_action(json!({ "key": "k1", "items": [decision_wire("decisions.other")] })),
+    );
+    let head_after = head(&fixture);
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "IDEMPOTENCY_CONFLICT",
+                "message": "idempotency key was used with different items",
+                "details": [{
+                    "path": "/key",
+                    "code": "key-reused",
+                    "message": "idempotency key was used with different items",
+                }],
+            }
+        })
+    );
+    assert_eq!(head_after, head_before);
+}
+
+#[test]
+fn it_should_refuse_an_empty_idempotency_key() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+
+    let error = refuse(
+        &mut app,
+        &raw_append_action(json!({ "key": "", "items": [decision_wire(USE_WAL)] })),
+    );
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "INVALID_INPUT",
+                "message": "invalid idempotency key",
+                "details": [{
+                    "path": "/key",
+                    "code": "idempotency-key-format",
+                    "message": "invalid idempotency key",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_an_idempotency_key_longer_than_the_limit() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let overlong = "k".repeat(201);
+
+    let error = refuse(
+        &mut app,
+        &raw_append_action(json!({ "key": overlong, "items": [decision_wire(USE_WAL)] })),
+    );
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "INVALID_INPUT",
+                "message": "invalid idempotency key",
+                "details": [{
+                    "path": "/key",
+                    "code": "idempotency-key-format",
+                    "message": "invalid idempotency key",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_a_retry_with_the_same_key_when_the_guard_refuses_without_replaying() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let opened = run(
+        &mut app,
+        &append_action(vec![node_wire(W1, "work-item", &work_item_data("Ship it"))]),
+    );
+    let decision = node_wire(USE_WAL, "decision", &decision_data("Use WAL", Some(W1)));
+    let retryable = raw_append_action(json!({ "key": "k1", "items": [decision] }));
+    run(&mut app, &retryable);
+    let base = record_id_of(&opened);
+    run(&mut app, &append_action(vec![retirement_wire(W1, &base)]));
+    let head_before = head(&fixture);
+
+    let error = refuse(&mut app, &retryable);
+    let head_after = head(&fixture);
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "work-item-not-found",
+                "message": "work-item-not-found at /items/0/body/data/work_item",
+                "details": [{
+                    "path": "/items/0/body/data/work_item",
+                    "code": "work-item-not-found",
+                    "message": "work-item-not-found",
+                }],
+            }
+        })
+    );
+    assert_eq!(head_after, head_before);
 }
 
 // Leitura
@@ -708,7 +957,20 @@ fn it_should_refuse_more_than_eight_where_eq_pairs() {
 
     let error = refuse(&mut app, &where_action("divergence", &pairs));
 
-    assert_eq!(error.code(), "where-eq-too-many");
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "where-eq-too-many",
+                "message": "where-eq-too-many at /filter/where_eq",
+                "details": [{
+                    "path": "/filter/where_eq",
+                    "code": "where-eq-too-many",
+                    "message": "where-eq-too-many",
+                }],
+            }
+        })
+    );
 }
 
 #[test]
@@ -730,7 +992,20 @@ fn it_should_refuse_a_where_eq_value_longer_than_256_characters() {
 
     let error = refuse(&mut app, &where_action("divergence", &[("text", &value)]));
 
-    assert_eq!(error.code(), "where-eq-value-too-long");
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "where-eq-value-too-long",
+                "message": "where-eq-value-too-long at /filter/where_eq/0",
+                "details": [{
+                    "path": "/filter/where_eq/0",
+                    "code": "where-eq-value-too-long",
+                    "message": "where-eq-value-too-long",
+                }],
+            }
+        })
+    );
 }
 
 // Regras do filtro do `list`
@@ -1374,6 +1649,62 @@ fn it_should_list_only_the_item_of_an_exact_id_prefix() {
 }
 
 #[test]
+fn it_should_respect_the_dot_boundary_in_id_prefix() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let items = vec![
+        node_wire(
+            "work-items.a",
+            "work-item",
+            &json!({ "title": "A", "status": "open" }),
+        ),
+        node_wire(
+            "work-items.ab",
+            "work-item",
+            &json!({ "title": "AB", "status": "open" }),
+        ),
+    ];
+    run(&mut app, &append_action(items));
+
+    let ids = filter_ids(&mut app, None, Some("work-items.a"), &[]);
+
+    assert_eq!(ids, ["work-items.a"]);
+}
+
+#[test]
+fn it_should_accept_a_limit_of_two_hundred() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    run(
+        &mut app,
+        &append_action(vec![decision_wire("decisions.d1")]),
+    );
+    let action = paged(filter_action(None, None, &[]), Some(200), None);
+
+    let page = run(&mut app, &action);
+
+    assert_eq!(item_ids(&page), ["decisions.d1"]);
+}
+
+#[test]
+fn it_should_paginate_list_at_fifty_nodes_per_page_by_default() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let expected: Vec<String> = (1..=50).map(|n| format!("decisions.d{n:02}")).collect();
+    let first_fifty: Vec<Value> = expected.iter().map(|id| decision_wire(id)).collect();
+    run(&mut app, &append_action(first_fifty));
+    run(
+        &mut app,
+        &append_action(vec![decision_wire("decisions.d51")]),
+    );
+
+    let page = run(&mut app, &list_action(None, None, None));
+
+    assert_eq!(item_ids(&page), expected);
+    assert_eq!(page["next_after_seq"], json!(50));
+}
+
+#[test]
 fn it_should_verify_a_fresh_chain() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
@@ -1647,6 +1978,375 @@ fn it_should_render_an_engine_error_with_its_wire_name_and_details() {
 }
 
 #[test]
+fn it_should_refuse_a_pull_request_with_an_unknown_strategy() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let mut data = pull_request_data("Ship it");
+    data["strategy"] = json!("fast-forward");
+    let item = node_wire("work-items.pr-7", "pull-request", &data);
+
+    let error = refuse(&mut app, &append_action(vec![item]));
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "INVALID_RECORD",
+                "message": "record content is invalid",
+                "details": [{
+                    "path": "/items/0/body/data/strategy",
+                    "code": "enum",
+                    "message": "enum",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_a_pull_request_with_a_short_merge_commit() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let mut data = pull_request_data("Ship it");
+    data["merge_commit"] = json!("abc");
+    let item = node_wire("work-items.pr-7", "pull-request", &data);
+
+    let error = refuse(&mut app, &append_action(vec![item]));
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "INVALID_RECORD",
+                "message": "record content is invalid",
+                "details": [{
+                    "path": "/items/0/body/data/merge_commit",
+                    "code": "min-length",
+                    "message": "min length",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_an_unknown_node_type_with_type_not_found() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let item = node_wire("unknown.x", "unknown-type", &json!({}));
+
+    let error = refuse(&mut app, &append_action(vec![item]));
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "TYPE_NOT_FOUND",
+                "message": "node type is not in the catalog",
+                "details": [{
+                    "path": "/items/0/body/type",
+                    "code": "type-not-found",
+                    "message": "node type is not in the catalog",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_an_unknown_relation_type_with_relation_type_not_found() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    run(
+        &mut app,
+        &append_action(vec![
+            decision_wire(USE_WAL),
+            decision_wire("decisions.other"),
+        ]),
+    );
+
+    let error = refuse(
+        &mut app,
+        &append_action(vec![relation_wire(
+            "unknown-rel",
+            USE_WAL,
+            "decisions.other",
+        )]),
+    );
+
+    assert_eq!(
+        error.to_json(),
+        json!({
+            "error": {
+                "code": "RELATION_TYPE_NOT_FOUND",
+                "message": "relation type is not in the catalog",
+                "details": [{
+                    "path": "/items/0/body/relation_type",
+                    "code": "relation-type-not-found",
+                    "message": "relation type is not in the catalog",
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_a_write_after_tampering_the_tail_with_chain_broken() {
+    let fixture = Fixture::clean();
+    {
+        let mut app = fixture.open();
+        let data = decision_data("TAMPERTARGET1234", None);
+        run(
+            &mut app,
+            &append_action(vec![node_wire(USE_WAL, "decision", &data)]),
+        );
+    }
+    replace_db_bytes(
+        &fixture.raw.db_path(),
+        b"TAMPERTARGET1234",
+        b"TAMPERTARGET9999",
+    );
+    let mut app = fixture.open();
+
+    let error = refuse(
+        &mut app,
+        &append_action(vec![decision_wire("decisions.other")]),
+    );
+
+    assert_eq!(error.code(), "CHAIN_BROKEN");
+}
+
+#[test]
+fn it_should_refuse_listing_a_record_with_an_unreadable_body_as_internal() {
+    let fixture = Fixture::clean();
+    {
+        let mut app = fixture.open();
+        run(&mut app, &append_action(vec![decision_wire(USE_WAL)]));
+    }
+    replace_db_bytes(&fixture.raw.db_path(), b"\"author\"", b"\"xxxxxx\"");
+    let mut app = fixture.open();
+
+    let error = refuse(&mut app, &list_action(None, None, None));
+
+    assert_eq!(error.code(), "INTERNAL");
+}
+
+#[test]
+fn it_should_report_tenant_not_found_when_reading_the_chain_head_of_an_unknown_tenant() {
+    let fixture = Fixture::clean();
+    let mut omhl = fixture.omhl();
+
+    let error = omhl
+        .chain_head(&acme())
+        .expect_err("reading an uninitialized tenant is refused");
+
+    assert_eq!(error.to_string(), "TENANT_NOT_FOUND: unknown tenant");
+}
+
+#[test]
+fn it_should_refuse_owner_override_under_claude_code_before_reading_stdin() {
+    struct PanicReader;
+
+    impl Read for PanicReader {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            panic!("stdin must not be read");
+        }
+    }
+
+    let project = Project::new("acme");
+    let env = Env {
+        xdg_data_home: Some(project.xdg().as_os_str()),
+        home: None,
+        git_index_file: None,
+        parent_pid: 1,
+        claude_code: true,
+        role: None,
+        plugin_root: None,
+        claude: Default::default(),
+        session: None,
+        gh_repo: None,
+    };
+    let argv = [
+        "omhl",
+        "--project-dir",
+        project.dir().to_str().expect("utf8 path"),
+        "--format",
+        "json",
+        "append",
+        "--owner-override",
+    ]
+    .into_iter()
+    .map(OsString::from);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+
+    cli::run(argv, &mut PanicReader, &mut out, &mut err, &env);
+
+    let parsed = cli_error_json(&out, &err);
+    assert_eq!(
+        parsed,
+        json!({
+            "error": {
+                "code": "owner-override",
+                "message": "--owner-override is for the owner, outside Claude Code; do not pass it in a command",
+                "details": [],
+            }
+        })
+    );
+    assert!(!project.db_path().exists());
+}
+
+#[test]
+fn it_should_refuse_append_stdin_above_one_mib_through_the_cli() {
+    let project = Project::new("acme");
+    let oversized = " ".repeat(1_048_576 + 1);
+
+    let output = run_inproc(&project, &["--format", "json", "append"], &oversized);
+
+    let parsed = cli_error_json(output.stdout.as_bytes(), output.stderr.as_bytes());
+    assert_eq!(parsed["error"]["code"], json!("input-too-large"));
+}
+
+#[test]
+fn it_should_refuse_non_utf8_append_stdin_through_the_cli() {
+    let project = Project::new("acme");
+    let env = Env {
+        xdg_data_home: Some(project.xdg().as_os_str()),
+        home: None,
+        git_index_file: None,
+        parent_pid: 1,
+        claude_code: false,
+        role: None,
+        plugin_root: None,
+        claude: Default::default(),
+        session: None,
+        gh_repo: None,
+    };
+    let argv = [
+        "omhl",
+        "--project-dir",
+        project.dir().to_str().expect("utf8 path"),
+        "--format",
+        "json",
+        "append",
+    ]
+    .into_iter()
+    .map(OsString::from);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut bytes = &[0xff_u8, 0xfe][..];
+
+    cli::run(argv, &mut bytes, &mut out, &mut err, &env);
+
+    let parsed = cli_error_json(&out, &err);
+    assert_eq!(
+        parsed,
+        json!({
+            "error": {
+                "code": "input-not-utf8",
+                "message": "input is not valid UTF-8",
+                "details": [],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_refuse_deeply_nested_append_json_through_the_cli() {
+    let project = Project::new("acme");
+    let deep = "[".repeat(130);
+
+    let output = run_inproc(&project, &["--format", "json", "append"], &deep);
+
+    let parsed = cli_error_json(output.stdout.as_bytes(), output.stderr.as_bytes());
+    assert_eq!(
+        parsed,
+        json!({
+            "error": {
+                "code": "input-too-deep",
+                "message": "input is nested too deeply",
+                "details": [],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_report_invalid_json_position_without_echoing_input_through_the_cli() {
+    let project = Project::new("acme");
+    let text = r#"{"a": SENTINEL_VALUE}"#;
+
+    let output = run_inproc(&project, &["--format", "json", "append"], text);
+
+    let parsed = cli_error_json(output.stdout.as_bytes(), output.stderr.as_bytes());
+    let message = parsed["error"]["message"]
+        .as_str()
+        .expect("error message is text");
+    assert_eq!(parsed["error"]["code"], json!("input-invalid-json"));
+    assert!(
+        message.starts_with("input is not valid JSON at line 1 column "),
+        "unexpected message: {message}"
+    );
+    assert!(!output.stderr.contains("SENTINEL_VALUE"));
+}
+
+#[test]
+fn it_should_print_the_record_count_header_for_append_in_default_format() {
+    let project = Project::new("acme");
+    let body = json!({
+        "items": [
+            decision_wire("decisions.a"),
+            decision_wire("decisions.b"),
+        ]
+    })
+    .to_string();
+
+    let output = run_inproc(&project, &["append"], &body);
+
+    assert_eq!(output.stderr, "");
+    assert_eq!(output.stdout.lines().next(), Some("✔ append · 2 records"));
+}
+
+#[test]
+fn it_should_mark_the_append_header_replayed_when_the_key_already_wrote() {
+    let project = Project::new("acme");
+    let body = json!({
+        "key": "k1",
+        "items": [decision_wire(USE_WAL)],
+    })
+    .to_string();
+    run_inproc(&project, &["append"], &body);
+
+    let replayed = run_inproc(&project, &["append"], &body);
+
+    assert_eq!(replayed.stderr, "");
+    assert_eq!(
+        replayed.stdout.lines().next(),
+        Some("✔ append · 1 record · replayed")
+    );
+}
+
+#[test]
+fn it_should_keep_the_append_json_bytes_except_replayed_when_replaying() {
+    let project = Project::new("acme");
+    let body = json!({
+        "key": "k1",
+        "items": [decision_wire(USE_WAL)],
+    })
+    .to_string();
+    let first = run_inproc(&project, &["--format", "json", "append"], &body);
+
+    let second = run_inproc(&project, &["--format", "json", "append"], &body);
+
+    assert_eq!(second.stderr, "");
+    assert!(first.stdout.contains("\"replayed\":false"));
+    assert_eq!(
+        second.stdout,
+        first
+            .stdout
+            .replacen("\"replayed\":false", "\"replayed\":true", 1)
+    );
+}
+
+#[test]
 fn it_should_replace_the_storage_error_message() {
     let fixture = Fixture::clean();
     fs::write(fixture.raw.db_path(), [b'x'; 100]).expect("the garbage file is written");
@@ -1876,5 +2576,218 @@ fn it_should_never_render_work_items_or_attestations() {
     assert_eq!(
         (text.contains(W1), text.contains("attestations.")),
         (false, false)
+    );
+}
+
+#[test]
+fn it_should_omit_tail_nodes_with_a_notice_when_render_exceeds_the_budget() {
+    let fixture = Fixture::clean();
+    let empty_native = FakeNative::enabling(&[]);
+    let mut app = fixture.open().with_native_resolver(&empty_native);
+    open_work_item(&mut app);
+    let long_text = "x".repeat(450);
+    let decisions: Vec<Value> = (1..=17)
+        .map(|n| {
+            node_wire(
+                &format!("decisions.d{n:02}"),
+                "decision",
+                &decision_data(&long_text, None),
+            )
+        })
+        .collect();
+    run(&mut app, &append_action(decisions));
+    run(
+        &mut app,
+        &append_action(vec![
+            node_wire(
+                "premises.main",
+                "premise",
+                &json!({
+                    "text": "Main.",
+                    "status": "assumed",
+                    "kind": "technical",
+                    "work_item": W1,
+                }),
+            ),
+            node_wire(
+                "premises.late",
+                "premise",
+                &json!({
+                    "text": "x".repeat(500),
+                    "status": "assumed",
+                    "kind": "business",
+                    "origin": "late",
+                    "work_item": W1,
+                }),
+            ),
+        ]),
+    );
+
+    let rendered = run(&mut app, &Action::Render);
+
+    let text = rendered["text"].as_str().expect("the render carries text");
+    assert_eq!(rendered["omitted"], json!(1));
+    assert!(
+        text.ends_with("\n\n[1 more nodes omitted for size; run `omhl list` to read them]\n"),
+        "{text}"
+    );
+    assert!(text.contains("### premises.main\n"), "{text}");
+    assert!(!text.contains("### premises.late"), "{text}");
+}
+
+fn run_broken_verify(format: &str) -> (ExitCode, String, String) {
+    let project = support::project::Project::new("acme");
+    let body = json!({
+        "items": [{
+            "body": {
+                "kind": "node",
+                "id": USE_WAL,
+                "type": "decision",
+                "data": decision_data("TAMPERTARGET1234", None),
+            }
+        }]
+    })
+    .to_string();
+    run_inproc(&project, &["append"], &body);
+    replace_db_bytes(&project.db_path(), b"TAMPERTARGET1234", b"TAMPERTARGET9999");
+    let env = Env {
+        xdg_data_home: Some(project.xdg().as_os_str()),
+        home: None,
+        git_index_file: None,
+        parent_pid: 1,
+        claude_code: false,
+        role: None,
+        plugin_root: None,
+        claude: Default::default(),
+        session: None,
+        gh_repo: None,
+    };
+    let argv = [
+        "omhl",
+        "--project-dir",
+        project.dir().to_str().expect("utf8 path"),
+        "--format",
+        format,
+        "verify",
+    ]
+    .into_iter()
+    .map(OsString::from);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+
+    let code = cli::run(argv, &mut "".as_bytes(), &mut out, &mut err, &env);
+
+    (
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+#[test]
+fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_agent_verify() {
+    let (code, out, err) = run_broken_verify("agent");
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "✘ verify · chain broken · 1 record · 1 break
+  - hash-mismatch · seq 1
+Next: write nothing to the database and trust no attestation; tell the owner the reason and seq of the first break.
+"
+    );
+}
+
+#[test]
+fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_human_verify() {
+    let (code, out, err) = run_broken_verify("human");
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "✘ verify · chain broken · 1 record · 1 break
+
+  - hash-mismatch · seq 1
+
+Next: write nothing to the database and trust no attestation; tell the owner the reason and seq of the first break.
+"
+    );
+}
+
+#[test]
+fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_json_verify() {
+    let (code, out, err) = run_broken_verify("json");
+
+    let parsed: Value = serde_json::from_str(&out).expect("verify prints valid JSON");
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(err, "");
+    assert_eq!(out.lines().count(), 1);
+    assert!(parsed["chain_head"].is_string(), "{parsed}");
+    assert_eq!(
+        parsed,
+        json!({
+            "ok": false,
+            "total_records": 1,
+            "chain_head": parsed["chain_head"],
+            "breaks": [{ "reason": "hash-mismatch", "seq": 1 }],
+            "total_breaks": 1,
+        })
+    );
+}
+
+#[test]
+fn it_should_keep_the_render_unchanged_when_a_work_item_is_abandoned() {
+    let fixture =
+        Fixture::new(FakeProbe::clean(snap('a')).with_head_facts(support::wi_head_facts()));
+    let mut app = fixture.open();
+    open_work_item(&mut app);
+    let before = run(&mut app, &Action::Render);
+    run(
+        &mut app,
+        &Action::Abandon {
+            work_item: W1.to_owned(),
+            reason: "superseded".to_owned(),
+            note: "Replaced by a newer work item.".to_owned(),
+        },
+    );
+
+    let after = run(&mut app, &Action::Render);
+
+    assert_eq!(after, before);
+}
+
+#[test]
+fn it_should_never_render_pull_requests_gaps_or_divergences() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    seed_divergences(&mut app);
+    run(
+        &mut app,
+        &append_action(vec![
+            node_wire("work-items.pr1", "pull-request", &pull_request_data("PR")),
+            node_wire(
+                "gaps.g1",
+                "gap",
+                &json!({
+                    "question": "Which rule?",
+                    "context": "Need a rule.",
+                    "work_item": W1,
+                    "kind": "business",
+                }),
+            ),
+        ]),
+    );
+
+    let rendered = run(&mut app, &Action::Render);
+
+    let text = rendered["text"].as_str().expect("the render carries text");
+    assert_eq!(
+        (
+            text.contains("work-items.pr1"),
+            text.contains("gaps.g1"),
+            text.contains("divergences.d1"),
+        ),
+        (false, false, false)
     );
 }

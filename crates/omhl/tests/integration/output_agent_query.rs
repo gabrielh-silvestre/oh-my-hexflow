@@ -2,7 +2,7 @@ use crate::support;
 use serde_json::json;
 use support::agent_author;
 use support::forge::forge;
-use support::inproc::run_inproc;
+use support::inproc::{run_inproc, run_inproc_at};
 use support::omhl::{node_item, work_item_data};
 use support::output_agent_query::first_line;
 use support::project::Project;
@@ -153,14 +153,14 @@ fn it_should_print_the_origin_of_a_late_premise_in_the_agent_get() {
 }
 
 #[test]
-fn it_should_print_kind_and_text_for_a_guideline_in_the_agent_list() {
+fn it_should_print_force_transposition_kind_and_text_for_a_guideline_in_the_agent_list() {
     let project = query_project();
 
     let line = list_line(&project, GUIDELINE);
 
     assert_eq!(
         line,
-        "guidelines.bind-params · guideline · seq 4 · architecture · Every query binds its parameters."
+        "guidelines.bind-params · guideline · seq 4 · in-force · not-transposed · architecture · Every query binds its parameters."
     );
 }
 
@@ -581,4 +581,288 @@ fn it_should_keep_a_free_text_fact_on_one_line_in_the_human_get() {
     let stdout = stdout_of(&project, &["--format", "human", "get", INJECTED_DECISION]);
 
     assert_one_line_per_fact(&stdout, &format!("text:                {CLEANED_TEXT}"));
+}
+
+#[test]
+fn it_should_refuse_a_where_pair_without_an_equals_sign() {
+    let project = query_project();
+
+    let stderr = stderr_of(&project, &["list", "--where", "status"]);
+
+    assert_eq!(
+        stderr,
+        "✘ invalid-arguments · where must be FIELD=VALUE with a non-empty FIELD
+  - /where/0
+"
+    );
+}
+
+#[test]
+fn it_should_refuse_a_where_pair_with_an_empty_field_at_its_position() {
+    let project = query_project();
+
+    let stderr = stderr_of(
+        &project,
+        &["list", "--where", "status=open", "--where", "=open"],
+    );
+
+    assert_eq!(
+        stderr,
+        "✘ invalid-arguments · where must be FIELD=VALUE with a non-empty FIELD
+  - /where/1
+"
+    );
+}
+
+#[test]
+fn it_should_split_where_at_the_first_equals_sign() {
+    let project = Project::new("acme");
+    let evidence =
+        json!([{ "source": "docs/storage.md", "summary": "The storage doc recommends it." }]);
+    let items = vec![
+        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
+        node_item(
+            "decisions.eq",
+            "decision",
+            json!({ "text": "a=b", "evidence": evidence, "work_item": WORK_ITEM }),
+        ),
+        node_item(
+            "decisions.plain",
+            "decision",
+            json!({ "text": "a", "evidence": evidence, "work_item": WORK_ITEM }),
+        ),
+    ];
+    forge(&project, agent_author(), items);
+
+    let stdout = stdout_of(&project, &["list", "--where", "text=a=b"]);
+
+    assert_eq!(
+        stdout,
+        "✔ 1 node · seq 2
+  decisions.eq · decision · seq 2 · a=b
+"
+    );
+}
+
+#[test]
+fn it_should_list_only_late_premises_when_filtering_by_origin_late() {
+    let project = Project::new("acme");
+    let items = vec![
+        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
+        node_item(
+            "premises.early",
+            "premise",
+            json!({
+                "text": "Early premise.",
+                "status": "assumed",
+                "kind": "business",
+                "work_item": WORK_ITEM,
+            }),
+        ),
+        node_item(
+            "premises.late",
+            "premise",
+            json!({
+                "text": "Late premise.",
+                "status": "assumed",
+                "kind": "business",
+                "origin": "late",
+                "work_item": WORK_ITEM,
+            }),
+        ),
+    ];
+    forge(&project, agent_author(), items);
+
+    let stdout = stdout_of(
+        &project,
+        &["list", "--type", "premise", "--where", "origin=late"],
+    );
+
+    assert_eq!(
+        stdout,
+        "✔ 1 node · seq 3
+  premises.late · premise · seq 3 · assumed · business · late · work-items.payroll · Late premise.
+"
+    );
+}
+
+#[test]
+fn it_should_repeat_the_filters_and_format_human_in_the_next_line_of_a_human_list() {
+    let project = query_project();
+
+    let stdout = stdout_of(
+        &project,
+        &[
+            "--format",
+            "human",
+            "list",
+            "--type",
+            "work-item",
+            "--limit",
+            "1",
+        ],
+    );
+
+    assert_eq!(
+        stdout.lines().last(),
+        Some("Next: omhl list --type work-item --limit 1 --after-seq 1 --format human")
+    );
+}
+
+fn two_decisions_with_text(text: &str) -> Project {
+    let project = Project::new("acme");
+    let evidence =
+        json!([{ "source": "docs/storage.md", "summary": "The storage doc recommends it." }]);
+    let items = vec![
+        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
+        node_item(
+            "decisions.one",
+            "decision",
+            json!({ "text": text, "evidence": evidence, "work_item": WORK_ITEM }),
+        ),
+        node_item(
+            "decisions.two",
+            "decision",
+            json!({ "text": text, "evidence": evidence, "work_item": WORK_ITEM }),
+        ),
+    ];
+    forge(&project, agent_author(), items);
+
+    project
+}
+
+#[test]
+fn it_should_quote_filter_values_with_posix_single_quotes_in_the_next_line() {
+    let project = two_decisions_with_text("it's ok");
+
+    let stdout = stdout_of(
+        &project,
+        &["list", "--where", "text=it's ok", "--limit", "1"],
+    );
+
+    assert_eq!(
+        stdout.lines().last(),
+        Some("Next: omhl list --where 'text=it'\\''s ok' --limit 1 --after-seq 2")
+    );
+}
+
+#[test]
+fn it_should_omit_filters_from_the_next_line_when_a_filter_value_has_a_tab() {
+    let project = two_decisions_with_text("a\tb");
+
+    let stdout = stdout_of(&project, &["list", "--where", "text=a\tb", "--limit", "1"]);
+
+    assert_eq!(
+        stdout.lines().last(),
+        Some(
+            "Next: omhl list --after-seq 2 with the same filters for more. One node in full: omhl get <id>."
+        )
+    );
+}
+
+#[test]
+fn it_should_omit_filters_from_the_next_line_when_a_filter_value_has_a_zero_width_character() {
+    let project = two_decisions_with_text("a\u{200b}b");
+
+    let stdout = stdout_of(
+        &project,
+        &["list", "--where", "text=a\u{200b}b", "--limit", "1"],
+    );
+
+    assert_eq!(
+        stdout.lines().last(),
+        Some(
+            "Next: omhl list --after-seq 2 with the same filters for more. One node in full: omhl get <id>."
+        )
+    );
+}
+
+#[test]
+fn it_should_print_one_json_line_with_items_in_the_json_list() {
+    let project = query_project();
+
+    let stdout = stdout_of(
+        &project,
+        &["--format", "json", "list", "--type", "decision"],
+    );
+
+    let expected = json!({
+        "items": [{
+            "id": DECISION,
+            "type": "decision",
+            "record_id": "acme:0192a000-0000-7000-8000-000000000005",
+            "seq": 5,
+            "at": "2026-11-07T12:00:00.000Z",
+            "data": {
+                "evidence": [{
+                    "source": "docs/storage.md",
+                    "summary": "The storage doc recommends it.",
+                }],
+                "text": "Use journaling for writes.",
+                "work_item": WORK_ITEM,
+            },
+            "author": { "agent": "claude", "client": "cli" },
+            "shadowed": false,
+        }]
+    });
+    assert_eq!(stdout, format!("{expected}\n"));
+}
+
+#[test]
+fn it_should_print_the_node_object_in_the_json_get() {
+    let project = query_project();
+
+    let stdout = stdout_of(&project, &["--format", "json", "get", DECISION]);
+
+    let expected = json!({
+        "node": {
+            "id": DECISION,
+            "type": "decision",
+            "record_id": "acme:0192a000-0000-7000-8000-000000000005",
+            "seq": 5,
+            "at": "2026-11-07T12:00:00.000Z",
+            "data": {
+                "evidence": [{
+                    "source": "docs/storage.md",
+                    "summary": "The storage doc recommends it.",
+                }],
+                "text": "Use journaling for writes.",
+                "work_item": WORK_ITEM,
+            },
+            "author": { "agent": "claude", "client": "cli" },
+            "shadowed": false,
+        }
+    });
+    assert_eq!(stdout, format!("{expected}\n"));
+}
+
+#[test]
+fn it_should_refuse_a_missing_project_dir_with_invalid_project_dir() {
+    let project = Project::new("acme");
+    let missing = project.dir().join("missing");
+
+    let run = run_inproc_at(&missing, project.xdg(), &["list"], "");
+
+    assert_eq!(run.stdout, "");
+    assert_eq!(
+        run.stderr,
+        "✘ invalid-project-dir · the project directory does not exist\n"
+    );
+}
+
+#[test]
+fn it_should_refuse_a_project_dir_that_is_a_regular_file_with_invalid_marker() {
+    let project = Project::new("acme");
+    let file = project.dir().join("not-a-dir");
+    std::fs::write(&file, "").expect("scratch file is created");
+
+    let run = run_inproc_at(&file, project.xdg(), &["list"], "");
+
+    let prefix = format!("✘ invalid-marker · {}: ", file.join(".omhl.toml").display());
+    assert_eq!(run.stdout, "");
+    assert!(
+        run.stderr.starts_with(&prefix),
+        "expected prefix {prefix:?} in {:?}",
+        run.stderr
+    );
 }

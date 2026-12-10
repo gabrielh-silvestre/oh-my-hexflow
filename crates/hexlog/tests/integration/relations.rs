@@ -251,8 +251,18 @@ fn it_should_see_nodes_of_previous_items_when_validating_a_relation_in_the_same_
 
     let view = single_relation(&mut hexlog);
     assert_eq!(
-        (view.from_status, view.to_status),
-        (EndpointStatus::Current, EndpointStatus::Current)
+        (
+            view.from_status,
+            view.to_status,
+            view.from_origin,
+            view.to_origin
+        ),
+        (
+            EndpointStatus::Current,
+            EndpointStatus::Current,
+            Origin::Tenant,
+            Origin::Tenant,
+        )
     );
 }
 
@@ -298,6 +308,29 @@ fn it_should_ignore_relations_with_a_retired_endpoint_when_detecting_cycles() {
 
     let views = relations_of(&mut hexlog);
     assert!(endpoints(&views).contains(&("a.three", "a.one")));
+}
+
+#[test]
+fn it_should_ignore_a_retired_relation_when_detecting_cycles() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    write_notes(&mut hexlog, &["a.one", "a.two"]);
+    let edge = append_one(&mut hexlog, relation("after", "a.one", "a.two"));
+    append_one(
+        &mut hexlog,
+        retire_relation("after", "a.one", "a.two", &edge),
+    );
+
+    hexlog
+        .append(&request(
+            "acme",
+            None,
+            vec![relation("after", "a.two", "a.one")],
+        ))
+        .unwrap();
+
+    let views = relations_of(&mut hexlog);
+    assert_eq!(endpoints(&views), [("a.two", "a.one")]);
 }
 
 #[test]

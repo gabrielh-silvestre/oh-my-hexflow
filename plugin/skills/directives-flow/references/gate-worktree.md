@@ -19,16 +19,17 @@ Limits of the creation gate and of the marks:
 
 ## Output
 
-Without the `.omhl.toml` marker above the directory, the CLI exits 0 and prints nothing (the hook runs in any repository). With the marker, a JSON line on stdout, exit 0: `allowed: true`, `branch` and `reason`, which is `exempt-branch` (`develop` and `main`), `worktree-exists` (the local branch already has a worktree) or `matrix-satisfied` (the prefix was satisfied).
+Without the `.omhl.toml` marker above the directory, the CLI exits 0 and prints nothing (the hook runs in any repository). With the marker, a JSON line on stdout, exit 0: `allowed: true`, `branch` and `reason`, which is `exempt-branch` (`main` and each branch that `.omhl/workflow.toml` declares in `[[branch.exception]]`; `develop` is exempt only when declared), `worktree-exists` (the local branch already has a worktree) or `matrix-satisfied` (the prefix was satisfied).
 
 ## Errors
 
 An error goes to stderr, as a JSON line, with exit 1. A missing `--branch` is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](errors.md).
 
 - `worktree-gate-refused` (exit 1): the matrix of the prefix was not satisfied. The `context` carries `missing` (the atoms that are missing: `business-premise`, `spec`, `technical-premise-confirmed`, `agent-premise`), `prefix`, `work_item` and `main_dir`. Record and confirm what is missing, or write and validate the spec, and repeat the gate. The spec violation does not come out here: run `omhl spec validate`.
-- `work-item-not-found` (exit 1): the prefix opens the database and the work item of the branch does not exist. The pointer is `/branch`. Record the work item with `omhl append`, or fix the branch id.
+- `work-item-not-found` (exit 1): the work item of the branch does not exist. The gate looks up the work item of every work item branch, `chore/` and `docs/` included. The pointer is `/branch`. Record the work item with `omhl append`, or fix the branch id.
 - `work-item-closed` (exit 1): the work item of the branch is already closed. Use an open work item.
-- `prefix-not-allowed` (exit 1): the name does not follow `type/wi-<id>__<slug>`, or the `type` is not in the prefix table. `pr:N` and `dependabot/...` fall here. Fix the name.
+- `prefix-not-allowed` (exit 1): the name does not follow the branch format (`type/wi-<id>__<slug>`, or the `branch.format` that `.omhl/workflow.toml` declares), or the `type` is not in the prefix table. `pr:N` and `dependabot/...` fall here. Fix the name.
+- `work-item-type-unknown` (exit 1): the declared `branch.format` has no `<type>` and the work item records no type the matrix knows. Record the type on the work item with `omhl append` (field `type`), or name the branch with its prefix.
 - `main-dir-unknown` (exit 1): git did not find the main directory (a bare repository, for example). Run in a regular checkout.
 - `spec-store-unusable` (exit 1): the prefix asks for a spec and the spec folder of the work item cannot be read, or there is more than one `wi-<id>__*` folder. Fix the folder in the main directory.
 - `invalid-workflow-config` (exit 1): `.omhl/workflow.toml` is invalid. Fix the file.
@@ -49,7 +50,7 @@ $ omhl gate-worktree --branch feat/wi-w1__x
 {"allowed":true,"branch":"feat/wi-w1__x","reason":"worktree-exists"}
 ```
 
-A prefix with no requirement (`chore/`) does not open the database and passes:
+A prefix with no requirement (`chore/`) passes as soon as its work item exists and is open:
 
 ```omhl-example fixture=git
 $ omhl gate-worktree --branch chore/wi-w1__tidy

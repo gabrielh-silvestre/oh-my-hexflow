@@ -485,13 +485,13 @@ impl AppError {
         )
     }
 
-    pub(crate) fn guideline_not_orphaned(pointer: &str) -> AppError {
+    pub(crate) fn guideline_retired(pointer: &str) -> AppError {
         AppError::refusal(
-            "guideline-not-orphaned",
+            "guideline-retired",
             pointer,
             Guidance {
-                cause: "the guideline file still exists in the working tree or in origin/main",
-                next_step: "delete the guideline file, merge the removal into main, then run omhl guideline retire again",
+                cause: "the guideline is already retired",
+                next_step: "nothing to do; get shows it with force retired",
             },
         )
     }
@@ -580,6 +580,28 @@ impl AppError {
             Guidance {
                 cause: "the evaluated commit is not in the local integration branch",
                 next_step: "update the local integration branch from the remote without a new commit, or ask the owner for --abandon",
+            },
+        )
+    }
+
+    pub(crate) fn adjustment_commit_missing() -> AppError {
+        AppError::refusal(
+            "adjustment-commit-missing",
+            "/work_item",
+            Guidance {
+                cause: "a harness adjustment of the work item has no commit",
+                next_step: "revise the adjustment with the commit that made it, then close again",
+            },
+        )
+    }
+
+    pub(crate) fn adjustment_commit_not_ancestor() -> AppError {
+        AppError::refusal(
+            "adjustment-commit-not-ancestor",
+            "/work_item",
+            Guidance {
+                cause: "a harness adjustment commit is not an ancestor of the closing HEAD",
+                next_step: "pin a commit of this delivery, or close with --abandon",
             },
         )
     }
@@ -1048,6 +1070,14 @@ impl From<CloseError> for AppError {
         match error {
             CloseError::Omhl(error) => AppError::from(error),
             CloseError::Refused(refusal) => AppError::close_refused(refusal),
+            CloseError::Adjustment(refusal) => match refusal {
+                crate::close_adjustments::CloseAdjustmentRefusal::CommitMissing => {
+                    AppError::adjustment_commit_missing()
+                }
+                crate::close_adjustments::CloseAdjustmentRefusal::CommitNotAncestor => {
+                    AppError::adjustment_commit_not_ancestor()
+                }
+            },
             CloseError::RecordExists(id) => AppError::merge_refusal(
                 PULL_REQUEST_RECORD_EXISTS,
                 format!(

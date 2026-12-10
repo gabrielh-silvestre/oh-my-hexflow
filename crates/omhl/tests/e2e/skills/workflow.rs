@@ -683,8 +683,8 @@ fn it_should_say_in_close_md_that_no_commit_goes_after_the_merge() {
 }
 
 #[test]
-fn it_should_say_in_close_md_that_a_merged_item_never_closes_with_abandon() {
-    assert_page_says(CLOSE_PAGE, "never closes with `--abandon`");
+fn it_should_say_in_close_md_that_abandon_also_accepts_a_merged_item() {
+    assert_page_says(CLOSE_PAGE, "`--abandon` accepts it too");
 }
 
 #[test]

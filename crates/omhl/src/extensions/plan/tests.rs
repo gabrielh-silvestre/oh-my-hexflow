@@ -314,6 +314,26 @@ fn it_should_skip_a_retired_guideline() {
 }
 
 #[test]
+fn it_should_skip_a_guideline_whose_stored_node_is_force_retired() {
+    let extension = guideline("tone", "Be brief");
+    let mut stored = stored(&guideline("tone", "Be long"), "r1");
+    stored.data = json!({
+        "kind": "business",
+        "text": "Be long",
+        "force": "retired",
+    });
+    let nodes = [stored];
+
+    let plan = planned(std::slice::from_ref(&extension), &nodes, &[], &[]);
+
+    assert_eq!(
+        skipped(&plan),
+        vec![("guidelines.tone", "extension-retired")]
+    );
+    assert!(plan.changes.is_empty());
+}
+
+#[test]
 fn it_should_not_plan_relations_of_a_skipped_extension() {
     let retired_extension = check_with_after("a", "Run a", &["checks.b"]);
     let target = check("b", "Run b");

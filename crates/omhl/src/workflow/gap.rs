@@ -133,6 +133,9 @@ pub fn is_confirmed_premise(data: &Value) -> bool {
 }
 
 pub fn is_confirmed_guideline(native: bool, loader: bool, data: &Value) -> bool {
+    if crate::guideline_axes::force_of(data) == crate::guideline_axes::FORCE_RETIRED {
+        return false;
+    }
     native || loader || data.get("confirmed_by").is_some()
 }
 

@@ -15,10 +15,12 @@ stages:
       - "omhl list --type divergence --where work_item=work-items.<id> --where resolution=open"
       - "omhl list --type decision --where work_item=work-items.<id>"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl get premises.<name>"
       - "omhl get guidelines.<name>"
       - "omhl append"
     records: {nodes: [divergence, decision], relations: [contradicts, rests-on], retire: []}
 unused: [render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
 ```
+
+For the test levels that are on (the `# Test rule: <level>` sections injected at start): judge only the tests the work item diff adds or touches inside their body, classify each by what it exercises, flag a missing test, a unit test outside a critical spot and a breach of the writing rules, and record each finding as an open `divergence` whose `source_ref` is the spec item or the native test rule.

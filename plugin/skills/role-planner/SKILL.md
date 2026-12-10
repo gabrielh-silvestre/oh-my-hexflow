@@ -15,7 +15,7 @@ stages:
       - "omhl list --type work-item"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
       - "omhl list --type gap --where work_item=work-items.<id>"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl report answers --work-item work-items.<id>"
       - "omhl get work-items.<id>"
       - "omhl spec init work-items.<id> <slug>"
@@ -25,3 +25,5 @@ stages:
       - "omhl spec validate work-items.<id>"
 unused: [render, verify, byproduct, "report recurrences", "report retro", help]
 ```
+
+For the test levels that are on (the `# Test rule: <level>` sections injected at start): write the expected integration test in PO-level language in each `CMP-###`, and the e2e journeys and the critical spots with their criterion as `CMP-###` or `CA-###` items. In deliberate mode, the expanded test plan follows those rules and observability stays a separate item.

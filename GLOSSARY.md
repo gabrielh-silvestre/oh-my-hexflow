@@ -1,6 +1,6 @@
 # oh-my-hexflow
 
-Plugin de desenvolvimento opinativo, construído sobre grafos, e o motor `hexlog` que os guarda. Termo em inglês (o mesmo identificador do código), definição em pt-BR.
+Plugin de desenvolvimento opinativo, construído sobre grafos, e o motor HexCore (hoje o crate `hexlog`) que os guarda. Termo em inglês (o mesmo identificador do código), definição em pt-BR.
 
 ## Language
 
@@ -99,6 +99,26 @@ _Avoid_: assumption, fact
 **Guideline**:
 Um node do graph de decisões que orienta como agir em um contexto, de forma atemporal, sem ser uma escolha pontual. Em pt-BR, diretiva: é o mesmo node, não um conceito novo.
 _Avoid_: rule, policy
+
+**Harness**:
+O conjunto de textos e configuração do host onde uma diretiva transposta passa a valer (instruções, regras, skills, agents, hooks, settings e checks do Claude Code e do projeto).
+_Avoid_: environment (use Host), plugin (o harness pode incluir arquivo do projeto)
+
+**Harness adjustment**:
+O node `harness-adjustment` que descreve o trecho colocado no harness e se liga à guideline de origem por `transposes`.
+_Avoid_: patch, diff
+
+**Transposition**:
+O processo de levar uma guideline para o harness com rastreio no grafo e declaração do dono.
+_Avoid_: migration, copy
+
+**Force**:
+O eixo `force` de uma guideline (`in-force` ou `retired`), que indica se a diretiva está em vigor ou retirada.
+_Avoid_: status (work item), enabled
+
+**Transposition state**:
+O eixo `transposition` de uma guideline (`not-transposed`, `partially-transposed`, `transposed`): diz o quanto da diretiva já vive no harness e se o dono declarou transposição completa.
+_Avoid_: phase, stage
 
 **Decision**:
 Um node do graph de decisões que registra uma escolha tomada, com a evidência que a sustenta embutida nela.

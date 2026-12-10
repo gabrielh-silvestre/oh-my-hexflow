@@ -12,7 +12,7 @@ role: verifier
 stages:
   - stage: 8
     commands:
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl get decisions.<name>"
       - "omhl append"
     records: {nodes: [], relations: [], retire: [contradicts]}
@@ -20,7 +20,7 @@ stages:
     commands:
       - "omhl list --type divergence --where work_item=work-items.<id> --where resolution=open"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl get divergences.<name>"
       - "omhl get decisions.<name>"
       - "omhl spec validate work-items.<id>"

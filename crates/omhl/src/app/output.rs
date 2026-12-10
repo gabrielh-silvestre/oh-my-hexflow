@@ -5,16 +5,25 @@ use super::report::state_name;
 use crate::delivery_gate::Forcing;
 use crate::facade::ClosedWorkItem;
 use crate::gate::{GateReport, QuestionKind, QuestionReport};
+use crate::guideline_axes::{data_with_defaults, force_of, transposition_of};
 use crate::workflow::retro::Retro;
 
+pub fn guideline_list_axes(data: &Value) -> (String, String) {
+    (force_of(data).to_owned(), transposition_of(data).to_owned())
+}
+
 pub fn node(view: &NodeView) -> Value {
+    let data = match view.type_name.as_str() {
+        "guideline" => data_with_defaults(&view.data),
+        _ => view.data.clone(),
+    };
     let mut node = json!({
         "id": view.id,
         "type": view.type_name,
         "record_id": view.record_id,
         "seq": view.seq,
         "at": view.at,
-        "data": view.data,
+        "data": data,
         "author": author(&view.author),
         "shadowed": view.shadowed,
     });

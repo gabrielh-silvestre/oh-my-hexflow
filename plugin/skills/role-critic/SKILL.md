@@ -22,10 +22,12 @@ stages:
       - "omhl spec validate work-items.<id>"
       - "omhl list --type decision --where work_item=work-items.<id>"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl append"
     records: {nodes: [decision], relations: [supports, contradicts, rests-on], retire: []}
   - stage: 7
     repeats: 6
 unused: [render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
 ```
+
+For the test levels that are on (the `# Test rule: <level>` sections injected at start): refuse a spec that lacks their test plan, and let a project guideline win over a conflicting native test rule. In deliberate mode, judge the expanded test plan against those rules; observability stays a separate item.

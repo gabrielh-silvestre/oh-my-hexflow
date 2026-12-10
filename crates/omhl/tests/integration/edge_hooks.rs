@@ -175,6 +175,7 @@ fn it_should_warn_for_a_push_of_main_without_calling_gh() {
 
     assert!(warned(&outcome));
     assert!(calls(&received).is_empty(), "gh is not started");
+    assert_eq!(outcome.deny, None);
 }
 
 #[test]
@@ -331,6 +332,7 @@ fn it_should_warn_for_a_write_to_the_default_branch_of_the_origin_with_the_integ
     let outcome = write(dir.path(), "acme", Some("trunk"), &runner);
 
     assert!(warned(&outcome));
+    assert!(context_text(&outcome).contains("trunk"));
 }
 
 #[test]
@@ -486,6 +488,8 @@ fn it_should_deny_gh_pr_merge_showing_the_error_of_an_unreadable_workflow() {
 
     let reason = outcome.deny.unwrap_or_default();
     assert!(reason.contains("invalid-workflow-config"), "{reason}");
+    assert!(reason.contains(MERGE_DENIAL), "{reason}");
+    assert!(reason.contains(MERGE_POINTER), "{reason}");
 }
 
 #[test]
@@ -688,7 +692,10 @@ fn origin_on_another_host() -> TempDir {
 
 fn assert_each_denied(dir: &TempDir, commands: &[&str]) {
     for command in commands {
-        assert!(merge_deny(dir, command).is_some(), "{command}");
+        let reason = merge_deny(dir, command).unwrap_or_else(|| panic!("expected deny: {command}"));
+        assert!(reason.starts_with(MERGE_DENIAL), "{command}: {reason}");
+        assert!(reason.contains(MERGE_POINTER), "{command}: {reason}");
+        assert!(reason.contains("GitHub"), "{command}: {reason}");
     }
 }
 
@@ -701,10 +708,11 @@ fn assert_each_let_through(dir: &TempDir, commands: &[&str]) {
 #[test]
 fn it_should_deny_gh_pr_merge_without_any_target() {
     let dir = repo(Some(PROVIDER_ON));
+    let (runner, _received) = gh_answering(trunk());
 
-    let deny = merge_deny(&dir, "gh pr merge 12");
+    let outcome = guard(dir.path(), "gh pr merge 12", &runner);
 
-    assert!(deny.is_some());
+    assert_merge_denied(&outcome);
 }
 
 #[test]
@@ -845,7 +853,7 @@ fn it_should_deny_the_mcp_merge_of_this_project_with_case_differences() {
     let outcome =
         merge_guard_for(dir.path(), Some("ACME"), Some("Widgets")).expect("the guard answers");
 
-    assert!(outcome.deny.is_some());
+    assert_merge_denied(&outcome);
 }
 
 #[test]
@@ -902,6 +910,7 @@ fn it_should_say_only_the_github_branch_protection_blocks_an_mcp_write_to_a_prot
 
     let text = context_text(&write(dir.path(), "acme", Some("main"), &runner));
 
+    assert!(text.starts_with(PUSH_WARNING), "{text}");
     assert!(text.contains(NOT_THROUGH_HOOKS), "{text}");
     assert!(text.contains(BRANCH_PROTECTION), "{text}");
     assert!(!text.contains(HOOKS_BLOCK), "{text}");
@@ -914,6 +923,7 @@ fn it_should_say_only_the_github_branch_protection_blocks_an_mcp_write_without_b
 
     let text = context_text(&write(dir.path(), "acme", None, &runner));
 
+    assert!(text.starts_with(PUSH_WARNING), "{text}");
     assert!(text.contains(NOT_THROUGH_HOOKS), "{text}");
     assert!(text.contains(BRANCH_PROTECTION), "{text}");
     assert!(!text.contains(HOOKS_BLOCK), "{text}");

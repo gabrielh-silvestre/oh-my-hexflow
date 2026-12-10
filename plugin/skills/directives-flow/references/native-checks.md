@@ -37,7 +37,7 @@ Only `checks.run-tests` takes a command, and the plugin carries none: the projec
 | Field | Required | Meaning |
 |---|---|---|
 | `run` | yes | The command, as for the `run` of a project check |
-| `timeout_secs` | no | The limit of the command, with the default of a project check |
+| `timeout_secs` | yes | The limit of the command, in seconds; a `run` table without it is refused with `invalid-workflow-config` (`timeout-missing`) |
 | `expect` | no | The accepted exits, default `[{ exit = 0, outcome = "passed" }]` |
 
 Another id under `[native.run]` takes no command and an unknown key is refused. A table of a native that is disabled in its own file is ignored, with a `native-run-ignored` warning (`check`, `from`, `hint`) where `from` names the file, `main-directory` or `index`.

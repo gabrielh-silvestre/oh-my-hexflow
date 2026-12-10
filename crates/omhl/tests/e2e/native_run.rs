@@ -2013,3 +2013,62 @@ fn it_should_warn_once_naming_the_head_on_gate_delivery_when_only_the_head_has_t
 
     assert_eq!(ignored_froms(&gate), ["HEAD"], "stdout: {}", gate.stdout);
 }
+
+/// O nativo desligado com tabela, numa declaração com `[tests]` que aponta `rule`; só
+/// `.omhl/tests/e2e.md` existe na worktree.
+fn disabled_with_table_and_test_rule(rule: &str) -> (Project, PathBuf) {
+    let index_text = format!("{}\n[tests]\ne2e = \"{rule}\"\n", disabled_with_table());
+    let (p, linked) = repo_with_index(&workflow(None), &index_text);
+    fs::create_dir_all(linked.join(".omhl/tests")).expect("rules directory is created");
+    fs::write(linked.join(".omhl/tests/e2e.md"), "# Project e2e rule\n").expect("rule is written");
+    git_ok(&linked, &["add", "-A"]);
+    git_ok(&linked, &["commit", "-q", "-m", "add the test rule"]);
+    let subdir = linked.join("src/deep");
+    fs::create_dir_all(&subdir).expect("subdirectory is created");
+
+    (p, subdir)
+}
+
+#[test]
+fn it_should_read_the_index_declaration_with_a_test_rule_file_from_a_subdirectory() {
+    let (p, subdir) = disabled_with_table_and_test_rule(".omhl/tests/e2e.md");
+
+    let run = check_run_in(&p, &subdir);
+
+    assert_ignored_warning(&run, "index");
+}
+
+#[test]
+fn it_should_read_the_head_declaration_with_a_test_rule_file_from_a_subdirectory() {
+    let (p, subdir) = disabled_with_table_and_test_rule(".omhl/tests/e2e.md");
+
+    let gate = gate_output(&p, &subdir);
+
+    assert_ignored_warning(&gate, "HEAD");
+}
+
+#[test]
+fn it_should_drop_the_index_declaration_whose_test_rule_file_is_missing() {
+    let (p, subdir) = disabled_with_table_and_test_rule(".omhl/tests/missing.md");
+
+    let run = check_run_in(&p, &subdir);
+
+    assert!(
+        !ignored_froms(&run).contains(&"index".to_owned()),
+        "stdout: {}",
+        run.stdout
+    );
+}
+
+#[test]
+fn it_should_drop_the_head_declaration_whose_test_rule_file_is_missing() {
+    let (p, subdir) = disabled_with_table_and_test_rule(".omhl/tests/missing.md");
+
+    let gate = gate_output(&p, &subdir);
+
+    assert!(
+        !ignored_froms(&gate).contains(&"HEAD".to_owned()),
+        "stdout: {}",
+        gate.stdout
+    );
+}

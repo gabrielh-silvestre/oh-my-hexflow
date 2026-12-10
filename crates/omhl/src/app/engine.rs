@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hexlog::{
-    AppendRequest, HexlogError, ItemBody, Limits, Lineage, NodeView, PageRequest, SemanticId,
-    Snapshot, SnapshotKind, TenantId,
+    AppendRequest, HexlogError, ItemBody, Limits, Lineage, ListFilter, NodeView, Page, PageRequest,
+    SemanticId, Snapshot, SnapshotKind, TenantId,
 };
 use serde_json::{Value, json};
 
@@ -12,15 +12,17 @@ use super::error::{AppError, INVALID_WORKFLOW_NEXT_STEP};
 use super::list_filter::validate_list_filter;
 use super::retry::RetryPolicy;
 use super::wire::append_request;
-use super::{context, output, work_item};
+use super::{adjustments, context, output, work_item};
 use crate::byproduct::{ByproductRetention, ByproductStore};
 use crate::delivery_gate::{Abandonment, FailedDelivery, Forcing, GateSnapshots, Integration};
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
 use crate::graphs::WORK_ITEM_TYPES;
+use crate::guideline_axes::{axis_where_fields, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
 use crate::native::{CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
 use crate::ports::git::{BlobReason, GitProbe, WorkflowSource, workflow_text};
+use crate::ports::workflow::check_test_rule_files;
 use crate::probe::{
     CommitMark, NativeRefusal, NativeResolver, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource,
 };
@@ -35,8 +37,6 @@ use crate::workflow::config::{
 use crate::workflow::matrix::unsatisfied_atoms;
 use crate::workflow::retro::{DeliveryFailure, Retro, RetroAbandonment, retro};
 use crate::workflow::work_type::{effective_type, loosens};
-
-pub const DEFAULT_PAGE_LIMIT: u32 = 50;
 
 pub fn page_max() -> u32 {
     Limits::default().page_max
@@ -198,12 +198,28 @@ impl Engine<'_> {
                 &format!("limit must be between 1 and {page_max}"),
             ));
         }
-        let filter = validate_list_filter(self.omhl.catalog(), type_name, id_prefix, where_eq)?;
-        let request = PageRequest {
-            limit: limit.unwrap_or(DEFAULT_PAGE_LIMIT),
-            after_seq,
+        let mut filter = validate_list_filter(self.omhl.catalog(), type_name, id_prefix, where_eq)?;
+        let axis_where = axis_where_fields(where_eq);
+        filter
+            .where_eq
+            .retain(|(field, _)| field.as_str() != "force" && field.as_str() != "transposition");
+        let want = limit.unwrap_or(super::read::PAGE_LIMIT);
+        let page = if axis_where.is_empty() {
+            let request = PageRequest {
+                limit: want,
+                after_seq,
+            };
+            self.omhl.list(&self.tenant, &filter, &request)?
+        } else {
+            list_with_axis_filter(
+                &mut self.omhl,
+                &self.tenant,
+                &filter,
+                want,
+                after_seq,
+                &axis_where,
+            )?
         };
-        let page = self.omhl.list(&self.tenant, &filter, &request)?;
 
         Ok(output::page(&page))
     }
@@ -211,8 +227,19 @@ impl Engine<'_> {
     fn get(&mut self, id: &str) -> Result<Value, AppError> {
         let id = parse_at(SemanticId::parse, id, "/id")?;
         let node = self.omhl.get(&self.tenant, &id)?;
+        let mut value = json!({ "node": node.as_ref().map(output::node) });
+        if node
+            .as_ref()
+            .is_some_and(|view| view.type_name.as_str() == "guideline")
+        {
+            value["adjustments"] = json!(adjustments::adjustments_for_guideline(
+                &mut self.omhl,
+                &self.tenant,
+                &id,
+            )?);
+        }
 
-        Ok(json!({ "node": node.as_ref().map(output::node) }))
+        Ok(value)
     }
 
     fn append(&mut self, caller: &Caller, request: &Value) -> Result<Value, AppError> {
@@ -589,14 +616,17 @@ impl Engine<'_> {
     }
 
     fn repaired_native(&self, base: &str) -> Option<NativeConfig> {
-        let git = GitProbe::new(self.project_root.as_deref()?);
+        let project_root = self.project_root.as_deref()?;
+        let git = GitProbe::new(project_root);
         let merge_base = git.merge_base(base).ok()??;
         let changed = git.changed_names(&merge_base).ok()?;
         if !review_trigger_paths(&changed).contains(&REPAIR_PATH.to_owned()) {
             return None;
         }
         let text = workflow_text(&git, WorkflowSource::Rev("HEAD")).ok()?;
-        let config = parse_workflow(Path::new(REPAIR_PATH), text.as_bytes()).ok()?;
+        let path = project_root.join(REPAIR_PATH);
+        let config = parse_workflow(&path, text.as_bytes()).ok()?;
+        check_test_rule_files(project_root, &path, &config.tests).ok()?;
         let mut checks = config.native.checks;
         checks.insert(CONFIG_LOOSENING_REVIEW_ID);
 
@@ -875,8 +905,11 @@ pub(super) fn read_evaluated_native(
     };
     match workflow_text(&GitProbe::new(root), source) {
         Ok(text) => (
-            parse_evaluated_workflow(Path::new(REPAIR_PATH), text.as_bytes())
+            parse_evaluated_workflow(&root.join(REPAIR_PATH), text.as_bytes())
                 .ok()
+                .filter(|config| {
+                    check_test_rule_files(root, &root.join(REPAIR_PATH), &config.tests).is_ok()
+                })
                 .map(|config| config.native),
             None,
         ),
@@ -927,4 +960,59 @@ fn branch_type(policy: &BranchConfig, branch: &str) -> Option<(SemanticId, Strin
         } => Some((id, kind)),
         _ => None,
     }
+}
+
+fn list_with_axis_filter(
+    omhl: &mut Omhl<'_>,
+    tenant: &TenantId,
+    filter: &ListFilter,
+    want: u32,
+    after_seq: Option<u64>,
+    axis_where: &[(String, String)],
+) -> Result<Page<NodeView>, AppError> {
+    let mut matched = Vec::new();
+    let mut db_after = after_seq;
+    let mut db_exhausted = false;
+    let mut stopped_early_in_page = false;
+
+    while (matched.len() as u32) < want {
+        let request = PageRequest {
+            limit: want,
+            after_seq: db_after,
+        };
+        let page = omhl.list(tenant, filter, &request)?;
+        let item_count = page.items.len();
+        for (idx, node) in page.items.into_iter().enumerate() {
+            if axis_where
+                .iter()
+                .all(|(field, value)| matches_axis_where(&node.data, field, value))
+            {
+                matched.push(node);
+                if (matched.len() as u32) >= want {
+                    stopped_early_in_page = idx + 1 < item_count;
+                    break;
+                }
+            }
+        }
+        if (matched.len() as u32) >= want {
+            break;
+        }
+        match page.next_after_seq {
+            Some(next) => db_after = Some(next),
+            None => {
+                db_exhausted = true;
+                break;
+            }
+        }
+    }
+
+    let has_more = (matched.len() as u32) >= want && (stopped_early_in_page || !db_exhausted);
+    let next_after_seq = has_more
+        .then(|| matched.last().map(|node| node.seq))
+        .flatten();
+
+    Ok(Page {
+        items: matched,
+        next_after_seq,
+    })
 }

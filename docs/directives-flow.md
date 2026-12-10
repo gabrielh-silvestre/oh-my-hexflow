@@ -31,9 +31,18 @@ Edição direta numa branch declarada em `[[branch.exception]]` nunca passa pelo
 
 | Comando | O que faz |
 |---|---|
-| `omhl hook spec-lock` | Hook `PreToolUse` do Claude Code |
-| `omhl hook agent-role` | Hook `PreToolUse` do Claude Code para o `Bash`, o `Monitor` e a tool `Agent` |
+| `omhl hook session-start` | `SessionStart`: injeta o contexto da sessão |
+| `version-check` no `omhl-hook.sh` | `SessionStart`: avisa quando o binário `omhl` falta no `PATH` ou está abaixo do mínimo de `plugin/hooks/min-omhl-version` |
+| `omhl hook subagent-start` | `SubagentStart`: imprime o idioma da conversa e, nos papéis de teste, as regras de `[tests]`; nunca bloqueia |
+| `omhl hook spec-lock` | `PreToolUse`: nega a edição com os códigos da tabela da seção 7 |
+| `omhl hook agent-role` | `PreToolUse`: impõe a matriz de papéis no `Bash` e no `Monitor` dos agentes do plugin e nega uma chamada `Agent` ou `Task` de agente do plugin com `name` |
+| `omhl hook command-guard` | `PreToolUse`: roda o portão de criação numa branch nova, nega `gh pr merge` deste projeto com `[provider]` e avisa num push que alcança `main` ou a branch padrão |
+| `omhl hook mcp-merge-guard` | `PreToolUse`: nega o merge deste projeto por ferramenta MCP com `[provider]`; falha fechada |
+| `omhl hook mcp-write-warning` | `PreToolUse`: avisa quando a escrita MCP aponta para `main` ou a branch padrão, ou não nomeia branch |
+| `omhl hook branch-birth` | `PostToolUse` e `PostToolUseFailure`: grava a marca de congelamento depois de um comando que criou branch |
 | `omhl list --where <campo>=<valor>` | As regras de recusa estão no [ADR 0007](adr/0007-opcoes-da-cli-sao-respeitadas-ou-recusadas.md) |
+
+O evento e o matcher de cada hook estão em [plugin/hooks/hooks.json](../plugin/hooks/hooks.json).
 
 A interface do agente é a CLI.
 
@@ -64,7 +73,7 @@ A confirmação é um rastro, não uma prova.
 
 ## 4. O arquivo `.omhl/workflow.toml`
 
-Um exemplo para copiar está em [plugin/examples/README.md](../plugin/examples/README.md). A referência completa das chaves é o [plugin/examples/workflow.toml](../plugin/examples/workflow.toml); a tabela abaixo lista só as chaves da spec e dos checks.
+Um exemplo para copiar está em [plugin/examples/README.md](../plugin/examples/README.md). O [plugin/examples/workflow.toml](../plugin/examples/workflow.toml) é um exemplo comentado e não traz todas as chaves; a tabela abaixo lista só as chaves da spec e dos checks.
 
 | Chave | Efeito |
 |---|---|
@@ -248,6 +257,11 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
   - O `eval` e o `env -S` mudam o papel sem negação: o texto que eles montam não é relido.
   - Com o `GH_REPO` da sessão já apontando para outro repositório, um comando que troca o `GH_REPO` na mesma linha (`export GH_REPO=<este projeto>; gh pr merge 12`) passa pelo guarda do merge, que lê o valor da sessão; é uma forma montada de propósito, fora do escopo do agente honesto (decisão do dono, 2026-12-04). O guarda lê o `GH_REPO` do processo do hook, então um `GH_REPO` exportado pelo perfil do shell com outro valor, ou um `env -u GH_REPO`, também fica fora do que ele vê.
   - Dois hooks `PreToolUse` que devolvem `updatedInput` para o mesmo comando: só uma das reescritas vale (N4).
+- O guarda do merge (`command-guard` e `mcp-merge-guard`) só nega o merge deste projeto, com a integração ligada:
+  - Sem marcador de projeto, sem a tabela `[provider]` no `workflow.toml` ou fora de um repositório git, ele libera `gh pr merge` e o merge por MCP.
+  - Um merge cujo alvo (`-R`, `--repo`, URL ou `GH_REPO`) é outro repositório passa.
+  - As formas de ajuda (`gh pr merge --help`, `gh pr merge -h`) passam.
+  - Com um `workflow.toml` inválido, ele nega `gh pr merge` e o merge por MCP com o erro de configuração; os demais comandos do `command-guard` não são negados.
 - A spec vive no diretório principal, fora do git. Ela não vai com um clone e some com o diretório.
 - Uma branch `wi-` criada fora do Claude Code não passa pelo `branch-birth`. Se uma branch criada fora dele for apagada antes do próximo `session-start` e sem nenhum evento de spec no meio, também não deixa marca: é o residual do congelamento. Dentro do Claude Code, o hook roda também quando a linha do `Bash` falha depois de criar a branch.
 - O hook decide no instante da checagem. Se o alvo de um link simbólico mudar depois dela e antes da escrita (TOCTOU), o hook não detecta a troca.

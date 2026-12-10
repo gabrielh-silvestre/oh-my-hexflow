@@ -14,7 +14,7 @@ stages:
     commands:
       - "omhl list --type gap --where work_item=work-items.<id>"
       - "omhl list --type premise --where work_item=work-items.<id>"
-      - "omhl list --type guideline"
+      - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl get premises.<name>"
       - "omhl get gaps.<name>"
       - "omhl get work-items.<id>"

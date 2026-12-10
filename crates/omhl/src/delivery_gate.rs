@@ -6,7 +6,7 @@ use hexlog::{
 };
 use serde_json::{Value, json};
 
-use crate::extensions::plan::LOADER_CLIENT;
+use crate::close_adjustments::{ClosingTransposition, transposition_items};
 use crate::gate::{
     GateQuestion, GateReport, Predicate, Question, QuestionClass, QuestionReport, TargetCheck,
     TargetFact,
@@ -345,7 +345,7 @@ pub fn anchor_questions(work_item: &SemanticId) -> Vec<GateQuestion> {
     vec![
         GateQuestion {
             next_step: Some(
-                "record a rests-on from the decision to a confirmed guideline or premise",
+                "if a confirmed guideline or premise genuinely supports the decision, record a rests-on to it; otherwise leave this warning open and report it to the owner",
             ),
             ..GateQuestion::new(
                 DECISIONS_ANCHORED_LABEL,
@@ -355,7 +355,7 @@ pub fn anchor_questions(work_item: &SemanticId) -> Vec<GateQuestion> {
         },
         GateQuestion {
             next_step: Some(
-                "ask the human to confirm the target (premise: set status confirmed with confirmed_by) or rest the decision on a confirmed one",
+                "if the target genuinely supports the decision, ask the human to confirm it (premise: set status confirmed with confirmed_by) or rest the decision on another confirmed anchor that does; otherwise leave this warning open and report it to the owner",
             ),
             ..GateQuestion::new(
                 ANCHORS_CONFIRMED_LABEL,
@@ -373,9 +373,7 @@ fn is_anchor_confirmed(target: &TargetFact<'_>) -> bool {
 
     match target.type_name {
         Some("premise") => is_confirmed_premise(target.data),
-        Some("guideline") => {
-            is_confirmed_guideline(false, target.author_client == LOADER_CLIENT, target.data)
-        }
+        Some("guideline") => is_confirmed_guideline(false, target.loader_guideline, target.data),
         _ => false,
     }
 }
@@ -486,6 +484,7 @@ pub struct PullRequestRecord {
 }
 
 /// Fechamento e nó do PR na mesma requisição: entram os dois ou nenhum.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn closing_request(
     tenant: &TenantId,
     author: &Author,
@@ -493,6 +492,7 @@ pub(crate) fn closing_request(
     report: &GateReport,
     snapshot: &Snapshot,
     forcing: Option<&Forcing>,
+    transpositions: &[ClosingTransposition],
     pull_request: Option<&PullRequestRecord>,
 ) -> AppendRequest {
     let mut gate = gate_json(report, snapshot);
@@ -501,10 +501,12 @@ pub(crate) fn closing_request(
         gate["overridden"] = json!(gate_override.overridden);
         gate["note"] = json!(gate_override.note);
     }
-    let record = pull_request.map(|record| pull_request_item(record, &current, &gate));
+    let pull_record = pull_request.map(|record| pull_request_item(record, &current, &gate));
     let mut request = closed_request(tenant, author, current, gate, None);
-    request.items.extend(record);
-
+    if let Some(record) = pull_record {
+        request.items.push(record);
+    }
+    request.items.extend(transposition_items(transpositions));
     request
 }
 
@@ -558,6 +560,7 @@ pub(crate) fn failed_delivery_request(
     snapshot: &Snapshot,
     failed: &[FailedQuestion],
     delivery: &FailedDelivery<'_>,
+    transpositions: &[ClosingTransposition],
 ) -> AppendRequest {
     let recorded = json!({
         "note": delivery.note,
@@ -571,13 +574,15 @@ pub(crate) fn failed_delivery_request(
         },
     });
 
-    closed_request(
+    let mut request = closed_request(
         tenant,
         delivery.author,
         current,
         gate_json(report, snapshot),
         Some(("delivery_failure", recorded)),
-    )
+    );
+    request.items.extend(transposition_items(transpositions));
+    request
 }
 
 /// O abandono não avalia o gate: o `gate` tem nome próprio e nunca passa.

@@ -12,7 +12,7 @@ use crate::workflow::shell::{
     CommandLine, SimpleCommand, after_time_options, is_omhl_word, mentions_omhl, read_command,
 };
 
-const PLUGIN_PREFIX: &str = "oh-my-hexflow:";
+pub(crate) const PLUGIN_PREFIX: &str = "oh-my-hexflow:";
 const ASSIGNING_PROGRAMS: [&str; 5] = ["export", "declare", "typeset", "readonly", "local"];
 /// Com `-p` e nomes, só estes imprimem o que o nome é; `export -p` e `readonly -p` atribuem (bash 5.2).
 const PRINTING_PROGRAMS: [&str; 2] = ["declare", "typeset"];

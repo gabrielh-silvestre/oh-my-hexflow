@@ -813,9 +813,8 @@ fn it_should_keep_the_closing_record_snapshot_as_the_head_commit() {
 
 // Perguntas de âncora
 
-const UNANCHORED_NEXT_STEP: &str =
-    "record a rests-on from the decision to a confirmed guideline or premise";
-const UNCONFIRMED_NEXT_STEP: &str = "ask the human to confirm the target (premise: set status confirmed with confirmed_by) or rest the decision on a confirmed one";
+const UNANCHORED_NEXT_STEP: &str = "if a confirmed guideline or premise genuinely supports the decision, record a rests-on to it; otherwise leave this warning open and report it to the owner";
+const UNCONFIRMED_NEXT_STEP: &str = "if the target genuinely supports the decision, ask the human to confirm it (premise: set status confirmed with confirmed_by) or rest the decision on another confirmed anchor that does; otherwise leave this warning open and report it to the owner";
 const KEPT_GUIDELINE: &str = "guidelines.keep-it-simple";
 const FORMER_NATIVE_GUIDELINE: &str = "guidelines.commit-policy";
 

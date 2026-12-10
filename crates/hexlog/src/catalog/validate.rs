@@ -163,7 +163,7 @@ struct SchemaNode {
     reference: Option<NodeId>,
 }
 
-pub(super) struct CompiledSchema {
+pub struct CompiledSchema {
     nodes: Vec<SchemaNode>,
 }
 
@@ -191,7 +191,7 @@ struct Builder<'a> {
 }
 
 /// Compila qualquer schema do subconjunto, sem a regra de raiz; os `path` são relativos à raiz do schema.
-pub(super) fn compile(schema: &Value) -> Result<CompiledSchema, Vec<Detail>> {
+pub fn compile(schema: &Value) -> Result<CompiledSchema, Vec<Detail>> {
     let mut builder = Builder {
         nodes: Vec::new(),
         by_pointer: HashMap::new(),
@@ -575,7 +575,7 @@ fn scalar_failures(node: &SchemaNode, value: &Value) -> Vec<&'static str> {
 }
 
 impl CompiledSchema {
-    pub(super) fn validate(&self, data: &Value) -> Result<(), Vec<DataViolation>> {
+    pub fn validate(&self, data: &Value) -> Result<(), Vec<DataViolation>> {
         let issues = json_issues(data, REPORT_MAX + 1);
         if !issues.is_empty() {
             return Err(capped(
@@ -855,6 +855,3 @@ impl Run<'_> {
         passed == 1
     }
 }
-
-#[cfg(test)]
-mod tests;

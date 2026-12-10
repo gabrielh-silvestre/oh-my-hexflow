@@ -701,3 +701,6 @@ impl VerifyReads for Tx<'_> {
         self.fetch_mapped(query, stored_batch_from)
     }
 }
+
+#[cfg(test)]
+mod tests;

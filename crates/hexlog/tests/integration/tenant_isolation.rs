@@ -4,7 +4,7 @@ use hexlog::{Config, ErrorCode, Hexlog, VerifyPolicy};
 use serde_json::json;
 use support::catalog::reference_catalog;
 use support::tamper::Tamper;
-use support::{Harness, assert_refusal, node, request, sid, tenant};
+use support::{Harness, assert_refusal, node, node_lineage, request, sid, tenant};
 
 /// Grava um node `note` no tenant `name`, sem `key`.
 fn write_note(hexlog: &mut Hexlog<'_>, name: &str, id: &str, text: &str) {
@@ -162,4 +162,87 @@ fn it_should_refuse_a_write_to_an_unknown_tenant_the_same_way_under_both_policie
         );
         assert_eq!(head.code, ErrorCode::TenantNotFound);
     }
+}
+
+#[test]
+fn it_should_isolate_get_and_lineage_reads_by_tenant() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    hexlog
+        .ensure_tenant(&tenant("beta"))
+        .expect("tenant beta is created");
+    let beta_outcome = hexlog
+        .append(&request(
+            "beta",
+            None,
+            vec![node("b.one", "note", json!({}))],
+        ))
+        .unwrap();
+    let beta_id = beta_outcome.records[0].id.clone();
+
+    let foreign_node = hexlog.get(&tenant("acme"), &sid("b.one")).unwrap();
+    let foreign_revisions = hexlog
+        .lineage_records(&tenant("acme"), &node_lineage("b.one"))
+        .unwrap();
+    let own_node = hexlog.get(&tenant("beta"), &sid("b.one")).unwrap();
+
+    assert_eq!(foreign_node, None);
+    assert_eq!(foreign_revisions, Vec::new());
+    assert_eq!(own_node.unwrap().record_id, beta_id);
+}
+
+#[test]
+fn it_should_verify_each_tenant_against_only_its_own_batches() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    hexlog.ensure_tenant(&tenant("beta")).unwrap();
+    hexlog
+        .append(&request(
+            "acme",
+            Some("k1"),
+            vec![
+                node("a.one", "note", json!({})),
+                node("a.two", "note", json!({})),
+            ],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "acme",
+            Some("k2"),
+            vec![node("a.three", "note", json!({}))],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "acme",
+            Some("k3"),
+            vec![node("a.four", "note", json!({}))],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "beta",
+            Some("k1"),
+            vec![node("b.one", "note", json!({}))],
+        ))
+        .unwrap();
+    hexlog
+        .append(&request(
+            "beta",
+            Some("k2"),
+            vec![
+                node("b.two", "note", json!({})),
+                node("b.three", "note", json!({})),
+            ],
+        ))
+        .unwrap();
+
+    let acme_report = hexlog.verify_chain(&tenant("acme"), None).unwrap();
+    let beta_report = hexlog.verify_chain(&tenant("beta"), None).unwrap();
+
+    assert!(acme_report.ok);
+    assert_eq!(acme_report.total_records, 4);
+    assert!(beta_report.ok);
+    assert_eq!(beta_report.total_records, 3);
 }

@@ -3,8 +3,8 @@ use crate::support;
 use hexlog::{ErrorCode, Hexlog, ListFilter, NodeView, Page, PageRequest, Scalar};
 use serde_json::json;
 use support::{
-    Harness, all, append_one, assert_refusal, commit, field, node, page, request, tenant,
-    with_snapshot,
+    Harness, all, append_one, assert_refusal, commit, field, node, page, relation, request, retire,
+    revise, tenant, ty, with_snapshot,
 };
 
 fn listed_ids(hexlog: &mut Hexlog<'_>, filter: &ListFilter) -> Vec<String> {
@@ -197,4 +197,121 @@ fn it_should_refuse_an_after_seq_above_the_database_range() {
     };
     let accepted = hexlog.list(&tenant("acme"), &all(), &largest).unwrap();
     assert!(accepted.items.is_empty());
+}
+
+fn seed_filter_fixture(hexlog: &mut Hexlog<'_>) {
+    let revised = append_one(hexlog, node("a.rev", "note", json!({"v": 1})));
+    append_one(
+        hexlog,
+        revise(
+            node("a.rev", "note", json!({"v": 2, "zero": 0, "flag": false})),
+            &revised,
+        ),
+    );
+    let doomed = append_one(hexlog, node("a.gone", "note", json!({})));
+    append_one(hexlog, retire("a.gone", &doomed));
+    append_one(
+        hexlog,
+        node("a.task", "task", json!({"zero": false, "flag": 0})),
+    );
+    append_one(hexlog, relation("after", "a.rev", "a.task"));
+}
+
+#[test]
+fn it_should_list_only_live_nodes_with_their_latest_data() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    seed_filter_fixture(&mut hexlog);
+
+    let listed = hexlog.list(&tenant("acme"), &all(), &page(50)).unwrap();
+
+    let summary: Vec<_> = listed
+        .items
+        .iter()
+        .map(|view| (view.id.as_str(), view.data.clone()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("a.rev", json!({"v": 2, "zero": 0, "flag": false})),
+            ("a.task", json!({"zero": false, "flag": 0})),
+        ]
+    );
+}
+
+#[test]
+fn it_should_filter_nodes_by_type_name() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    seed_filter_fixture(&mut hexlog);
+    let filter = ListFilter {
+        type_name: Some(ty("task")),
+        ..all()
+    };
+
+    let ids = listed_ids(&mut hexlog, &filter);
+
+    assert_eq!(ids, ["a.task"]);
+}
+
+#[test]
+fn it_should_return_an_empty_page_when_no_node_matches_the_snapshot() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    seed_filter_fixture(&mut hexlog);
+    let filter = ListFilter {
+        snapshot: Some(commit('f')),
+        ..all()
+    };
+
+    let listed = hexlog.list(&tenant("acme"), &filter, &page(50)).unwrap();
+
+    assert_eq!(listed.items, Vec::new());
+}
+
+#[test]
+fn it_should_distinguish_zero_from_false_in_where_eq() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    seed_filter_fixture(&mut hexlog);
+
+    let by_int_zero = listed_ids(&mut hexlog, &where_eq("zero", Scalar::Int(0)));
+    let by_bool_false = listed_ids(&mut hexlog, &where_eq("zero", Scalar::Bool(false)));
+
+    assert_eq!(by_int_zero, ["a.rev"]);
+    assert_eq!(by_bool_false, ["a.task"]);
+}
+
+#[test]
+fn it_should_combine_multiple_where_eq_filters_with_and() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    seed_filter_fixture(&mut hexlog);
+    let filter = ListFilter {
+        where_eq: vec![
+            (field("zero"), Scalar::Int(0)),
+            (field("flag"), Scalar::Bool(false)),
+        ],
+        ..all()
+    };
+
+    let ids = listed_ids(&mut hexlog, &filter);
+
+    assert_eq!(ids, ["a.rev"]);
+}
+
+#[test]
+fn it_should_return_an_empty_page_with_no_cursor_after_the_last_seq() {
+    let harness = Harness::new();
+    let mut hexlog = harness.open_acme();
+    seed_filter_fixture(&mut hexlog);
+    let cursor = PageRequest {
+        limit: 10,
+        after_seq: Some(6),
+    };
+
+    let listed = hexlog.list(&tenant("acme"), &all(), &cursor).unwrap();
+
+    assert_eq!(listed.items, Vec::new());
+    assert_eq!(listed.next_after_seq, None);
 }

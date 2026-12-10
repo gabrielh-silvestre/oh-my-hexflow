@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use crate::test_support::{SeqIds, assert_refusal};
+use crate::test_support::SeqIds;
 use crate::{
     ErrorCode, ExternalId, Hash, HexlogError, IdGenerator, IdempotencyKey, Name, RecordId,
     RelationTypeName, SemanticId, SessionLabel, TenantId, TypeName,
@@ -114,61 +114,27 @@ fn it_should_validate_hashes_per_the_contract_table() {
     );
 }
 
-#[test]
-fn it_should_validate_idempotency_keys_in_utf16_units() {
-    let accepted = vec![
-        "k".to_owned(),
-        "a".repeat(200),
-        "😀".repeat(100),
-        "é".repeat(200),
-    ];
-    let rejected = vec![String::new(), "a".repeat(201), "😀".repeat(101)];
-
-    assert_accepts(IdempotencyKey::parse, &accepted);
-    assert_rejects(
-        IdempotencyKey::parse,
-        &rejected,
-        ErrorCode::InvalidInput,
-        "idempotency-key-format",
-    );
+#[derive(Clone, Copy)]
+enum BoundedKind {
+    IdempotencyKey,
+    ExternalId,
+    SessionLabel,
 }
 
-#[test]
-fn it_should_validate_external_ids_in_utf16_units() {
-    let accepted = vec![
-        "x".to_owned(),
-        "a".repeat(200),
-        "😀".repeat(100),
-        "é".repeat(200),
-    ];
-    let rejected = vec![String::new(), "a".repeat(201), "😀".repeat(101)];
-
-    assert_accepts(ExternalId::parse, &accepted);
-    assert_rejects(
-        ExternalId::parse,
-        &rejected,
-        ErrorCode::InvalidRecord,
-        "external-id-format",
-    );
-}
-
-#[test]
-fn it_should_validate_session_labels_in_utf16_units() {
-    let accepted = vec![
-        "s".to_owned(),
-        "a".repeat(100),
-        "😀".repeat(50),
-        "é".repeat(100),
-    ];
-    let rejected = vec![String::new(), "a".repeat(101), "😀".repeat(51)];
-
-    assert_accepts(SessionLabel::parse, &accepted);
-    assert_rejects(
-        SessionLabel::parse,
-        &rejected,
-        ErrorCode::InvalidInput,
-        "session-label-format",
-    );
+fn parse_bounded(kind: BoundedKind, text: &str) -> Result<(), (ErrorCode, String, String)> {
+    let result = match kind {
+        BoundedKind::IdempotencyKey => IdempotencyKey::parse(text).map(|_| ()),
+        BoundedKind::ExternalId => ExternalId::parse(text).map(|_| ()),
+        BoundedKind::SessionLabel => SessionLabel::parse(text).map(|_| ()),
+    };
+    result.map_err(|error| {
+        assert_eq!(error.details.len(), 1, "details for {text:?}");
+        (
+            error.code,
+            error.details[0].code.clone(),
+            error.details[0].path.clone(),
+        )
+    })
 }
 
 fn dotted(segments: usize, segment: &str) -> String {
@@ -176,63 +142,275 @@ fn dotted(segments: usize, segment: &str) -> String {
 }
 
 #[test]
-fn it_should_accept_valid_semantic_ids() {
-    let at_the_limit = format!("{}.aa", dotted(99, "a"));
-    let long_segment = "a".repeat(63);
-    let cases = [
-        "area.sub.item",
-        "a",
-        "a.b-c.d1",
-        at_the_limit.as_str(),
-        long_segment.as_str(),
+fn it_should_validate_bounded_texts_in_utf16_units() {
+    struct Row {
+        case: &'static str,
+        kind: BoundedKind,
+        input: String,
+        expected: Result<(), (ErrorCode, String, String)>,
+    }
+    let refused = |code: ErrorCode, detail: &str| Err((code, detail.to_owned(), String::new()));
+    let rows = vec![
+        Row {
+            case: "validate_idempotency_keys_in_utf16_units/min",
+            kind: BoundedKind::IdempotencyKey,
+            input: "k".to_owned(),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_idempotency_keys_in_utf16_units/200_ascii",
+            kind: BoundedKind::IdempotencyKey,
+            input: "a".repeat(200),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_idempotency_keys_in_utf16_units/100_emoji",
+            kind: BoundedKind::IdempotencyKey,
+            input: "😀".repeat(100),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_idempotency_keys_in_utf16_units/200_bmp",
+            kind: BoundedKind::IdempotencyKey,
+            input: "é".repeat(200),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_idempotency_keys_in_utf16_units/empty",
+            kind: BoundedKind::IdempotencyKey,
+            input: String::new(),
+            expected: refused(ErrorCode::InvalidInput, "idempotency-key-format"),
+        },
+        Row {
+            case: "validate_idempotency_keys_in_utf16_units/201_ascii",
+            kind: BoundedKind::IdempotencyKey,
+            input: "a".repeat(201),
+            expected: refused(ErrorCode::InvalidInput, "idempotency-key-format"),
+        },
+        Row {
+            case: "validate_idempotency_keys_in_utf16_units/101_emoji",
+            kind: BoundedKind::IdempotencyKey,
+            input: "😀".repeat(101),
+            expected: refused(ErrorCode::InvalidInput, "idempotency-key-format"),
+        },
+        Row {
+            case: "validate_external_ids_in_utf16_units/min",
+            kind: BoundedKind::ExternalId,
+            input: "x".to_owned(),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_external_ids_in_utf16_units/200_ascii",
+            kind: BoundedKind::ExternalId,
+            input: "a".repeat(200),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_external_ids_in_utf16_units/100_emoji",
+            kind: BoundedKind::ExternalId,
+            input: "😀".repeat(100),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_external_ids_in_utf16_units/200_bmp",
+            kind: BoundedKind::ExternalId,
+            input: "é".repeat(200),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_external_ids_in_utf16_units/empty",
+            kind: BoundedKind::ExternalId,
+            input: String::new(),
+            expected: refused(ErrorCode::InvalidRecord, "external-id-format"),
+        },
+        Row {
+            case: "validate_external_ids_in_utf16_units/201_ascii",
+            kind: BoundedKind::ExternalId,
+            input: "a".repeat(201),
+            expected: refused(ErrorCode::InvalidRecord, "external-id-format"),
+        },
+        Row {
+            case: "validate_external_ids_in_utf16_units/101_emoji",
+            kind: BoundedKind::ExternalId,
+            input: "😀".repeat(101),
+            expected: refused(ErrorCode::InvalidRecord, "external-id-format"),
+        },
+        Row {
+            case: "reject_external_id_that_is_empty_or_longer_than_200_characters/surrogate_pair",
+            kind: BoundedKind::ExternalId,
+            input: format!("{}{}", "a".repeat(199), "\u{1F4A9}"),
+            expected: refused(ErrorCode::InvalidRecord, "external-id-format"),
+        },
+        Row {
+            case: "validate_session_labels_in_utf16_units/min",
+            kind: BoundedKind::SessionLabel,
+            input: "s".to_owned(),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_session_labels_in_utf16_units/100_ascii",
+            kind: BoundedKind::SessionLabel,
+            input: "a".repeat(100),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_session_labels_in_utf16_units/50_emoji",
+            kind: BoundedKind::SessionLabel,
+            input: "😀".repeat(50),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_session_labels_in_utf16_units/100_bmp",
+            kind: BoundedKind::SessionLabel,
+            input: "é".repeat(100),
+            expected: Ok(()),
+        },
+        Row {
+            case: "validate_session_labels_in_utf16_units/empty",
+            kind: BoundedKind::SessionLabel,
+            input: String::new(),
+            expected: refused(ErrorCode::InvalidInput, "session-label-format"),
+        },
+        Row {
+            case: "validate_session_labels_in_utf16_units/101_ascii",
+            kind: BoundedKind::SessionLabel,
+            input: "a".repeat(101),
+            expected: refused(ErrorCode::InvalidInput, "session-label-format"),
+        },
+        Row {
+            case: "validate_session_labels_in_utf16_units/51_emoji",
+            kind: BoundedKind::SessionLabel,
+            input: "😀".repeat(51),
+            expected: refused(ErrorCode::InvalidInput, "session-label-format"),
+        },
     ];
 
-    for text in cases {
-        let parsed = SemanticId::parse(text).unwrap();
+    for row in rows {
+        let actual = parse_bounded(row.kind, &row.input);
 
-        assert_eq!(parsed.as_str(), text);
+        assert_eq!(actual, row.expected, "case {}", row.case);
     }
 }
 
 #[test]
-fn it_should_reject_invalid_semantic_ids() {
-    let segment_of_64 = "a".repeat(64);
-    let too_long = format!("{}.aaa", dotted(99, "a"));
-    let cases = [
-        "",
-        ".a",
-        "a.",
-        "a..b",
-        "A.b",
-        "a_b",
-        "-a",
-        segment_of_64.as_str(),
-        too_long.as_str(),
-        "á.b",
-        "a b",
+fn it_should_validate_semantic_ids_per_the_contract_table() {
+    struct Row {
+        case: &'static str,
+        input: String,
+        expected: Result<(), (ErrorCode, String, String)>,
+    }
+    let refused = Err((
+        ErrorCode::InvalidInput,
+        "semantic-id-format".to_owned(),
+        String::new(),
+    ));
+    let rows = vec![
+        Row {
+            case: "accept_valid_semantic_ids/dotted",
+            input: "area.sub.item".to_owned(),
+            expected: Ok(()),
+        },
+        Row {
+            case: "accept_valid_semantic_ids/single_char",
+            input: "a".to_owned(),
+            expected: Ok(()),
+        },
+        Row {
+            case: "accept_valid_semantic_ids/hyphen_and_digit",
+            input: "a.b-c.d1".to_owned(),
+            expected: Ok(()),
+        },
+        Row {
+            case: "accept_valid_semantic_ids/max_length",
+            input: format!("{}.aa", dotted(99, "a")),
+            expected: Ok(()),
+        },
+        Row {
+            case: "accept_valid_semantic_ids/max_segment",
+            input: "a".repeat(63),
+            expected: Ok(()),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/empty",
+            input: String::new(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/leading_dot",
+            input: ".a".to_owned(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/trailing_dot",
+            input: "a.".to_owned(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/double_dot",
+            input: "a..b".to_owned(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/uppercase",
+            input: "A.b".to_owned(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/underscore",
+            input: "a_b".to_owned(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/leading_hyphen",
+            input: "-a".to_owned(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/segment_64",
+            input: "a".repeat(64),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/too_long",
+            input: format!("{}.aaa", dotted(99, "a")),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/non_ascii",
+            input: "á.b".to_owned(),
+            expected: refused.clone(),
+        },
+        Row {
+            case: "reject_invalid_semantic_ids/space",
+            input: "a b".to_owned(),
+            expected: refused,
+        },
     ];
 
-    for text in cases {
-        let error = SemanticId::parse(text).unwrap_err();
-
-        assert_eq!(error.code, ErrorCode::InvalidInput, "code for {text:?}");
-        assert_eq!(error.details.len(), 1, "details for {text:?}");
-        assert_eq!(error.details[0].code, "semantic-id-format", "{text:?}");
-        assert_eq!(error.details[0].path, "", "path for {text:?}");
-        if text.chars().count() >= 8 {
-            assert!(!error.message.contains(text), "message echoes {text:?}");
+    for row in rows {
+        let parsed = SemanticId::parse(&row.input);
+        if let Ok(ref id) = parsed {
+            assert_eq!(id.as_str(), row.input, "case {}", row.case);
         }
-    }
-}
+        if let Err(ref error) = parsed
+            && row.input.chars().count() >= 8
+        {
+            assert!(
+                !error.message.contains(&row.input),
+                "message echoes {:?} ({})",
+                row.input,
+                row.case
+            );
+        }
+        let actual = parsed.map(|_| ()).map_err(|error| {
+            assert_eq!(error.details.len(), 1, "case {}", row.case);
+            (
+                error.code,
+                error.details[0].code.clone(),
+                error.details[0].path.clone(),
+            )
+        });
 
-#[test]
-fn it_should_reject_external_id_that_is_empty_or_longer_than_200_characters() {
-    let too_long_in_utf16_units = format!("{}{}", "a".repeat(199), "\u{1F4A9}");
-    let cases = [String::new(), "a".repeat(201), too_long_in_utf16_units];
-
-    for text in &cases {
-        let error = ExternalId::parse(text).unwrap_err();
-
-        assert_refusal(&error, ErrorCode::InvalidRecord, "external-id-format", "");
+        assert_eq!(actual, row.expected, "case {}", row.case);
     }
 }

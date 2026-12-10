@@ -206,8 +206,7 @@ O plugin ganha hooks novos e o `.omhl/workflow.toml` aceita as tabelas `[git]`, 
 
 1. Instale o binário novo antes de atualizar o plugin. Com o binário anterior, os hooks novos dão erro de hook em todo `Bash` e o merge pelo MCP é negado até a troca do binário; o binário anterior também recusa um `workflow.toml` com as tabelas novas.
 2. Rode `omhl hooks install` de novo em cada clone: o conjunto ganha o script `post-merge`.
-3. Num `.config/wt.toml` próprio, faça o `post-start` chamar `omhl hook branch-created`. O nome antigo do hook é recusado e não tem alias.
-4. Para usar `omhl merge`, declare `[provider]` e tenha o `gh` 2.48.0 ou mais novo, autenticado no host do projeto.
+3. Para usar `omhl merge`, declare `[provider]` e tenha o `gh` 2.48.0 ou mais novo, autenticado no host do projeto.
 
 ### A `develop` sai do binário: cada projeto declara as suas branches
 
@@ -246,7 +245,7 @@ O evento, o comando e o gate agora se chamam `before-push`, `gate-delivery` e `d
 5. O limiar e os pesos da entrevista vivem em `[interview]`.
 6. O comando do nativo `checks.run-tests` vive em `[native.run]`. Depois do merge de uma mudança desse comando, ou de uma ativação com comando, as outras worktrees abertas falham no `spec-digest-match` do nativo até o próximo commit ali rodar `check run`.
 7. O binário anterior recusa `[interview]`, `[native.run]` e `before-push`.
-8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.3.2`, igual à versão do workspace.
+8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.4.0`, igual à versão do workspace.
 
 ### O `close` recusa mais e o `require` acrescenta
 

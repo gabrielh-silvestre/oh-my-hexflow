@@ -16,7 +16,7 @@ fn event(cwd: &Path) -> String {
     json!({
         "hook_event_name": "SubagentStart",
         "agent_id": "agent-1",
-        "agent_type": "oh-my-hexflow:planner",
+        "agent_type": "oh-my-hexflow:analyst",
         "cwd": cwd,
     })
     .to_string()

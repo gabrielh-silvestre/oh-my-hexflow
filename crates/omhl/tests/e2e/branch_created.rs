@@ -322,38 +322,6 @@ fn it_should_leave_the_old_name_only_in_this_test_under_crates_and_plugin() {
     assert_eq!(found, ["crates/omhl/tests/e2e/branch_created.rs"]);
 }
 
-/// O argv do `omhl` no `post-start` do `.config/wt.toml`, com `{{ branch }}` trocado por `branch`.
-fn post_start_argv(branch: &str) -> Vec<String> {
-    let text = fs::read_to_string(repo_root().join(".config/wt.toml")).expect("wt.toml is read");
-    let config: toml::Value = toml::from_str(&text).expect("wt.toml is TOML");
-    let template = config["post-start"]["omhl-freeze"]
-        .as_str()
-        .expect("the hook is a string");
-    let command = template
-        .rsplit("; ")
-        .next()
-        .expect("the template ends with the omhl command");
-
-    command
-        .replace("{{ branch }}", branch)
-        .split_whitespace()
-        .skip(1)
-        .map(str::to_owned)
-        .collect()
-}
-
-#[test]
-fn it_should_accept_the_post_start_command_of_the_repository_wt_config() {
-    let bare = TempDir::new().expect("bare directory is created");
-    let argv = post_start_argv(BRANCH);
-    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-
-    let output = omhl(&args).cwd(bare.path()).run();
-
-    assert_eq!(args[..2], ["hook", "branch-created"]);
-    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
-}
-
 // N1: a marca vem antes da linha do `info/exclude`
 
 /// Repo com uma worktree ligada em `.worktrees/` e um `git` no PATH que sai 128 no `check-ignore`;

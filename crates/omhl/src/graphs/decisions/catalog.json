@@ -43,7 +43,32 @@
               "question": {"type": "string", "minLength": 1, "maxLength": 2000},
               "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
             }
+          },
+          "force": {"enum": ["in-force", "retired"]},
+          "transposition": {"enum": ["not-transposed", "partially-transposed", "transposed"]},
+          "transposition_confirmed_by": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["by", "question", "answer"],
+            "properties": {
+              "by": {"type": "string", "minLength": 1, "maxLength": 100},
+              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
+            }
           }
+        }
+      }
+    },
+    {
+      "name": "harness-adjustment",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "work_item"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
+          "commit": {"type": "string", "minLength": 40, "maxLength": 64}
         }
       }
     },
@@ -133,6 +158,7 @@
     {"name": "contradicts", "from": ["premise", "guideline", "decision"], "to": ["premise", "guideline", "decision"]},
     {"name": "answers", "from": ["decision", "premise"], "to": ["premise", "gap"]},
     {"name": "rests-on", "from": ["decision", "premise", "guideline"], "to": ["guideline", "premise"], "acyclic": true},
-    {"name": "supersedes", "from": ["guideline"], "to": ["guideline"], "acyclic": true}
+    {"name": "supersedes", "from": ["guideline"], "to": ["guideline"], "acyclic": true},
+    {"name": "transposes", "from": ["harness-adjustment"], "to": ["guideline"], "acyclic": true}
   ]
 }

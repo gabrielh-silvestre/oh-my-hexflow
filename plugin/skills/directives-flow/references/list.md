@@ -12,27 +12,28 @@
 | Role | Stage | Command |
 |---|---|---|
 | analyst | 2 | `omhl list --type gap --where work_item=work-items.<id>` |
-| analyst | 2 | `omhl list --type guideline` |
+| analyst | 2 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
 | analyst | 2 | `omhl list --type premise --where work_item=work-items.<id>` |
 | architect | 5, 7 | `omhl list --type decision --where work_item=work-items.<id>` |
-| architect | 5, 7 | `omhl list --type guideline` |
+| architect | 5, 7 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
+| architect | 5, 7 | `omhl list --type guideline --where force=in-force` |
 | architect | 5, 7 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
 | code-reviewer | 9 | `omhl list --type decision --where work_item=work-items.<id>` |
 | code-reviewer | 9 | `omhl list --type divergence --where work_item=work-items.<id> --where resolution=open` |
-| code-reviewer | 9 | `omhl list --type guideline` |
+| code-reviewer | 9 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
 | code-reviewer | 9 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
 | critic | 6, 7 | `omhl list --type decision --where work_item=work-items.<id>` |
 | critic | 3 | `omhl list --type gap --where work_item=work-items.<id> --where kind=technical` |
-| critic | 6, 7 | `omhl list --type guideline` |
+| critic | 6, 7 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
 | critic | 3 | `omhl list --type premise --where work_item=work-items.<id> --where kind=technical --where status=assumed` |
 | critic | 6, 7 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
 | planner | 4 | `omhl list --type gap --where work_item=work-items.<id>` |
-| planner | 4 | `omhl list --type guideline` |
+| planner | 4 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
 | planner | 4 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
 | planner | 4 | `omhl list --type work-item` |
 | security-reviewer | 9 | `omhl list --type decision --where work_item=work-items.<id>` |
 | security-reviewer | 9 | `omhl list --type divergence --where work_item=work-items.<id> --where resolution=open` |
-| security-reviewer | 9 | `omhl list --type guideline` |
+| security-reviewer | 9 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
 | security-reviewer | 9 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
 | session | review 2 | `omhl list` |
 | session | plan-consensus 5, review 6 | `omhl list --type decision --where work_item=work-items.<id>` |
@@ -42,8 +43,10 @@
 | session | review 6 | `omhl list --type premise --where work_item=work-items.<id> --format json` |
 | session | interview 3, plan-consensus 2, review 4 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
 | verifier | 9 | `omhl list --type divergence --where work_item=work-items.<id> --where resolution=open` |
-| verifier | 8, 9 | `omhl list --type guideline` |
+| verifier | 8, 9 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
 | verifier | 9 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
+
+Rows that **apply directives** use `--where force=in-force --where transposition=not-transposed` so session context and agent reads match only guidelines still in force and not yet moved into the harness. The architect also runs `omhl list --type guideline --where force=in-force` when choosing `rests-on` anchors, because partially or fully transposed guidelines remain valid anchors.
 
 ## When to use
 

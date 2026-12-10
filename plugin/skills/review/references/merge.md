@@ -61,9 +61,9 @@ The order is fixed, and each step refuses the command without running the next o
 2. `head`: the local `HEAD` must be the head commit of the pull request.
 3. `base`: the base of the pull request must be the declared `branch.integration` or, without it, the default branch of the provider.
 4. `checks`: the `before-merge` checks run in process, as in `omhl check run --event before-merge`.
-5. `ci`: the CI of the commit is read and attested as `checks.ci-green-before-merge` at `HEAD` (`passed`, or `passed_with_warning` with no CI seen and `provider.require_ci` off, or with a red check passed by `--force`).
-6. `gate`: the delivery gate, as in `omhl close`.
-7. `merge`: `gh pr merge <n> --match-head-commit <sha>` with the strategy flag, then the pull request is read again.
+5. `ci`: the CI of the commit is read and its outcome kept for step 7 (`passed`, or `passed_with_warning` with no CI seen and `provider.require_ci` off, or with a red check passed by `--force`). Nothing is attested yet.
+6. `gate`: the delivery gate, as in `omhl close`, counting the CI outcome of step 5.
+7. `merge`: a pull request with auto-merge on stops the command here, with the merge pending. Otherwise the outcome of step 5 is attested as `checks.ci-green-before-merge` at `HEAD`, so a command refused before this point leaves no CI attestation; then `gh pr merge <n> --match-head-commit <sha>` runs with the strategy flag and the pull request is read again.
 8. `close`: the work item closes and the `pull-request` node (`work-items.<work-item>.github-<number>`) is recorded in the same write.
 9. `tidy`: after the close, the clone is tidied without forcing anything, in four stages, each `done`, `skipped` with the reason, `not-needed`, or `failed` with the reason:
    - `worktree`: the worktree of the branch, found by `git worktree list --porcelain` wherever it is, is removed with `git worktree remove` (never `--force`); a dirty worktree (up to 20 lines of `git status --porcelain`) or a locked one (with the lock reason) stays, and you ask the user what to do with what is left; a stale entry is cleaned by `git worktree prune`, which covers the whole repository: it also drops the administrative files of any other unlocked worktree whose folder is missing (its commits and branch stay), so lock a worktree that lives on a removable disk; the main worktree is never removed. The files git ignores go away with the folder without asking.
@@ -105,6 +105,8 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`, the hint a
 - `merge-pending` (exit 1): the merge is pending (merge queue or auto-merge); `context.state` is `open` and the work item stays open. Run the command again after the merge.
 - `pull-request-record-exists` (exit 1): a node already has the computed id of the pull request record. Nothing is overwritten; ask the owner.
 - `merge-through-omhl` (hook denial, not an exit code): with the integration on, the `command-guard` hook denies `gh pr merge` in Bash and the `mcp-merge-guard` hook denies the MCP merge tool when the target is this project's repository, is missing, does not read as `-R/--repo [HOST/]OWNER/REPO` or `https://HOST/OWNER/REPO/pull/N`, or origin cannot be read; the merge of another repository's pull request and `gh pr merge --help` pass. Run `omhl merge <work-item> [--squash|--rebase]`; the owner can still merge on GitHub.
+- `adjustment-commit-missing` (exit 1): a harness adjustment of the work item has no `commit`. Revise the adjustment with the commit that made it, then run the close step again.
+- `adjustment-commit-not-ancestor` (exit 1): a harness adjustment commit is not an ancestor of the closing `HEAD`. Pin a commit of this delivery, or close the work item with `--abandon`.
 
 ## Examples
 

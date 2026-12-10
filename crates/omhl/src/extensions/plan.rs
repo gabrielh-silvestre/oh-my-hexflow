@@ -2,12 +2,13 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::model::{Extension, ExtensionIssue};
+use super::model::{Extension, ExtensionIssue, ExtensionKind};
+use crate::guideline_axes::{FORCE_RETIRED, force_of};
 
 pub(crate) const LOADER_CLIENT: &str = "loader";
 const CHECK_TYPE: &str = "check";
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExistingNode {
     pub id: String,
     pub type_name: String,
@@ -86,6 +87,13 @@ struct Context<'a> {
 }
 
 pub fn plan(input: &PlanInput) -> Result<Plan, Vec<ExtensionIssue>> {
+    plan_with_loader_guideline_ids(input, None)
+}
+
+pub fn plan_with_loader_guideline_ids(
+    input: &PlanInput,
+    loader_guideline_ids: Option<&HashSet<String>>,
+) -> Result<Plan, Vec<ExtensionIssue>> {
     let mut extensions: Vec<&Extension> = input.extensions.iter().collect();
     extensions.sort_by(|a, b| a.id.cmp(&b.id));
     let nodes: HashMap<&str, &ExistingNode> = input
@@ -113,7 +121,11 @@ pub fn plan(input: &PlanInput) -> Result<Plan, Vec<ExtensionIssue>> {
     };
 
     plan_relations(&extensions, &context, &mut plan)?;
-    plan.orphans = orphan_nodes(input.existing_nodes, &context.declared);
+    plan.orphans = orphan_nodes(
+        input.existing_nodes,
+        &context.declared,
+        loader_guideline_ids,
+    );
     plan.orphan_relations = orphan_relations(&extensions, input.existing_relations);
     plan.warnings
         .sort_by(|a, b| (&a.path, &a.message).cmp(&(&b.path, &b.message)));
@@ -129,23 +141,65 @@ fn plan_node(extension: &Extension, existing: Option<&ExistingNode>, plan: &mut 
             data: extension.data.clone(),
             path: extension.path.clone(),
         }),
-        Some(node) if node.retired => {
+        Some(node) if node.retired || guideline_force_retired(node) => {
             plan.skipped.push(Skipped {
                 id,
                 code: "extension-retired",
             });
             return true;
         }
-        Some(node) if node.data == extension.data => plan.unchanged.push(id),
-        Some(node) => plan.changes.push(PlannedChange::ReviseNode {
-            id,
-            type_name: extension.kind.type_name().to_owned(),
-            data: extension.data.clone(),
-            base: node.record_id.clone(),
-            path: extension.path.clone(),
-        }),
+        Some(node) => {
+            let mut data = extension.data.clone();
+            if extension.kind == ExtensionKind::Guideline {
+                preserve_guideline_axes(&mut data, &node.data);
+            }
+            if data == node.data {
+                plan.unchanged.push(id);
+            } else {
+                plan.changes.push(PlannedChange::ReviseNode {
+                    id,
+                    type_name: extension.kind.type_name().to_owned(),
+                    data,
+                    base: node.record_id.clone(),
+                    path: extension.path.clone(),
+                });
+            }
+        }
     }
     false
+}
+
+fn orphan_candidate(node: &ExistingNode, loader_guideline_ids: Option<&HashSet<String>>) -> bool {
+    match node.type_name.as_str() {
+        CHECK_TYPE => node.author_client == LOADER_CLIENT,
+        kind if kind == ExtensionKind::Guideline.type_name() => {
+            force_of(&node.data) != FORCE_RETIRED
+                && loader_guideline_ids
+                    .map(|ids| ids.contains(&node.id))
+                    .unwrap_or(node.author_client == LOADER_CLIENT)
+        }
+        _ => false,
+    }
+}
+
+fn guideline_force_retired(node: &ExistingNode) -> bool {
+    node.type_name == ExtensionKind::Guideline.type_name() && force_of(&node.data) == FORCE_RETIRED
+}
+
+fn preserve_guideline_axes(data: &mut Value, stored: &Value) {
+    let Some(obj) = data.as_object_mut() else {
+        return;
+    };
+    for key in ["force", "transposition", "transposition_confirmed_by"] {
+        match stored.get(key) {
+            Some(value) => {
+                obj.insert(key.to_owned(), value.clone());
+            }
+            None => {
+                obj.remove(key);
+            }
+        }
+    }
 }
 
 fn resolve_target(id: &str, context: &Context) -> Target {
@@ -246,11 +300,15 @@ fn relation_pairs(relations: &[ExistingRelation], retired: bool) -> HashSet<(&st
         .collect()
 }
 
-fn orphan_nodes(nodes: &[ExistingNode], declared: &HashMap<&str, bool>) -> Vec<String> {
+fn orphan_nodes(
+    nodes: &[ExistingNode],
+    declared: &HashMap<&str, bool>,
+    loader_guideline_ids: Option<&HashSet<String>>,
+) -> Vec<String> {
     let mut orphans: Vec<String> = nodes
         .iter()
-        .filter(|node| !node.retired && node.author_client == LOADER_CLIENT)
-        .filter(|node| !declared.contains_key(node.id.as_str()))
+        .filter(|node| !node.retired && !declared.contains_key(node.id.as_str()))
+        .filter(|node| orphan_candidate(node, loader_guideline_ids))
         .map(|node| node.id.clone())
         .collect();
     orphans.sort();

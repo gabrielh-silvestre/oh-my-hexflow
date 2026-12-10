@@ -46,7 +46,7 @@ With `--format json` it is a JSON line with three fields:
 
 Closing a work item that was already merged:
 
-- A merged work item never closes with `--abandon`, unless the merge is one `--failed-delivery` does not cover. It closes with `--failed-delivery --note`, with the owner's literal phrase in the `--note`.
+- A merged work item closes with `--failed-delivery --note`, with the owner's literal phrase in the `--note`. `--abandon` accepts it too: the command does not check whether the branch was merged, and it is the deliberate way to end a work item whose branch was merged but whose delivery still did not happen.
 - The limit: `--failed-delivery` does not cover squash or rebase merges or a project without `branch.integration`. There the owner uses `--abandon`, and the `--reason` says how the merge happened.
 - The retro is required only after `--failed-delivery`: propose one improvement per item, and one improvement per failed `refuse` question saying how it got past the brake before the merge, as in [fechamento.md](fechamento.md). `--abandon` has no required retro.
 
@@ -70,6 +70,8 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `invalid-workflow-config` (exit 1): the `.omhl/workflow.toml` of the main directory is not accepted. `close` refuses before it evaluates the gate and before it records anything, with a retro or without one, and the error never turns a native check on or off. Two paths do not refuse: `--abandon`, and the repair pull request (`--base` naming a diff that only fixes the file). Fix the file; `omhl load --dry-run` details it.
 - `main-dir-unknown` (exit 1): the main directory could not be resolved from this checkout. Check the repository.
 - `gate-inconsistent` (exit 1): another write reached the database while the gate was reading it, so the answer would mix two states. Run the command again.
+- `adjustment-commit-missing` (exit 1): a harness adjustment of the work item has no `commit`. Revise the adjustment with the commit that made it, then close again.
+- `adjustment-commit-not-ancestor` (exit 1): a harness adjustment commit is not an ancestor of the closing `HEAD`. Pin a commit of this delivery, or close with `--abandon`.
 
 ## Examples
 

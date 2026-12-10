@@ -102,8 +102,8 @@ O `support/` tem lugar diferente em cada crate. No `hexlog` fica dentro de `inte
 
 O merge é bloqueado em camadas (decisão `perf2-bloqueio-camada-dupla`):
 
-1. O ruleset `main` do GitHub exige o check `ci` do app do GitHub Actions (`integration_id` 15368) e proíbe deletar a `main` ou reescrevê-la com force-push. O papel admin só contorna as regras no merge de um PR, marcando o bypass de forma explícita (`bypass_mode: pull_request`); um push direto na `main` fica bloqueado para todos.
-2. Com `[provider]` ligado, o `omhl merge` grava a attestation de `checks.ci-green-before-merge`, e o agente não a grava. A attestation manual vale só no merge feito pelo dono no GitHub ou num projeto sem `[provider]`, e cita a execução do CI do mesmo commit. Selecione a execução com `gh run list --workflow ci.yml --branch <branch> --event pull_request --limit 1 --json databaseId,headSha,conclusion,url`. Exija `conclusion` igual a `success` e `headSha` igual a `git rev-parse HEAD`, e grave os dois na nota: `omhl attest checks.ci-green-before-merge work-items.<id> --outcome passed --note "<url> <headSha>"`. Depois de um rebase (por exemplo, no merge de pilha do `gh stack`), o SHA muda: espere o CI novo e ateste de novo.
+1. Os rulesets `main` e `develop` do GitHub exigem os statuses `style`, `compile` e `unit` do workflow `ci`, do app do GitHub Actions (`integration_id` 15368); os jobs `integration`, `e2e` e `doctest` rodam em todo PR sem bloquear o merge no GitHub, e o `omhl merge` espera todos verdes. Os rulesets também proíbem deletar a branch protegida ou reescrevê-la com force-push. O papel admin só contorna as regras no merge de um PR, marcando o bypass de forma explícita (`bypass_mode: pull_request`); um push direto na `main` ou na `develop` fica bloqueado para todos.
+2. Com `[provider]` ligado, o `omhl merge` grava a attestation de `checks.ci-green-before-merge`, e o agente não a grava. A attestation manual vale só no merge feito pelo dono no GitHub ou num projeto sem `[provider]`, e cita a execução do CI do mesmo commit (os seis jobs do workflow `ci` verdes). Selecione a execução com `gh run list --workflow ci.yml --branch <branch> --event pull_request --limit 1 --json databaseId,headSha,conclusion,url`. Exija `conclusion` igual a `success` e `headSha` igual a `git rev-parse HEAD`, e grave os dois na nota: `omhl attest checks.ci-green-before-merge work-items.<id> --outcome passed --note "<url> <headSha>"`. Depois de um rebase (por exemplo, no merge de pilha do `gh stack`), o SHA muda: espere o CI novo e ateste de novo.
 
 Se o `proptest` gravar uma semente nova em `crates/hexlog/tests/proptest-regressions/chain_properties.txt` (arquivo rastreado) numa rodada local, restaure o arquivo antes do commit.
 
@@ -115,23 +115,19 @@ O `test-suite` é exceção à regra fria (decisão `perf2-timeout-secs-incremen
 
 O `docs/mechanical-gates.md` descreve o [programa gravado na attestation](docs/mechanical-gates.md#o-programa-gravado-na-attestation). Aqui o nome engana: `cargo` é um link para `rustup`, e o `rustup` decide o que roda pelo nome com que foi chamado. Gravar o destino do link e o sha256 juntos, como campo novo da attestation, é um follow-up.
 
-## Worktrunk neste repositório
+## Worktrees neste repositório
 
-O plugin não usa o Worktrunk: ele ensina `git worktree add -b` e `git switch -c`. Este repositório mantém uma configuração própria do Worktrunk em [`.config/wt.toml`](.config/wt.toml), que é a fonte dos comandos.
-
-- O `pre-switch` roda o portão antes de a branch e a worktree existirem num `wt switch -c`; uma saída não zero aborta. O `post-start` chama `omhl hook branch-created --branch {{ branch }}` em segundo plano, quando a worktree nasce. O `{{ branch }}` vai sem aspas (o `wt` já o escapa) e o `case` libera `develop` e `main`.
-- O `wt` guarda a aprovação de um comando de projeto pelo texto exato do comando. Depois de mudar qualquer comando do `.config/wt.toml`, o dono roda `wt config approvals add` e confere com `wt config approvals list`; sem a aprovação e sem terminal, todo `wt switch` aborta com `Cannot prompt for approval`. O agente nunca usa `-y` nem `--no-hooks` para contornar isso: ele para e pede ao dono.
-- `wt switch -c` parte da branch padrão; para partir da `develop`, passe `--base develop`.
+Crie a worktree de um work item de dentro do Claude Code, com o comando do [AGENTS.md](AGENTS.md). O portão de criação (`[creation_gate]`) só age sobre o comando que o Claude Code roda pelo `Bash`. Num terminal comum a branch nasce sem passar por ele e só recebe a marca de nascimento depois, no hook `session-start`.
 
 ## Release
 
 Quem instala o plugin sem fixar ref recebe a `develop`, então um hook novo chega no merge do PR na `develop`, antes do binário que o atende. Essa janela, do merge do PR até a release, é aceita pelo dono. Com o binário anterior, o `omhl-hook.sh` converte o subcomando desconhecido em saída 2 no `mcp-merge-guard` (o merge pelo MCP é negado) e em saída 1 nos outros hooks (erro de hook sem bloqueio). O wrapper não trata o subcomando desconhecido como sucesso, porque isso abriria a guarda de merge; um teste de `crates/omhl/tests/integration/plugin.rs` fixa essas saídas. A release segue esta ordem:
 
 1. O dono faz o merge da `develop` na `main` pela página do PR no GitHub, com merge commit. O `omhl merge` e o agente não fazem esse merge.
-2. Com o CI verde no merge commit da `main`, o dono cria a tag `v<versão>` do `Cargo.toml` nesse commit, e o `release.yml` publica o binário e o `.sha256`.
+2. Depois do merge na `main`, o `release.yml` espera o `ci` verde nesse merge commit; se a versão do `Cargo.toml` ainda não tem tag `v<versão>` no remoto, o workflow cria a tag e publica o binário e o `.sha256`. Se essa versão já tem tag e release publicada, o workflow não faz nada. Se a publicação falhou depois da tag, reexecute a execução falha do `release.yml` no mesmo commit.
 3. O dono confere a publicação em `https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/download/v<versão>/`, o endereço da versão exata. Nunca use `releases/latest/download/` como prova: se o `release.yml` falhar, o `latest` responde com a release anterior e a conferência passa sem o binário novo.
 
-Quem segue a `main` aceita a janela entre o merge e a publicação do binário, a mesma que quem segue a `develop` já aceita. Em troca, a tag no merge commit garante que o binário publicado é exatamente o que está na `main`.
+Quem segue a `main` aceita a janela entre o merge e a publicação do binário, a mesma que quem segue a `develop` já aceita.
 
 O [aviso de atualização do README](README.md#avisos-de-atualização) diz a quem atualiza que instale o binário antes de atualizar o plugin.
 

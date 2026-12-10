@@ -11,14 +11,14 @@ use ::omhl::app::error::AppError;
 use ::omhl::app::retry::RetryPolicy;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::probe::{NativeResolver, ProbeOutcome, TreeSource};
-use hexlog::{RelationQuery, Snapshot, SnapshotKind};
+use hexlog::{AppendItem, AppendRequest, Author, RelationQuery, Snapshot, SnapshotKind};
 use serde_json::{Value, json};
 
 use super::ext::ExtTree;
 use super::git::publish_origin_main;
 use super::omhl::acme;
 use super::raw::RawHarness;
-use super::{FakeNative, FakeProbe, rty, snap};
+use super::{EmptyNative, FakeNative, FakeProbe, rty, snap};
 
 /// Prefixo dos slugs de `guideline_retire_refusals`: um teste que o ache numa recusa viu o slug ecoado.
 pub const RETIRE_SLUG_MARK: &str = "zq-";
@@ -97,6 +97,27 @@ impl AppFixture {
         self.run(&Caller::cli(), &Action::Load { dry_run })
     }
 
+    /// Grava no banco sem a guarda do `omhl append` (estado de arrange catalog-valid).
+    pub fn forge(&self, author: Author, items: Vec<AppendItem>) {
+        let deps = hexlog::Deps {
+            clock: &self.raw.clock,
+            ids: &self.raw.ids,
+            catalog: ::omhl::graphs::catalog().expect("the embedded catalogs build"),
+            native: &EmptyNative,
+        };
+        let mut hexlog =
+            hexlog::Hexlog::open(&self.raw.config(), deps).expect("the database opens");
+        hexlog.ensure_tenant(&acme()).expect("the tenant exists");
+        hexlog
+            .append(&AppendRequest {
+                tenant: acme(),
+                author,
+                key: None,
+                items,
+            })
+            .expect("the forged append is accepted");
+    }
+
     pub fn project(&self) -> Result<Value, Value> {
         self.run(&Caller::cli(), &Action::Project)
     }
@@ -170,7 +191,7 @@ impl AppFixture {
     }
 
     /// Provoca as cinco recusas do comando `guideline retire`, nesta ordem: `guideline-not-found`,
-    /// `guideline-not-orphaned`, `successor-not-current`, `successor-is-self` e `supersedes-cycle`.
+    /// `guideline-retired`, `successor-not-current`, `successor-is-self` e `supersedes-cycle`.
     /// Devolve o JSON de cada erro; os slugs levam `RETIRE_SLUG_MARK`.
     pub fn guideline_retire_refusals(&self) -> Vec<Value> {
         let [old, new, mid, live] = ["zq-old", "zq-new", "zq-mid", "zq-live"];
@@ -184,7 +205,9 @@ impl AppFixture {
         self.publish_origin_main();
         let id = |slug: &str| format!("guidelines.{slug}");
         let not_found = self.guideline_retire(&id("zq-ghost"), None);
-        let not_orphaned = self.guideline_retire(&id(live), None);
+        self.guideline_retire(&id(live), None)
+            .expect("the first retire on the live guideline succeeds");
+        let already_retired = self.guideline_retire(&id(live), None);
         let successor_missing = self.guideline_retire(&id(old), Some(&id("zq-ghost")));
         let successor_self = self.guideline_retire(&id(old), Some(&id(old)));
         self.append_supersedes(&id(old), &id(mid))
@@ -195,7 +218,7 @@ impl AppFixture {
 
         [
             not_found,
-            not_orphaned,
+            already_retired,
             successor_missing,
             successor_self,
             cycle,

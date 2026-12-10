@@ -1601,3 +1601,127 @@ mod integrations {
         assert_eq!(leaked, Vec::<String>::new());
     }
 }
+
+// Valor de uma chave de `[tests]`: validador com vários ramos
+
+fn test_rule(value: &toml::Value) -> Result<super::TestRule, String> {
+    super::parse_test_rule("e2e", value)
+}
+
+fn test_rule_refusal(value: &toml::Value) -> String {
+    test_rule(value).expect_err("the test rule value is refused")
+}
+
+#[test]
+fn it_should_read_native_as_the_native_rule() {
+    let value = toml::Value::from("native");
+
+    let rule = test_rule(&value);
+
+    assert_eq!(rule, Ok(super::TestRule::Native));
+}
+
+#[test]
+fn it_should_read_off_as_the_rule_turned_off() {
+    let value = toml::Value::from("off");
+
+    let rule = test_rule(&value);
+
+    assert_eq!(rule, Ok(super::TestRule::Off));
+}
+
+#[test]
+fn it_should_keep_a_path_inside_the_repository_as_written() {
+    let value = toml::Value::from(".omhl/tests/e2e.md");
+
+    let rule = test_rule(&value);
+
+    assert_eq!(
+        rule,
+        Ok(super::TestRule::Project(".omhl/tests/e2e.md".to_owned()))
+    );
+}
+
+#[test]
+fn it_should_refuse_a_path_that_climbs_out_of_the_repository() {
+    let value = toml::Value::from("../outside.md");
+
+    let reason = test_rule_refusal(&value);
+
+    assert_eq!(
+        reason,
+        "tests.e2e: ../outside.md must be a relative path inside the repository, without .."
+    );
+}
+
+#[test]
+fn it_should_refuse_a_rooted_path() {
+    let value = toml::Value::from("/etc/rules.md");
+
+    let reason = test_rule_refusal(&value);
+
+    assert_eq!(
+        reason,
+        "tests.e2e: /etc/rules.md must be a relative path inside the repository, without .."
+    );
+}
+
+#[test]
+fn it_should_refuse_an_empty_path() {
+    let value = toml::Value::from("");
+
+    let reason = test_rule_refusal(&value);
+
+    assert_eq!(
+        reason,
+        "tests.e2e: the path is empty; use \"native\", \"off\" or a file inside the repository"
+    );
+}
+
+#[test]
+fn it_should_refuse_a_value_that_is_not_a_string() {
+    let value = toml::Value::from(true);
+
+    let reason = test_rule_refusal(&value);
+
+    assert_eq!(
+        reason,
+        "tests.e2e must be \"native\", \"off\" or a path to a file inside the repository"
+    );
+}
+
+#[test]
+fn it_should_refuse_a_path_into_the_git_folder() {
+    let value = toml::Value::from(".git/config");
+
+    let reason = test_rule_refusal(&value);
+
+    assert_eq!(
+        reason,
+        "tests.e2e: .git/config must not point inside a .git folder"
+    );
+}
+
+#[test]
+fn it_should_refuse_a_path_into_a_nested_git_folder() {
+    let value = toml::Value::from("vendor/lib/.git/config");
+
+    let reason = test_rule_refusal(&value);
+
+    assert_eq!(
+        reason,
+        "tests.e2e: vendor/lib/.git/config must not point inside a .git folder"
+    );
+}
+
+#[test]
+fn it_should_refuse_a_git_folder_written_in_another_case() {
+    let value = toml::Value::from(".GIT/config");
+
+    let reason = test_rule_refusal(&value);
+
+    assert_eq!(
+        reason,
+        "tests.e2e: .GIT/config must not point inside a .git folder"
+    );
+}

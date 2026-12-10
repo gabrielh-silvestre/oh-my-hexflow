@@ -1,3 +1,4 @@
+mod adjustments;
 mod agent_role;
 mod attest;
 mod byproduct_prune;
@@ -19,6 +20,7 @@ mod report;
 mod report_sessions;
 mod spec;
 mod spec_facts;
+mod test_rules;
 mod tidy;
 mod wire;
 mod work_item;
@@ -46,7 +48,8 @@ pub use self::edge_hooks::{
     BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
     branch_birth, command_guard, merge_tool_guard, write_tool_warning,
 };
-pub use self::engine::{DEFAULT_PAGE_LIMIT, NOTE_TEXT_MAX, page_max};
+pub use self::engine::{NOTE_TEXT_MAX, page_max};
+pub const DEFAULT_PAGE_LIMIT: u32 = read::PAGE_LIMIT;
 pub use self::language::{
     LanguageRungs, language_line, resolve_language, settings_language, user_settings_language,
 };
@@ -55,6 +58,7 @@ pub use self::merge::MERGE_CODES;
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,
 };
+pub use self::test_rules::{TEST_ROLE_NAMES, test_rule_parts};
 pub use crate::guard::{WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX};
 pub use crate::ports::process::ProcessRunner;
 pub use crate::provider::Strategy;
@@ -116,7 +120,9 @@ impl<'d> App<'d> {
     }
 
     pub fn with_project_root(mut self, root: impl Into<PathBuf>) -> App<'d> {
-        self.engine.project_root = Some(root.into());
+        let root = root.into();
+        self.engine.omhl.set_project_root(root.clone());
+        self.engine.project_root = Some(root);
         self
     }
 

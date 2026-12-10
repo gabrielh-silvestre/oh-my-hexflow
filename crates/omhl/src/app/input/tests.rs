@@ -1,4 +1,4 @@
-use crate::app::input::parse_json_text;
+use crate::app::input::{parse_json_text, read_json_input};
 
 // Entrada
 
@@ -44,4 +44,21 @@ fn it_should_report_the_position_of_invalid_json_without_echoing_the_input() {
         error.message()
     );
     assert!(!error.to_json().to_string().contains("SENTINEL_VALUE"));
+}
+
+struct FailingReader;
+
+impl std::io::Read for FailingReader {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("read failed"))
+    }
+}
+
+#[test]
+fn it_should_refuse_an_input_stream_that_fails_to_be_read() {
+    let mut reader = FailingReader;
+
+    let error = read_json_input(&mut reader).expect_err("the input is refused");
+
+    assert_eq!(error.code(), "input-unreadable");
 }

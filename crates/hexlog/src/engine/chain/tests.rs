@@ -184,20 +184,6 @@ fn it_should_refuse_an_integer_beyond_2_to_the_53_in_canonical() {
 }
 
 #[test]
-fn it_should_fail_the_fingerprint_for_an_integer_beyond_2_to_the_53() {
-    let mut item = node_minimal();
-    item.body = ItemBody::Node {
-        id: semantic("a.b"),
-        type_name: TypeName::parse("note").unwrap(),
-        data: json!({"n": 9_007_199_254_740_993_u64}),
-    };
-
-    let result = fingerprint(&[item]);
-
-    assert!(result.is_err());
-}
-
-#[test]
 fn it_should_give_the_same_fingerprint_to_one_and_one_point_zero() {
     let node_with = |data: Value| AppendItem {
         body: ItemBody::Node {
@@ -320,27 +306,72 @@ fn it_should_refuse_a_value_nested_beyond_the_canonical_stack_limit() {
 }
 
 #[test]
-fn it_should_fail_the_fingerprint_for_data_nested_beyond_126_levels_without_overflowing() {
-    let refuse_at = |depth| {
-        on_small_stack(move || {
+fn it_should_refuse_to_fingerprint_each_unsupported_value_with_its_code_and_reason() {
+    enum Input {
+        Nested(usize),
+        Value(Value),
+    }
+    struct Row {
+        case: &'static str,
+        input: Input,
+        expected: Result<(), Refusal>,
+    }
+    let rows = [
+        Row {
+            case: "fail_the_fingerprint_for_data_nested_beyond_126_levels_without_overflowing/at_126",
+            input: Input::Nested(126),
+            expected: Ok(()),
+        },
+        Row {
+            case: "fail_the_fingerprint_for_data_nested_beyond_126_levels_without_overflowing/at_127",
+            input: Input::Nested(127),
+            expected: Err((
+                ErrorCode::InvalidInput,
+                "max-depth-exceeded".to_owned(),
+                "/0/body/data".to_owned(),
+            )),
+        },
+        Row {
+            case: "fail_the_fingerprint_for_data_nested_beyond_126_levels_without_overflowing/at_5000",
+            input: Input::Nested(5_000),
+            expected: Err((
+                ErrorCode::InvalidInput,
+                "max-depth-exceeded".to_owned(),
+                "/0/body/data".to_owned(),
+            )),
+        },
+        Row {
+            case: "fail_the_fingerprint_for_an_integer_beyond_2_to_the_53",
+            input: Input::Value(json!({"n": 9_007_199_254_740_993_u64})),
+            expected: Err((
+                ErrorCode::InvalidInput,
+                "number-out-of-range".to_owned(),
+                String::new(),
+            )),
+        },
+    ];
+
+    for row in rows {
+        let actual = on_small_stack(move || {
+            let data = match row.input {
+                Input::Nested(depth) => nested(depth),
+                Input::Value(value) => value,
+            };
             let item = AppendItem {
                 body: ItemBody::Node {
                     id: semantic("a.b"),
                     type_name: TypeName::parse("note").unwrap(),
-                    data: nested(depth),
+                    data,
                 },
                 ..node_minimal()
             };
-            refusal(fingerprint(&[item]))
-        })
-    };
-    let expected = Some((
-        ErrorCode::InvalidInput,
-        "max-depth-exceeded".to_owned(),
-        "/0/body/data".to_owned(),
-    ));
+            fingerprint(&[item]).map(|_| ()).map_err(|error| {
+                assert_eq!(error.details.len(), 1);
+                let detail = &error.details[0];
+                (error.code, detail.code.clone(), detail.path.clone())
+            })
+        });
 
-    assert_eq!(refuse_at(126), None);
-    assert_eq!(refuse_at(127), expected);
-    assert_eq!(refuse_at(5_000), expected);
+        assert_eq!(actual, row.expected, "case {}", row.case);
+    }
 }
