@@ -150,10 +150,12 @@ fn it_should_not_say_in_the_readme_update_entry_that_abandon_refuses_a_failed_ga
 // Texto do close por código e a retro
 
 #[test]
-fn it_should_tell_close_to_resolve_each_warning_before_asking_the_owner() {
+fn it_should_tell_close_to_fix_only_real_causes_and_keep_open_warnings() {
     let text = page(&format!("{REVIEW}close.md"));
 
-    assert!(text.contains("try to resolve each warning"));
+    assert!(text.contains("Never change a record only to make a warning go away"));
+    assert!(text.contains("Leaving a warning open is a valid outcome"));
+    assert!(!text.contains("try to resolve each warning"));
 }
 
 #[test]
