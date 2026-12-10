@@ -2,7 +2,7 @@
 
 ## When to use
 
-To retire a repository guideline (`guideline`) by recording `force: retired` on its node. The command does not read the working tree or `origin/main`; retire when the owner agrees the TOML source should leave the graph. The retirement is definitive for all clones and branches, because the database is append-only: ask the human before you run it.
+To retire a repository guideline (`guideline`) by recording `force: retired` on its node. The node and its history stay in the graph. `omhl guideline retire` accepts any current `guidelines.*` node, including one that never had a TOML file. The command does not read the working tree or `origin/main`; retire when the owner agrees (remove or stop maintaining its `.omhl/guidelines/` source when there is one). The retirement is definitive for all clones and branches, because the database is append-only: ask the human before you run it.
 
 ## Inputs
 
@@ -19,7 +19,7 @@ Text on stdout, exit 0: `✔ guideline retire · retired <id>`, with `· superse
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). Each refusal carries the cause in `message` and the next step in `next_step` (in the text, the `Next:` line), without repeating the input value. A missing `<ID>` is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](errors.md).
 
-- `guideline-not-found` (exit 1): the id is not a current guideline of the repository (it does not exist, is not stored in `.omhl/guidelines/` or is of another type). Check the id.
+- `guideline-not-found` (exit 1): the id is not a current guideline of the repository (it does not exist or is of another type). Check the id.
 - `guideline-retired` (exit 1): the guideline is already retired. Nothing to do; `omhl get` shows it with `force` `retired`.
 - `successor-not-current` (exit 1): the id of `--by` is not a current guideline. Load the successor with `omhl load` first, or retire without `--by`.
 - `successor-is-self` (exit 1): `--by` is the retired guideline itself. Pass another, or retire without `--by`.
@@ -40,6 +40,8 @@ $ omhl guideline retire guidelines.brief
 2> Next: nothing to do; get shows it with force retired.
 # exit 1
 ```
+
+The `Next:` hint the command prints still mentions the TOML file.
 
 With `--format json` the successor appears as `null` when there is no `--by`:
 
