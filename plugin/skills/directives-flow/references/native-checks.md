@@ -11,7 +11,7 @@ The binary carries no native guideline: guidelines are project files in `.omhl/g
 | `checks.config-loosening-review` | `before-push` | Review the diff of `.omhl/workflow.toml` and `.omhl/checks/` for loosened brakes, as in [config-loosening-review.md](../../review/references/config-loosening-review.md) | `gate-delivery` and `close` ask for it when the pull request touches configuration |
 | `checks.verify-review-comment-anchoring` | `before-publishing-review-comments` | Compare path, line and side of each inline review comment with the diff of the head commit and post the approved text unchanged | Instruction only: no blocking, outside the gate |
 
-When both `checks.run-tests` and `checks.ci-green-before-merge` are on, `omhl render` prints `after: checks.run-tests` on the second. With only the second on, the line is not printed.
+When `checks.run-tests` is on without a declared command, `omhl render` prints `after: checks.run-tests` on `checks.ci-green-before-merge`. When `checks.run-tests` is off or declares its command, the line is not printed. `checks.run-tests` itself leaves the context when its command is declared; see [render.md](render.md) for the full rule.
 
 ## Turn them on
 

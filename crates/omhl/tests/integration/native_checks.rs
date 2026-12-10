@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 use support::checks::run_check_with_parent;
-use support::ext::write_check_file;
+use support::ext::{ExtTree, write_check_file};
 use support::forge::forge;
 use support::git::git_ok;
 use support::hook::{bash_call, json_line};
@@ -685,5 +685,84 @@ fn it_should_deny_byproduct_prune_to_an_agent_role_as_outside_its_matrix() {
                 "permissionDecisionReason": VERIFIER_DENIAL,
             }
         })
+    );
+}
+
+#[test]
+fn it_should_still_run_run_tests_and_a_project_check_stored_after_it() {
+    let dir = TempDir::new().expect("the marker directory is created");
+    let marker = dir.path().join("order.log");
+    let project = Project::with_workflow(Some(&run_tests_workflow("native", &marker)));
+    seed_work_item(&project, W1, "chore");
+    ExtTree::at(project.dir()).check(
+        "aaa",
+        &format!(
+            "blocking = true\nhow = \"run aaa\"\nafter = [\"checks.run-tests\"]\nrun = [\"sh\", \"-c\", \"echo aaa >> {}\"]\ntimeout_secs = 10\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n\n[when]\nevent = \"before-commit\"\n",
+            marker.display()
+        ),
+    );
+    git_ok(project.dir(), &["add", ".omhl/checks/aaa.toml"]);
+    git_ok(project.dir(), &["commit", "-q", "-m", "add aaa check"]);
+    let (load_code, _, load_err) = run_cli_at(project.dir(), project.xdg(), false, &["load"], "");
+    assert_eq!(load_code, ExitCode::SUCCESS, "stderr: {load_err}");
+    git_ok(project.dir(), &["switch", "-q", "-c", "chore/wi-w1__setup"]);
+
+    let (code, stdout, stderr) = run_check_with_parent(
+        project.dir(),
+        project.xdg(),
+        None,
+        None,
+        &[
+            "check",
+            "run",
+            "--event",
+            "before-commit",
+            "--format",
+            "json",
+        ],
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    let mut output = json_line(&stdout);
+    output["snapshot"] = json!("<snap>");
+    output["results"][0]["duration_ms"] = json!("<ms>");
+    output["results"][1]["duration_ms"] = json!("<ms>");
+    assert_eq!(
+        output,
+        json!({
+            "event": "before-commit",
+            "work_item": W1,
+            "snapshot": "<snap>",
+            "recorded": true,
+            "results": [
+                {
+                    "check": "checks.aaa",
+                    "outcome": "passed",
+                    "ok": true,
+                    "blocking": true,
+                    "exit_code": 0,
+                    "duration_ms": "<ms>",
+                    "timed_out": false,
+                    "truncated": false,
+                },
+                {
+                    "check": RUN_TESTS,
+                    "outcome": "passed",
+                    "ok": true,
+                    "blocking": true,
+                    "exit_code": 0,
+                    "duration_ms": "<ms>",
+                    "timed_out": false,
+                    "truncated": false,
+                },
+            ],
+            "blocked": [],
+            "checks_planned": 2,
+        })
+    );
+    assert_eq!(
+        fs::read_to_string(&marker).expect("the marker file is written"),
+        "aaa\nnative\n"
     );
 }

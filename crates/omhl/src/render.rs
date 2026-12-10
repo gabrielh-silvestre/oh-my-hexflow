@@ -5,6 +5,7 @@ use hexlog::{NodeView, SemanticId};
 use serde_json::Value;
 
 use crate::guideline_axes::visible_in_session;
+use crate::mechanical::is_mechanical;
 use crate::native::NativeBase;
 use crate::workflow::config::NativeConfig;
 use crate::workflow::gap::{is_confirmed_guideline, is_confirmed_premise};
@@ -50,7 +51,7 @@ pub fn render_with_loader_guidelines(
     let after: Vec<(SemanticId, SemanticId)> = input
         .after
         .iter()
-        .filter(|(_, to)| !is_disabled_native(input, to.as_str()))
+        .filter(|(_, to)| !context_omits_check(input, to.as_str()))
         .cloned()
         .collect();
     push_checks(&mut text, &mut cuts, input, &after);
@@ -115,6 +116,23 @@ fn is_disabled_native(input: &RenderInput<'_>, id: &str) -> bool {
     input.native.checks().iter().any(|check| check.id == id) && !input.enabled.checks.contains(id)
 }
 
+fn context_omits_check(input: &RenderInput<'_>, id: &str) -> bool {
+    if is_disabled_native(input, id) {
+        return true;
+    }
+    if input.native.checks().iter().any(|check| check.id == id)
+        && input.enabled.checks.contains(id)
+        && input.enabled.run.contains_key(id)
+    {
+        return true;
+    }
+    input
+        .checks
+        .iter()
+        .find(|node| node.id.as_str() == id)
+        .is_some_and(|node| is_mechanical(&node.data))
+}
+
 fn push_checks(
     text: &mut String,
     cuts: &mut Vec<usize>,
@@ -124,7 +142,7 @@ fn push_checks(
     begin_unit(text);
     text.push_str("## Checks\n");
     for check in input.native.checks() {
-        if is_disabled_native(input, check.id) {
+        if context_omits_check(input, check.id) {
             continue;
         }
         push_check_block(
@@ -137,7 +155,10 @@ fn push_checks(
         );
     }
     let cut_at = text.len();
-    let nodes = visible_sorted(input.checks);
+    let nodes: Vec<&NodeView> = visible_sorted(input.checks)
+        .into_iter()
+        .filter(|node| !context_omits_check(input, node.id.as_str()))
+        .collect();
     push_tenant_nodes(text, cuts, cut_at, &nodes, |text, node| {
         push_check(text, node, after);
     });

@@ -581,3 +581,96 @@ fn it_should_render_the_same_text_without_git_except_for_the_main_dir_unknown_li
     let line = warnings_in(&without_git)[0];
     assert_eq!(without_git.replacen(&format!("{line}\n"), "", 1), with_git);
 }
+
+#[test]
+fn it_should_omit_mechanical_project_checks_in_render_and_session_start() {
+    let project = Project::new("acme");
+    project.enable_natives(&[]);
+    ExtTree::at(project.dir())
+        .check("build", &check_file("style", "build", "exit 0"))
+        .check("lint", LINT_TOML);
+    support::git::commit_marker(project.dir());
+    let loaded = in_project(&project, &["load"]).run();
+    assert_eq!(loaded.code, Some(0), "stderr: {}", loaded.stderr);
+
+    let text_render = omhl(&["render"])
+        .cwd(project.dir())
+        .xdg(project.xdg())
+        .run();
+    let json_render = in_project(&project, &["render"]).run();
+    let context = session_context(&project);
+
+    assert_eq!(text_render.code, Some(0), "stderr: {}", text_render.stderr);
+    assert_eq!(json_render.code, Some(0), "stderr: {}", json_render.stderr);
+    let payload = json_line(&json_render.stdout);
+    assert_eq!(payload["omitted"], json!(0));
+    let rendered_text = payload["text"].as_str().expect("the render has a text");
+    assert_eq!(text_render.stdout, rendered_text);
+    assert_eq!(headers(rendered_text), [LINT], "{rendered_text}");
+    assert!(context.starts_with(rendered_text), "{context}");
+    assert!(!context.contains("checks.build"), "{context}");
+}
+
+#[test]
+fn it_should_omit_run_tests_and_its_after_line_in_render_and_session_start_when_command_is_in_force()
+ {
+    let project = Project::new("acme");
+    project.write_workflow(
+        "version = 1\n\n[native]\nchecks = [\"checks.run-tests\", \"checks.ci-green-before-merge\"]\n\n[native.run.\"checks.run-tests\"]\nrun = [\"sh\", \"-c\", \"exit 0\"]\ntimeout_secs = 60\n",
+    );
+    support::git::commit_marker(project.dir());
+
+    let text_render = omhl(&["render"])
+        .cwd(project.dir())
+        .xdg(project.xdg())
+        .run();
+    let json_render = in_project(&project, &["render"]).run();
+    let context = session_context(&project);
+
+    assert_eq!(text_render.code, Some(0), "stderr: {}", text_render.stderr);
+    assert_eq!(json_render.code, Some(0), "stderr: {}", json_render.stderr);
+    let payload = json_line(&json_render.stdout);
+    assert_eq!(payload["omitted"], json!(0));
+    let rendered_text = payload["text"].as_str().expect("the render has a text");
+    assert_eq!(text_render.stdout, rendered_text);
+    assert_eq!(
+        native_checks_in(rendered_text),
+        [CI_GREEN],
+        "{rendered_text}"
+    );
+    assert!(!rendered_text.contains(RUN_TESTS), "{rendered_text}");
+    assert!(!rendered_text.contains("- after:"), "{rendered_text}");
+    assert!(context.starts_with(rendered_text), "{context}");
+    assert!(!context.contains(RUN_TESTS), "{context}");
+}
+
+#[test]
+fn it_should_print_run_tests_when_its_command_is_only_in_the_git_index() {
+    let project = Project::new("acme");
+    project.write_workflow(
+        "version = 1\n\n[native]\nchecks = [\"checks.run-tests\", \"checks.ci-green-before-merge\"]\n\n[native.run.\"checks.run-tests\"]\nrun = [\"sh\", \"-c\", \"exit 0\"]\ntimeout_secs = 60\n",
+    );
+    support::git::commit_marker(project.dir());
+    git_ok(project.dir(), &["add", WORKFLOW]);
+    project.enable_natives(&[RUN_TESTS, CI_GREEN]);
+
+    for text in both_texts(&project) {
+        assert_eq!(native_checks_in(&text), [RUN_TESTS, CI_GREEN], "{text}");
+        assert!(
+            block(&text, CI_GREEN).contains(&"- after: checks.run-tests"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn it_should_warn_and_print_no_native_when_the_run_table_is_invalid() {
+    let project = repo_with_invalid(|dir| {
+        write_invalid(
+            dir,
+            "version = 1\n\n[native]\nchecks = [\"checks.run-tests\"]\n\n[native.run.\"checks.run-tests\"]\nrun = [\"sh\", \"-c\", \"exit 0\"]\n",
+        );
+    });
+
+    assert_not_accepted(&project);
+}
