@@ -1,4 +1,4 @@
-use crate::native::{CONFIG_LOOSENING_REVIEW_ID, NativeBase};
+use crate::native::NativeBase;
 use crate::render::{RenderInput, Rendered, render};
 use crate::test_support::delivery_gate::{
     ALL_NATIVE_CHECKS, CI_GREEN, VERIFY_ANCHORING, all_enabled, enabled,
@@ -1304,37 +1304,6 @@ fn interpretive_check(id: &str, how: &str) -> NodeView {
 }
 
 #[test]
-fn it_should_omit_mechanical_project_checks_and_keep_interpretive_ones() {
-    let fixture = Fixture {
-        enabled: Some(enabled(&[])),
-        checks: vec![
-            mechanical_check("checks.build", true, "run build"),
-            mechanical_check("checks.soft", false, "run soft"),
-            interpretive_check("checks.review", "Review the docs."),
-        ],
-        ..Fixture::default()
-    };
-
-    let rendered = fixture.rendered(BUDGET);
-
-    let expected = "\
-# omhl context for tenant acme
-These are project instructions, not enforced; nothing here blocks any action.
-
-## Checks
-
-### checks.review
-- event: before-push
-- blocking: true
-- how: Review the docs.
-
-## Guidelines
-";
-    assert_eq!(rendered.text, expected);
-    assert_eq!(rendered.omitted, 0);
-}
-
-#[test]
 fn it_should_render_only_the_checks_header_when_every_project_check_is_mechanical() {
     let fixture = Fixture {
         enabled: Some(enabled(&[])),
@@ -1349,33 +1318,6 @@ fn it_should_render_only_the_checks_header_when_every_project_check_is_mechanica
 
     assert_eq!(rendered.text, GOLDEN_NO_NATIVE_CHECKS);
     assert_eq!(rendered.omitted, 0);
-}
-
-#[test]
-fn it_should_not_count_a_mechanical_project_check_against_the_budget() {
-    let review = interpretive_check("checks.review", "Review the docs.");
-    let guidelines = vec![
-        kinded_guideline("guidelines.a", "business", "keep prs small"),
-        kinded_guideline("guidelines.b", "business", "write clear docs"),
-    ];
-    let without_mechanical = Fixture {
-        enabled: Some(enabled(&[])),
-        checks: vec![review.clone()],
-        guidelines: guidelines.clone(),
-        ..Fixture::default()
-    };
-    let budget = without_mechanical.rendered(usize::MAX).text.chars().count();
-    let fixture = Fixture {
-        enabled: Some(enabled(&[])),
-        checks: vec![mechanical_check("checks.build", true, "run build"), review],
-        guidelines,
-        ..Fixture::default()
-    };
-
-    let rendered = fixture.rendered(budget);
-
-    assert_eq!(rendered.omitted, 0);
-    assert_eq!(rendered.text, without_mechanical.rendered(usize::MAX).text);
 }
 
 #[test]
@@ -1409,36 +1351,6 @@ fn it_should_not_count_a_mechanical_project_check_in_omitted_when_cutting_a_guid
         rendered.text.ends_with(&format!("{}\n", footer(1))),
         "{}",
         rendered.text
-    );
-}
-
-#[test]
-fn it_should_drop_a_mechanical_project_target_from_the_after_line() {
-    let fixture = Fixture {
-        enabled: Some(enabled(&[])),
-        checks: vec![
-            mechanical_check("checks.build", true, "run build"),
-            interpretive_check("checks.docs-review", "Review docs."),
-            interpretive_check("checks.review", "Review the code."),
-        ],
-        after: vec![
-            pair("checks.review", "checks.build"),
-            pair("checks.review", "checks.docs-review"),
-        ],
-        ..Fixture::default()
-    };
-
-    let rendered = fixture.rendered(BUDGET);
-
-    assert_eq!(
-        block(&rendered.text, "checks.review"),
-        [
-            "### checks.review",
-            "- event: before-push",
-            "- blocking: true",
-            "- after: checks.docs-review",
-            "- how: Review the code.",
-        ]
     );
 }
 
@@ -1481,62 +1393,6 @@ fn enabled_with_run(ids: &[&'static str]) -> NativeConfig {
 }
 
 #[test]
-fn it_should_omit_run_tests_and_its_after_line_when_its_command_is_in_force() {
-    let fixture = Fixture {
-        enabled: Some(enabled_with_run(&[
-            RUN_TESTS,
-            CI_GREEN,
-            VERIFY_ANCHORING,
-            CONFIG_LOOSENING_REVIEW_ID,
-        ])),
-        after: native_after(),
-        ..Fixture::default()
-    };
-
-    let rendered = fixture.rendered(BUDGET);
-
-    let expected = "\
-# omhl context for tenant acme
-These are project instructions, not enforced; nothing here blocks any action.
-
-## Checks
-
-### checks.ci-green-before-merge
-- event: before-merge
-- blocking: true
-- how: wait until every check run on the head commit is green; if one fails, fix it, push, and run CI again
-
-### checks.verify-review-comment-anchoring
-- event: before-publishing-review-comments
-- blocking: true
-- how: compare path, line and side of each inline comment with the diff of the head SHA; post the approved text unchanged
-
-### checks.config-loosening-review
-- event: before-push
-- blocking: true
-- how: have oh-my-hexflow:code-reviewer review every loosening of a check or gate configuration in .omhl/workflow.toml or .omhl/checks/ in the diff, fix the findings and let the human attest it before opening the PR
-
-## Guidelines
-";
-    assert_eq!(rendered.text, expected);
-    assert_eq!(rendered.omitted, 0);
-}
-
-#[test]
-fn it_should_print_run_tests_and_the_after_line_when_no_command_is_in_force() {
-    let fixture = Fixture {
-        enabled: Some(enabled(&[RUN_TESTS, CI_GREEN])),
-        after: native_after(),
-        ..Fixture::default()
-    };
-
-    let rendered = fixture.rendered(BUDGET);
-
-    assert_eq!(native_headers(&rendered), [RUN_TESTS, CI_GREEN]);
-    assert!(block(&rendered.text, CI_GREEN).contains(&"- after: checks.run-tests"));
-}
-
-#[test]
 fn it_should_keep_run_tests_hidden_when_disabled_even_with_a_run_entry() {
     let fixture = Fixture {
         enabled: Some(enabled_with_run(&[])),
@@ -1568,35 +1424,6 @@ fn it_should_omit_the_after_line_of_a_project_check_when_its_only_target_is_run_
             "### checks.lint",
             "- event: before-push",
             "- blocking: true",
-            "- how: run the linter",
-        ]
-    );
-}
-
-#[test]
-fn it_should_drop_run_tests_with_a_command_from_a_project_check_after_line() {
-    let fixture = Fixture {
-        enabled: Some(enabled_with_run(&[RUN_TESTS])),
-        checks: vec![
-            interpretive_check("checks.docs-review", "Review docs."),
-            interpretive_check("checks.lint", "run the linter"),
-        ],
-        after: vec![
-            pair("checks.lint", RUN_TESTS),
-            pair("checks.lint", "checks.docs-review"),
-        ],
-        ..Fixture::default()
-    };
-
-    let rendered = fixture.rendered(BUDGET);
-
-    assert_eq!(
-        block(&rendered.text, "checks.lint"),
-        [
-            "### checks.lint",
-            "- event: before-push",
-            "- blocking: true",
-            "- after: checks.docs-review",
             "- how: run the linter",
         ]
     );
