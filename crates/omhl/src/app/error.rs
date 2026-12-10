@@ -1007,6 +1007,21 @@ pub(crate) struct CheckDetail {
     pub context: Option<Value>,
 }
 
+impl CheckDetail {
+    pub(crate) fn to_json(&self) -> Value {
+        let mut detail = json!({
+            "path": self.check,
+            "code": self.code,
+            "message": self.message,
+        });
+        if let Some(context) = &self.context {
+            detail["context"] = context.clone();
+        }
+
+        detail
+    }
+}
+
 fn item_index(path: &str) -> Option<usize> {
     path.strip_prefix("/items/")?
         .split('/')

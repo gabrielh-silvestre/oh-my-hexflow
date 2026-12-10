@@ -133,11 +133,18 @@ $ omhl check run --event before-push --format json
 # exit 1
 ```
 
-A **non-blocking** check that fails does **not** fail the command: it exits 0, and only the `ok: false` of the `results` item shows the failure. Read `results`, not just the exit code:
+A **non-blocking** check that fails does **not** fail the command: it exits 0, and the matching `results` item still has `ok: false`. When at least one non-blocking check failed, the success JSON also carries a top-level `failures` array (absent when none failed); each item is the same detail `checks-failed` would put in `details` for that check (`path`, `code`, `message` with the `non-blocking: ` prefix and the command to read the output, `context`). The default text prints those same detail lines after the result lines, then the usual closing. Read `results` and `failures`, not just the exit code:
 
 ```omhl-example fixture=soft-check
+$ omhl check run --event before-push
+✔ before-push · work-items.w1 · recorded (git-commit <snapshot>) · 1 planned
+  ✘ checks.soft failed 12ms (non-blocking, exit 1)
+  ✘ checks.soft · non-blocking · timeout 60s · exit 1 · 12ms
+    command: sh -c exit 1
+    how to read the output: omhl byproduct checks.soft work-items.w1 --tail 40
+Nothing blocked. Next: go on with the push.
 $ omhl check run --event before-push --format json
-{"blocked":[],"checks_planned":1,"event":"before-push","recorded":true,"results":[{"blocking":false,"check":"checks.soft","duration_ms":12,"exit_code":1,"ok":false,"outcome":"failed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
+{"blocked":[],"checks_planned":1,"event":"before-push","failures":[{"code":"failed","context":{"blocking":false,"duration_ms":12,"exit_code":1,"run":["sh","-c","exit 1"],"timed_out":false,"timeout_secs":60,"truncated":false},"message":"non-blocking: omhl byproduct checks.soft work-items.w1 --tail 40","path":"checks.soft"}],"recorded":true,"results":[{"blocking":false,"check":"checks.soft","duration_ms":12,"exit_code":1,"ok":false,"outcome":"failed","timed_out":false,"truncated":false}],"snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"}
 ```
 
 Refusal: a dirty tree in `before-push` (the fixture leaves the file `notes.txt` uncommitted). First the text, then the JSON:
