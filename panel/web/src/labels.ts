@@ -67,3 +67,24 @@ export function dbStatusBanner(status: DbStatus | string): string | null {
   };
   return map[status] ?? null;
 }
+
+const TIMELINE_VALUE_LABELS: Record<string, string> = {
+  "in-force": "em vigor",
+  retired: "retirada",
+  "not-transposed": "não transposta",
+  "partially-transposed": "parcialmente transposta",
+  transposed: "transposta",
+  tombstone: "marco de retirada",
+  "force-retired": "retirada forçada",
+  creation: "criação",
+  revision: "revisão",
+  retirement: "retirada",
+  added: "adicionado",
+};
+
+export function timelineEnumLabel(value: unknown): string {
+  if (typeof value === "string" && TIMELINE_VALUE_LABELS[value]) {
+    return TIMELINE_VALUE_LABELS[value];
+  }
+  return JSON.stringify(value);
+}

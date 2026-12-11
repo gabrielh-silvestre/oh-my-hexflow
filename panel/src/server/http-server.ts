@@ -151,8 +151,12 @@ export function createHttpServer(ctx: AppContext): http.Server {
           });
           return;
         }
-        const params = (body.params as Record<string, unknown>) ?? {};
-        const dispatched = await dispatchAction(ctx, name, actor, params);
+        const dispatched = await dispatchAction(
+          ctx,
+          name,
+          actor,
+          body.params === undefined ? {} : body.params,
+        );
         const result = dispatched.result;
         if ("error" in result) {
           const code = (result.error as { code: string }).code;

@@ -66,9 +66,16 @@ export type Counts = {
   provenanceUnavailable: number;
 };
 
+export type GlobalRefusal = {
+  refusalCode: string;
+  message: string;
+  issues: Array<{ path: string; code: string; message: string }>;
+};
+
 export type PanelConfig = {
   items: Item[];
   counts: Counts;
+  globalRefusal?: GlobalRefusal;
 };
 
 export type TimelineEntry = {

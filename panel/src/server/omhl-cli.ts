@@ -108,7 +108,29 @@ export async function runOmhlJson(
 
 function isListItemElement(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  return typeof (value as Record<string, unknown>).id === "string";
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string") return false;
+  const data = row.data;
+  if (
+    data !== undefined &&
+    (typeof data !== "object" || data === null || Array.isArray(data))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parseListCursor(cursor: unknown): number | null {
+  if (typeof cursor === "number") {
+    if (!Number.isInteger(cursor) || cursor < 0) return null;
+    return cursor;
+  }
+  if (typeof cursor === "string" && /^\d+$/.test(cursor)) {
+    const n = Number(cursor);
+    if (!Number.isSafeInteger(n)) return null;
+    return n;
+  }
+  return null;
 }
 
 function validateListPage(
@@ -122,9 +144,7 @@ function validateListPage(
   }
   const cursor = page.next_after_seq;
   if (cursor !== undefined && cursor !== null) {
-    if (typeof cursor !== "string" && typeof cursor !== "number") {
-      return false;
-    }
+    if (parseListCursor(cursor) === null) return false;
   }
   return true;
 }
@@ -169,10 +189,7 @@ function validateDryRun(data: unknown): boolean {
   return true;
 }
 
-function cursorStrictlyAfter(prev: string, next: string): boolean {
-  const pn = Number(prev);
-  const nn = Number(next);
-  if (!Number.isNaN(pn) && !Number.isNaN(nn)) return nn > pn;
+function cursorStrictlyAfter(prev: number, next: number): boolean {
   return next > prev;
 }
 
@@ -182,7 +199,7 @@ export async function listAllPages(
   copyPath: string,
 ): Promise<OmhlSuccess | OmhlFailure> {
   const nodes: unknown[] = [];
-  let after: string | undefined;
+  let after: number | undefined;
   let pages = 0;
   const maxPages = 500;
   for (;;) {
@@ -227,7 +244,14 @@ export async function listAllPages(
     if (data.next_after_seq === undefined || data.next_after_seq === null) {
       break;
     }
-    const next = String(data.next_after_seq);
+    const next = parseListCursor(data.next_after_seq);
+    if (next === null) {
+      return {
+        ok: false,
+        refusalCode: "cli-invalid-output",
+        message: "Malformed omhl list page",
+      };
+    }
     if (after !== undefined && !cursorStrictlyAfter(after, next)) {
       return {
         ok: false,

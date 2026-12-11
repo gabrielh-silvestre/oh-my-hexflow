@@ -26,7 +26,7 @@ export function createDisposableCopy(
 
   let tmpDir: string;
   try {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-"));
+    tmpDir = fs.mkdtempSync(path.join(tempRoot, "omhl-panel-"));
   } catch (e) {
     return {
       ok: false,

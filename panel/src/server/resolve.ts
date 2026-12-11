@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse } from "smol-toml";
 import { startupError } from "./log.ts";
-import { isPathOutsideRoots } from "./path-canonical.ts";
+import { canonicalPath, isPathOutsideRoots } from "./path-canonical.ts";
 
 export type ResolvedPaths = {
   projectRoot: string;
@@ -169,7 +169,7 @@ export function isOutsideRoots(
   effectiveDbPath: string,
   omhlDataRoot: string,
 ): boolean {
-  const dbDir = path.dirname(effectiveDbPath);
+  const dbDir = path.dirname(canonicalPath(effectiveDbPath));
   const roots = [projectRoot, dbDir, omhlDataRoot];
   return isPathOutsideRoots(tmpPath, roots);
 }

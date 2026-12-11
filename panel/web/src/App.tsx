@@ -14,6 +14,7 @@ import {
   filterOriginLabel,
   filterTypeLabel,
   originLabel,
+  timelineEnumLabel,
 } from "./labels.ts";
 
 const initialStore: ClientStoreState = {
@@ -54,6 +55,7 @@ export function App() {
   const uiOpenTimelineIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const agentInputRef = useRef<HTMLInputElement>(null);
+  const [uiTimelineOpen, setUiTimelineOpen] = useState(false);
 
   const applyTimelineResult = useCallback((r: unknown) => {
     if (r && typeof r === "object" && "error" in (r as object)) {
@@ -67,15 +69,24 @@ export function App() {
 
   const openTimelineFromUi = useCallback(
     (id: string) => {
+      setUiTimelineOpen(true);
       uiOpenTimelineIdRef.current = id;
+      const item = store.config?.items.find((i) => i.id === id);
+      if (item && !item.historyAvailable) {
+        timelinePairLoadedRef.current = `timeline:${id}`;
+        setTimeline({ historyUnavailable: true });
+        void postAction("open_timeline", { id });
+        return;
+      }
       void postAction("open_timeline", { id }).then((r) => {
         uiOpenTimelineIdRef.current = null;
         if (selectedIdRef.current !== id) return;
-        timelinePairLoadedRef.current = `timeline:${id}`;
+        const ver = store.state?.version ?? 0;
+        timelinePairLoadedRef.current = `timeline:${id}@${ver}`;
         applyTimelineResult(r);
       });
     },
-    [applyTimelineResult],
+    [applyTimelineResult, store.config?.items, store.state?.version],
   );
 
   const refreshHealth = useCallback(async () => {
@@ -105,11 +116,12 @@ export function App() {
         (status) => {
           if (!closed) setDbStatus(status);
         },
-        () => {
+        async () => {
           if (!closed) {
             setStore((s) => resetClientVersion(s));
             aguiAbort.current?.abort();
             aguiGeneration.current += 1;
+            await refreshHealth();
           }
         },
       );
@@ -130,20 +142,24 @@ export function App() {
     selectedIdRef.current = state?.selectedId ?? null;
   }, [state?.selectedId]);
 
+  const timelineViewActive =
+    state?.activeView === "timeline" ||
+    (uiTimelineOpen && !!state?.selectedId);
+
   useEffect(() => {
     if (!state || !config) {
       setTimeline(null);
       timelinePairLoadedRef.current = null;
       return;
     }
-    if (state.activeView !== "timeline" || !state.selectedId) {
+    if (!timelineViewActive || !state.selectedId) {
       setTimeline(null);
-      if (state.activeView !== "timeline") {
+      if (!timelineViewActive) {
         timelinePairLoadedRef.current = null;
       }
       return;
     }
-    const fetchKey = `timeline:${state.selectedId}`;
+    const fetchKey = `timeline:${state.selectedId}@${state.version}`;
     if (
       state.activeTimeline &&
       state.activeTimeline.id === state.selectedId
@@ -160,12 +176,13 @@ export function App() {
       timelinePairLoadedRef.current = fetchKey;
     }
   }, [
-    state?.activeView,
+    timelineViewActive,
     state?.selectedId,
     state?.activeTimeline,
     state?.version,
     config,
     applyTimelineResult,
+    state,
   ]);
 
   if (!state || !config) {
@@ -173,9 +190,7 @@ export function App() {
   }
 
   const errBanner = dbStatus !== "ok" ? dbStatusBanner(dbStatus) : null;
-  const globalProv = config.items.find(
-    (i) => i.provenanceUnavailable,
-  )?.provenanceUnavailable;
+  const globalProv = config.globalRefusal;
   const highlightCount = state.highlightedIds.length;
 
   const onFilterChange = (patch: Record<string, unknown>) => {
@@ -285,10 +300,24 @@ export function App() {
       )}
 
       <nav>
-        <button type="button" data-testid="nav-tab-config" onClick={() => onFilterChange({})}>
+        <button
+          type="button"
+          data-testid="nav-tab-config"
+          onClick={() => {
+            setUiTimelineOpen(false);
+            onFilterChange({});
+          }}
+        >
           Configuração
         </button>
-        <button type="button" data-testid="nav-tab-misaligned" onClick={onMisaligned}>
+        <button
+          type="button"
+          data-testid="nav-tab-misaligned"
+          onClick={() => {
+            setUiTimelineOpen(false);
+            onMisaligned();
+          }}
+        >
           Desalinhados
         </button>
         <button
@@ -391,9 +420,7 @@ export function App() {
 
       {selected && <ItemDetail item={selected} />}
 
-      {state.activeView === "timeline" && (
-        <TimelineView data={timeline} />
-      )}
+      {timelineViewActive && <TimelineView data={timeline} />}
 
       <aside data-testid="agent-sidebar">
         <div data-testid="agent-messages">
@@ -550,20 +577,25 @@ function TimelineView({ data }: { data: unknown }) {
       {(d.entries ?? []).map((e) => (
         <div key={e.seq} data-testid={`timeline-entry-${e.seq}`}>
           <div>
-            {e.at} — {e.author.agent} ({e.kind})
+            {e.at} — {e.author.agent} ({timelineEnumLabel(e.kind)})
           </div>
           <ul>
             {e.diff.map((diff) => (
               <li key={`${e.seq}-${diff.path}`}>
-                {diff.path}: {diff.op} {JSON.stringify(diff.before)} →{" "}
-                {JSON.stringify(diff.after)}
+                {diff.path}: {diff.op} {timelineEnumLabel(diff.before)} →{" "}
+                {timelineEnumLabel(diff.after)}
               </li>
             ))}
           </ul>
         </div>
       ))}
       <div data-testid="timeline-after-changes">
-        {JSON.stringify(d.afterChanges ?? [])}
+        {JSON.stringify(
+          (d.afterChanges ?? []).map((c) => ({
+            ...c,
+            kind: timelineEnumLabel(c.kind),
+          })),
+        )}
       </div>
     </div>
   );
@@ -578,7 +610,7 @@ function TimelineRetirementMeta({
 }) {
   return (
     <div data-testid="timeline-retirement-meta">
-      {retirementMode && <span>{retirementMode}</span>}
+      {retirementMode && <span>{timelineEnumLabel(retirementMode)}</span>}
       {supersededBy.length > 0 && (
         <span> Substituída por: {supersededBy.join(", ")}</span>
       )}

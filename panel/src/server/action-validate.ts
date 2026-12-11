@@ -106,6 +106,14 @@ export function actionExists(name: string): boolean {
   return name === "list_misaligned" || toolSchemas.has(name);
 }
 
+export function isActionParamsObject(
+  params: unknown,
+): params is Record<string, unknown> {
+  return (
+    typeof params === "object" && params !== null && !Array.isArray(params)
+  );
+}
+
 export function validateActionParams(
   name: string,
   params: Record<string, unknown>,

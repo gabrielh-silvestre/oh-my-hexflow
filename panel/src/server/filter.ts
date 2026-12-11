@@ -44,7 +44,11 @@ export function configForFilter(
   filter: PanelFilter,
 ): PanelConfig {
   const items = applyFilter(fullConfig.items, filter);
-  return { items, counts: computeCounts(items) };
+  return {
+    items,
+    counts: computeCounts(items),
+    globalRefusal: fullConfig.globalRefusal,
+  };
 }
 
 export function computeCounts(items: Item[]): PanelConfig["counts"] {

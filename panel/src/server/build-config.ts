@@ -152,8 +152,21 @@ export async function refreshConfig(
         },
       });
     }
+    const refusalMessage =
+      precheckStatus === "ok" ? "" : String(precheckStatus);
     return {
-      config: { items, counts: computeCounts(items) },
+      config: {
+        items,
+        counts: computeCounts(items),
+        globalRefusal:
+          refusalMessage === ""
+            ? undefined
+            : {
+                refusalCode: precheckStatus,
+                message: refusalMessage,
+                issues: [],
+              },
+      },
       dbStatus: precheckStatus,
     };
   }
@@ -271,7 +284,17 @@ export async function refreshConfig(
 
   items.sort((a, b) => a.id.localeCompare(b.id));
   return {
-    config: { items, counts: computeCounts(items) },
+    config: {
+      items,
+      counts: computeCounts(items),
+      globalRefusal: prov
+        ? {
+            refusalCode: prov.refusalCode,
+            message: prov.message,
+            issues: prov.issues,
+          }
+        : undefined,
+    },
     dbStatus: "ok",
   };
 }

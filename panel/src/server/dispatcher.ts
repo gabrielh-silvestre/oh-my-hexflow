@@ -9,7 +9,11 @@ import { logEvent } from "./log.ts";
 import { openTimeline } from "./timeline.ts";
 import type { SqliteContext } from "./sqlite.ts";
 import { nodeExistsInDb } from "./db-read.ts";
-import { validateActionParams, actionExists } from "./action-validate.ts";
+import {
+  validateActionParams,
+  actionExists,
+  isActionParamsObject,
+} from "./action-validate.ts";
 
 export type Actor = "ui" | "embedded-agent" | "mcp" | "test";
 
@@ -113,13 +117,21 @@ export async function dispatchAction(
   runtime: PanelRuntime,
   name: string,
   actor: Actor,
-  params: Record<string, unknown>,
+  params: unknown,
 ): Promise<DispatchResult> {
   if (!actionExists(name)) {
     return {
       result: {
         error: { code: "unknown-action", message: `Unknown action: ${name}` },
       },
+    };
+  }
+  if (!isActionParamsObject(params)) {
+    return {
+      result: invalidInput(`Invalid ${name} params`, {
+        expected: "object",
+        received: typeof params,
+      }),
     };
   }
   const validation = validateActionParams(name, params);
@@ -221,8 +233,6 @@ function planOpenItem(
   return { ok: true, nextState, payload: { item } };
 }
 
-const HISTORY_UNAVAILABLE_PAYLOAD = { historyUnavailable: true };
-
 function planOpenTimeline(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
@@ -236,17 +246,14 @@ function planOpenTimeline(
   }
   const item = runtime.fullConfig.items.find((i) => i.id === id);
   if (item && !item.historyAvailable) {
-    const timelineData = HISTORY_UNAVAILABLE_PAYLOAD;
-    const nextState: PanelState = {
-      ...stateWithoutTimeline(runtime.state),
-      selectedId: id,
-      activeView: "timeline",
-      activeTimeline: { id, data: timelineData },
-    };
     return {
-      ok: true,
-      nextState,
-      payload: { ...timelineData },
+      ok: false,
+      error: {
+        error: {
+          code: "history-unavailable",
+          message: "Histórico indisponível para itens só arquivo.",
+        },
+      },
     };
   }
   const inDb =
