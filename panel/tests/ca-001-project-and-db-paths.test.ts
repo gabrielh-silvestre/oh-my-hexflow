@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
-import { getHealth, isolatedEnv, panelArgs, spawnPanel, type PanelProcess } from "./helpers/panel.ts";
+import { getHealth, isolatedEnv, panelArgs, request, spawnPanel, type PanelProcess } from "./helpers/panel.ts";
+import { PANEL_DIR } from "./helpers/paths.ts";
 
 const TENANT = "panel-fixture";
 
@@ -146,5 +147,31 @@ describe("CA-001 project and database path resolution", () => {
     const started = await start(panelArgs({ projectDir: profileOf().projectDir }), relativeXdg).started;
 
     expect((await getHealth(started.port)).json()).toMatchObject({ dbPath: homePath, dbStatus: "ok" });
+  });
+
+  it("should refuse GET / when dist/index.html is a symlink pointing outside dist", async () => {
+    const profile = profileOf();
+    const distIndex = path.join(PANEL_DIR, "dist", "index.html");
+    const hadOriginal = fs.existsSync(distIndex);
+    const original = hadOriginal ? fs.readFileSync(distIndex) : null;
+    const outside = path.join(profile.root, "outside.html");
+    fs.writeFileSync(outside, "<html>outside-secret</html>");
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath })).started;
+
+    try {
+      fs.mkdirSync(path.dirname(distIndex), { recursive: true });
+      if (fs.existsSync(distIndex)) fs.unlinkSync(distIndex);
+      fs.symlinkSync(outside, distIndex);
+
+      const res = await request(started.port, "/");
+
+      expect([403, 404]).toContain(res.status);
+      expect(res.text).not.toContain("outside-secret");
+    } finally {
+      if (fs.existsSync(distIndex) || fs.lstatSync(distIndex, { throwIfNoEntry: false })) {
+        fs.rmSync(distIndex, { force: true });
+      }
+      if (original !== null) fs.writeFileSync(distIndex, original);
+    }
   });
 });

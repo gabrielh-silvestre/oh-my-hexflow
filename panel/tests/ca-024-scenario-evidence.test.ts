@@ -1,21 +1,23 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { PANEL_DIR, REPORTS_DIR } from "./helpers/paths.ts";
+import { PANEL_DIR } from "./helpers/paths.ts";
 
 type Scenario = { id: string; profile: string };
 type Entry = { scenario: string; actionsCalled: string[]; expected: string; observed: string; verdict: string };
 type GateRun = { code: number | null; stdout: string; stderr: string };
 
-const REPORT_FILE = path.join(REPORTS_DIR, "scenarios-report.json");
+const TEMP_REPORT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-scenarios-report-"));
+const REPORT_FILE = path.join(TEMP_REPORT_DIR, "scenarios-report.json");
 const GATE_TIMEOUT_MS = 90000;
 
 const gates: ChildProcess[] = [];
 
 afterAll(() => {
   for (const gate of gates) gate.kill("SIGKILL");
-  fs.rmSync(REPORT_FILE, { force: true });
+  fs.rmSync(TEMP_REPORT_DIR, { recursive: true, force: true });
 });
 
 function delay(ms: number): Promise<void> {
@@ -26,7 +28,11 @@ function delay(ms: number): Promise<void> {
 async function runGate(report: (scenarios: Scenario[]) => Entry[]): Promise<GateRun> {
   const scenarios = JSON.parse(fs.readFileSync(path.join(PANEL_DIR, "scenarios", "scenarios.json"), "utf8")) as Scenario[];
   const profiles = new Set(scenarios.map((scenario) => scenario.profile)).size;
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, OMHL_FIXTURE_BIN: process.env.OMHL_FIXTURE_BIN };
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    OMHL_FIXTURE_BIN: process.env.OMHL_FIXTURE_BIN,
+    PANEL_SCENARIOS_REPORT: REPORT_FILE,
+  };
   for (const key of Object.keys(env)) {
     if (env[key] === undefined) delete env[key];
   }

@@ -163,6 +163,30 @@ describe("CA-014 shared state, FIFO queue and failure preservation", () => {
       events.close();
     }
   });
+
+  it("should bind each queued action's SSE state_changed broadcast to its own committed state and version", async () => {
+    const events = openEvents(port);
+    try {
+      const base = envelopeOf(await events.nextNamed("snapshot")).state.version;
+
+      const [first, second, third] = await sendTogether(port, [
+        actionWire("open_item", { id: "checks.aligned-check" }),
+        actionWire("open_timeline", { id: "checks.retired-check" }),
+        actionWire("open_item", { id: "checks.dirty-timeout" }),
+      ]);
+      const changes = await Promise.all([0, 1, 2].map(async () => envelopeOf(await events.nextNamed("state_changed")).state));
+
+      expect([first, second, third].map((response) => stateVersionOf(response))).toEqual([base + 1, base + 2, base + 3]);
+      expect(changes.map((state) => [state.version, state.selectedId, state.activeView])).toEqual([
+        [base + 1, "checks.aligned-check", "config"],
+        [base + 2, "checks.retired-check", "timeline"],
+        [base + 3, "checks.dirty-timeout", "config"],
+      ]);
+      expect(await events.idle(300)).toBeUndefined();
+    } finally {
+      events.close();
+    }
+  });
 });
 
 function actionWire(name: string, params: Record<string, unknown>): WireRequest {

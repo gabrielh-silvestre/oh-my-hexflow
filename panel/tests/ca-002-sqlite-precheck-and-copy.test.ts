@@ -10,6 +10,7 @@ import {
   getState,
   getHealth,
   isolatedEnv,
+  openEvents,
   panelArgs,
   spawnPanel,
   type JsonResponse,
@@ -185,6 +186,72 @@ describe("CA-002 read-only SQLite pre-check and disposable CLI copy", () => {
     const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath }), { OMHL_BIN: spy.bin, TMPDIR: tmpInsideRealDbDir }).started;
 
     await expectCopyRefused(await getState(started.port), spy);
+  });
+
+  it("should report db-copy-failed without calling omhl when TMPDIR falls inside the real default data root reached through a symlink", async () => {
+    const profile = profileOf();
+    const realDataRoot = path.join(profile.root, "real-omhl-data");
+    fs.mkdirSync(realDataRoot);
+    fs.copyFileSync(profile.dbPath, path.join(realDataRoot, "omhl.db"));
+    const xdgDataHome = path.join(profile.root, "xdg-data");
+    fs.mkdirSync(xdgDataHome);
+    fs.symlinkSync(realDataRoot, path.join(xdgDataHome, "omhl"));
+    const tmpInsideRealDataRoot = path.join(realDataRoot, "tmp");
+    fs.mkdirSync(tmpInsideRealDataRoot);
+    const spy = createSpy(profile.root, "passthrough");
+
+    const started = await start(panelArgs({ projectDir: profile.projectDir }), {
+      OMHL_BIN: spy.bin,
+      XDG_DATA_HOME: xdgDataHome,
+      TMPDIR: tmpInsideRealDataRoot,
+    }).started;
+    const state = await getState(started.port);
+
+    expectCopyRefused(state, spy);
+    expect(fs.readdirSync(tmpInsideRealDataRoot).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
+  });
+
+  it("should check canonical containment on the real temp root before creating any copy directory on disk", async () => {
+    const profile = profileOf();
+    const { dbPath, realDbDir, spy } = databaseBehindSymlink(profile);
+    const tmpInsideRealDbDir = path.join(realDbDir, "tmp");
+    fs.mkdirSync(tmpInsideRealDbDir);
+    const tmpLink = path.join(profile.root, "tmp-to-real-db");
+    fs.symlinkSync(tmpInsideRealDbDir, tmpLink);
+
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath }), {
+      OMHL_BIN: spy.bin,
+      TMPDIR: tmpLink,
+    }).started;
+    const state = await getState(started.port);
+
+    expectCopyRefused(state, spy);
+    expect(fs.readdirSync(tmpInsideRealDbDir).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
+  });
+
+  it("should emit a db_status SSE event without changing state.version when an external GET /api/state detects a dbStatus change", async () => {
+    const profile = profileOf();
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath })).started;
+    const events = openEvents(started.port);
+    try {
+      const snapshot = JSON.parse((await events.nextNamed("snapshot")).data) as { state: { version: number } };
+      fs.rmSync(profile.dbPath, { force: true });
+      fs.rmSync(`${profile.dbPath}-wal`, { force: true });
+      fs.rmSync(`${profile.dbPath}-shm`, { force: true });
+
+      const state = await getState(started.port);
+      const dbStatusEvent = await events.nextNamed("db_status");
+
+      expect(state.status).toBe(200);
+      expect(JSON.parse(dbStatusEvent.data)).toEqual({ dbStatus: "db-missing" });
+      expect(await events.idle(300)).toBeUndefined();
+      expect(await getHealth(started.port).then((health) => health.json())).toMatchObject({
+        version: snapshot.state.version,
+        dbStatus: "db-missing",
+      });
+    } finally {
+      events.close();
+    }
   });
 
   it("should keep a rollback-mode database byte-identical after a read", async () => {

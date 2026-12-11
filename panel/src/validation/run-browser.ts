@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { copyProfile, cachedProfiles, removeProfile } from "../../fixtures/builder.ts";
 import {
   freePort,
+  getState,
   isolatedEnv,
   panelArgs,
   postAction,
@@ -20,14 +22,20 @@ type FlowResult = { ca: string; name: string; status: "PASS" | "FAIL"; error?: s
 
 const HIGHLIGHT_TEXT = "Destaquei o check bloqueante.";
 
-// Captures every snapshot the page receives, so a restart can be checked by the version it delivers.
+// Captures every snapshot and tracks open EventSources so reconnects can be verified.
 const SNAPSHOT_RECORDER = `
   window.__panelSnapshots = [];
+  window.__panelEventSources = { opened: 0, closed: 0 };
   const NativeEventSource = window.EventSource;
   window.EventSource = class extends NativeEventSource {
     constructor(...args) {
       super(...args);
+      window.__panelEventSources.opened += 1;
       this.addEventListener("snapshot", (event) => window.__panelSnapshots.push(JSON.parse(event.data)));
+    }
+    close() {
+      window.__panelEventSources.closed += 1;
+      return super.close();
     }
   };
 `;
@@ -104,6 +112,7 @@ const flows = [
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await expectRendered(testId(page, "project-header"));
+      await expectContains(testId(page, "project-header"), "Painel OMHL");
 
       await expectText(testId(page, "nav-tab-config"), "Configuração");
       await expectText(testId(page, "nav-tab-misaligned"), "Desalinhados");
@@ -202,6 +211,109 @@ const flows = [
     },
   },
   {
+    ca: "CA-013",
+    name: "MCP open_timeline without duplicate dispatch and Substituída por",
+    run: async ({ page, port }: Context) => {
+      const stateBefore = (await getState(port)).json() as { state: { version: number } };
+      const actionsBefore = currentServer.logs("action_executed").length;
+
+      const call = await rawRequest(port, "/mcp", {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "open_timeline", arguments: { id: "guidelines.retired-rule" } },
+        }),
+      });
+      assert.equal(call.status, 200, "POST /mcp open_timeline failed");
+
+      const timeline = testId(page, "timeline-panel");
+      await expectRendered(timeline);
+      await expectContains(timeline, "Substituída por");
+      await expectContains(timeline, "guidelines.business-rule");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      const stateAfter = (await getState(port)).json() as { state: { version: number } };
+      assert.equal(stateAfter.state.version, stateBefore.state.version + 1, "SPA dispatched an extra action after MCP open_timeline");
+      assert.equal(currentServer.logs("action_executed").length, actionsBefore + 1, "expected exactly one action_executed log");
+    },
+  },
+  {
+    ca: "CA-013",
+    name: "drop stale timeline response",
+    run: async ({ page, port }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await testId(page, "nav-tab-config").click();
+      await expectRendered(row(page, "checks.after-timeline"));
+
+      let markFirstFetched!: () => void;
+      const firstFetched = new Promise<void>((resolve) => {
+        markFirstFetched = resolve;
+      });
+      let releaseFirst!: () => void;
+      const firstReleased = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let seen = 0;
+
+      await page.route("**/api/actions/open_timeline", async (route) => {
+        seen += 1;
+        if (seen === 1) {
+          const response = await route.fetch();
+          markFirstFetched();
+          await firstReleased;
+          await route.fulfill({ response }).catch(() => undefined);
+          return;
+        }
+        await route.continue();
+      });
+
+      try {
+        await row(page, "checks.after-timeline").click();
+        await testId(page, "nav-tab-timeline").click();
+        await firstFetched;
+
+        await testId(page, "nav-tab-config").click();
+        await row(page, "guidelines.retired-rule").click();
+        await testId(page, "nav-tab-timeline").click();
+
+        const timeline = testId(page, "timeline-panel");
+        await expectContains(timeline, "guidelines.business-rule");
+
+        releaseFirst();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        await expectContains(timeline, "guidelines.business-rule");
+        const text = (await timeline.textContent()) ?? "";
+        assert.equal(text.includes("After-timeline check v3"), false, "stale timeline response overwrote the current selection");
+      } finally {
+        releaseFirst?.();
+        await page.unroute("**/api/actions/open_timeline").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "CA-018",
+    name: "file-only timeline shows history-unavailable",
+    run: async ({ page }: Context) => {
+      await testId(page, "nav-tab-config").click();
+      await expectRendered(row(page, "workflow.toml"));
+      await row(page, "workflow.toml").click();
+      await testId(page, "nav-tab-timeline").click();
+
+      const timeline = testId(page, "timeline-panel");
+      await expectRendered(timeline);
+      await expectContains(timeline, "Histórico indisponível para itens só arquivo.");
+    },
+  },
+  {
     ca: "CA-021",
     name: "embedded agent highlight",
     run: async ({ page, baseUrl }: Context) => {
@@ -263,6 +375,9 @@ const flows = [
         await page.waitForFunction((before) => window.__panelSnapshots.length > before, snapshotsBefore);
         const snapshot = await page.evaluate(() => window.__panelSnapshots.at(-1));
         assert.equal(snapshot.state.version, 1, "the page did not receive the new instance's snapshot at version 1");
+        const eventSources = await page.evaluate(() => window.__panelEventSources);
+        assert.equal(eventSources.opened - eventSources.closed, 1, `expected 1 open EventSource, got ${JSON.stringify(eventSources)}`);
+        assert.ok(eventSources.opened >= 2 && eventSources.closed >= 1, `expected old EventSource to close on reconnect: ${JSON.stringify(eventSources)}`);
         await expectNotRendered(testId(page, "highlight-banner"));
 
         releaseLateAgui();
@@ -275,6 +390,71 @@ const flows = [
       } finally {
         releaseLateAgui?.();
         await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "CA-009",
+    name: "provenance-banner with single invalid-file extension",
+    run: async ({ page }: Context) => {
+      const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-single-invalid-"));
+      const projectDir = path.join(tempRoot, "project");
+      fs.mkdirSync(path.join(projectDir, ".omhl", "checks"), { recursive: true });
+      fs.writeFileSync(path.join(projectDir, ".omhl.toml"), 'version = 1\ntenant = "panel-fixture"\n');
+      fs.writeFileSync(path.join(projectDir, ".omhl", "checks", "broken.toml"), "broken = [\n");
+      const dbPath = path.join(tempRoot, "fixture.db");
+      fs.copyFileSync(cachedProfiles().primary.dbPath, dbPath);
+
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir, dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      try {
+        const state = (await getState(tempPort)).json() as {
+          config: { items: Array<{ id: string; provenanceUnavailable?: { message: string } }> };
+        };
+        const expectedMessage = state.config.items.find((item) => item.id === "checks.broken")?.provenanceUnavailable?.message;
+        assert.ok(expectedMessage && expectedMessage.length > 0, "expected refusal message on checks.broken");
+
+        await page.goto(`http://127.0.0.1:${tempPort}`);
+        await expectRendered(testId(page, "provenance-banner"));
+        await expectContains(testId(page, "provenance-banner"), expectedMessage);
+        await expectText(row(page, "checks.broken").getByTestId("alignment-badge"), "arquivo inválido");
+      } finally {
+        await tempServer.kill();
+        fs.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    ca: "CA-018",
+    name: "db_status SSE updates status banner without reload",
+    run: async ({ page }: Context) => {
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-dbstatus-");
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      try {
+        await page.goto(`http://127.0.0.1:${tempPort}`);
+        await expectRendered(testId(page, "project-header"));
+        await page.waitForFunction(() => window.__panelSnapshots.length > 0);
+        await expectNotRendered(testId(page, "error-banner"));
+        const marker = await setReloadMarker(page);
+
+        fs.rmSync(tempProfile.dbPath, { force: true });
+        fs.rmSync(`${tempProfile.dbPath}-wal`, { force: true });
+        fs.rmSync(`${tempProfile.dbPath}-shm`, { force: true });
+        await getState(tempPort);
+
+        await expectRendered(testId(page, "error-banner"));
+        await expectContains(testId(page, "error-banner"), "Banco de dados não encontrado.");
+        await expectSamePage(page, marker);
+      } finally {
+        await tempServer.kill();
+        removeProfile(tempProfile);
       }
     },
   },
@@ -328,7 +508,7 @@ async function main(): Promise<number> {
     const baseUrl = `http://127.0.0.1:${port}`;
     const context = { page, port, baseUrl };
 
-    for (const flow of flows.slice(0, 3)) results.push(await runFlow(flow, context));
+    for (const flow of flows.slice(0, 6)) results.push(await runFlow(flow, context));
 
     const script = path.join(profile.root, "agent-script.json");
     fs.writeFileSync(
@@ -344,7 +524,7 @@ async function main(): Promise<number> {
     await currentServer.kill();
     currentEnv = isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: script });
     currentServer = await startPanel({ args: currentArgs, env: currentEnv });
-    for (const flow of flows.slice(3)) results.push(await runFlow(flow, context));
+    for (const flow of flows.slice(6)) results.push(await runFlow(flow, context));
   } finally {
     await browser?.close();
     await currentServer?.kill();

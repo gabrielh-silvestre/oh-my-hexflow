@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runOmhl } from "../fixtures/omhl.ts";
+import { OMHL_BIN, runOmhl } from "../fixtures/omhl.ts";
 import type { Profile } from "../fixtures/builder.ts";
 import { useProfile } from "./helpers/profile.ts";
 import { createSpy, startedCalls } from "./helpers/spy.ts";
@@ -150,6 +150,63 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
     expect(refusals.length).toBeGreaterThan(0);
     for (const refusal of refusals) {
       expect(refusal).toEqual({ refusalCode: "cli-invalid-output", message: expect.any(String), issues: [] });
+    }
+  });
+
+  function createListMutator(root: string, mode: "malformed-element" | "stuck-cursor"): string {
+    const bin = path.join(root, `omhl-${mode}`);
+    fs.writeFileSync(
+      bin,
+      [
+        "#!/usr/bin/env node",
+        'import { spawnSync } from "node:child_process";',
+        `const target = ${JSON.stringify(OMHL_BIN)};`,
+        `const mode = ${JSON.stringify(mode)};`,
+        "const argv = process.argv.slice(2);",
+        'const result = spawnSync(target, argv, { stdio: ["inherit", "pipe", "inherit"] });',
+        'if (argv[0] === "list" && result.status === 0) {',
+        '  const data = JSON.parse(result.stdout.toString("utf8"));',
+        '  const key = Array.isArray(data.items) ? "items" : Array.isArray(data.nodes) ? "nodes" : null;',
+        '  if (mode === "malformed-element" && key && data[key].length > 0) {',
+        "    data[key][0] = { broken: true };",
+        '  } else if (mode === "stuck-cursor") {',
+        "    data.has_more = true;",
+        "    data.next_after_seq = 1;",
+        "  }",
+        "  process.stdout.write(JSON.stringify(data));",
+        "  process.exit(0);",
+        "}",
+        'process.stdout.write(result.stdout ?? "");',
+        "process.exit(result.status ?? 1);",
+        "",
+      ].join("\n"),
+    );
+    fs.chmodSync(bin, 0o755);
+    return bin;
+  }
+
+  it.each([
+    ["omhl list returns a malformed element without a string id", "malformed-element"],
+    ["omhl list returns a non-advancing pagination cursor", "stuck-cursor"],
+  ] as const)("should leave provenance unavailable with a controlled error when %s", async (_label, mode) => {
+    const profile = freshPrimary();
+    const bin = createListMutator(profile.root, mode);
+    const localServer = await startPanel({
+      args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
+      env: isolatedEnv({ OMHL_BIN: bin }),
+    });
+    try {
+      const state = await getState(localServer.port());
+
+      expect(state.status).toBe(200);
+      const refusals = refusalOf(extensionItems((state.json() as Envelope).config.items));
+      expect(refusals.length).toBeGreaterThan(0);
+      for (const refusal of refusals) {
+        expect(refusal).toEqual({ refusalCode: "cli-invalid-output", message: expect.any(String), issues: [] });
+        expect(refusal!.message).not.toBe("");
+      }
+    } finally {
+      await localServer.kill();
     }
   });
 });

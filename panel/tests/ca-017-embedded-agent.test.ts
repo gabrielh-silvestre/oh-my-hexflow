@@ -25,7 +25,7 @@ const HIGHLIGHT_SCRIPT: Script = {
   text: "Destaquei o check bloqueante.",
 };
 
-function scriptFile(profile: Profile, script: Script): string {
+function scriptFile(profile: Profile, script: unknown): string {
   const file = path.join(profile.root, "agent-script.json");
   fs.writeFileSync(file, JSON.stringify(script));
   return file;
@@ -160,5 +160,31 @@ describe("CA-017 embedded AG-UI agent and LLM configuration", () => {
     const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }]));
 
     expect(events.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "invalid-llm-script" });
+  });
+
+  it.each([
+    ["is missing text", { toolCalls: [{ name: "highlight_items", args: { ids: ["checks.dirty-timeout"] } }] }],
+    ["is missing toolCalls", { text: "hello" }],
+    ["has a tool call missing args", { toolCalls: [{ name: "highlight_items" }], text: "hello" }],
+    ["has a tool call with non-object args", { toolCalls: [{ name: "highlight_items", args: "bad" }], text: "hello" }],
+  ])("should emit RUN_ERROR invalid-llm-script before any tool call when the script %s", async (_label, badScript) => {
+    const profile = fresh();
+    server = await startPanel({
+      args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
+      env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: scriptFile(profile, badScript) }),
+    });
+    const events = openEvents(server.port());
+    try {
+      await events.nextNamed("snapshot");
+
+      const run = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }]));
+
+      expect(run.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "invalid-llm-script" });
+      expect(await events.idle(300)).toBeUndefined();
+      expect(events.received.map((event) => event.event)).toEqual(["snapshot"]);
+      expect(await getHealth(server.port()).then((health) => health.json())).toMatchObject({ version: 1 });
+    } finally {
+      events.close();
+    }
   });
 });

@@ -9,7 +9,7 @@ type Scenario = { id: string; title: string; profile: ProfileName; prompt: strin
 type ReportEntry = { scenario: string; actionsCalled: string[]; expected: string; observed: string; verdict: string };
 
 const SCENARIOS_FILE = path.join(PANEL_DIR, "scenarios", "scenarios.json");
-const REPORT_FILE = path.join(REPORTS_DIR, "scenarios-report.json");
+const REPORT_FILE = process.env.PANEL_SCENARIOS_REPORT ?? path.join(REPORTS_DIR, "scenarios-report.json");
 
 // A validator agent writes the report while the servers stay up; this runner only reads and checks it.
 async function main(): Promise<number> {
