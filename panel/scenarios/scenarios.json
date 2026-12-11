@@ -59,7 +59,7 @@
     "id": "highlight-shared-state",
     "title": "A highlight is visible to the other entry points",
     "profile": "primary",
-    "prompt": "Over POST /mcp call highlight_items with arguments {\"ids\":[\"checks.dirty-timeout\"],\"reason\":\"Check bloqueante\"}. Then call open_item over POST /api/actions/open_item with params {\"id\":\"checks.dirty-timeout\"} and GET /api/state. Report highlightedIds, highlightReason and stateVersion of the state, and the stateVersion returned by open_item.",
-    "expected": "The state has highlightedIds [\"checks.dirty-timeout\"] and highlightReason \"Check bloqueante\"; open_item answers with the item checks.dirty-timeout and a stateVersion one above the version of the state read before the highlight."
+    "prompt": "Over POST /mcp call highlight_items with arguments {\"ids\":[\"checks.dirty-timeout\"],\"reason\":\"Check bloqueante\"}. Then call open_item over POST /api/actions/open_item with params {\"id\":\"checks.dirty-timeout\"} and GET /api/state. Report the stateVersion returned by highlight_items, highlightedIds, highlightReason and stateVersion of the state, and the stateVersion returned by open_item.",
+    "expected": "The state has highlightedIds [\"checks.dirty-timeout\"] and highlightReason \"Check bloqueante\"; open_item answers with the item checks.dirty-timeout and a stateVersion one above the stateVersion returned by highlight_items."
   }
 ]
