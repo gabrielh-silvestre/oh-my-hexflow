@@ -6,9 +6,8 @@ import type { ValueShape } from "../../web/src/state/types.ts";
 import { guidelineDataWithDefaults } from "./guideline-defaults.ts";
 
 export type FileCheck = { id: string; fileValue: ValueShape; fileError?: { code: string; message: string } };
-export type FileGuideline = FileCheck;
 
-function readOptionalMd(tomlPath: string, field: string): string | null {
+function readOptionalMd(tomlPath: string): string | null {
   const mdPath = tomlPath.replace(/\.toml$/, ".md");
   if (fs.existsSync(mdPath)) {
     return normalizeSiblingMarkdown(fs.readFileSync(mdPath, "utf8"));
@@ -20,7 +19,7 @@ function checkFileValue(tomlPath: string, doc: Record<string, unknown>): ValueSh
   const data: Record<string, unknown> = {};
   if (typeof doc.blocking === "boolean") data.blocking = doc.blocking;
   const howInline = doc.how;
-  const howMd = readOptionalMd(tomlPath, "how");
+  const howMd = readOptionalMd(tomlPath);
   if (howInline !== undefined && howMd !== null) {
     throw new Error("text-conflict");
   }
@@ -43,7 +42,7 @@ function guidelineFileValue(tomlPath: string, doc: Record<string, unknown>): Val
   const data: Record<string, unknown> = {};
   if (typeof doc.kind === "string") data.kind = doc.kind;
   const textInline = doc.text;
-  const textMd = readOptionalMd(tomlPath, "text");
+  const textMd = readOptionalMd(tomlPath);
   if (textInline !== undefined && textMd !== null) {
     throw new Error("text-conflict");
   }
@@ -52,17 +51,22 @@ function guidelineFileValue(tomlPath: string, doc: Record<string, unknown>): Val
   return { data: guidelineDataWithDefaults(data), after: [] };
 }
 
-export function scanChecks(projectRoot: string): Map<string, FileCheck> {
-  const dir = path.join(projectRoot, ".omhl", "checks");
+function scanDir(
+  projectRoot: string,
+  subdir: string,
+  prefix: string,
+  buildValue: (tomlPath: string, doc: Record<string, unknown>) => ValueShape,
+): Map<string, FileCheck> {
+  const dir = path.join(projectRoot, ".omhl", subdir);
   const out = new Map<string, FileCheck>();
   if (!fs.existsSync(dir)) return out;
   for (const name of fs.readdirSync(dir)) {
     if (!name.endsWith(".toml")) continue;
-    const id = `checks.${name.replace(/\.toml$/, "")}`;
+    const id = `${prefix}.${name.replace(/\.toml$/, "")}`;
     const tomlPath = path.join(dir, name);
     try {
       const doc = parse(fs.readFileSync(tomlPath, "utf8")) as Record<string, unknown>;
-      out.set(id, { id, fileValue: checkFileValue(tomlPath, doc) });
+      out.set(id, { id, fileValue: buildValue(tomlPath, doc) });
     } catch (e) {
       out.set(id, {
         id,
@@ -74,26 +78,12 @@ export function scanChecks(projectRoot: string): Map<string, FileCheck> {
   return out;
 }
 
-export function scanGuidelines(projectRoot: string): Map<string, FileGuideline> {
-  const dir = path.join(projectRoot, ".omhl", "guidelines");
-  const out = new Map<string, FileGuideline>();
-  if (!fs.existsSync(dir)) return out;
-  for (const name of fs.readdirSync(dir)) {
-    if (!name.endsWith(".toml")) continue;
-    const id = `guidelines.${name.replace(/\.toml$/, "")}`;
-    const tomlPath = path.join(dir, name);
-    try {
-      const doc = parse(fs.readFileSync(tomlPath, "utf8")) as Record<string, unknown>;
-      out.set(id, { id, fileValue: guidelineFileValue(tomlPath, doc) });
-    } catch (e) {
-      out.set(id, {
-        id,
-        fileValue: null,
-        fileError: { code: "parse-error", message: String(e) },
-      });
-    }
-  }
-  return out;
+export function scanChecks(projectRoot: string): Map<string, FileCheck> {
+  return scanDir(projectRoot, "checks", "checks", checkFileValue);
+}
+
+export function scanGuidelines(projectRoot: string): Map<string, FileCheck> {
+  return scanDir(projectRoot, "guidelines", "guidelines", guidelineFileValue);
 }
 
 export function loadWorkflow(projectRoot: string): {

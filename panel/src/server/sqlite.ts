@@ -33,17 +33,18 @@ function sleepMs(ms: number): void {
   }
 }
 
-function queryWithRetry<T>(
+function runWithRetry<T>(
   db: DatabaseSync,
   sql: string,
   params: unknown[],
+  run: (stmt: ReturnType<DatabaseSync["prepare"]>) => T,
 ): T {
   db.exec("PRAGMA busy_timeout = 250");
   let lastErr: unknown;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const stmt = db.prepare(sql);
-      return stmt.get(...(params as Parameters<typeof stmt.get>)) as T;
+      return run(stmt);
     } catch (e) {
       lastErr = e;
       const msg = String(e);
@@ -58,6 +59,16 @@ function queryWithRetry<T>(
     }
   }
   throw lastErr;
+}
+
+function queryWithRetry<T>(
+  db: DatabaseSync,
+  sql: string,
+  params: unknown[],
+): T {
+  return runWithRetry(db, sql, params, (stmt) =>
+    stmt.get(...(params as Parameters<typeof stmt.get>)) as T,
+  );
 }
 
 export function sqlitePrecheck(
@@ -157,26 +168,9 @@ export function allQuery<T>(
   sql: string,
   params: unknown[],
 ): T[] {
-  ctx.db.exec("PRAGMA busy_timeout = 250");
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      const stmt = ctx.db.prepare(sql);
-      return stmt.all(...(params as Parameters<typeof stmt.all>)) as T[];
-    } catch (e) {
-      lastErr = e;
-      const msg = String(e);
-      if (isSqliteBusy(msg) && attempt < 3) {
-        sleepMs(50);
-        continue;
-      }
-      if (isSqliteBusy(msg)) {
-        logEvent({ event: "sqlite_read_error", code: "db-busy" });
-      }
-      throw e;
-    }
-  }
-  throw lastErr;
+  return runWithRetry(ctx.db, sql, params, (stmt) =>
+    stmt.all(...(params as Parameters<typeof stmt.all>)) as T[],
+  );
 }
 
 export function closeSqlite(ctx: SqliteContext | null): void {

@@ -4,7 +4,7 @@ import type {
   PanelState,
 } from "../../web/src/state/types.ts";
 import { DEFAULT_FILTER } from "../../web/src/state/types.ts";
-import { applyFilter, computeCounts } from "./filter.ts";
+import { configForFilter } from "./filter.ts";
 import { logEvent } from "./log.ts";
 import { openTimeline } from "./timeline.ts";
 import type { SqliteContext } from "./sqlite.ts";
@@ -20,6 +20,7 @@ export type PanelRuntime = {
   dbStatus: string;
   enqueue: <T>(fn: () => Promise<T>) => Promise<T>;
   broadcast: (state: PanelState, config: PanelConfig) => void;
+  pendingActionBroadcast?: (runtime: PanelRuntime) => void;
 };
 
 type ActionResult =
@@ -30,19 +31,9 @@ type PlanResult =
   | { ok: true; nextState: PanelState; payload: Record<string, unknown> }
   | { ok: false; error: ActionResult };
 
-let pendingBroadcast: ((runtime: PanelRuntime) => void) | null = null;
-
 export function flushActionBroadcast(runtime: PanelRuntime): void {
-  pendingBroadcast?.(runtime);
-  pendingBroadcast = null;
-}
-
-function filteredConfig(
-  runtime: PanelRuntime,
-  filter: PanelFilter,
-): PanelConfig {
-  const items = applyFilter(runtime.fullConfig.items, filter);
-  return { items, counts: computeCounts(items) };
+  runtime.pendingActionBroadcast?.(runtime);
+  runtime.pendingActionBroadcast = undefined;
 }
 
 function invalidInput(
@@ -58,6 +49,28 @@ function bumpVersion(state: PanelState, actor: Actor): PanelState {
     version: state.version + 1,
     lastActor: actor,
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function planConfigView(
+  runtime: PanelRuntime,
+  nextFilter: PanelFilter,
+  extraPayload: Record<string, unknown> = {},
+): PlanResult {
+  const nextState: PanelState = {
+    ...runtime.state,
+    activeView: "config",
+    filter: nextFilter,
+  };
+  const config = configForFilter(runtime.fullConfig, nextFilter);
+  return {
+    ok: true,
+    nextState,
+    payload: {
+      items: config.items,
+      counts: config.counts,
+      ...extraPayload,
+    },
   };
 }
 
@@ -106,7 +119,7 @@ export async function dispatchAction(
   }
 
   const start = Date.now();
-  pendingBroadcast = null;
+  runtime.pendingActionBroadcast = undefined;
 
   const result = await runtime.enqueue(async () => {
     const planned = planAction(runtime, name, params);
@@ -115,8 +128,8 @@ export async function dispatchAction(
     }
     const nextState = bumpVersion(planned.nextState, actor);
     runtime.state = nextState;
-    pendingBroadcast = (rt) => {
-      const config = filteredConfig(rt, rt.state.filter);
+    runtime.pendingActionBroadcast = (rt) => {
+      const config = configForFilter(rt.fullConfig, rt.state.filter);
       rt.broadcast(rt.state, config);
     };
     return {
@@ -138,7 +151,7 @@ export async function dispatchAction(
     ...(errorCode ? { errorCode } : {}),
   });
   if (!ok) {
-    pendingBroadcast = null;
+    runtime.pendingActionBroadcast = undefined;
   }
   return result;
 }
@@ -151,17 +164,7 @@ function planListItems(
     ...runtime.state.filter,
     ...(params as Partial<PanelFilter>),
   };
-  const nextState: PanelState = {
-    ...runtime.state,
-    activeView: "config",
-    filter: nextFilter,
-  };
-  const config = filteredConfig({ ...runtime, state: nextState }, nextFilter);
-  return {
-    ok: true,
-    nextState,
-    payload: { items: config.items, counts: config.counts },
-  };
+  return planConfigView(runtime, nextFilter);
 }
 
 function planFilterItems(
@@ -175,36 +178,12 @@ function planFilterItems(
   const patch = { ...params };
   delete patch.reset;
   const nextFilter = { ...filter, ...(patch as Partial<PanelFilter>) };
-  const nextState: PanelState = {
-    ...runtime.state,
-    activeView: "config",
-    filter: nextFilter,
-  };
-  const config = filteredConfig({ ...runtime, state: nextState }, nextFilter);
-  return {
-    ok: true,
-    nextState,
-    payload: {
-      filter: nextFilter,
-      items: config.items,
-      counts: config.counts,
-    },
-  };
+  return planConfigView(runtime, nextFilter, { filter: nextFilter });
 }
 
 function planListMisaligned(runtime: PanelRuntime): PlanResult {
   const nextFilter = { ...runtime.state.filter, alignment: "misaligned" as const };
-  const nextState: PanelState = {
-    ...runtime.state,
-    activeView: "config",
-    filter: nextFilter,
-  };
-  const config = filteredConfig({ ...runtime, state: nextState }, nextFilter);
-  return {
-    ok: true,
-    nextState,
-    payload: { items: config.items, counts: config.counts },
-  };
+  return planConfigView(runtime, nextFilter);
 }
 
 function planOpenItem(

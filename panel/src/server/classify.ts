@@ -41,7 +41,7 @@ export function classifyExtension(
   invalidPaths: Set<string>,
 ): Pick<Item, "origin" | "alignment" | "provenanceUnavailable"> {
   if (prov) {
-    if (matchesInvalidPath(id, invalidPaths)) {
+    if (invalidPaths.has(pathForId(id))) {
       return {
         origin: "file",
         alignment: "invalid-file",
@@ -111,11 +111,6 @@ function pathForId(id: string): string {
   if (group === "checks") return `.omhl/checks/${rest}.toml`;
   if (group === "guidelines") return `.omhl/guidelines/${rest}.toml`;
   return "";
-}
-
-function matchesInvalidPath(id: string, invalidPaths: Set<string>): boolean {
-  const rel = pathForId(id);
-  return invalidPaths.has(rel);
 }
 
 export function invalidPathsFromIssues(

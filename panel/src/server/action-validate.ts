@@ -1,15 +1,4 @@
-import { CATALOG_TOOLS } from "./mcp-tools.ts";
-
-const FILTER_KEYS = new Set([
-  "type",
-  "origin",
-  "alignment",
-  "search",
-  "blockingOnly",
-  "event",
-  "guidelineKind",
-  "reset",
-]);
+import { CATALOG_TOOLS, FILTER_PATCH_KEYS } from "./mcp-tools.ts";
 
 const FILTER_ENUMS: Record<string, Set<string>> = {
   type: new Set(["all", "check", "guideline", "native", "workflow"]),
@@ -23,7 +12,7 @@ export function validateFilterPatch(
 ): { ok: true } | { ok: false; details: unknown } {
   const rejected: string[] = [];
   for (const k of Object.keys(patch)) {
-    if (!FILTER_KEYS.has(k)) rejected.push(k);
+    if (!FILTER_PATCH_KEYS.has(k)) rejected.push(k);
   }
   if (rejected.length) {
     return { ok: false, details: { rejected } };
@@ -99,7 +88,10 @@ function validateAgainstSchema(
   if (!props) return true;
   for (const [key, val] of Object.entries(value)) {
     const propSchema = props[key];
-    if (!propSchema) continue;
+    if (!propSchema) {
+      if (schema.additionalProperties === false) return false;
+      continue;
+    }
     if (propSchema.enum) {
       const allowed = propSchema.enum as unknown[];
       if (!allowed.some((x) => x === val)) return false;
@@ -124,15 +116,15 @@ export function validateActionParams(
     }
     return { ok: true };
   }
+  if (name === "filter_items" || name === "list_items") {
+    return validateFilterPatch(params);
+  }
   const schema = toolSchemas.get(name);
   if (!schema) {
     return { ok: false, details: { action: name } };
   }
   if (!validateAgainstSchema(schema, params)) {
     return { ok: false, details: { action: name, params } };
-  }
-  if (name === "filter_items" || name === "list_items") {
-    return validateFilterPatch(params);
   }
   return { ok: true };
 }

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import { runAnthropicAgent, runOpenaiAgent } from "./llm-providers.ts";
 import { validateLlmScript } from "./llm-script.ts";
 import { flushActionBroadcast } from "./dispatcher.ts";
+import { resolveLlmProviderModel } from "./resolve.ts";
 
 type AguiRequest = {
   threadId?: string;
@@ -35,13 +36,9 @@ export async function handleAgui(
     res.write(encoder.encodeSSE(event));
   };
 
-  const provider = process.env.PANEL_LLM_PROVIDER ?? "anthropic";
-  const model =
-    provider === "openai"
-      ? (process.env.PANEL_LLM_MODEL ?? "")
-      : provider === "anthropic"
-        ? process.env.PANEL_LLM_MODEL?.trim() || "claude-sonnet-5-5"
-        : "scripted";
+  const llm = resolveLlmProviderModel();
+  const provider = llm.ok ? llm.provider : "scripted";
+  const model = llm.ok ? llm.model : "scripted";
 
   const reqBody = (body ?? {}) as AguiRequest;
   const threadId = reqBody.threadId ?? "default-thread";
@@ -176,12 +173,14 @@ export async function handleAgui(
     finish(true, toolCount);
     res.end();
   } catch (e) {
-    const code =
-      String(e).includes("Tool loop exceeded") ? "RUN_ERROR" : "invalid-llm-script";
+    const message = String(e);
+    const code = message.includes("Tool loop exceeded")
+      ? "RUN_ERROR"
+      : "llm-run-failed";
     write({
       type: EventType.RUN_ERROR,
       code,
-      message: String(e),
+      message,
     });
     finish(false, 0);
     res.end();

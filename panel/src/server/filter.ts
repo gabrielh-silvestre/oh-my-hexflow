@@ -39,6 +39,14 @@ export function applyFilter(items: Item[], filter: PanelFilter): Item[] {
   });
 }
 
+export function configForFilter(
+  fullConfig: PanelConfig,
+  filter: PanelFilter,
+): PanelConfig {
+  const items = applyFilter(fullConfig.items, filter);
+  return { items, counts: computeCounts(items) };
+}
+
 export function computeCounts(items: Item[]): PanelConfig["counts"] {
   const misaligned = MISALIGNED;
   let aligned = 0;

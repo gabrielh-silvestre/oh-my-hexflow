@@ -19,6 +19,7 @@ import {
 } from "./classify.ts";
 import type { OmhlFailure } from "./omhl-cli.ts";
 import { guidelineDataWithDefaults } from "./guideline-defaults.ts";
+import { computeCounts } from "./filter.ts";
 
 export type RefreshResult = {
   config: PanelConfig;
@@ -151,7 +152,10 @@ export async function refreshConfig(
         },
       });
     }
-    return { config: withCounts(items), dbStatus: precheckStatus };
+    return {
+      config: { items, counts: computeCounts(items) },
+      dbStatus: precheckStatus,
+    };
   }
 
   const dbNodes = readActiveDbNodes(sqliteCtx);
@@ -201,10 +205,6 @@ export async function refreshConfig(
     }
   }
 
-  if (!prov && dry) {
-    /* ok path */
-  }
-
   const listCheckMap = new Map<string, unknown>();
   for (const n of listChecks) {
     const id = String((n as Record<string, unknown>).id ?? "");
@@ -246,8 +246,6 @@ export async function refreshConfig(
     } else if (listCheckMap.has(id)) {
       const n = listCheckMap.get(id)!;
       dbValue = nodeToDbValue(n, dbNode?.dbValue?.after ?? []);
-    } else if (listGuideMap.has(id)) {
-      dbValue = nodeToDbValue(listGuideMap.get(id)!, []);
     }
 
     let fileValue = isCheck
@@ -256,28 +254,15 @@ export async function refreshConfig(
     if (!isCheck) {
       fileValue = mergeGuidelineDbAxes(fileValue, dbValue);
     }
-    if (cls.alignment === "deleted-in-file") {
-      items.push({
-        id,
-        type: isCheck ? "check" : "guideline",
-        origin: cls.origin,
-        alignment: cls.alignment,
-        historyAvailable: true,
-        fileValue: null,
-        dbValue,
-        provenanceUnavailable: cls.provenanceUnavailable,
-        fileError: fc?.fileError,
-      });
-      continue;
-    }
-
+    const pushedFileValue =
+      cls.alignment === "deleted-in-file" ? null : fileValue;
     items.push({
       id,
       type: isCheck ? "check" : "guideline",
       origin: cls.origin,
       alignment: cls.alignment,
       historyAvailable: true,
-      fileValue,
+      fileValue: pushedFileValue,
       dbValue,
       provenanceUnavailable: cls.provenanceUnavailable,
       fileError: fc?.fileError,
@@ -285,32 +270,8 @@ export async function refreshConfig(
   }
 
   items.sort((a, b) => a.id.localeCompare(b.id));
-  return { config: withCounts(items), dbStatus: "ok" };
-}
-
-function withCounts(items: Item[]): PanelConfig {
-  const misaligned = new Set([
-    "not-loaded",
-    "deleted-in-file",
-    "invalid-file",
-  ]);
-  let aligned = 0;
-  let mis = 0;
-  let prov = 0;
-  for (const it of items) {
-    if (it.alignment === "aligned" || it.alignment === "file-only" || it.alignment === "db-only" || it.alignment === "skipped-retired") {
-      aligned++;
-    }
-    if (misaligned.has(it.alignment)) mis++;
-    if (it.alignment === "provenance-unavailable") prov++;
-  }
   return {
-    items,
-    counts: {
-      total: items.length,
-      aligned,
-      misaligned: mis,
-      provenanceUnavailable: prov,
-    },
+    config: { items, counts: computeCounts(items) },
+    dbStatus: "ok",
   };
 }

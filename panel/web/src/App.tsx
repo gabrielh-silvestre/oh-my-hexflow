@@ -52,6 +52,7 @@ export function App() {
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
   const uiOpenTimelineIdRef = useRef<string | null>(null);
+  const agentInputRef = useRef<HTMLInputElement>(null);
 
   const applyTimelineResult = useCallback((r: unknown) => {
     if (r && typeof r === "object" && "error" in (r as object)) {
@@ -227,12 +228,15 @@ export function App() {
           apply(ev.snapshot as { state: PanelState; config: PanelConfig });
         }
         if (ev.type === "RUN_ERROR") {
+          const errText =
+            ev.code === "missing-llm-credentials"
+              ? "Credenciais de LLM não configuradas para o agente embutido."
+              : typeof ev.message === "string"
+                ? ev.message
+                : "Erro ao executar o agente.";
           setAgentMessages((m) => [
             ...m,
-            {
-              role: "assistant",
-              text: "Credenciais de LLM não configuradas para o agente embutido.",
-            },
+            { role: "assistant", text: errText },
           ]);
         }
       }
@@ -286,7 +290,7 @@ export function App() {
         <button
           type="button"
           data-testid="nav-tab-agent"
-          onClick={() => document.querySelector<HTMLInputElement>('[data-testid="agent-input"]')?.focus()}
+          onClick={() => agentInputRef.current?.focus()}
         >
           Agente
         </button>
@@ -396,6 +400,7 @@ export function App() {
           ))}
         </div>
         <input
+          ref={agentInputRef}
           data-testid="agent-input"
           value={agentInput}
           onChange={(e) => setAgentInput(e.target.value)}

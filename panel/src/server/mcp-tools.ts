@@ -1,18 +1,26 @@
+export const FILTER_INPUT_PROPERTIES = {
+  type: { enum: ["all", "check", "guideline", "native", "workflow"] },
+  origin: { enum: ["all", "file", "db-only", "file-only"] },
+  alignment: { enum: ["all", "aligned", "misaligned"] },
+  search: { type: "string" },
+  blockingOnly: { type: "boolean" },
+  event: { type: ["string", "null"] },
+  guidelineKind: { enum: ["business", "architecture", null] },
+} as const;
+
+export const FILTER_PATCH_KEYS = new Set([
+  ...Object.keys(FILTER_INPUT_PROPERTIES),
+  "reset",
+]);
+
 export const CATALOG_TOOLS = [
   {
     name: "list_items",
     description: "List items with optional filters",
     inputSchema: {
       type: "object",
-      properties: {
-        type: { enum: ["all", "check", "guideline", "native", "workflow"] },
-        origin: { enum: ["all", "file", "db-only", "file-only"] },
-        alignment: { enum: ["all", "aligned", "misaligned"] },
-        search: { type: "string" },
-        blockingOnly: { type: "boolean" },
-        event: { type: ["string", "null"] },
-        guidelineKind: { enum: ["business", "architecture", null] },
-      },
+      additionalProperties: false,
+      properties: { ...FILTER_INPUT_PROPERTIES },
     },
   },
   {
@@ -20,14 +28,9 @@ export const CATALOG_TOOLS = [
     description: "Patch filters and list items",
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        type: { enum: ["all", "check", "guideline", "native", "workflow"] },
-        origin: { enum: ["all", "file", "db-only", "file-only"] },
-        alignment: { enum: ["all", "aligned", "misaligned"] },
-        search: { type: "string" },
-        blockingOnly: { type: "boolean" },
-        event: { type: ["string", "null"] },
-        guidelineKind: { enum: ["business", "architecture", null] },
+        ...FILTER_INPUT_PROPERTIES,
         reset: { type: "boolean" },
       },
     },

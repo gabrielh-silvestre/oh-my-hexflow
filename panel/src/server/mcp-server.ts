@@ -5,17 +5,17 @@ import type http from "node:http";
 import * as z from "zod/v4";
 import type { AppContext } from "./app-context.ts";
 import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
+import { readJsonBody } from "./http-guard.ts";
+import { FILTER_INPUT_PROPERTIES } from "./mcp-tools.ts";
 
 const optionalString = z.string().optional();
 const optionalBool = z.boolean().optional();
 const optionalNullableString = z.union([z.string(), z.null()]).optional();
 
 const filterShape = {
-  type: z
-    .enum(["all", "check", "guideline", "native", "workflow"])
-    .optional(),
-  origin: z.enum(["all", "file", "db-only", "file-only"]).optional(),
-  alignment: z.enum(["all", "aligned", "misaligned"]).optional(),
+  type: z.enum(FILTER_INPUT_PROPERTIES.type.enum).optional(),
+  origin: z.enum(FILTER_INPUT_PROPERTIES.origin.enum).optional(),
+  alignment: z.enum(FILTER_INPUT_PROPERTIES.alignment.enum).optional(),
   search: optionalString,
   blockingOnly: optionalBool,
   event: optionalNullableString,
@@ -101,25 +101,6 @@ export function createMcpServer(ctx: AppContext): McpServer {
   return server;
 }
 
-function readBody(req: http.IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      const raw = Buffer.concat(chunks).toString("utf8");
-      if (!raw.trim()) {
-        resolve(undefined);
-        return;
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch (e) {
-        reject(e);
-      }
-    });
-  });
-}
-
 export async function handleMcpPostSdk(
   ctx: AppContext,
   req: http.IncomingMessage,
@@ -141,7 +122,7 @@ export async function handleMcpPostSdk(
     return;
   }
 
-  const parsedBody = await readBody(req);
+  const parsedBody = await readJsonBody(req, undefined);
   const server = createMcpServer(ctx);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

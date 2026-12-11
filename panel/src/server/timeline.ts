@@ -106,37 +106,31 @@ export function openTimeline(
   }
 
   type SupRow = { from_id: string; to_id: string; retired: number; seq: number };
-  const supIn = allQuery<SupRow>(
-    ctx,
-    `SELECT from_id, to_id, retired, seq FROM records
-     WHERE tenant = ? AND lineage_kind = 'relation' AND relation_type = 'supersedes' AND to_id = ?
-     ORDER BY seq DESC`,
-    [ctx.tenant, id],
-  );
-  const supersededBy: string[] = [];
-  const seenIn = new Set<string>();
-  for (const r of supIn) {
-    const key = r.from_id;
-    if (seenIn.has(key)) continue;
-    seenIn.add(key);
-    if (r.retired === 0) supersededBy.push(r.from_id);
+
+  function readSupersedes(
+    matchColumn: "to_id" | "from_id",
+    pickColumn: "from_id" | "to_id",
+  ): string[] {
+    const rows = allQuery<SupRow>(
+      ctx,
+      `SELECT from_id, to_id, retired, seq FROM records
+       WHERE tenant = ? AND lineage_kind = 'relation' AND relation_type = 'supersedes' AND ${matchColumn} = ?
+       ORDER BY seq DESC`,
+      [ctx.tenant, id],
+    );
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const key = r[pickColumn];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (r.retired === 0) out.push(key);
+    }
+    return out;
   }
 
-  const supOut = allQuery<SupRow>(
-    ctx,
-    `SELECT from_id, to_id, retired, seq FROM records
-     WHERE tenant = ? AND lineage_kind = 'relation' AND relation_type = 'supersedes' AND from_id = ?
-     ORDER BY seq DESC`,
-    [ctx.tenant, id],
-  );
-  const supersedes: string[] = [];
-  const seenOut = new Set<string>();
-  for (const r of supOut) {
-    const key = r.to_id;
-    if (seenOut.has(key)) continue;
-    seenOut.add(key);
-    if (r.retired === 0) supersedes.push(r.to_id);
-  }
+  const supersededBy = readSupersedes("to_id", "from_id");
+  const supersedes = readSupersedes("from_id", "to_id");
 
   type AfterRow = { seq: number; at: string; body: string; retired: number; to_id: string };
   const afterRows = allQuery<AfterRow>(

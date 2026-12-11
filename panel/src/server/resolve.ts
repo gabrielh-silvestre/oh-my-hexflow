@@ -118,31 +118,49 @@ export function resolvePaths(): ResolvedPaths {
   };
 }
 
-export function validateLlmStartup(): {
-  provider: "anthropic" | "openai" | "scripted";
-  model: string;
-} {
+export type LlmProvider = "anthropic" | "openai" | "scripted";
+
+export function resolveLlmProviderModel():
+  | { ok: true; provider: LlmProvider; model: string }
+  | { ok: false; code: string; message: string } {
   const raw = process.env.PANEL_LLM_PROVIDER ?? "anthropic";
   if (raw !== "anthropic" && raw !== "openai" && raw !== "scripted") {
-    startupError("invalid-llm-provider", `Invalid PANEL_LLM_PROVIDER: ${raw}`);
+    return {
+      ok: false,
+      code: "invalid-llm-provider",
+      message: `Invalid PANEL_LLM_PROVIDER: ${raw}`,
+    };
   }
   if (raw === "openai") {
     const model = process.env.PANEL_LLM_MODEL?.trim();
     if (!model) {
-      startupError(
-        "missing-llm-model",
-        "PANEL_LLM_MODEL é obrigatório quando PANEL_LLM_PROVIDER=openai.",
-      );
+      return {
+        ok: false,
+        code: "missing-llm-model",
+        message: "PANEL_LLM_MODEL é obrigatório quando PANEL_LLM_PROVIDER=openai.",
+      };
     }
-    return { provider: "openai", model };
+    return { ok: true, provider: "openai", model };
   }
   if (raw === "anthropic") {
     return {
+      ok: true,
       provider: "anthropic",
       model: process.env.PANEL_LLM_MODEL?.trim() || "claude-sonnet-5-5",
     };
   }
-  return { provider: "scripted", model: "scripted" };
+  return { ok: true, provider: "scripted", model: "scripted" };
+}
+
+export function validateLlmStartup(): {
+  provider: LlmProvider;
+  model: string;
+} {
+  const resolved = resolveLlmProviderModel();
+  if (!resolved.ok) {
+    startupError(resolved.code, resolved.message);
+  }
+  return { provider: resolved.provider, model: resolved.model };
 }
 
 export function isOutsideRoots(

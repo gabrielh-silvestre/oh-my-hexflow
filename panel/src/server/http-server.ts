@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import type { AppContext } from "./app-context.ts";
 import { snapshotEnvelope } from "./app-context.ts";
 import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
-import { handleMcpPost } from "./mcp-http.ts";
+import { handleMcpPostSdk } from "./mcp-server.ts";
 import { handleAgui } from "./agui.ts";
 import { canonicalPath } from "./path-canonical.ts";
-import { requestGuard, requiresJsonBody } from "./http-guard.ts";
+import { readJsonBody, requestGuard, requiresJsonBody } from "./http-guard.ts";
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const panelDir = path.resolve(serverDir, "../..");
 const distDir = path.join(panelDir, "dist");
@@ -88,25 +88,6 @@ function serveDistFile(
     res.end(fs.readFileSync(filePath));
   }
   return true;
-}
-
-function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      const raw = Buffer.concat(chunks).toString("utf8");
-      if (!raw.trim()) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch (e) {
-        reject(e);
-      }
-    });
-  });
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -218,7 +199,7 @@ export function createHttpServer(ctx: AppContext): http.Server {
           return;
         }
         if (req.method === "POST") {
-          await handleMcpPost(ctx, req, res);
+          await handleMcpPostSdk(ctx, req, res);
           return;
         }
       }

@@ -38,6 +38,35 @@ function openaiTools(): OpenAI.Chat.Completions.ChatCompletionTool[] {
   }));
 }
 
+function emitTextMessage(emit: AguiEmit, round: number, text: string): void {
+  const messageId = `m${round}`;
+  emit({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
+  emit({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: text });
+  emit({ type: "TEXT_MESSAGE_END", messageId });
+}
+
+async function executeToolCall(
+  ctx: AppContext,
+  emit: AguiEmit,
+  toolCallId: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  emit({
+    type: "TOOL_CALL_START",
+    toolCallId,
+    toolCallName: name,
+  });
+  emit({
+    type: "TOOL_CALL_ARGS",
+    toolCallId,
+    delta: JSON.stringify(args),
+  });
+  const actionResult = await dispatchTool(ctx, name, args);
+  emit({ type: "TOOL_CALL_END", toolCallId });
+  return actionResult;
+}
+
 async function dispatchTool(
   ctx: AppContext,
   name: string,
@@ -81,14 +110,9 @@ export async function runAnthropicAgent(
     });
 
     const toolUses = response.content.filter((b) => b.type === "tool_use");
-    let sawText = false;
     for (const block of response.content) {
       if (block.type === "text" && block.text) {
-        sawText = true;
-        const messageId = `m${round}`;
-        emit({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
-        emit({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: block.text });
-        emit({ type: "TEXT_MESSAGE_END", messageId });
+        emitTextMessage(emit, round, block.text);
       }
     }
 
@@ -105,18 +129,13 @@ export async function runAnthropicAgent(
     for (const block of toolUses) {
       if (block.type !== "tool_use") continue;
       const args = (block.input as Record<string, unknown>) ?? {};
-      emit({
-        type: "TOOL_CALL_START",
-        toolCallId: block.id,
-        toolCallName: block.name,
-      });
-      emit({
-        type: "TOOL_CALL_ARGS",
-        toolCallId: block.id,
-        delta: JSON.stringify(args),
-      });
-      const actionResult = await dispatchTool(ctx, block.name, args);
-      emit({ type: "TOOL_CALL_END", toolCallId: block.id });
+      const actionResult = await executeToolCall(
+        ctx,
+        emit,
+        block.id,
+        block.name,
+        args,
+      );
       toolCount++;
       toolResults.push({
         type: "tool_result",
@@ -125,10 +144,6 @@ export async function runAnthropicAgent(
       });
     }
     messages.push({ role: "user", content: toolResults });
-
-    if (sawText && toolUses.length === 0) {
-      break;
-    }
   }
 
   emit({ type: "STATE_SNAPSHOT", snapshot: snapshotEnvelope(ctx) });
@@ -159,10 +174,7 @@ export async function runOpenaiAgent(
 
     const choice = completion.choices[0]?.message;
     if (choice?.content) {
-      const messageId = `m${round}`;
-      emit({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
-      emit({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: choice.content });
-      emit({ type: "TEXT_MESSAGE_END", messageId });
+      emitTextMessage(emit, round, choice.content);
     }
 
     const toolCalls = choice?.tool_calls ?? [];
@@ -181,18 +193,13 @@ export async function runOpenaiAgent(
         string,
         unknown
       >;
-      emit({
-        type: "TOOL_CALL_START",
-        toolCallId: tc.id,
-        toolCallName: tc.function.name,
-      });
-      emit({
-        type: "TOOL_CALL_ARGS",
-        toolCallId: tc.id,
-        delta: JSON.stringify(args),
-      });
-      const actionResult = await dispatchTool(ctx, tc.function.name, args);
-      emit({ type: "TOOL_CALL_END", toolCallId: tc.id });
+      const actionResult = await executeToolCall(
+        ctx,
+        emit,
+        tc.id,
+        tc.function.name,
+        args,
+      );
       toolCount++;
       messages.push({
         role: "tool",

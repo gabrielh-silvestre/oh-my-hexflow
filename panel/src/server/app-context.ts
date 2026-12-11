@@ -8,7 +8,7 @@ import {
   createFifoQueue,
   type PanelRuntime,
 } from "./dispatcher.ts";
-import { applyFilter, computeCounts } from "./filter.ts";
+import { configForFilter } from "./filter.ts";
 
 export type AppContext = PanelRuntime & {
   paths: ResolvedPaths;
@@ -101,8 +101,7 @@ export async function createAppContext(
 }
 
 export function viewConfig(ctx: AppContext): PanelConfig {
-  const items = applyFilter(ctx.fullConfig.items, ctx.state.filter);
-  return { items, counts: computeCounts(items) };
+  return configForFilter(ctx.fullConfig, ctx.state.filter);
 }
 
 export function snapshotEnvelope(ctx: AppContext): { state: PanelState; config: PanelConfig } {

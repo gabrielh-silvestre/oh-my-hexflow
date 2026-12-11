@@ -39,6 +39,28 @@ export function requestGuard(
   return { ok: true };
 }
 
+export function readJsonBody(
+  req: http.IncomingMessage,
+  emptyFallback: unknown = {},
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      if (!raw.trim()) {
+        resolve(emptyFallback);
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  });
+}
+
 export function requiresJsonBody(req: http.IncomingMessage): boolean {
   const raw = req.headers["content-type"] ?? "";
   const type = raw.split(";")[0]?.trim().toLowerCase() ?? "";
