@@ -10,6 +10,10 @@ integration = "develop"
 pattern = "develop"
 mode = "dry-run-with-mark"
 
+[[branch.exception]]
+pattern = "poc/*"
+mode = "skip"
+
 [git]
 hooks = true
 
