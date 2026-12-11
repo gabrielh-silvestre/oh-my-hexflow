@@ -7,10 +7,12 @@ import {
   callTool,
   getHealth,
   isolatedEnv,
+  mcpCall,
   openEvents,
   panelArgs,
   postAction,
   postAgui,
+  request,
   sendTogether,
   startPanel,
   toolResult,
@@ -187,6 +189,93 @@ describe("CA-014 shared state, FIFO queue and failure preservation", () => {
       events.close();
     }
   });
+
+  it.each([[false], [[]], [null], ["x"]] as const)(
+    "should reject non-object params %j on REST with invalid-input and no version change",
+    async (badParams) => {
+      const events = openEvents(port);
+      try {
+        const before = envelopeOf(await events.nextNamed("snapshot")).state.version;
+
+        const rest = await request(port, "/api/actions/open_item", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ actor: "ui", params: badParams }),
+        });
+
+        expect(rest.status).toBe(400);
+        expect(rest.json()).toMatchObject({ error: { code: "invalid-input", message: expect.any(String) } });
+        expect(await events.idle(300)).toBeUndefined();
+        expect(await getHealth(port).then((health) => health.json())).toMatchObject({ version: before });
+      } finally {
+        events.close();
+      }
+    },
+  );
+
+  it.each([[false], [[]], [null], ["x"]] as const)(
+    "should reject non-object params %j on MCP with an isError tool result and no version change",
+    async (badParams) => {
+      const events = openEvents(port);
+      try {
+        const before = envelopeOf(await events.nextNamed("snapshot")).state.version;
+
+        const mcp = await mcpCall(port, {
+          jsonrpc: "2.0",
+          id: 99,
+          method: "tools/call",
+          params: { name: "open_item", arguments: badParams },
+        });
+
+        expect(mcp.status).toBe(200);
+        expect(mcp.json(), `MCP body: ${mcp.text}`).not.toHaveProperty("error");
+        expect(toolResult(mcp).isError, `MCP body: ${mcp.text}`).toBe(true);
+        expect(typeof toolResult(mcp).text).toBe("string");
+        expect(String(toolResult(mcp).text).trim()).not.toBe("");
+        expect(await events.idle(300)).toBeUndefined();
+        expect(await getHealth(port).then((health) => health.json())).toMatchObject({ version: before });
+      } finally {
+        events.close();
+      }
+    },
+  );
+
+  it.each([[false], [[]], [null], ["x"]] as const)(
+    "should reject non-object params %j on AG-UI with invalid-llm-script and no version change",
+    async (badParams) => {
+      const profile = fresh();
+      const badScript = path.join(profile.root, "bad-params-script.json");
+      fs.writeFileSync(
+        badScript,
+        JSON.stringify({
+          toolCalls: [{ name: "open_item", args: badParams }],
+          text: "never",
+        }),
+      );
+      const aguiServer = await startPanel({
+        args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
+        env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: badScript }),
+      });
+      const events = openEvents(aguiServer.port());
+      try {
+        await events.nextNamed("snapshot");
+
+        const aguiEvents = (await postAgui(aguiServer.port(), [{ id: "m1", role: "user", content: "open" }])).map(
+          (event) => JSON.parse(event.data) as Record<string, unknown>,
+        );
+
+        expect(aguiEvents.at(-1), `AG-UI last event: ${JSON.stringify(aguiEvents.at(-1))}`).toMatchObject({
+          type: "RUN_ERROR",
+          code: "invalid-llm-script",
+        });
+        expect(await events.idle(300)).toBeUndefined();
+        expect(await getHealth(aguiServer.port()).then((health) => health.json())).toMatchObject({ version: 1 });
+      } finally {
+        events.close();
+        await aguiServer.kill();
+      }
+    },
+  );
 });
 
 function actionWire(name: string, params: Record<string, unknown>): WireRequest {

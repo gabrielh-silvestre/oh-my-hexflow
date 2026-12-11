@@ -229,6 +229,28 @@ describe("CA-002 read-only SQLite pre-check and disposable CLI copy", () => {
     expect(fs.readdirSync(tmpInsideRealDbDir).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
   });
 
+  it("should report db-copy-failed without calling omhl when the database file itself is a symlink whose real directory contains TMPDIR", async () => {
+    const profile = profileOf();
+    const realDbDir = path.join(profile.root, "real-db-file-dir");
+    fs.mkdirSync(realDbDir);
+    const realDbFile = path.join(realDbDir, "fixture.db");
+    fs.copyFileSync(profile.dbPath, realDbFile);
+    const dbFileLink = path.join(profile.root, "fixture-link.db");
+    fs.symlinkSync(realDbFile, dbFileLink);
+    const tmpInsideRealDbDir = path.join(realDbDir, "tmp");
+    fs.mkdirSync(tmpInsideRealDbDir);
+    const spy = createSpy(profile.root, "passthrough");
+
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: dbFileLink }), {
+      OMHL_BIN: spy.bin,
+      TMPDIR: tmpInsideRealDbDir,
+    }).started;
+    const state = await getState(started.port);
+
+    expectCopyRefused(state, spy);
+    expect(fs.readdirSync(tmpInsideRealDbDir).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
+  });
+
   it("should emit a db_status SSE event without changing state.version when an external GET /api/state detects a dbStatus change", async () => {
     const profile = profileOf();
     const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath })).started;

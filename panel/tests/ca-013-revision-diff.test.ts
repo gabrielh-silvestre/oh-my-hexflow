@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
-import { isolatedEnv, panelArgs, startPanel, type PanelProcess } from "./helpers/panel.ts";
+import { callTool, getHealth, isolatedEnv, openEvents, panelArgs, postAction, startPanel, toolResult, type PanelProcess } from "./helpers/panel.ts";
 import { openTimeline } from "./helpers/actions.ts";
 import { storedAfterRelations, storedNodes, timelineAuthor } from "./helpers/fixture-db.ts";
 
@@ -60,5 +60,26 @@ describe("CA-013 revision diff and after history", () => {
         to: record.to,
       })),
     );
+  });
+
+  it("should return history-unavailable with HTTP 400 and no version change for open_timeline on a file-only item", async () => {
+    const events = openEvents(server.port());
+    try {
+      const before = JSON.parse((await events.nextNamed("snapshot")).data) as { state: { version: number } };
+
+      const rest = await postAction(server.port(), "open_timeline", { id: "workflow.toml" });
+      const mcp = await callTool(server.port(), "open_timeline", { id: "workflow.toml" });
+
+      expect(rest.status).toBe(400);
+      expect(rest.json()).toEqual({ error: { code: "history-unavailable", message: expect.any(String) } });
+      expect(mcp.status).toBe(200);
+      expect(toolResult(mcp).isError).toBe(true);
+      expect(String(toolResult(mcp).text)).toContain("history-unavailable");
+      expect(await events.idle(300)).toBeUndefined();
+      expect(events.received.map((event) => event.event)).toEqual(["snapshot"]);
+      expect(await getHealth(server.port()).then((health) => health.json())).toMatchObject({ version: before.state.version });
+    } finally {
+      events.close();
+    }
   });
 });

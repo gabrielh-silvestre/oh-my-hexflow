@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { copyProfile, cachedProfiles, removeProfile } from "../../fixtures/builder.ts";
+import { runOmhl } from "../../fixtures/omhl.ts";
 import {
   freePort,
   getState,
@@ -237,6 +238,10 @@ const flows = [
       await expectRendered(timeline);
       await expectContains(timeline, "Substituída por");
       await expectContains(timeline, "guidelines.business-rule");
+      const timelineText = (await timeline.textContent()) ?? "";
+      for (const rawEnum of ["in-force", "not-transposed", "superseded-with-successor", "superseded", "deprecated"]) {
+        assert.equal(timelineText.includes(rawEnum), false, `timeline leaked raw enum "${rawEnum}"`);
+      }
       await new Promise((resolve) => setTimeout(resolve, 300));
 
       const stateAfter = (await getState(port)).json() as { state: { version: number } };
@@ -302,15 +307,24 @@ const flows = [
   {
     ca: "CA-018",
     name: "file-only timeline shows history-unavailable",
-    run: async ({ page }: Context) => {
+    run: async ({ page, port }: Context) => {
       await testId(page, "nav-tab-config").click();
       await expectRendered(row(page, "workflow.toml"));
       await row(page, "workflow.toml").click();
+      await eventually(
+        async () => ((await getState(port)).json() as { state: { selectedId: string | null } }).state.selectedId,
+        (selectedId) => selectedId === "workflow.toml",
+        "expected workflow.toml to become selected",
+      );
+      const stateBefore = (await getState(port)).json() as { state: { version: number } };
       await testId(page, "nav-tab-timeline").click();
 
       const timeline = testId(page, "timeline-panel");
       await expectRendered(timeline);
       await expectContains(timeline, "Histórico indisponível para itens só arquivo.");
+      const stateAfter = (await getState(port)).json() as { state: { version: number; activeView: string } };
+      assert.equal(stateAfter.state.version, stateBefore.state.version, "file-only timeline must not bump shared version");
+      assert.notEqual(stateAfter.state.activeView, "timeline", "file-only timeline must not switch shared activeView");
     },
   },
   {
@@ -412,15 +426,25 @@ const flows = [
       });
       try {
         const state = (await getState(tempPort)).json() as {
-          config: { items: Array<{ id: string; provenanceUnavailable?: { message: string } }> };
+          config: {
+            globalRefusal?: { refusalCode: string; message: string };
+            items: Array<{ id: string; provenanceUnavailable?: { message: string } }>;
+          };
         };
-        const expectedMessage = state.config.items.find((item) => item.id === "checks.broken")?.provenanceUnavailable?.message;
-        assert.ok(expectedMessage && expectedMessage.length > 0, "expected refusal message on checks.broken");
+        const expectedMessage =
+          state.config.globalRefusal?.message ??
+          state.config.items.find((item) => item.id === "checks.broken")?.provenanceUnavailable?.message;
+        assert.ok(expectedMessage && expectedMessage.length > 0, "expected refusal message on globalRefusal or checks.broken");
 
         await page.goto(`http://127.0.0.1:${tempPort}`);
         await expectRendered(testId(page, "provenance-banner"));
         await expectContains(testId(page, "provenance-banner"), expectedMessage);
         await expectText(row(page, "checks.broken").getByTestId("alignment-badge"), "arquivo inválido");
+
+        await testId(page, "filter-origin").selectOption("file-only");
+        await expectGone(row(page, "checks.broken"));
+        await expectRendered(testId(page, "provenance-banner"));
+        await expectContains(testId(page, "provenance-banner"), expectedMessage);
       } finally {
         await tempServer.kill();
         fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -449,6 +473,103 @@ const flows = [
         fs.rmSync(`${tempProfile.dbPath}-shm`, { force: true });
         await getState(tempPort);
 
+        await expectRendered(testId(page, "error-banner"));
+        await expectContains(testId(page, "error-banner"), "Banco de dados não encontrado.");
+        await expectSamePage(page, marker);
+      } finally {
+        await tempServer.kill();
+        removeProfile(tempProfile);
+      }
+    },
+  },
+  {
+    ca: "CA-013",
+    name: "second MCP open_timeline of same id after db revision refreshes timeline",
+    run: async ({ page }: Context) => {
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r5p2-");
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      try {
+        await page.goto(`http://127.0.0.1:${tempPort}`);
+        await expectRendered(row(page, "guidelines.arch-rule"));
+
+        const callOpenTimeline = async (id: number) =>
+          rawRequest(tempPort, "/mcp", {
+            method: "POST",
+            headers: {
+              accept: "application/json, text/event-stream",
+              "content-type": "application/json",
+              "mcp-protocol-version": "2025-11-25",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id,
+              method: "tools/call",
+              params: { name: "open_timeline", arguments: { id: "guidelines.arch-rule" } },
+            }),
+          });
+
+        const firstCall = await callOpenTimeline(10);
+        assert.equal(firstCall.status, 200, "first POST /mcp open_timeline failed");
+        const timeline = testId(page, "timeline-panel");
+        await expectRendered(timeline);
+        await expectContains(timeline, "criação");
+
+        fs.writeFileSync(
+          path.join(tempProfile.projectDir, ".omhl", "guidelines", "arch-rule.toml"),
+          'kind = "architecture"\ntext = "Keep domain logic independent of transport v2."\n',
+        );
+        const loaded = runOmhl(["load"], {
+          projectDir: tempProfile.projectDir,
+          dbPath: tempProfile.dbPath,
+        });
+        assert.equal(loaded.exitCode, 0, `omhl load failed: ${loaded.stderr}`);
+
+        const stateBefore = (await getState(tempPort)).json() as { state: { version: number } };
+        const secondCall = await callOpenTimeline(11);
+        assert.equal(secondCall.status, 200, "second POST /mcp open_timeline failed");
+
+        await expectContains(timeline, "Keep domain logic independent of transport v2.");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const stateAfter = (await getState(tempPort)).json() as { state: { version: number } };
+        assert.equal(stateAfter.state.version, stateBefore.state.version + 1, "SPA dispatched an extra action after second MCP open_timeline");
+      } finally {
+        await tempServer.kill();
+        removeProfile(tempProfile);
+      }
+    },
+  },
+  {
+    ca: "CA-015",
+    name: "status banner updates after restart with different dbStatus",
+    run: async ({ page }: Context) => {
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r5p4-");
+      const tempPort = await freePort();
+      let tempServer = await startPanel({
+        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      try {
+        await page.goto(`http://127.0.0.1:${tempPort}`);
+        await expectRendered(testId(page, "project-header"));
+        await page.waitForFunction(() => window.__panelSnapshots.length > 0);
+        await expectNotRendered(testId(page, "error-banner"));
+        const marker = await setReloadMarker(page);
+        const snapshotsBefore = await page.evaluate(() => window.__panelSnapshots.length);
+
+        await tempServer.kill();
+        fs.rmSync(tempProfile.dbPath, { force: true });
+        fs.rmSync(`${tempProfile.dbPath}-wal`, { force: true });
+        fs.rmSync(`${tempProfile.dbPath}-shm`, { force: true });
+        tempServer = await startPanel({
+          args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+          env: isolatedEnv(),
+        });
+
+        await page.waitForFunction((before) => window.__panelSnapshots.length > before, snapshotsBefore);
         await expectRendered(testId(page, "error-banner"));
         await expectContains(testId(page, "error-banner"), "Banco de dados não encontrado.");
         await expectSamePage(page, marker);

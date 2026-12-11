@@ -153,7 +153,9 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
     }
   });
 
-  function createListMutator(root: string, mode: "malformed-element" | "stuck-cursor"): string {
+  type ListMutatorMode = "malformed-element" | "stuck-cursor" | "scalar-data" | "non-numeric-cursor" | "regressing-cursor";
+
+  function createListMutator(root: string, mode: ListMutatorMode): string {
     const bin = path.join(root, `omhl-${mode}`);
     fs.writeFileSync(
       bin,
@@ -169,9 +171,17 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
         '  const key = Array.isArray(data.items) ? "items" : Array.isArray(data.nodes) ? "nodes" : null;',
         '  if (mode === "malformed-element" && key && data[key].length > 0) {',
         "    data[key][0] = { broken: true };",
+        '  } else if (mode === "scalar-data" && key && data[key].length > 0) {',
+        '    data[key][0].data = "scalar";',
         '  } else if (mode === "stuck-cursor") {',
         "    data.has_more = true;",
         "    data.next_after_seq = 1;",
+        '  } else if (mode === "non-numeric-cursor") {',
+        "    data.has_more = true;",
+        '    data.next_after_seq = "abc";',
+        '  } else if (mode === "regressing-cursor") {',
+        "    data.has_more = true;",
+        '    data.next_after_seq = argv.includes("--after-seq") ? 5 : 10;',
         "  }",
         "  process.stdout.write(JSON.stringify(data));",
         "  process.exit(0);",
@@ -187,7 +197,10 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
 
   it.each([
     ["omhl list returns a malformed element without a string id", "malformed-element"],
+    ["omhl list returns an item with scalar data", "scalar-data"],
     ["omhl list returns a non-advancing pagination cursor", "stuck-cursor"],
+    ["omhl list returns a non-numeric pagination cursor", "non-numeric-cursor"],
+    ["omhl list returns a regressing pagination cursor", "regressing-cursor"],
   ] as const)("should leave provenance unavailable with a controlled error when %s", async (_label, mode) => {
     const profile = freshPrimary();
     const bin = createListMutator(profile.root, mode);
