@@ -6,6 +6,7 @@ import type { SqliteContext } from "./sqlite.ts";
 import { allQuery } from "./sqlite.ts";
 import { authorFromBody, parseBody } from "./db-read.ts";
 import { sortedJsonDiff } from "./diff-json.ts";
+import { guidelineDataWithDefaults } from "./guideline-defaults.ts";
 
 export function openTimeline(
   ctx: SqliteContext,
@@ -32,12 +33,22 @@ export function openTimeline(
   let lastData: Record<string, unknown> | null = null;
   let retired = false;
   let retirementMode: "tombstone" | "force-retired" | null = null;
+  const isGuideline = id.startsWith("guidelines.");
+
+  const normalizeData = (
+    data: Record<string, unknown> | null,
+  ): Record<string, unknown> | null => {
+    if (!data) return null;
+    return isGuideline ? guidelineDataWithDefaults(data) : data;
+  };
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
     const body = parseBody(row.body);
     const author = authorFromBody(body);
-    const data = (body.data as Record<string, unknown> | null) ?? null;
+    const data = normalizeData(
+      (body.data as Record<string, unknown> | null) ?? null,
+    );
 
     if (row.retired === 1 && id.startsWith("checks.")) {
       retired = true;

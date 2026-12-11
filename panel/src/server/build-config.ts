@@ -18,6 +18,7 @@ import {
   type DryRun,
 } from "./classify.ts";
 import type { OmhlFailure } from "./omhl-cli.ts";
+import { guidelineDataWithDefaults } from "./guideline-defaults.ts";
 
 export type RefreshResult = {
   config: PanelConfig;
@@ -204,8 +205,14 @@ export async function refreshConfig(
 
     let dbValue: Item["dbValue"] = null;
     const dbNode = dbNodes.get(id);
-    if (dbNode?.dbValue) {
-      dbValue = dbNode.dbValue;
+    if (!isCheck && listGuideMap.has(id)) {
+      dbValue = nodeToDbValue(listGuideMap.get(id)!, []);
+    } else if (dbNode?.dbValue) {
+      const raw = dbNode.dbValue.data as Record<string, unknown>;
+      dbValue = {
+        data: isCheck ? raw : guidelineDataWithDefaults(raw),
+        after: dbNode.dbValue.after,
+      };
     } else if (listCheckMap.has(id)) {
       const n = listCheckMap.get(id)!;
       dbValue = nodeToDbValue(n, dbNode?.dbValue?.after ?? []);

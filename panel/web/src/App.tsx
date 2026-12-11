@@ -22,7 +22,9 @@ export function App() {
   const [store, setStore] = useState(initialStore);
   const [dbStatus, setDbStatus] = useState("ok");
   const [timeline, setTimeline] = useState<unknown>(null);
-  const [agentMessages, setAgentMessages] = useState<string[]>([]);
+  const [agentMessages, setAgentMessages] = useState<
+    Array<{ role: "user" | "assistant"; text: string }>
+  >([]);
   const [agentInput, setAgentInput] = useState("");
   const aguiAbort = useRef<AbortController | null>(null);
 
@@ -41,9 +43,14 @@ export function App() {
       if (!closed) setDbStatus(health.dbStatus ?? "ok");
       const envelope = await fetchState();
       if (!closed) apply(envelope);
-      disconnect = connectEvents((env) => {
-        if (!closed) apply(env);
-      });
+      disconnect = connectEvents(
+        (env) => {
+          if (!closed) apply(env);
+        },
+        () => {
+          if (!closed) setStore((s) => resetClientVersion(s));
+        },
+      );
     };
     void boot();
     return () => {
@@ -90,11 +97,15 @@ export function App() {
     aguiAbort.current?.abort();
     const ac = new AbortController();
     aguiAbort.current = ac;
+    const userText = agentInput;
+    if (userText.trim()) {
+      setAgentMessages((m) => [...m, { role: "user", text: userText }]);
+    }
     const res = await fetch("/api/agui", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        messages: [{ role: "user", content: agentInput }],
+        messages: [{ role: "user", content: userText }],
       }),
       signal: ac.signal,
     });
@@ -113,7 +124,10 @@ export function App() {
         if (!line) continue;
         const ev = JSON.parse(line.slice(6)) as Record<string, unknown>;
         if (ev.type === "TEXT_MESSAGE_CONTENT" && typeof ev.delta === "string") {
-          setAgentMessages((m) => [...m, ev.delta]);
+          setAgentMessages((m) => [
+            ...m,
+            { role: "assistant", text: ev.delta },
+          ]);
         }
         if (ev.type === "STATE_SNAPSHOT" && ev.snapshot) {
           apply(ev.snapshot as { state: PanelState; config: PanelConfig });
@@ -121,7 +135,10 @@ export function App() {
         if (ev.type === "RUN_ERROR") {
           setAgentMessages((m) => [
             ...m,
-            "Credenciais de LLM não configuradas para o agente embutido.",
+            {
+              role: "assistant",
+              text: "Credenciais de LLM não configuradas para o agente embutido.",
+            },
           ]);
         }
       }
@@ -263,8 +280,15 @@ export function App() {
       <aside data-testid="agent-sidebar">
         <div data-testid="agent-messages">
           {agentMessages.map((m, i) => (
-            <div key={i} data-testid="agent-message-assistant">
-              {m}
+            <div
+              key={i}
+              data-testid={
+                m.role === "user"
+                  ? "agent-message-user"
+                  : "agent-message-assistant"
+              }
+            >
+              {m.text}
             </div>
           ))}
         </div>

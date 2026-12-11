@@ -1,6 +1,7 @@
 import type { DbStatus, PanelConfig, PanelState } from "../../web/src/state/types.ts";
 import { DEFAULT_FILTER } from "../../web/src/state/types.ts";
 import type { ResolvedPaths } from "./resolve.ts";
+import { logEvent } from "./log.ts";
 import { sqlitePrecheck, closeSqlite, type SqliteContext } from "./sqlite.ts";
 import { refreshConfig } from "./build-config.ts";
 import {
@@ -69,16 +70,29 @@ export async function createAppContext(
       sqliteCtx = pre2.ok ? pre2.ctx : null;
       ctx.sqliteCtx = sqliteCtx;
       const status: DbStatus = pre2.ok ? "ok" : pre2.status;
-      const result = await refreshConfig(
-        paths.projectRoot,
-        paths.effectiveDbPath,
-        paths.omhlDataRoot,
-        paths.tenant,
-        sqliteCtx,
-        status,
-      );
-      ctx.updateFullConfig(result.config, result.dbStatus);
-      return result.config;
+      try {
+        const result = await refreshConfig(
+          paths.projectRoot,
+          paths.effectiveDbPath,
+          paths.omhlDataRoot,
+          paths.tenant,
+          sqliteCtx,
+          status,
+        );
+        ctx.updateFullConfig(result.config, result.dbStatus);
+        return result.config;
+      } catch (e) {
+        const msg = String(e);
+        if (
+          msg.includes("SQLITE_BUSY") ||
+          msg.includes("database is locked")
+        ) {
+          logEvent({ event: "sqlite_read_error", code: "db-busy" });
+          ctx.updateFullConfig(ctx.fullConfig, "db-busy");
+          return ctx.fullConfig;
+        }
+        throw e;
+      }
     },
   };
 

@@ -22,6 +22,10 @@ function isUnreadableWalError(e: unknown): boolean {
   );
 }
 
+function isSqliteBusy(msg: string): boolean {
+  return msg.includes("SQLITE_BUSY") || msg.includes("database is locked");
+}
+
 function sleepMs(ms: number): void {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -43,9 +47,12 @@ function queryWithRetry<T>(
     } catch (e) {
       lastErr = e;
       const msg = String(e);
-      if (msg.includes("SQLITE_BUSY") && attempt < 3) {
+      if (isSqliteBusy(msg) && attempt < 3) {
         sleepMs(50);
         continue;
+      }
+      if (isSqliteBusy(msg)) {
+        logEvent({ event: "sqlite_read_error", code: "db-busy" });
       }
       throw e;
     }
@@ -85,9 +92,11 @@ export function sqlitePrecheck(
   }
 
   try {
-    const verRow = db.prepare("PRAGMA user_version").get() as {
-      user_version: number;
-    };
+    const verRow = queryWithRetry<{ user_version: number }>(
+      db,
+      "PRAGMA user_version",
+      [],
+    );
     const userVersion = verRow.user_version;
     if (userVersion !== 1) {
       db.close();
@@ -109,8 +118,7 @@ export function sqlitePrecheck(
     } catch (e) {
       db.close();
       const msg = String(e);
-      if (msg.includes("SQLITE_BUSY")) {
-        logEvent({ event: "sqlite_read_error", code: "db-busy" });
+      if (isSqliteBusy(msg)) {
         return { ok: false, status: "db-busy", message: msg };
       }
       throw e;
@@ -137,6 +145,9 @@ export function sqlitePrecheck(
         message: String(e),
       };
     }
+    if (isSqliteBusy(String(e))) {
+      return { ok: false, status: "db-busy", message: String(e) };
+    }
     throw e;
   }
 }
@@ -155,9 +166,12 @@ export function allQuery<T>(
     } catch (e) {
       lastErr = e;
       const msg = String(e);
-      if (msg.includes("SQLITE_BUSY") && attempt < 3) {
+      if (isSqliteBusy(msg) && attempt < 3) {
         sleepMs(50);
         continue;
+      }
+      if (isSqliteBusy(msg)) {
+        logEvent({ event: "sqlite_read_error", code: "db-busy" });
       }
       throw e;
     }
