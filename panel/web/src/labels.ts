@@ -1,0 +1,30 @@
+import type { Item } from "./state/types.ts";
+import type { DbStatus } from "./state/types.ts";
+
+export function originLabel(origin: Item["origin"]): string {
+  if (origin === "file") return "arquivo";
+  if (origin === "db-only") return "só banco";
+  return "só arquivo";
+}
+
+export function alignmentLabel(alignment: Item["alignment"]): string | null {
+  const map: Partial<Record<Item["alignment"], string>> = {
+    "not-loaded": "não carregado",
+    "deleted-in-file": "apagado no arquivo",
+    "invalid-file": "arquivo inválido",
+    "skipped-retired": "ignorado (retirado)",
+    "provenance-unavailable": "procedência indisponível",
+  };
+  return map[alignment] ?? null;
+}
+
+export function dbStatusBanner(status: DbStatus | string): string | null {
+  const map: Record<string, string> = {
+    "db-missing": "Banco de dados não encontrado.",
+    "db-unsupported-version": "Versão do schema do banco incompatível.",
+    "tenant-missing": "Tenant não encontrado neste banco.",
+    "db-unreadable-wal": "Diretório sem permissão para sidecars WAL.",
+    "db-busy": "Banco ocupado no momento; tente novamente.",
+  };
+  return map[status] ?? null;
+}
