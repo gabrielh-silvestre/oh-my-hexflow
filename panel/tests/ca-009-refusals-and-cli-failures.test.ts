@@ -153,7 +153,14 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
     }
   });
 
-  type ListMutatorMode = "malformed-element" | "stuck-cursor" | "scalar-data" | "non-numeric-cursor" | "regressing-cursor";
+  type ListMutatorMode =
+    | "malformed-element"
+    | "missing-data"
+    | "scalar-data"
+    | "stuck-cursor"
+    | "non-numeric-cursor"
+    | "regressing-cursor"
+    | "null-cursor";
 
   function createListMutator(root: string, mode: ListMutatorMode): string {
     const bin = path.join(root, `omhl-${mode}`);
@@ -171,6 +178,8 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
         '  const key = Array.isArray(data.items) ? "items" : Array.isArray(data.nodes) ? "nodes" : null;',
         '  if (mode === "malformed-element" && key && data[key].length > 0) {',
         "    data[key][0] = { broken: true };",
+        '  } else if (mode === "missing-data" && key && data[key].length > 0) {',
+        "    delete data[key][0].data;",
         '  } else if (mode === "scalar-data" && key && data[key].length > 0) {',
         '    data[key][0].data = "scalar";',
         '  } else if (mode === "stuck-cursor") {',
@@ -182,6 +191,8 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
         '  } else if (mode === "regressing-cursor") {',
         "    data.has_more = true;",
         '    data.next_after_seq = argv.includes("--after-seq") ? 5 : 10;',
+        '  } else if (mode === "null-cursor") {',
+        "    data.next_after_seq = null;",
         "  }",
         "  process.stdout.write(JSON.stringify(data));",
         "  process.exit(0);",
@@ -197,10 +208,12 @@ describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
 
   it.each([
     ["omhl list returns a malformed element without a string id", "malformed-element"],
+    ["omhl list returns an item without data", "missing-data"],
     ["omhl list returns an item with scalar data", "scalar-data"],
     ["omhl list returns a non-advancing pagination cursor", "stuck-cursor"],
     ["omhl list returns a non-numeric pagination cursor", "non-numeric-cursor"],
     ["omhl list returns a regressing pagination cursor", "regressing-cursor"],
+    ["omhl list returns a page with null next_after_seq", "null-cursor"],
   ] as const)("should leave provenance unavailable with a controlled error when %s", async (_label, mode) => {
     const profile = freshPrimary();
     const bin = createListMutator(profile.root, mode);

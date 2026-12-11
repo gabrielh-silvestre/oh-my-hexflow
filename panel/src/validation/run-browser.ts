@@ -579,6 +579,133 @@ const flows = [
       }
     },
   },
+  {
+    ca: "CA-013",
+    name: "should drop older open_timeline result for the same id delivered after a newer one",
+    run: async ({ page }: Context) => {
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r6p1-");
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      let markFirstFetched!: () => void;
+      const firstFetched = new Promise<void>((resolve) => {
+        markFirstFetched = resolve;
+      });
+      let releaseFirst!: () => void;
+      const firstReleased = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let seen = 0;
+
+      try {
+        await page.goto(`http://127.0.0.1:${tempPort}`);
+        await expectRendered(row(page, "guidelines.arch-rule"));
+
+        await page.route("**/api/actions/open_timeline", async (route) => {
+          seen += 1;
+          if (seen === 1) {
+            const response = await route.fetch();
+            markFirstFetched();
+            await firstReleased;
+            await route.fulfill({ response }).catch(() => undefined);
+            return;
+          }
+          await route.continue();
+        });
+
+        await row(page, "guidelines.arch-rule").click();
+        await testId(page, "nav-tab-timeline").click();
+        await firstFetched;
+
+        fs.writeFileSync(
+          path.join(tempProfile.projectDir, ".omhl", "guidelines", "arch-rule.toml"),
+          'kind = "architecture"\ntext = "Keep adapters isolated v2."\n',
+        );
+        const loaded = runOmhl(["load"], {
+          projectDir: tempProfile.projectDir,
+          dbPath: tempProfile.dbPath,
+        });
+        assert.equal(loaded.exitCode, 0, `omhl load failed: ${loaded.stderr}`);
+
+        const newerCall = await rawRequest(tempPort, "/mcp", {
+          method: "POST",
+          headers: {
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+            "mcp-protocol-version": "2025-11-25",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 61,
+            method: "tools/call",
+            params: { name: "open_timeline", arguments: { id: "guidelines.arch-rule" } },
+          }),
+        });
+        assert.equal(newerCall.status, 200, "MCP open_timeline failed");
+
+        const timeline = testId(page, "timeline-panel");
+        await expectRendered(timeline);
+        await expectContains(timeline, "Keep adapters isolated v2.");
+
+        releaseFirst();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        await expectContains(timeline, "Keep adapters isolated v2.");
+      } finally {
+        releaseFirst?.();
+        await page.unroute("**/api/actions/open_timeline").catch(() => undefined);
+        await tempServer.kill();
+        removeProfile(tempProfile);
+      }
+    },
+  },
+  {
+    ca: "CA-013",
+    name: "should show timeline diff operations in pt-BR without raw add, remove or replace",
+    run: async ({ page }: Context) => {
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r6p2-");
+      const alignedCheckPath = path.join(tempProfile.projectDir, ".omhl", "checks", "aligned-check.toml");
+      const checkTail = 'timeout_secs = 30\nrun = ["sh", "-c", "exit 0"]\n[when]\nevent = "before-commit"\n[[expect]]\nexit = 0\noutcome = "passed"\n';
+
+      fs.writeFileSync(alignedCheckPath, `blocking = false\nconcern = "smoke"\nvariant = "check"\nhow = "Always passes v2"\n${checkTail}`);
+      const firstLoad = runOmhl(["load"], { projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath });
+      assert.equal(firstLoad.exitCode, 0, `first omhl load failed: ${firstLoad.stderr}`);
+
+      fs.writeFileSync(alignedCheckPath, `blocking = false\nhow = "Always passes v2"\n${checkTail}`);
+      const secondLoad = runOmhl(["load"], { projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath });
+      assert.equal(secondLoad.exitCode, 0, `second omhl load failed: ${secondLoad.stderr}`);
+
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      try {
+        await page.goto(`http://127.0.0.1:${tempPort}`);
+        await expectRendered(row(page, "checks.aligned-check"));
+        await row(page, "checks.aligned-check").click();
+        await testId(page, "nav-tab-timeline").click();
+
+        const timeline = testId(page, "timeline-panel");
+        await expectRendered(timeline);
+        await expectContains(timeline, "adicionado");
+        await expectContains(timeline, "removido");
+        await expectContains(timeline, "alterado");
+        await expectContains(timeline, "concern");
+        await expectContains(timeline, "how");
+
+        const text = (await timeline.textContent()) ?? "";
+        for (const rawOp of ["add", "remove", "replace"]) {
+          assert.equal(new RegExp(`\\b${rawOp}\\b`).test(text), false, `timeline leaked raw diff op "${rawOp}"`);
+        }
+      } finally {
+        await tempServer.kill();
+        removeProfile(tempProfile);
+      }
+    },
+  },
 ];
 
 let currentServer: PanelProcess;
