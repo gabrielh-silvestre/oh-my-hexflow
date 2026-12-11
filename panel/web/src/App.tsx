@@ -50,6 +50,30 @@ export function App() {
   const [agentInput, setAgentInput] = useState("");
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
+  const timelinePairLoadedRef = useRef<string | null>(null);
+  const uiOpenTimelineIdRef = useRef<string | null>(null);
+
+  const applyTimelineResult = useCallback((r: unknown) => {
+    if (r && typeof r === "object" && "error" in (r as object)) {
+      setTimeline({ error: r });
+      return;
+    }
+    if (r && typeof r === "object") {
+      setTimeline(r);
+    }
+  }, []);
+
+  const openTimelineFromUi = useCallback(
+    (id: string) => {
+      uiOpenTimelineIdRef.current = id;
+      void postAction("open_timeline", { id }).then((r) => {
+        uiOpenTimelineIdRef.current = null;
+        timelinePairLoadedRef.current = `timeline:${id}`;
+        applyTimelineResult(r);
+      });
+    },
+    [applyTimelineResult],
+  );
 
   const refreshHealth = useCallback(async () => {
     const health = await fetchHealth();
@@ -100,27 +124,35 @@ export function App() {
   useEffect(() => {
     if (!state || !config) {
       setTimeline(null);
+      timelinePairLoadedRef.current = null;
       return;
     }
     if (state.activeView !== "timeline" || !state.selectedId) {
       setTimeline(null);
+      if (state.activeView !== "timeline") {
+        timelinePairLoadedRef.current = null;
+      }
       return;
     }
+    const fetchKey = `timeline:${state.selectedId}`;
     const item = config.items.find((i) => i.id === state.selectedId);
     if (item && !item.historyAvailable) {
       setTimeline({ historyUnavailable: true });
+      timelinePairLoadedRef.current = fetchKey;
       return;
     }
-    void postAction("open_timeline", { id: state.selectedId }).then((r) => {
-      if (r && typeof r === "object" && "error" in (r as object)) {
-        setTimeline({ error: r });
-        return;
-      }
-      if (r && typeof r === "object") {
-        setTimeline(r);
-      }
+    if (timelinePairLoadedRef.current === fetchKey) {
+      return;
+    }
+    if (uiOpenTimelineIdRef.current === state.selectedId) {
+      return;
+    }
+    const id = state.selectedId;
+    void postAction("open_timeline", { id }).then((r) => {
+      timelinePairLoadedRef.current = fetchKey;
+      applyTimelineResult(r);
     });
-  }, [state?.activeView, state?.selectedId, state?.version, config]);
+  }, [state?.activeView, state?.selectedId, applyTimelineResult]);
 
   if (!state || !config) {
     return <div data-testid="project-header">Carregando…</div>;
@@ -247,10 +279,7 @@ export function App() {
         <button
           type="button"
           data-testid="nav-tab-timeline"
-          onClick={() =>
-            state.selectedId &&
-            void postAction("open_timeline", { id: state.selectedId })
-          }
+          onClick={() => state.selectedId && openTimelineFromUi(state.selectedId)}
         >
           Linha do tempo
         </button>
