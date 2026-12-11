@@ -75,14 +75,10 @@ async function dispatchTool(
   if (!catalogNames.has(name)) {
     throw new Error(`Tool outside catalog: ${name}`);
   }
-  const result = (await dispatchAction(
-    ctx,
-    name,
-    "embedded-agent",
-    args,
-  )) as Record<string, unknown>;
+  const dispatched = await dispatchAction(ctx, name, "embedded-agent", args);
+  const result = dispatched.result as Record<string, unknown>;
   if (!("error" in result)) {
-    flushActionBroadcast(ctx);
+    flushActionBroadcast(dispatched.emitBroadcast);
   }
   return result;
 }

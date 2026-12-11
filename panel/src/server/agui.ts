@@ -107,12 +107,17 @@ export async function handleAgui(
           toolCallId,
           delta: JSON.stringify(tc.args),
         });
-        await dispatchAction(ctx, tc.name, "embedded-agent", tc.args);
-        flushActionBroadcast(ctx);
+        const dispatched = await dispatchAction(
+          ctx,
+          tc.name,
+          "embedded-agent",
+          tc.args,
+        );
+        flushActionBroadcast(dispatched.emitBroadcast);
         write({ type: EventType.TOOL_CALL_END, toolCallId });
         count++;
       }
-      const text = script.text ?? "";
+      const text = script.text;
       if (text) {
         const messageId = "m1";
         write({

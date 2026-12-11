@@ -207,13 +207,13 @@ export async function refreshConfig(
 
   const listCheckMap = new Map<string, unknown>();
   for (const n of listChecks) {
-    const id = String((n as Record<string, unknown>).id ?? "");
-    if (id) listCheckMap.set(id, n);
+    const id = (n as Record<string, unknown>).id;
+    if (typeof id === "string" && id) listCheckMap.set(id, n);
   }
   const listGuideMap = new Map<string, unknown>();
   for (const n of listGuidelines) {
-    const id = String((n as Record<string, unknown>).id ?? "");
-    if (id) listGuideMap.set(id, n);
+    const id = (n as Record<string, unknown>).id;
+    if (typeof id === "string" && id) listGuideMap.set(id, n);
   }
 
   const fileIds = new Set([...fileChecks.keys(), ...fileGuidelines.keys()]);

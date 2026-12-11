@@ -35,6 +35,7 @@ export async function createAppContext(
     highlightedIds: [],
     highlightReason: null,
     filter: { ...DEFAULT_FILTER },
+    activeTimeline: null,
   };
 
   let fullConfig: PanelConfig = { items: [], counts: { total: 0, aligned: 0, misaligned: 0, provenanceUnavailable: 0 } };

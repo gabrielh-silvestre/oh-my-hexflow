@@ -40,14 +40,10 @@ export function createMcpServer(ctx: AppContext): McpServer {
     name: string,
     args: Record<string, unknown>,
   ): Promise<ReturnType<typeof toolResultFromAction>> => {
-    const actionResult = (await dispatchAction(
-      ctx,
-      name,
-      "mcp",
-      args,
-    )) as Record<string, unknown>;
+    const dispatched = await dispatchAction(ctx, name, "mcp", args);
+    const actionResult = dispatched.result as Record<string, unknown>;
     if (!("error" in actionResult)) {
-      flushActionBroadcast(ctx);
+      flushActionBroadcast(dispatched.emitBroadcast);
     }
     return toolResultFromAction(actionResult);
   };

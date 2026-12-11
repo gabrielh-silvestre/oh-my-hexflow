@@ -125,7 +125,14 @@ export function createHttpServer(ctx: AppContext): http.Server {
       }
 
       if (pathname === "/api/state" && req.method === "GET") {
+        const prevDbStatus = ctx.dbStatus;
         await ctx.refresh();
+        if (prevDbStatus !== ctx.dbStatus) {
+          const dbMsg = `event: db_status\ndata: ${JSON.stringify({ dbStatus: ctx.dbStatus })}\n\n`;
+          for (const send of ctx.sseClients) {
+            send(dbMsg);
+          }
+        }
         sendJson(res, 200, snapshotEnvelope(ctx));
         return;
       }
@@ -145,7 +152,8 @@ export function createHttpServer(ctx: AppContext): http.Server {
           return;
         }
         const params = (body.params as Record<string, unknown>) ?? {};
-        const result = await dispatchAction(ctx, name, actor, params);
+        const dispatched = await dispatchAction(ctx, name, actor, params);
+        const result = dispatched.result;
         if ("error" in result) {
           const code = (result.error as { code: string }).code;
           const status =
@@ -162,7 +170,7 @@ export function createHttpServer(ctx: AppContext): http.Server {
           return;
         }
         sendJson(res, 200, result);
-        flushActionBroadcast(ctx);
+        flushActionBroadcast(dispatched.emitBroadcast);
         return;
       }
 
@@ -216,6 +224,32 @@ export function createHttpServer(ctx: AppContext): http.Server {
           sendJson(res, 503, {
             error: { code: "spa-not-built", message: "SPA not built" },
           });
+          return;
+        }
+        const distRoot = distRootCanonical();
+        const indexCanon = canonicalPath(distIndex);
+        if (
+          indexCanon !== distRoot &&
+          !indexCanon.startsWith(distRoot + path.sep)
+        ) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        let stat: fs.Stats;
+        try {
+          stat = fs.lstatSync(distIndex);
+          if (stat.isSymbolicLink()) {
+            stat = fs.statSync(distIndex);
+          }
+        } catch {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        if (!stat.isFile()) {
+          res.writeHead(404);
+          res.end();
           return;
         }
         const html = fs.readFileSync(distIndex, "utf8");

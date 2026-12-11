@@ -52,6 +52,7 @@ export function App() {
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
   const uiOpenTimelineIdRef = useRef<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
   const agentInputRef = useRef<HTMLInputElement>(null);
 
   const applyTimelineResult = useCallback((r: unknown) => {
@@ -69,6 +70,7 @@ export function App() {
       uiOpenTimelineIdRef.current = id;
       void postAction("open_timeline", { id }).then((r) => {
         uiOpenTimelineIdRef.current = null;
+        if (selectedIdRef.current !== id) return;
         timelinePairLoadedRef.current = `timeline:${id}`;
         applyTimelineResult(r);
       });
@@ -84,9 +86,8 @@ export function App() {
   const apply = useCallback(
     (envelope: { state: PanelState; config: PanelConfig }) => {
       setStore((s) => applyEnvelope(s, envelope));
-      void refreshHealth();
     },
-    [refreshHealth],
+    [],
   );
 
   useEffect(() => {
@@ -100,6 +101,9 @@ export function App() {
       disconnect = connectEvents(
         (env) => {
           if (!closed) apply(env);
+        },
+        (status) => {
+          if (!closed) setDbStatus(status);
         },
         () => {
           if (!closed) {
@@ -123,6 +127,10 @@ export function App() {
   const config = store.config;
 
   useEffect(() => {
+    selectedIdRef.current = state?.selectedId ?? null;
+  }, [state?.selectedId]);
+
+  useEffect(() => {
     if (!state || !config) {
       setTimeline(null);
       timelinePairLoadedRef.current = null;
@@ -136,24 +144,29 @@ export function App() {
       return;
     }
     const fetchKey = `timeline:${state.selectedId}`;
+    if (
+      state.activeTimeline &&
+      state.activeTimeline.id === state.selectedId
+    ) {
+      if (timelinePairLoadedRef.current !== fetchKey) {
+        applyTimelineResult(state.activeTimeline.data);
+        timelinePairLoadedRef.current = fetchKey;
+      }
+      return;
+    }
     const item = config.items.find((i) => i.id === state.selectedId);
     if (item && !item.historyAvailable) {
       setTimeline({ historyUnavailable: true });
       timelinePairLoadedRef.current = fetchKey;
-      return;
     }
-    if (timelinePairLoadedRef.current === fetchKey) {
-      return;
-    }
-    if (uiOpenTimelineIdRef.current === state.selectedId) {
-      return;
-    }
-    const id = state.selectedId;
-    void postAction("open_timeline", { id }).then((r) => {
-      timelinePairLoadedRef.current = fetchKey;
-      applyTimelineResult(r);
-    });
-  }, [state?.activeView, state?.selectedId, applyTimelineResult]);
+  }, [
+    state?.activeView,
+    state?.selectedId,
+    state?.activeTimeline,
+    state?.version,
+    config,
+    applyTimelineResult,
+  ]);
 
   if (!state || !config) {
     return <div data-testid="project-header">Carregando…</div>;
@@ -161,9 +174,7 @@ export function App() {
 
   const errBanner = dbStatus !== "ok" ? dbStatusBanner(dbStatus) : null;
   const globalProv = config.items.find(
-    (i) =>
-      i.provenanceUnavailable &&
-      i.alignment === "provenance-unavailable",
+    (i) => i.provenanceUnavailable,
   )?.provenanceUnavailable;
   const highlightCount = state.highlightedIds.length;
 
@@ -253,7 +264,7 @@ export function App() {
   return (
     <div>
       <header data-testid="project-header">
-        <h1>OMHL Panel — {state.tenant}</h1>
+        <h1>Painel OMHL — {state.tenant}</h1>
       </header>
 
       {errBanner && (
@@ -569,7 +580,7 @@ function TimelineRetirementMeta({
     <div data-testid="timeline-retirement-meta">
       {retirementMode && <span>{retirementMode}</span>}
       {supersededBy.length > 0 && (
-        <span> supersededBy: {supersededBy.join(", ")}</span>
+        <span> Substituída por: {supersededBy.join(", ")}</span>
       )}
     </div>
   );

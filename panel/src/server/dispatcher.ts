@@ -20,7 +20,6 @@ export type PanelRuntime = {
   dbStatus: string;
   enqueue: <T>(fn: () => Promise<T>) => Promise<T>;
   broadcast: (state: PanelState, config: PanelConfig) => void;
-  pendingActionBroadcast?: (runtime: PanelRuntime) => void;
 };
 
 type ActionResult =
@@ -31,9 +30,13 @@ type PlanResult =
   | { ok: true; nextState: PanelState; payload: Record<string, unknown> }
   | { ok: false; error: ActionResult };
 
-export function flushActionBroadcast(runtime: PanelRuntime): void {
-  runtime.pendingActionBroadcast?.(runtime);
-  runtime.pendingActionBroadcast = undefined;
+export type DispatchResult = {
+  result: ActionResult;
+  emitBroadcast?: () => void;
+};
+
+export function flushActionBroadcast(emit?: () => void): void {
+  emit?.();
 }
 
 function invalidInput(
@@ -52,13 +55,17 @@ function bumpVersion(state: PanelState, actor: Actor): PanelState {
   };
 }
 
+function stateWithoutTimeline(state: PanelState): PanelState {
+  return { ...state, activeTimeline: null };
+}
+
 function planConfigView(
   runtime: PanelRuntime,
   nextFilter: PanelFilter,
   extraPayload: Record<string, unknown> = {},
 ): PlanResult {
   const nextState: PanelState = {
-    ...runtime.state,
+    ...stateWithoutTimeline(runtime.state),
     activeView: "config",
     filter: nextFilter,
   };
@@ -107,34 +114,39 @@ export async function dispatchAction(
   name: string,
   actor: Actor,
   params: Record<string, unknown>,
-): Promise<ActionResult> {
+): Promise<DispatchResult> {
   if (!actionExists(name)) {
     return {
-      error: { code: "unknown-action", message: `Unknown action: ${name}` },
+      result: {
+        error: { code: "unknown-action", message: `Unknown action: ${name}` },
+      },
     };
   }
   const validation = validateActionParams(name, params);
   if (!validation.ok) {
-    return invalidInput(`Invalid ${name} params`, validation.details);
+    return {
+      result: invalidInput(`Invalid ${name} params`, validation.details),
+    };
   }
 
   const start = Date.now();
-  runtime.pendingActionBroadcast = undefined;
+  let emitBroadcast: (() => void) | undefined;
 
   const result = await runtime.enqueue(async () => {
     const planned = planAction(runtime, name, params);
     if (!planned.ok) {
       return planned.error;
     }
-    const nextState = bumpVersion(planned.nextState, actor);
-    runtime.state = nextState;
-    runtime.pendingActionBroadcast = (rt) => {
-      const config = configForFilter(rt.fullConfig, rt.state.filter);
-      rt.broadcast(rt.state, config);
-    };
+    const versioned = bumpVersion(planned.nextState, actor);
+    const committedConfig = configForFilter(
+      runtime.fullConfig,
+      versioned.filter,
+    );
+    runtime.state = versioned;
+    emitBroadcast = () => runtime.broadcast(versioned, committedConfig);
     return {
       ...planned.payload,
-      stateVersion: nextState.version,
+      stateVersion: versioned.version,
     };
   });
 
@@ -150,10 +162,10 @@ export async function dispatchAction(
     ok,
     ...(errorCode ? { errorCode } : {}),
   });
-  if (!ok) {
-    runtime.pendingActionBroadcast = undefined;
-  }
-  return result;
+  return {
+    result,
+    emitBroadcast: ok ? emitBroadcast : undefined,
+  };
 }
 
 function planListItems(
@@ -202,12 +214,14 @@ function planOpenItem(
     };
   }
   const nextState: PanelState = {
-    ...runtime.state,
+    ...stateWithoutTimeline(runtime.state),
     selectedId: id,
     activeView: "config",
   };
   return { ok: true, nextState, payload: { item } };
 }
+
+const HISTORY_UNAVAILABLE_PAYLOAD = { historyUnavailable: true };
 
 function planOpenTimeline(
   runtime: PanelRuntime,
@@ -222,14 +236,17 @@ function planOpenTimeline(
   }
   const item = runtime.fullConfig.items.find((i) => i.id === id);
   if (item && !item.historyAvailable) {
+    const timelineData = HISTORY_UNAVAILABLE_PAYLOAD;
+    const nextState: PanelState = {
+      ...stateWithoutTimeline(runtime.state),
+      selectedId: id,
+      activeView: "timeline",
+      activeTimeline: { id, data: timelineData },
+    };
     return {
-      ok: false,
-      error: {
-        error: {
-          code: "history-unavailable",
-          message: `History unavailable for ${id}`,
-        },
-      },
+      ok: true,
+      nextState,
+      payload: { ...timelineData },
     };
   }
   const inDb =
@@ -253,9 +270,10 @@ function planOpenTimeline(
   }
   const tl = openTimeline(runtime.sqliteCtx, id);
   const nextState: PanelState = {
-    ...runtime.state,
+    ...stateWithoutTimeline(runtime.state),
     selectedId: id,
     activeView: "timeline",
+    activeTimeline: { id, data: tl },
   };
   return { ok: true, nextState, payload: { ...tl } };
 }
@@ -278,7 +296,7 @@ function planHighlight(
         ? params.reason
         : null;
   const nextState: PanelState = {
-    ...runtime.state,
+    ...stateWithoutTimeline(runtime.state),
     highlightedIds: ids as string[],
     highlightReason: reason,
   };

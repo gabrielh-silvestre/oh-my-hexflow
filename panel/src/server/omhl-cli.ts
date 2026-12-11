@@ -106,12 +106,20 @@ export async function runOmhlJson(
   });
 }
 
+function isListItemElement(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return typeof (value as Record<string, unknown>).id === "string";
+}
+
 function validateListPage(
   data: unknown,
 ): data is Record<string, unknown> & { items: unknown[] } {
   if (!data || typeof data !== "object") return false;
   const page = data as Record<string, unknown>;
   if (!Array.isArray(page.items)) return false;
+  for (const item of page.items) {
+    if (!isListItemElement(item)) return false;
+  }
   const cursor = page.next_after_seq;
   if (cursor !== undefined && cursor !== null) {
     if (typeof cursor !== "string" && typeof cursor !== "number") {
@@ -125,20 +133,47 @@ function validateDryRun(data: unknown): boolean {
   if (!data || typeof data !== "object") return false;
   const dr = data as Record<string, unknown>;
   if (dr.dry_run !== true) return false;
-  const arrays = [
-    "created",
-    "revised",
-    "orphans",
-    "unchanged",
-    "skipped",
-    "relations_created",
-    "orphan_relations",
-    "warnings",
-  ];
-  for (const key of arrays) {
-    if (dr[key] !== undefined && !Array.isArray(dr[key])) return false;
+  const stringIdArrays = ["created", "revised", "orphans", "unchanged"];
+  for (const key of stringIdArrays) {
+    if (dr[key] !== undefined) {
+      if (!Array.isArray(dr[key])) return false;
+      for (const entry of dr[key] as unknown[]) {
+        if (typeof entry !== "string") return false;
+      }
+    }
   }
+  const edgeArrays = ["relations_created", "orphan_relations"];
+  for (const key of edgeArrays) {
+    if (dr[key] !== undefined) {
+      if (!Array.isArray(dr[key])) return false;
+      for (const entry of dr[key] as unknown[]) {
+        if (!entry || typeof entry !== "object") return false;
+        const edge = entry as Record<string, unknown>;
+        if (typeof edge.from !== "string" || typeof edge.to !== "string") {
+          return false;
+        }
+      }
+    }
+  }
+  if (dr.skipped !== undefined) {
+    if (!Array.isArray(dr.skipped)) return false;
+    for (const entry of dr.skipped as unknown[]) {
+      if (typeof entry === "string") continue;
+      if (!entry || typeof entry !== "object") return false;
+      if (typeof (entry as Record<string, unknown>).id !== "string") {
+        return false;
+      }
+    }
+  }
+  if (dr.warnings !== undefined && !Array.isArray(dr.warnings)) return false;
   return true;
+}
+
+function cursorStrictlyAfter(prev: string, next: string): boolean {
+  const pn = Number(prev);
+  const nn = Number(next);
+  if (!Number.isNaN(pn) && !Number.isNaN(nn)) return nn > pn;
+  return next > prev;
 }
 
 export async function listAllPages(
@@ -193,7 +228,7 @@ export async function listAllPages(
       break;
     }
     const next = String(data.next_after_seq);
-    if (after !== undefined && next === after) {
+    if (after !== undefined && !cursorStrictlyAfter(after, next)) {
       return {
         ok: false,
         refusalCode: "cli-invalid-output",

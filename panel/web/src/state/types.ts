@@ -26,6 +26,7 @@ export type PanelState = {
   highlightedIds: string[];
   highlightReason: string | null;
   filter: PanelFilter;
+  activeTimeline: { id: string; data: unknown } | null;
 };
 
 export type ValueShape = {
