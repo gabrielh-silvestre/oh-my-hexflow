@@ -4,11 +4,15 @@ import {
   resetClientVersion,
   type ClientStoreState,
 } from "./state/reducer.ts";
-import type { Item, PanelConfig, PanelState } from "./state/types.ts";
-import { fetchState, postAction, connectEvents } from "./api.ts";
+import type { AfterChange, Item, PanelConfig, PanelState, TimelineEntry } from "./state/types.ts";
+import { connectEvents, fetchHealth, fetchState, postAction } from "./api.ts";
 import {
   alignmentLabel,
   dbStatusBanner,
+  filterAlignmentLabel,
+  filterGuidelineKindLabel,
+  filterOriginLabel,
+  filterTypeLabel,
   originLabel,
 } from "./labels.ts";
 
@@ -17,6 +21,24 @@ const initialStore: ClientStoreState = {
   state: null,
   config: null,
 };
+
+function formatAfter(after: string[] | undefined): string {
+  return after && after.length > 0 ? after.join(", ") : "—";
+}
+
+function confirmationText(confirmation: unknown): string {
+  if (typeof confirmation === "string" && confirmation) {
+    return confirmation;
+  }
+  if (
+    confirmation &&
+    typeof confirmation === "object" &&
+    "by" in confirmation
+  ) {
+    return String((confirmation as { by: unknown }).by);
+  }
+  return "—";
+}
 
 export function App() {
   const [store, setStore] = useState(initialStore);
@@ -27,10 +49,20 @@ export function App() {
   >([]);
   const [agentInput, setAgentInput] = useState("");
   const aguiAbort = useRef<AbortController | null>(null);
+  const aguiGeneration = useRef(0);
 
-  const apply = useCallback((envelope: { state: PanelState; config: PanelConfig }) => {
-    setStore((s) => applyEnvelope(s, envelope));
+  const refreshHealth = useCallback(async () => {
+    const health = await fetchHealth();
+    setDbStatus(health.dbStatus ?? "ok");
   }, []);
+
+  const apply = useCallback(
+    (envelope: { state: PanelState; config: PanelConfig }) => {
+      setStore((s) => applyEnvelope(s, envelope));
+      void refreshHealth();
+    },
+    [refreshHealth],
+  );
 
   useEffect(() => {
     let closed = false;
@@ -39,34 +71,67 @@ export function App() {
     const boot = async () => {
       setStore((s) => resetClientVersion(s));
       aguiAbort.current?.abort();
-      const health = await fetch("/health").then((r) => r.json());
-      if (!closed) setDbStatus(health.dbStatus ?? "ok");
-      const envelope = await fetchState();
-      if (!closed) apply(envelope);
+      aguiGeneration.current += 1;
       disconnect = connectEvents(
         (env) => {
           if (!closed) apply(env);
         },
         () => {
-          if (!closed) setStore((s) => resetClientVersion(s));
+          if (!closed) {
+            setStore((s) => resetClientVersion(s));
+            aguiAbort.current?.abort();
+            aguiGeneration.current += 1;
+          }
         },
       );
+      await fetchState();
+      if (!closed) await refreshHealth();
     };
     void boot();
     return () => {
       closed = true;
       disconnect?.();
     };
-  }, [apply]);
+  }, [apply, refreshHealth]);
 
   const state = store.state;
   const config = store.config;
+
+  useEffect(() => {
+    if (!state || !config) {
+      setTimeline(null);
+      return;
+    }
+    if (state.activeView !== "timeline" || !state.selectedId) {
+      setTimeline(null);
+      return;
+    }
+    const item = config.items.find((i) => i.id === state.selectedId);
+    if (item && !item.historyAvailable) {
+      setTimeline({ historyUnavailable: true });
+      return;
+    }
+    void postAction("open_timeline", { id: state.selectedId }).then((r) => {
+      if (r && typeof r === "object" && "error" in (r as object)) {
+        setTimeline({ error: r });
+        return;
+      }
+      if (r && typeof r === "object") {
+        setTimeline(r);
+      }
+    });
+  }, [state?.activeView, state?.selectedId, state?.version, config]);
 
   if (!state || !config) {
     return <div data-testid="project-header">Carregando…</div>;
   }
 
   const errBanner = dbStatus !== "ok" ? dbStatusBanner(dbStatus) : null;
+  const globalProv = config.items.find(
+    (i) =>
+      i.provenanceUnavailable &&
+      i.alignment === "provenance-unavailable",
+  )?.provenanceUnavailable;
   const highlightCount = state.highlightedIds.length;
 
   const onFilterChange = (patch: Record<string, unknown>) => {
@@ -75,28 +140,20 @@ export function App() {
 
   const onOpenItem = (id: string) => {
     void postAction("open_item", { id });
-    setTimeline(null);
   };
 
   const onMisaligned = () => {
     void postAction("list_misaligned", {});
   };
 
-  const onOpenTimeline = (id: string) => {
-    void postAction("open_timeline", { id }).then((r) => {
-      if (r && typeof r === "object" && !("error" in (r as object))) {
-        setTimeline(r);
-      }
-    });
-  };
-
-  const selected = config.items.find((i) => i.id === state.selectedId) ??
-    config.items.find((i) => i.id === state.selectedId);
+  const selected =
+    config.items.find((i) => i.id === state.selectedId) ?? null;
 
   const sendAgent = async () => {
     aguiAbort.current?.abort();
     const ac = new AbortController();
     aguiAbort.current = ac;
+    const runGen = aguiGeneration.current;
     const userText = agentInput;
     if (userText.trim()) {
       setAgentMessages((m) => [...m, { role: "user", text: userText }]);
@@ -112,10 +169,11 @@ export function App() {
     const reader = res.body?.getReader();
     if (!reader) return;
     const dec = new TextDecoder();
-  let buf = "";
+    let buf = "";
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (runGen !== aguiGeneration.current) break;
       buf += dec.decode(value, { stream: true });
       const parts = buf.split("\n\n");
       buf = parts.pop() ?? "";
@@ -129,7 +187,11 @@ export function App() {
             { role: "assistant", text: ev.delta },
           ]);
         }
-        if (ev.type === "STATE_SNAPSHOT" && ev.snapshot) {
+        if (
+          runGen === aguiGeneration.current &&
+          ev.type === "STATE_SNAPSHOT" &&
+          ev.snapshot
+        ) {
           apply(ev.snapshot as { state: PanelState; config: PanelConfig });
         }
         if (ev.type === "RUN_ERROR") {
@@ -162,6 +224,10 @@ export function App() {
         <div data-testid="error-banner">{errBanner}</div>
       )}
 
+      {globalProv && (
+        <div data-testid="provenance-banner">{globalProv.message}</div>
+      )}
+
       {highlightCount > 0 && (
         <div data-testid="highlight-banner">
           Destacado pelo agente (
@@ -178,7 +244,14 @@ export function App() {
         <button type="button" data-testid="nav-tab-misaligned" onClick={onMisaligned}>
           Desalinhados
         </button>
-        <button type="button" data-testid="nav-tab-timeline" onClick={() => state.selectedId && onOpenTimeline(state.selectedId)}>
+        <button
+          type="button"
+          data-testid="nav-tab-timeline"
+          onClick={() =>
+            state.selectedId &&
+            void postAction("open_timeline", { id: state.selectedId })
+          }
+        >
           Linha do tempo
         </button>
         <button
@@ -196,30 +269,33 @@ export function App() {
           value={state.filter.type}
           onChange={(e) => onFilterChange({ type: e.target.value })}
         >
-          <option value="all">all</option>
-          <option value="check">check</option>
-          <option value="guideline">guideline</option>
-          <option value="native">native</option>
-          <option value="workflow">workflow</option>
+          {["all", "check", "guideline", "native", "workflow"].map((v) => (
+            <option key={v} value={v}>
+              {filterTypeLabel(v)}
+            </option>
+          ))}
         </select>
         <select
           data-testid="filter-origin"
           value={state.filter.origin}
           onChange={(e) => onFilterChange({ origin: e.target.value })}
         >
-          <option value="all">all</option>
-          <option value="file">file</option>
-          <option value="db-only">db-only</option>
-          <option value="file-only">file-only</option>
+          {["all", "file", "db-only", "file-only"].map((v) => (
+            <option key={v} value={v}>
+              {filterOriginLabel(v)}
+            </option>
+          ))}
         </select>
         <select
           data-testid="filter-alignment"
           value={state.filter.alignment}
           onChange={(e) => onFilterChange({ alignment: e.target.value })}
         >
-          <option value="all">all</option>
-          <option value="aligned">aligned</option>
-          <option value="misaligned">misaligned</option>
+          {["all", "aligned", "misaligned"].map((v) => (
+            <option key={v} value={v}>
+              {filterAlignmentLabel(v)}
+            </option>
+          ))}
         </select>
         <input
           data-testid="filter-search"
@@ -234,7 +310,7 @@ export function App() {
             checked={state.filter.blockingOnly}
             onChange={(e) => onFilterChange({ blockingOnly: e.target.checked })}
           />
-          blocking
+          bloqueante
         </label>
         <select
           data-testid="filter-guideline-kind"
@@ -245,9 +321,9 @@ export function App() {
             })
           }
         >
-          <option value="">null</option>
-          <option value="business">business</option>
-          <option value="architecture">architecture</option>
+          <option value="">{filterGuidelineKindLabel("")}</option>
+          <option value="business">{filterGuidelineKindLabel("business")}</option>
+          <option value="architecture">{filterGuidelineKindLabel("architecture")}</option>
         </select>
       </div>
 
@@ -269,11 +345,9 @@ export function App() {
         ))}
       </ul>
 
-      {selected && (
-        <ItemDetail item={selected} />
-      )}
+      {selected && <ItemDetail item={selected} />}
 
-      {state.activeView === "timeline" && timeline && (
+      {state.activeView === "timeline" && (
         <TimelineView data={timeline} />
       )}
 
@@ -315,14 +389,16 @@ function ItemRow({
   onOpen: () => void;
 }) {
   const align = alignmentLabel(item.alignment);
-  const val = item.fileValue ?? item.dbValue;
-  const when = (val?.data.when as Record<string, unknown> | undefined)?.event;
-  const blocking = val?.data.blocking;
-  const after = val?.after ?? [];
-  const kind = val?.data.kind;
-  const force = val?.data.force;
-  const transposition = val?.data.transposition;
-  const confirmation = val?.data.transposition_confirmed_by;
+  const display = item.fileValue ?? item.dbValue;
+  const when = (display?.data.when as Record<string, unknown> | undefined)?.event;
+  const blocking = display?.data.blocking;
+  const after = display?.after ?? [];
+  const kind = display?.data.kind;
+  const force = display?.data.force;
+  const transposition = display?.data.transposition;
+  const confirmation =
+    item.fileValue?.data.transposition_confirmed_by ??
+    item.dbValue?.data.transposition_confirmed_by;
 
   return (
     <li
@@ -346,9 +422,7 @@ function ItemRow({
           {blocking !== undefined && (
             <span data-testid="field-blocking">{String(blocking)}</span>
           )}
-          <span data-testid="field-after">
-            {after.length ? after.join(", ") : "—"}
-          </span>
+          <span data-testid="field-after">{formatAfter(after)}</span>
         </>
       )}
       {item.type === "guideline" && (
@@ -363,9 +437,7 @@ function ItemRow({
             <span data-testid="field-transposition">{String(transposition)}</span>
           )}
           <span data-testid="field-confirmation">
-            {typeof confirmation === "string" && confirmation
-              ? confirmation
-              : "—"}
+            {confirmationText(confirmation)}
           </span>
         </>
       )}
@@ -380,12 +452,18 @@ function ItemDetail({ item }: { item: Item }) {
       {item.fileValue && (
         <div data-testid="file-value-panel">
           <h3>Valor no arquivo</h3>
+          <p data-testid="file-value-after">
+            depois: {formatAfter(item.fileValue.after)}
+          </p>
           <pre>{JSON.stringify(item.fileValue.data, null, 2)}</pre>
         </div>
       )}
       {item.dbValue && (
         <div data-testid="db-value-panel">
           <h3>Valor no banco</h3>
+          <p data-testid="db-value-after">
+            depois: {formatAfter(item.dbValue.after)}
+          </p>
           <pre>{JSON.stringify(item.dbValue.data, null, 2)}</pre>
         </div>
       )}
@@ -394,18 +472,71 @@ function ItemDetail({ item }: { item: Item }) {
 }
 
 function TimelineView({ data }: { data: unknown }) {
+  if (!data) {
+    return null;
+  }
+  if (
+    data &&
+    typeof data === "object" &&
+    "historyUnavailable" in data &&
+    (data as { historyUnavailable: boolean }).historyUnavailable
+  ) {
+    return (
+      <div data-testid="timeline-panel">
+        Histórico indisponível para itens só arquivo.
+      </div>
+    );
+  }
   const d = data as {
-    entries?: Array<{ seq: number }>;
-    afterChanges?: unknown[];
+    retired?: boolean;
+    retirementMode?: string | null;
+    supersededBy?: string[];
+    entries?: TimelineEntry[];
+    afterChanges?: AfterChange[];
   };
   return (
     <div data-testid="timeline-panel">
+      {d.retired && (
+        <TimelineRetirementMeta
+          retirementMode={d.retirementMode}
+          supersededBy={d.supersededBy ?? []}
+        />
+      )}
       {(d.entries ?? []).map((e) => (
-        <div key={e.seq} data-testid={`timeline-entry-${e.seq}`} />
+        <div key={e.seq} data-testid={`timeline-entry-${e.seq}`}>
+          <div>
+            {e.at} — {e.author.agent} ({e.kind})
+          </div>
+          <ul>
+            {e.diff.map((diff) => (
+              <li key={`${e.seq}-${diff.path}`}>
+                {diff.path}: {diff.op} {JSON.stringify(diff.before)} →{" "}
+                {JSON.stringify(diff.after)}
+              </li>
+            ))}
+          </ul>
+        </div>
       ))}
       <div data-testid="timeline-after-changes">
         {JSON.stringify(d.afterChanges ?? [])}
       </div>
+    </div>
+  );
+}
+
+function TimelineRetirementMeta({
+  retirementMode,
+  supersededBy,
+}: {
+  retirementMode?: string | null;
+  supersededBy: string[];
+}) {
+  return (
+    <div data-testid="timeline-retirement-meta">
+      {retirementMode && <span>{retirementMode}</span>}
+      {supersededBy.length > 0 && (
+        <span> supersededBy: {supersededBy.join(", ")}</span>
+      )}
     </div>
   );
 }

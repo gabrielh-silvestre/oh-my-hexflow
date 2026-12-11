@@ -6,10 +6,9 @@ import { snapshotEnvelope } from "./app-context.ts";
 import { dispatchAction } from "./dispatcher.ts";
 import { logEvent } from "./log.ts";
 import fs from "node:fs";
-import { CATALOG_TOOLS } from "./mcp-tools.ts";
 import { runAnthropicAgent, runOpenaiAgent } from "./llm-providers.ts";
-
-const toolNames = new Set<string>(CATALOG_TOOLS.map((t) => t.name));
+import { validateLlmScript } from "./llm-script.ts";
+import { flushActionBroadcast } from "./dispatcher.ts";
 
 type AguiRequest = {
   threadId?: string;
@@ -73,25 +72,33 @@ export async function handleAgui(
         res.end();
         return;
       }
-      const script = JSON.parse(fs.readFileSync(scriptPath, "utf8")) as {
-        toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
-        text?: string;
-      };
-      const calls = script.toolCalls ?? [];
-      for (const tc of calls) {
-        if (!toolNames.has(tc.name)) {
-          write({
-            type: EventType.RUN_ERROR,
-            code: "invalid-llm-script",
-            message: `Unknown tool in script: ${tc.name}`,
-          });
-          finish(false, 0);
-          res.end();
-          return;
-        }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(fs.readFileSync(scriptPath, "utf8"));
+      } catch {
+        write({
+          type: EventType.RUN_ERROR,
+          code: "invalid-llm-script",
+          message: "Invalid JSON in PANEL_LLM_SCRIPT",
+        });
+        finish(false, 0);
+        res.end();
+        return;
       }
+      const validated = validateLlmScript(parsed);
+      if (!validated.ok) {
+        write({
+          type: EventType.RUN_ERROR,
+          code: "invalid-llm-script",
+          message: validated.message,
+        });
+        finish(false, 0);
+        res.end();
+        return;
+      }
+      const script = validated.script;
       let count = 0;
-      for (const tc of calls) {
+      for (const tc of script.toolCalls) {
         const toolCallId = `tc-${count}`;
         write({
           type: EventType.TOOL_CALL_START,
@@ -101,9 +108,10 @@ export async function handleAgui(
         write({
           type: EventType.TOOL_CALL_ARGS,
           toolCallId,
-          delta: JSON.stringify(tc.args ?? {}),
+          delta: JSON.stringify(tc.args),
         });
-        await dispatchAction(ctx, tc.name, "embedded-agent", tc.args ?? {});
+        await dispatchAction(ctx, tc.name, "embedded-agent", tc.args);
+        flushActionBroadcast(ctx);
         write({ type: EventType.TOOL_CALL_END, toolCallId });
         count++;
       }
@@ -168,9 +176,11 @@ export async function handleAgui(
     finish(true, toolCount);
     res.end();
   } catch (e) {
+    const code =
+      String(e).includes("Tool loop exceeded") ? "RUN_ERROR" : "invalid-llm-script";
     write({
       type: EventType.RUN_ERROR,
-      code: "invalid-llm-script",
+      code,
       message: String(e),
     });
     finish(false, 0);

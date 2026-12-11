@@ -3,10 +3,20 @@ import path from "node:path";
 import os from "node:os";
 import type { SqliteContext } from "./sqlite.ts";
 import { isOutsideRoots } from "./resolve.ts";
+import { canonicalPath } from "./path-canonical.ts";
 
 export type CopyResult =
   | { ok: true; copyPath: string; tmpDir: string }
   | { ok: false; code: "db-copy-failed"; message: string };
+
+function tmpParentFailsContainment(
+  projectRoot: string,
+  effectiveDbPath: string,
+  omhlDataRoot: string,
+): boolean {
+  const tempRoot = canonicalPath(os.tmpdir());
+  return !isOutsideRoots(tempRoot, projectRoot, effectiveDbPath, omhlDataRoot);
+}
 
 export function createDisposableCopy(
   ctx: SqliteContext,
@@ -14,6 +24,14 @@ export function createDisposableCopy(
   effectiveDbPath: string,
   omhlDataRoot: string,
 ): CopyResult {
+  if (tmpParentFailsContainment(projectRoot, effectiveDbPath, omhlDataRoot)) {
+    return {
+      ok: false,
+      code: "db-copy-failed",
+      message: "Temporary directory is inside forbidden roots",
+    };
+  }
+
   let tmpDir: string;
   try {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-"));

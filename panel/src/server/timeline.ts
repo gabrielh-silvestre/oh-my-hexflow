@@ -68,9 +68,7 @@ export function openTimeline(
     if (data?.force === "retired" && id.startsWith("guidelines.")) {
       retired = true;
       retirementMode = "force-retired";
-      const diff = sortedJsonDiff(lastData, data).filter(
-        (d) => d.path === "force",
-      );
+      const diff = sortedJsonDiff(lastData, data);
       entries.push({
         seq: row.seq,
         kind: "retirement",

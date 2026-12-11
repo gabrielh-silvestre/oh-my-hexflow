@@ -59,6 +59,26 @@ function guidelineFileValueWithDefaults(
   };
 }
 
+const DB_OWNED_GUIDELINE_KEYS = [
+  "force",
+  "transposition",
+  "transposition_confirmed_by",
+] as const;
+
+function mergeGuidelineDbAxes(
+  fileValue: Item["fileValue"],
+  dbValue: Item["dbValue"],
+): Item["fileValue"] {
+  if (!fileValue || !dbValue) return fileValue;
+  const data = { ...fileValue.data };
+  for (const key of DB_OWNED_GUIDELINE_KEYS) {
+    if (dbValue.data[key] !== undefined) {
+      data[key] = dbValue.data[key];
+    }
+  }
+  return { ...fileValue, data };
+}
+
 export async function refreshConfig(
   projectRoot: string,
   effectiveDbPath: string,
@@ -69,7 +89,7 @@ export async function refreshConfig(
 ): Promise<RefreshResult> {
   const fileChecks = scanChecks(projectRoot);
   const fileGuidelines = scanGuidelines(projectRoot);
-  const { workflowStatus, nativeIds } = loadWorkflow(projectRoot);
+  const { workflowStatus, nativeIds, workflowFileValue } = loadWorkflow(projectRoot);
 
   const items: Item[] = [];
 
@@ -79,7 +99,7 @@ export async function refreshConfig(
     origin: "file-only",
     alignment: "file-only",
     historyAvailable: false,
-    fileValue: null,
+    fileValue: workflowFileValue,
     dbValue: null,
     workflowStatus,
   });
@@ -91,7 +111,7 @@ export async function refreshConfig(
       origin: "file-only",
       alignment: "file-only",
       historyAvailable: false,
-      fileValue: null,
+      fileValue: { data: { id: nid }, after: [] },
       dbValue: null,
     });
   }
@@ -230,9 +250,12 @@ export async function refreshConfig(
       dbValue = nodeToDbValue(listGuideMap.get(id)!, []);
     }
 
-    const fileValue = isCheck
+    let fileValue = isCheck
       ? (fc?.fileValue ?? null)
       : guidelineFileValueWithDefaults(fc?.fileValue ?? null);
+    if (!isCheck) {
+      fileValue = mergeGuidelineDbAxes(fileValue, dbValue);
+    }
     if (cls.alignment === "deleted-in-file") {
       items.push({
         id,

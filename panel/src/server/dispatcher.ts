@@ -9,6 +9,7 @@ import { logEvent } from "./log.ts";
 import { openTimeline } from "./timeline.ts";
 import type { SqliteContext } from "./sqlite.ts";
 import { nodeExistsInDb } from "./db-read.ts";
+import { validateActionParams, actionExists } from "./action-validate.ts";
 
 export type Actor = "ui" | "embedded-agent" | "mcp" | "test";
 
@@ -25,35 +26,23 @@ type ActionResult =
   | Record<string, unknown>
   | { error: { code: string; message: string; details?: unknown } };
 
+type PlanResult =
+  | { ok: true; nextState: PanelState; payload: Record<string, unknown> }
+  | { ok: false; error: ActionResult };
+
+let pendingBroadcast: ((runtime: PanelRuntime) => void) | null = null;
+
+export function flushActionBroadcast(runtime: PanelRuntime): void {
+  pendingBroadcast?.(runtime);
+  pendingBroadcast = null;
+}
+
 function filteredConfig(
   runtime: PanelRuntime,
   filter: PanelFilter,
 ): PanelConfig {
   const items = applyFilter(runtime.fullConfig.items, filter);
   return { items, counts: computeCounts(items) };
-}
-
-function validateFilterPatch(
-  patch: Record<string, unknown>,
-): { ok: true } | { ok: false; details: unknown } {
-  const allowed = new Set([
-    "type",
-    "origin",
-    "alignment",
-    "search",
-    "blockingOnly",
-    "event",
-    "guidelineKind",
-    "reset",
-  ]);
-  const rejected: string[] = [];
-  for (const k of Object.keys(patch)) {
-    if (!allowed.has(k)) rejected.push(k);
-  }
-  if (rejected.length) {
-    return { ok: false, details: { rejected } };
-  }
-  return { ok: true };
 }
 
 function invalidInput(
@@ -63,15 +52,41 @@ function invalidInput(
   return { error: { code: "invalid-input", message, details } };
 }
 
-function commitSuccess(runtime: PanelRuntime, actor: Actor): void {
-  runtime.state = {
-    ...runtime.state,
-    version: runtime.state.version + 1,
+function bumpVersion(state: PanelState, actor: Actor): PanelState {
+  return {
+    ...state,
+    version: state.version + 1,
     lastActor: actor,
     updatedAt: new Date().toISOString(),
   };
-  const config = filteredConfig(runtime, runtime.state.filter);
-  runtime.broadcast(runtime.state, config);
+}
+
+function planAction(
+  runtime: PanelRuntime,
+  name: string,
+  params: Record<string, unknown>,
+): PlanResult {
+  switch (name) {
+    case "list_items":
+      return planListItems(runtime, params);
+    case "filter_items":
+      return planFilterItems(runtime, params);
+    case "open_item":
+      return planOpenItem(runtime, params);
+    case "list_misaligned":
+      return planListMisaligned(runtime);
+    case "open_timeline":
+      return planOpenTimeline(runtime, params);
+    case "highlight_items":
+      return planHighlight(runtime, params);
+    default:
+      return {
+        ok: false,
+        error: {
+          error: { code: "unknown-action", message: `Unknown action: ${name}` },
+        },
+      };
+  }
 }
 
 export async function dispatchAction(
@@ -80,32 +95,37 @@ export async function dispatchAction(
   actor: Actor,
   params: Record<string, unknown>,
 ): Promise<ActionResult> {
+  if (!actionExists(name)) {
+    return {
+      error: { code: "unknown-action", message: `Unknown action: ${name}` },
+    };
+  }
+  const validation = validateActionParams(name, params);
+  if (!validation.ok) {
+    return invalidInput(`Invalid ${name} params`, validation.details);
+  }
+
   const start = Date.now();
+  pendingBroadcast = null;
+
   const result = await runtime.enqueue(async () => {
-    switch (name) {
-      case "list_items":
-        return execListItems(runtime, params);
-      case "filter_items":
-        return execFilterItems(runtime, params);
-      case "open_item":
-        return execOpenItem(runtime, params);
-      case "list_misaligned":
-        return execListMisaligned(runtime);
-      case "open_timeline":
-        return execOpenTimeline(runtime, params);
-      case "highlight_items":
-        return execHighlight(runtime, params);
-      default:
-        return {
-          error: { code: "unknown-action", message: `Unknown action: ${name}` },
-        };
+    const planned = planAction(runtime, name, params);
+    if (!planned.ok) {
+      return planned.error;
     }
+    const nextState = bumpVersion(planned.nextState, actor);
+    runtime.state = nextState;
+    pendingBroadcast = (rt) => {
+      const config = filteredConfig(rt, rt.state.filter);
+      rt.broadcast(rt.state, config);
+    };
+    return {
+      ...planned.payload,
+      stateVersion: nextState.version,
+    };
   });
 
   const ok = !("error" in result);
-  if (ok) {
-    commitSuccess(runtime, actor);
-  }
   const errorCode =
     "error" in result ? (result.error as { code: string }).code : undefined;
   logEvent({
@@ -117,132 +137,160 @@ export async function dispatchAction(
     ok,
     ...(errorCode ? { errorCode } : {}),
   });
-  if (ok) {
-    const config = filteredConfig(runtime, runtime.state.filter);
-    return { ...result, stateVersion: runtime.state.version };
+  if (!ok) {
+    pendingBroadcast = null;
   }
   return result;
 }
 
-function execListItems(
+function planListItems(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): ActionResult {
-  const v = validateFilterPatch(params);
-  if (!v.ok) {
-    return invalidInput("Invalid list_items params", v.details);
-  }
-  runtime.state = {
+): PlanResult {
+  const nextFilter = {
+    ...runtime.state.filter,
+    ...(params as Partial<PanelFilter>),
+  };
+  const nextState: PanelState = {
     ...runtime.state,
     activeView: "config",
-    filter: { ...runtime.state.filter, ...(params as Partial<PanelFilter>) },
+    filter: nextFilter,
   };
-  const config = filteredConfig(runtime, runtime.state.filter);
-  return { items: config.items, counts: config.counts };
+  const config = filteredConfig({ ...runtime, state: nextState }, nextFilter);
+  return {
+    ok: true,
+    nextState,
+    payload: { items: config.items, counts: config.counts },
+  };
 }
 
-function execFilterItems(
+function planFilterItems(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): ActionResult {
-  const v = validateFilterPatch(params);
-  if (!v.ok) {
-    return invalidInput("Invalid filter_items params", v.details);
-  }
+): PlanResult {
+  let filter = runtime.state.filter;
   if (params.reset === true) {
-    runtime.state = { ...runtime.state, filter: { ...DEFAULT_FILTER } };
+    filter = { ...DEFAULT_FILTER };
   }
   const patch = { ...params };
   delete patch.reset;
-  runtime.state = {
+  const nextFilter = { ...filter, ...(patch as Partial<PanelFilter>) };
+  const nextState: PanelState = {
     ...runtime.state,
     activeView: "config",
-    filter: { ...runtime.state.filter, ...(patch as Partial<PanelFilter>) },
+    filter: nextFilter,
   };
-  const config = filteredConfig(runtime, runtime.state.filter);
+  const config = filteredConfig({ ...runtime, state: nextState }, nextFilter);
   return {
-    filter: runtime.state.filter,
-    items: config.items,
-    counts: config.counts,
+    ok: true,
+    nextState,
+    payload: {
+      filter: nextFilter,
+      items: config.items,
+      counts: config.counts,
+    },
   };
 }
 
-function execListMisaligned(runtime: PanelRuntime): ActionResult {
-  runtime.state = {
+function planListMisaligned(runtime: PanelRuntime): PlanResult {
+  const nextFilter = { ...runtime.state.filter, alignment: "misaligned" as const };
+  const nextState: PanelState = {
     ...runtime.state,
     activeView: "config",
-    filter: { ...runtime.state.filter, alignment: "misaligned" },
+    filter: nextFilter,
   };
-  const config = filteredConfig(runtime, runtime.state.filter);
-  return { items: config.items, counts: config.counts };
+  const config = filteredConfig({ ...runtime, state: nextState }, nextFilter);
+  return {
+    ok: true,
+    nextState,
+    payload: { items: config.items, counts: config.counts },
+  };
 }
 
-function execOpenItem(
+function planOpenItem(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): ActionResult {
+): PlanResult {
   const id = params.id;
   if (typeof id !== "string" || !id) {
-    return invalidInput("open_item requires id", { id });
+    return { ok: false, error: invalidInput("open_item requires id", { id }) };
   }
   const item = runtime.fullConfig.items.find((i) => i.id === id);
   if (!item) {
-    return { error: { code: "item-not-found", message: `Item not found: ${id}` } };
+    return {
+      ok: false,
+      error: { error: { code: "item-not-found", message: `Item not found: ${id}` } },
+    };
   }
-  runtime.state = {
+  const nextState: PanelState = {
     ...runtime.state,
     selectedId: id,
     activeView: "config",
   };
-  return { item };
+  return { ok: true, nextState, payload: { item } };
 }
 
-function execOpenTimeline(
+function planOpenTimeline(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): ActionResult {
+): PlanResult {
   const id = params.id;
   if (typeof id !== "string" || !id) {
-    return invalidInput("open_timeline requires id", { id });
+    return {
+      ok: false,
+      error: invalidInput("open_timeline requires id", { id }),
+    };
   }
   const item = runtime.fullConfig.items.find((i) => i.id === id);
   if (item && !item.historyAvailable) {
     return {
+      ok: false,
       error: {
-        code: "history-unavailable",
-        message: `History unavailable for ${id}`,
+        error: {
+          code: "history-unavailable",
+          message: `History unavailable for ${id}`,
+        },
       },
     };
   }
   const inDb =
     runtime.sqliteCtx && nodeExistsInDb(runtime.sqliteCtx, id);
   if (!item && !inDb) {
-    return { error: { code: "item-not-found", message: `Item not found: ${id}` } };
+    return {
+      ok: false,
+      error: { error: { code: "item-not-found", message: `Item not found: ${id}` } },
+    };
   }
   if (!runtime.sqliteCtx || runtime.dbStatus !== "ok") {
     return {
+      ok: false,
       error: {
-        code: "history-unavailable",
-        message: "Database not available for timeline",
+        error: {
+          code: "history-unavailable",
+          message: "Database not available for timeline",
+        },
       },
     };
   }
-  runtime.state = {
+  const tl = openTimeline(runtime.sqliteCtx, id);
+  const nextState: PanelState = {
     ...runtime.state,
     selectedId: id,
     activeView: "timeline",
   };
-  const tl = openTimeline(runtime.sqliteCtx, id);
-  return { ...tl };
+  return { ok: true, nextState, payload: { ...tl } };
 }
 
-function execHighlight(
+function planHighlight(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): ActionResult {
+): PlanResult {
   const ids = params.ids;
   if (!Array.isArray(ids) || !ids.every((x) => typeof x === "string")) {
-    return invalidInput("highlight_items requires ids array", { ids });
+    return {
+      ok: false,
+      error: invalidInput("highlight_items requires ids array", { ids }),
+    };
   }
   const reason =
     params.reason === undefined
@@ -250,12 +298,16 @@ function execHighlight(
       : typeof params.reason === "string"
         ? params.reason
         : null;
-  runtime.state = {
+  const nextState: PanelState = {
     ...runtime.state,
     highlightedIds: ids as string[],
     highlightReason: reason,
   };
-  return { highlightedIds: runtime.state.highlightedIds };
+  return {
+    ok: true,
+    nextState,
+    payload: { highlightedIds: nextState.highlightedIds },
+  };
 }
 
 export function createFifoQueue(): <T>(fn: () => Promise<T>) => Promise<T> {

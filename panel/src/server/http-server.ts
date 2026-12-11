@@ -4,18 +4,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppContext } from "./app-context.ts";
 import { snapshotEnvelope } from "./app-context.ts";
-import { dispatchAction } from "./dispatcher.ts";
-import { handleMcpPost, mcpGuard } from "./mcp-http.ts";
+import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
+import { handleMcpPost } from "./mcp-http.ts";
 import { handleAgui } from "./agui.ts";
-
+import { canonicalPath } from "./path-canonical.ts";
+import { requestGuard, requiresJsonBody } from "./http-guard.ts";
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const panelDir = path.resolve(serverDir, "../..");
 const distDir = path.join(panelDir, "dist");
 const distIndex = path.join(distDir, "index.html");
+const distRootCanonical = (): string => canonicalPath(distDir);
 
-function distContentType(filePath: string): string | null {
-  switch (path.extname(filePath)) {
+function distContentType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
     case ".js":
+    case ".mjs":
       return "text/javascript";
     case ".css":
       return "text/css";
@@ -23,8 +27,20 @@ function distContentType(filePath: string): string | null {
       return "image/svg+xml";
     case ".html":
       return "text/html; charset=utf-8";
+    case ".json":
+      return "application/json";
+    case ".woff":
+      return "font/woff";
+    case ".woff2":
+      return "font/woff2";
+    case ".png":
+      return "image/png";
+    case ".ico":
+      return "image/x-icon";
+    case ".map":
+      return "application/json";
     default:
-      return null;
+      return "application/octet-stream";
   }
 }
 
@@ -33,20 +49,24 @@ function serveDistFile(
   method: string,
   res: http.ServerResponse,
 ): boolean {
-  if (!pathname.startsWith("/assets/")) {
+  if (pathname === "/" || pathname === "") {
     return false;
   }
-  const relative = pathname.slice(1);
+  const relative = pathname.replace(/^\/+/, "");
   const filePath = path.resolve(distDir, relative);
-  const distRoot = path.resolve(distDir);
-  if (filePath !== distRoot && !filePath.startsWith(distRoot + path.sep)) {
+  const distRoot = distRootCanonical();
+  const fileCanon = canonicalPath(filePath);
+  if (fileCanon !== distRoot && !fileCanon.startsWith(distRoot + path.sep)) {
     res.writeHead(404);
     res.end();
     return true;
   }
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(filePath);
+    stat = fs.lstatSync(filePath);
+    if (stat.isSymbolicLink()) {
+      stat = fs.statSync(filePath);
+    }
   } catch {
     res.writeHead(404);
     res.end();
@@ -58,11 +78,6 @@ function serveDistFile(
     return true;
   }
   const contentType = distContentType(filePath);
-  if (!contentType) {
-    res.writeHead(404);
-    res.end();
-    return true;
-  }
   res.writeHead(200, {
     "Content-Type": contentType,
     ...(method === "HEAD" ? { "Content-Length": String(stat.size) } : {}),
@@ -104,6 +119,18 @@ export function createHttpServer(ctx: AppContext): http.Server {
     try {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
       const pathname = url.pathname;
+      const guard = requestGuard(req, ctx.effectivePort);
+      if (!guard.ok) {
+        sendJson(res, guard.status, guard.body);
+        return;
+      }
+
+      if (req.method === "POST" && !requiresJsonBody(req)) {
+        sendJson(res, 415, {
+          error: { code: "unsupported-media-type", message: "Content-Type must be application/json" },
+        });
+        return;
+      }
 
       if (pathname === "/health" && req.method === "GET") {
         sendJson(res, 200, {
@@ -154,6 +181,7 @@ export function createHttpServer(ctx: AppContext): http.Server {
           return;
         }
         sendJson(res, 200, result);
+        flushActionBroadcast(ctx);
         return;
       }
 
@@ -184,11 +212,6 @@ export function createHttpServer(ctx: AppContext): http.Server {
       }
 
       if (pathname === "/mcp") {
-        const guard = mcpGuard(req, ctx.effectivePort);
-        if (!guard.ok) {
-          sendJson(res, guard.status, guard.body);
-          return;
-        }
         if (req.method === "GET" || req.method === "DELETE") {
           res.writeHead(405);
           res.end();

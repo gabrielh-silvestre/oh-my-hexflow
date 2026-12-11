@@ -20,20 +20,39 @@ export async function postAction(
   return res.json();
 }
 
+export async function fetchHealth(): Promise<{ dbStatus?: string }> {
+  const res = await fetch("/health");
+  return res.json();
+}
+
 export function connectEvents(
   onEnvelope: (envelope: { state: PanelState; config: PanelConfig }) => void,
   onReconnect?: () => void,
 ): () => void {
-  const es = new EventSource("/api/events");
-  es.onopen = () => {
-    onReconnect?.();
+  let es: EventSource | null = null;
+  let generation = 0;
+
+  const open = (): void => {
+    es?.close();
+    const gen = ++generation;
+    es = new EventSource("/api/events");
+    es.onopen = () => {
+      onReconnect?.();
+    };
+    const handler = (ev: MessageEvent) => {
+      if (gen !== generation) return;
+      if (ev.type === "snapshot" || ev.type === "state_changed") {
+        onEnvelope(JSON.parse(ev.data));
+      }
+    };
+    es.addEventListener("snapshot", handler);
+    es.addEventListener("state_changed", handler);
   };
-  const handler = (ev: MessageEvent) => {
-    if (ev.type === "snapshot" || ev.type === "state_changed") {
-      onEnvelope(JSON.parse(ev.data));
-    }
+
+  open();
+  return () => {
+    generation++;
+    es?.close();
+    es = null;
   };
-  es.addEventListener("snapshot", handler);
-  es.addEventListener("state_changed", handler);
-  return () => es.close();
 }

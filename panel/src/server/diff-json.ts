@@ -19,13 +19,25 @@ export function computeJsonDiff(before: unknown, after: unknown, prefix = ""): J
       const a = i < aArr.length ? aArr[i] : undefined;
       if (b === undefined && a !== undefined) {
         if (isPlainObject(a) || Array.isArray(a)) {
-          diffs.push(...computeJsonDiff(null, a, path));
+          const empty =
+            Array.isArray(a) ? a.length === 0 : Object.keys(a).length === 0;
+          if (empty) {
+            diffs.push({ path, op: "add", before: null, after: a });
+          } else {
+            diffs.push(...computeJsonDiff(null, a, path));
+          }
         } else {
           diffs.push({ path, op: "add", before: null, after: a });
         }
       } else if (b !== undefined && a === undefined) {
         if (isPlainObject(b) || Array.isArray(b)) {
-          diffs.push(...computeJsonDiff(b, null, path));
+          const empty =
+            Array.isArray(b) ? b.length === 0 : Object.keys(b).length === 0;
+          if (empty) {
+            diffs.push({ path, op: "remove", before: b, after: null });
+          } else {
+            diffs.push(...computeJsonDiff(b, null, path));
+          }
         } else {
           diffs.push({ path, op: "remove", before: b, after: null });
         }
@@ -56,13 +68,25 @@ export function computeJsonDiff(before: unknown, after: unknown, prefix = ""): J
       const a = aObj[key];
       if (b === undefined && a !== undefined) {
         if (isPlainObject(a) || Array.isArray(a)) {
-          diffs.push(...computeJsonDiff(null, a, path));
+          const empty =
+            Array.isArray(a) ? a.length === 0 : Object.keys(a).length === 0;
+          if (empty) {
+            diffs.push({ path, op: "add", before: null, after: a });
+          } else {
+            diffs.push(...computeJsonDiff(null, a, path));
+          }
         } else {
           diffs.push({ path, op: "add", before: null, after: a });
         }
       } else if (b !== undefined && a === undefined) {
         if (isPlainObject(b) || Array.isArray(b)) {
-          diffs.push(...computeJsonDiff(b, null, path));
+          const empty =
+            Array.isArray(b) ? b.length === 0 : Object.keys(b).length === 0;
+          if (empty) {
+            diffs.push({ path, op: "remove", before: b, after: null });
+          } else {
+            diffs.push(...computeJsonDiff(b, null, path));
+          }
         } else {
           diffs.push({ path, op: "remove", before: b, after: null });
         }

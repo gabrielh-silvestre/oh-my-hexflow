@@ -99,21 +99,32 @@ export function scanGuidelines(projectRoot: string): Map<string, FileGuideline> 
 export function loadWorkflow(projectRoot: string): {
   workflowStatus: { status: "ok" | "missing" | "invalid"; error?: string };
   nativeIds: string[];
+  workflowFileValue: import("../../web/src/state/types.ts").ValueShape;
 } {
   const wfPath = path.join(projectRoot, ".omhl", "workflow.toml");
   if (!fs.existsSync(wfPath)) {
-    return { workflowStatus: { status: "missing" }, nativeIds: [] };
+    return {
+      workflowStatus: { status: "missing" },
+      nativeIds: [],
+      workflowFileValue: null,
+    };
   }
   try {
     const doc = parse(fs.readFileSync(wfPath, "utf8")) as Record<string, unknown>;
     const native = doc.native as Record<string, unknown> | undefined;
     const checks = native?.checks;
     const nativeIds = Array.isArray(checks) ? checks.map(String) : [];
-    return { workflowStatus: { status: "ok" }, nativeIds };
+    const workflowFileValue = { data: { ...doc }, after: [] as string[] };
+    return {
+      workflowStatus: { status: "ok" },
+      nativeIds,
+      workflowFileValue,
+    };
   } catch (e) {
     return {
       workflowStatus: { status: "invalid", error: String(e) },
       nativeIds: [],
+      workflowFileValue: null,
     };
   }
 }

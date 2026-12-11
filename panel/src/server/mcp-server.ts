@@ -1,9 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { InitializeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type http from "node:http";
 import * as z from "zod/v4";
 import type { AppContext } from "./app-context.ts";
-import { dispatchAction } from "./dispatcher.ts";
+import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
 
 const optionalString = z.string().optional();
 const optionalBool = z.boolean().optional();
@@ -45,6 +46,9 @@ export function createMcpServer(ctx: AppContext): McpServer {
       "mcp",
       args,
     )) as Record<string, unknown>;
+    if (!("error" in actionResult)) {
+      flushActionBroadcast(ctx);
+    }
     return toolResultFromAction(actionResult);
   };
 
@@ -143,6 +147,12 @@ export async function handleMcpPostSdk(
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
+
+  server.server.setRequestHandler(InitializeRequestSchema, async () => ({
+    protocolVersion: "2025-11-25",
+    capabilities: { tools: {} },
+    serverInfo: { name: "omhl-panel", version: "0.1.0" },
+  }));
 
   await server.connect(transport);
   await transport.handleRequest(req, res, parsedBody);

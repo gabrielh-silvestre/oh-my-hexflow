@@ -18,6 +18,45 @@ export function alignmentLabel(alignment: Item["alignment"]): string | null {
   return map[alignment] ?? null;
 }
 
+export function filterTypeLabel(value: string): string {
+  const map: Record<string, string> = {
+    all: "todos",
+    check: "check",
+    guideline: "guideline",
+    native: "nativo",
+    workflow: "workflow",
+  };
+  return map[value] ?? value;
+}
+
+export function filterOriginLabel(value: string): string {
+  const map: Record<string, string> = {
+    all: "todos",
+    file: "arquivo",
+    "db-only": "só banco",
+    "file-only": "só arquivo",
+  };
+  return map[value] ?? value;
+}
+
+export function filterAlignmentLabel(value: string): string {
+  const map: Record<string, string> = {
+    all: "todos",
+    aligned: "alinhados",
+    misaligned: "desalinhados",
+  };
+  return map[value] ?? value;
+}
+
+export function filterGuidelineKindLabel(value: string): string {
+  if (value === "") return "qualquer";
+  const map: Record<string, string> = {
+    business: "negócio",
+    architecture: "arquitetura",
+  };
+  return map[value] ?? value;
+}
+
 export function dbStatusBanner(status: DbStatus | string): string | null {
   const map: Record<string, string> = {
     "db-missing": "Banco de dados não encontrado.",

@@ -115,13 +115,7 @@ function pathForId(id: string): string {
 
 function matchesInvalidPath(id: string, invalidPaths: Set<string>): boolean {
   const rel = pathForId(id);
-  if (invalidPaths.has(rel)) return true;
-  for (const p of invalidPaths) {
-    if (p.endsWith(rel.replace(/^\./, "")) || p.endsWith(`${id.split(".").pop()}.toml`)) {
-      return true;
-    }
-  }
-  return false;
+  return invalidPaths.has(rel);
 }
 
 export function invalidPathsFromIssues(

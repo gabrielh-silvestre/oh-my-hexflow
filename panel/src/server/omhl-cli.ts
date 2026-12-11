@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { omhlChildEnv } from "./omhl-env.ts";
 
 const CLI_TIMEOUT_MS = 10_000;
 
@@ -22,7 +23,7 @@ export async function runOmhlJson(
   return new Promise((resolve) => {
     const child = spawn(bin, args, {
       stdio: ["ignore", "pipe", "pipe"],
-      env: process.env,
+      env: omhlChildEnv(),
     });
     let stdout = "";
     let stderr = "";
@@ -105,6 +106,41 @@ export async function runOmhlJson(
   });
 }
 
+function validateListPage(
+  data: unknown,
+): data is Record<string, unknown> & { items: unknown[] } {
+  if (!data || typeof data !== "object") return false;
+  const page = data as Record<string, unknown>;
+  if (!Array.isArray(page.items)) return false;
+  const cursor = page.next_after_seq;
+  if (cursor !== undefined && cursor !== null) {
+    if (typeof cursor !== "string" && typeof cursor !== "number") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function validateDryRun(data: unknown): boolean {
+  if (!data || typeof data !== "object") return false;
+  const dr = data as Record<string, unknown>;
+  if (dr.dry_run !== true) return false;
+  const arrays = [
+    "created",
+    "revised",
+    "orphans",
+    "unchanged",
+    "skipped",
+    "relations_created",
+    "orphan_relations",
+    "warnings",
+  ];
+  for (const key of arrays) {
+    if (dr[key] !== undefined && !Array.isArray(dr[key])) return false;
+  }
+  return true;
+}
+
 export async function listAllPages(
   type: "check" | "guideline",
   projectRoot: string,
@@ -112,7 +148,16 @@ export async function listAllPages(
 ): Promise<OmhlSuccess | OmhlFailure> {
   const nodes: unknown[] = [];
   let after: string | undefined;
+  let pages = 0;
+  const maxPages = 500;
   for (;;) {
+    if (pages >= maxPages) {
+      return {
+        ok: false,
+        refusalCode: "cli-invalid-output",
+        message: "List pagination exceeded limit",
+      };
+    }
     const args = [
       "list",
       "--type",
@@ -133,13 +178,29 @@ export async function listAllPages(
     if (!page.ok) {
       return page;
     }
-    const data = page.data as Record<string, unknown>;
-    const items = Array.isArray(data.items) ? data.items : [];
+    if (!validateListPage(page.data)) {
+      return {
+        ok: false,
+        refusalCode: "cli-invalid-output",
+        message: "Malformed omhl list page",
+      };
+    }
+    const data = page.data;
+    const items = data.items;
     nodes.push(...items);
+    pages++;
     if (data.next_after_seq === undefined || data.next_after_seq === null) {
       break;
     }
-    after = String(data.next_after_seq);
+    const next = String(data.next_after_seq);
+    if (after !== undefined && next === after) {
+      return {
+        ok: false,
+        refusalCode: "cli-invalid-output",
+        message: "List cursor did not advance",
+      };
+    }
+    after = next;
   }
   return { ok: true, data: nodes };
 }
@@ -148,7 +209,7 @@ export async function loadDryRun(
   projectRoot: string,
   copyPath: string,
 ): Promise<OmhlSuccess | OmhlFailure> {
-  return runOmhlJson([
+  const dr = await runOmhlJson([
     "load",
     "--dry-run",
     "--format",
@@ -158,4 +219,13 @@ export async function loadDryRun(
     "--db",
     copyPath,
   ]);
+  if (!dr.ok) return dr;
+  if (!validateDryRun(dr.data)) {
+    return {
+      ok: false,
+      refusalCode: "cli-invalid-output",
+      message: "Malformed omhl dry-run report",
+    };
+  }
+  return dr;
 }

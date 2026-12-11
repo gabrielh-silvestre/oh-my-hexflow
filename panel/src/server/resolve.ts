@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { parse } from "smol-toml";
 import { startupError } from "./log.ts";
+import { isPathOutsideRoots } from "./path-canonical.ts";
 
 export type ResolvedPaths = {
   projectRoot: string;
@@ -33,19 +33,7 @@ function findOmhlToml(startDir: string): { root: string; tenant: string } | null
   }
 }
 
-function resolveOmhlDataRoot(): string {
-  const xdg = process.env.XDG_DATA_HOME;
-  if (xdg && path.isAbsolute(xdg)) {
-    return path.join(xdg, "omhl");
-  }
-  const home = process.env.HOME;
-  if (home) {
-    return path.join(home, ".local", "share", "omhl");
-  }
-  startupError("no-database-path", "No database path configured");
-}
-
-function resolveEffectiveDbPath(omhlDataRoot: string): string {
+function explicitDbPathFromEnv(): string | null {
   if (process.argv.includes("--db")) {
     const i = process.argv.indexOf("--db");
     const next = process.argv[i + 1];
@@ -55,6 +43,29 @@ function resolveEffectiveDbPath(omhlDataRoot: string): string {
   }
   if (process.env.OMHL_DB_PATH) {
     return path.resolve(process.env.OMHL_DB_PATH);
+  }
+  return null;
+}
+
+function resolveOmhlDataRoot(effectiveDbPath: string, explicitDb: boolean): string {
+  const xdg = process.env.XDG_DATA_HOME;
+  if (xdg && path.isAbsolute(xdg)) {
+    return path.join(xdg, "omhl");
+  }
+  const home = process.env.HOME;
+  if (home) {
+    return path.join(home, ".local", "share", "omhl");
+  }
+  if (explicitDb) {
+    return path.dirname(effectiveDbPath);
+  }
+  startupError("no-database-path", "No database path configured");
+}
+
+function resolveEffectiveDbPath(): string {
+  const explicit = explicitDbPathFromEnv();
+  if (explicit) {
+    return explicit;
   }
   const xdg = process.env.XDG_DATA_HOME;
   if (xdg && path.isAbsolute(xdg)) {
@@ -95,8 +106,9 @@ export function resolvePaths(): ResolvedPaths {
   if (!marked) {
     startupError("project-not-marked", "Project is not marked with .omhl.toml and tenant");
   }
-  const omhlDataRoot = resolveOmhlDataRoot();
-  const effectiveDbPath = resolveEffectiveDbPath(omhlDataRoot);
+  const explicitDb = explicitDbPathFromEnv() !== null;
+  const effectiveDbPath = resolveEffectiveDbPath();
+  const omhlDataRoot = resolveOmhlDataRoot(effectiveDbPath, explicitDb);
   return {
     projectRoot: marked.root,
     tenant: marked.tenant,
@@ -139,12 +151,7 @@ export function isOutsideRoots(
   effectiveDbPath: string,
   omhlDataRoot: string,
 ): boolean {
-  const resolved = path.resolve(tmpPath);
-  const dbDir = path.resolve(path.dirname(effectiveDbPath));
-  const roots = [
-    path.resolve(projectRoot),
-    dbDir,
-    path.resolve(omhlDataRoot),
-  ];
-  return !roots.some((r) => resolved === r || resolved.startsWith(r + path.sep));
+  const dbDir = path.dirname(effectiveDbPath);
+  const roots = [projectRoot, dbDir, omhlDataRoot];
+  return isPathOutsideRoots(tmpPath, roots);
 }
