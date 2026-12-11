@@ -4,6 +4,7 @@ import { InitializeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type http from "node:http";
 import * as z from "zod/v4";
 import type { AppContext } from "./app-context.ts";
+import { isActionParamsObject } from "./action-validate.ts";
 import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
 import { readJsonBody } from "./http-guard.ts";
 import { FILTER_INPUT_PROPERTIES } from "./mcp-tools.ts";
@@ -97,6 +98,58 @@ export function createMcpServer(ctx: AppContext): McpServer {
   return server;
 }
 
+function isToolsCallNonObjectArguments(body: unknown): body is {
+  jsonrpc: string;
+  id?: string | number | null;
+  method: "tools/call";
+  params: { name: string; arguments: unknown };
+} {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return false;
+  }
+  const msg = body as Record<string, unknown>;
+  if (msg.method !== "tools/call" || !msg.params || typeof msg.params !== "object") {
+    return false;
+  }
+  const params = msg.params as Record<string, unknown>;
+  if (typeof params.name !== "string") {
+    return false;
+  }
+  if (params.arguments === undefined) {
+    return false;
+  }
+  return !isActionParamsObject(params.arguments);
+}
+
+async function respondToolsCallBypass(
+  ctx: AppContext,
+  body: {
+    jsonrpc: string;
+    id?: string | number | null;
+    params: { name: string; arguments: unknown };
+  },
+  res: http.ServerResponse,
+): Promise<void> {
+  const dispatched = await dispatchAction(
+    ctx,
+    body.params.name,
+    "mcp",
+    body.params.arguments,
+  );
+  const actionResult = dispatched.result as Record<string, unknown>;
+  if (!("error" in actionResult)) {
+    flushActionBroadcast(dispatched.emitBroadcast);
+  }
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: body.id ?? null,
+      result: toolResultFromAction(actionResult),
+    }),
+  );
+}
+
 export async function handleMcpPostSdk(
   ctx: AppContext,
   req: http.IncomingMessage,
@@ -119,6 +172,10 @@ export async function handleMcpPostSdk(
   }
 
   const parsedBody = await readJsonBody(req, undefined);
+  if (isToolsCallNonObjectArguments(parsedBody)) {
+    await respondToolsCallBypass(ctx, parsedBody, res);
+    return;
+  }
   const server = createMcpServer(ctx);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
