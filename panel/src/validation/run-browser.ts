@@ -218,7 +218,8 @@ const flows = [
       await expectText(banner.getByTestId("highlight-reason"), "Check bloqueante");
       await expectText(row(page, "checks.dirty-timeout").getByTestId("highlight-badge"), "Destacado pelo agente");
 
-      await testId(page, "filter-blocking-only").uncheck();
+      // The checkbox is controlled by the server state, so it only flips after the action returns: the rows below are the assertion.
+      await testId(page, "filter-blocking-only").click();
       await expectRendered(row(page, "checks.aligned-check"));
       await expectRendered(row(page, "checks.dirty-timeout"));
       await expectText(row(page, "checks.dirty-timeout").getByTestId("highlight-badge"), "Destacado pelo agente");

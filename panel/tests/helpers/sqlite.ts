@@ -32,13 +32,14 @@ export function setJournalMode(dbPath: string, mode: string): void {
   }
 }
 
-// An open write under an exclusive lock is what blocks a rollback-mode reader: a plain writer still lets reads through.
+// Exclusive mode takes the EXCLUSIVE lock only at commit: an uncommitted write still lets a rollback-mode reader through.
 export function holdExclusiveWrite(dbPath: string): DatabaseSync {
   const db = openDb(dbPath);
   db.exec("PRAGMA locking_mode = EXCLUSIVE");
   db.exec("BEGIN IMMEDIATE");
   db.exec("CREATE TABLE IF NOT EXISTS lock_probe (value INTEGER)");
   db.exec("INSERT INTO lock_probe (value) VALUES (1)");
+  db.exec("COMMIT");
   return db;
 }
 
