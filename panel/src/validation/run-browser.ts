@@ -237,14 +237,45 @@ const flows = [
       const marker = await setReloadMarker(page);
       const snapshotsBefore = await page.evaluate(() => window.__panelSnapshots.length);
 
-      await restartOnSamePort();
+      let markAguiFetched!: () => void;
+      const aguiFetched = new Promise<void>((resolve) => {
+        markAguiFetched = resolve;
+      });
+      let releaseLateAgui!: () => void;
+      const lateAguiReleased = new Promise<void>((resolve) => {
+        releaseLateAgui = resolve;
+      });
 
-      await page.waitForFunction((before) => window.__panelSnapshots.length > before, snapshotsBefore);
-      const snapshot = await page.evaluate(() => window.__panelSnapshots.at(-1));
-      assert.equal(snapshot.state.version, 1, "the page did not receive the new instance's snapshot at version 1");
-      await expectSamePage(page, marker);
-      await expectGone(testId(page, "empty-state"));
-      await expectRendered(row(page, "checks.aligned-check"));
+      await page.route("**/api/agui", async (route) => {
+        const aguiResponse = await route.fetch();
+        markAguiFetched();
+        await lateAguiReleased;
+        await route.fulfill({ response: aguiResponse }).catch(() => undefined);
+      });
+
+      try {
+        await testId(page, "agent-input").fill("Qual check é bloqueante?");
+        await testId(page, "agent-send").click();
+        await aguiFetched;
+
+        await restartOnSamePort();
+
+        await page.waitForFunction((before) => window.__panelSnapshots.length > before, snapshotsBefore);
+        const snapshot = await page.evaluate(() => window.__panelSnapshots.at(-1));
+        assert.equal(snapshot.state.version, 1, "the page did not receive the new instance's snapshot at version 1");
+        await expectNotRendered(testId(page, "highlight-banner"));
+
+        releaseLateAgui();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        await expectNotRendered(testId(page, "highlight-banner"));
+        await expectSamePage(page, marker);
+        await expectGone(testId(page, "empty-state"));
+        await expectRendered(row(page, "checks.aligned-check"));
+      } finally {
+        releaseLateAgui?.();
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
     },
   },
 ];
