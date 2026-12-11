@@ -3,6 +3,7 @@ import path from "node:path";
 import { parse } from "smol-toml";
 import { normalizeLineBreaks, normalizeSiblingMarkdown } from "./text.ts";
 import type { ValueShape } from "../../web/src/state/types.ts";
+import { guidelineDataWithDefaults } from "./guideline-defaults.ts";
 
 export type FileCheck = { id: string; fileValue: ValueShape; fileError?: { code: string; message: string } };
 export type FileGuideline = FileCheck;
@@ -48,7 +49,7 @@ function guidelineFileValue(tomlPath: string, doc: Record<string, unknown>): Val
   }
   if (typeof textInline === "string") data.text = normalizeLineBreaks(textInline);
   else if (textMd !== null) data.text = textMd;
-  return { data, after: [] };
+  return { data: guidelineDataWithDefaults(data), after: [] };
 }
 
 export function scanChecks(projectRoot: string): Map<string, FileCheck> {

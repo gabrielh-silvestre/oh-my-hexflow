@@ -49,6 +49,16 @@ function nodeToDbValue(
   return { data, after };
 }
 
+function guidelineFileValueWithDefaults(
+  fileValue: Item["fileValue"],
+): Item["fileValue"] {
+  if (!fileValue) return fileValue;
+  return {
+    ...fileValue,
+    data: guidelineDataWithDefaults(fileValue.data as Record<string, unknown>),
+  };
+}
+
 export async function refreshConfig(
   projectRoot: string,
   effectiveDbPath: string,
@@ -111,7 +121,7 @@ export async function refreshConfig(
         origin: "file",
         alignment: "provenance-unavailable",
         historyAvailable: true,
-        fileValue: f.fileValue,
+        fileValue: guidelineFileValueWithDefaults(f.fileValue),
         dbValue: null,
         fileError: f.fileError,
         provenanceUnavailable: {
@@ -220,7 +230,9 @@ export async function refreshConfig(
       dbValue = nodeToDbValue(listGuideMap.get(id)!, []);
     }
 
-    const fileValue = fc?.fileValue ?? null;
+    const fileValue = isCheck
+      ? (fc?.fileValue ?? null)
+      : guidelineFileValueWithDefaults(fc?.fileValue ?? null);
     if (cls.alignment === "deleted-in-file") {
       items.push({
         id,
