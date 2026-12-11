@@ -17,3 +17,11 @@ Base: [CONTRACT.md](CONTRACT.md) (frozen), [ROUND-1.md](ROUND-1.md) to [ROUND-4.
 
 - **R5-T1** One test per production item R5-P1 to R5-P8, at the layer that proves it, with the exact values above: the banner under the `file-only` origin filter; a second `open_timeline` of the same id over MCP after a database revision replaces the shown timeline; `params` of `false`, `[]`, `null` and `"x"` on REST, MCP and AG-UI give `invalid-input` with no version change; the banner after a restart with a different `dbStatus`; no raw `in-force`, `not-transposed` or retirement-mode enum text in the timeline view; a link on the database file; an item with scalar `data` and a non-numeric or regressing cursor; `open_timeline` of a file-only item returns `history-unavailable` with HTTP 400 and no version change, while the SPA still shows the message.
 - **R5-T2** Update the ROUND-4 tests that assert the success payload `historyUnavailable` of `open_timeline` (R4-P8): the contract outcome is now the R5-P8 error.
+
+## Correction of R5-P3 by entry point
+
+R5-P3 asked for `invalid-input` on every entry point; the frozen contract already fixes how each one refuses a malformed input, and it wins:
+- REST: `invalid-input`, HTTP `400`, as R5-P3 says.
+- MCP: arguments rejected by the input schema follow CONTRACT.md:272: a `tools/call` result with `isError: true` and a non-empty `text`, never a JSON-RPC `error` member.
+- AG-UI: a tool call whose `args` is not an object makes the script invalid, `RUN_ERROR` `invalid-llm-script` before any tool call (ROUND-4 R4-P7).
+On all three, the version does not change and no `state_changed` is sent.
