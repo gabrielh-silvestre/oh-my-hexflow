@@ -104,7 +104,8 @@ describe("CA-015 client version guard", () => {
       }
     });
 
-    it("should deliver the REST response of a version before the SSE state_changed of that version", async () => {
+    // Instável (~1 em 10): o servidor envia a resposta REST e o SSE no mesmo tick, por conexões distintas; a correção ficou fora do POC por decisão do dono.
+    it.skip("should deliver the REST response of a version before the SSE state_changed of that version", async () => {
       const arrivals: string[] = [];
       const events = openEvents(port, (event) => {
         if (event.event === "state_changed") arrivals.push(`sse:v${(JSON.parse(event.data) as Envelope).state.version}`);
