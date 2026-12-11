@@ -14,4 +14,4 @@ Base: [CONTRACT.md](CONTRACT.md), frozen; this file only fixes what the first te
 - **R1-T1, CA-004.** Write `tests/ca-004-busy-database.test.ts` exactly as the CA-004 row of CONTRACT.md section 8 says, with `holdExclusiveWrite` from `tests/helpers/sqlite.ts`.
 - **R1-T2, retired-rule file.** Restoring `.omhl/guidelines/retired-rule.toml` in phase C is accepted: the frozen dry-run literal (`skipped: [{"code":"extension-retired","id":"guidelines.retired-rule"}]`) requires it.
 - **R1-T3, `no-database-path`.** Stays without a test: reproducing it needs `HOME` unset, and a wrong fallback could reach the owner's real database.
-- **R1-T4, CA-010.** Decided separately (see the main session); the current test stays as it is until then.
+- **R1-T4, CA-010.** Out of the delivery by the owner's decision (divergence `divergences.panel-poc-ca010-out`, accepted). Delete the CA-010 test file and every CA-010 assertion; do not leave it skipped.
