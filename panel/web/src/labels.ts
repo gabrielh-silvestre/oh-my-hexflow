@@ -82,6 +82,16 @@ const TIMELINE_VALUE_LABELS: Record<string, string> = {
   added: "adicionado",
 };
 
+const TIMELINE_DIFF_OP_LABELS: Record<string, string> = {
+  add: "adicionado",
+  remove: "removido",
+  replace: "alterado",
+};
+
+export function timelineDiffOpLabel(op: string): string {
+  return TIMELINE_DIFF_OP_LABELS[op] ?? op;
+}
+
 export function timelineEnumLabel(value: unknown): string {
   if (typeof value === "string" && TIMELINE_VALUE_LABELS[value]) {
     return TIMELINE_VALUE_LABELS[value];

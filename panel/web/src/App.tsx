@@ -14,6 +14,7 @@ import {
   filterOriginLabel,
   filterTypeLabel,
   originLabel,
+  timelineDiffOpLabel,
   timelineEnumLabel,
 } from "./labels.ts";
 
@@ -52,20 +53,42 @@ export function App() {
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
+  const timelineShownVersionRef = useRef<{
+    id: string;
+    stateVersion: number;
+  } | null>(null);
   const uiOpenTimelineIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const agentInputRef = useRef<HTMLInputElement>(null);
   const [uiTimelineOpen, setUiTimelineOpen] = useState(false);
 
-  const applyTimelineResult = useCallback((r: unknown) => {
-    if (r && typeof r === "object" && "error" in (r as object)) {
-      setTimeline({ error: r });
-      return;
-    }
-    if (r && typeof r === "object") {
-      setTimeline(r);
-    }
+  const timelinePayloadFromResult = useCallback((r: unknown): unknown => {
+    if (!r || typeof r !== "object" || "error" in (r as object)) return r;
+    const { stateVersion: _sv, ...rest } = r as Record<string, unknown>;
+    return rest;
   }, []);
+
+  const tryApplyTimeline = useCallback(
+    (id: string, stateVersion: number, r: unknown): boolean => {
+      const shown = timelineShownVersionRef.current;
+      if (
+        shown &&
+        shown.id === id &&
+        stateVersion <= shown.stateVersion
+      ) {
+        return false;
+      }
+      const payload = timelinePayloadFromResult(r);
+      if (payload && typeof payload === "object" && "error" in payload) {
+        setTimeline({ error: payload });
+      } else if (payload && typeof payload === "object") {
+        setTimeline(payload);
+      }
+      timelineShownVersionRef.current = { id, stateVersion };
+      return true;
+    },
+    [timelinePayloadFromResult],
+  );
 
   const openTimelineFromUi = useCallback(
     (id: string) => {
@@ -81,12 +104,18 @@ export function App() {
       void postAction("open_timeline", { id }).then((r) => {
         uiOpenTimelineIdRef.current = null;
         if (selectedIdRef.current !== id) return;
-        const ver = store.state?.version ?? 0;
-        timelinePairLoadedRef.current = `timeline:${id}@${ver}`;
-        applyTimelineResult(r);
+        const stateVersion =
+          r &&
+          typeof r === "object" &&
+          typeof (r as { stateVersion?: unknown }).stateVersion === "number"
+            ? (r as { stateVersion: number }).stateVersion
+            : null;
+        if (stateVersion === null) return;
+        if (!tryApplyTimeline(id, stateVersion, r)) return;
+        timelinePairLoadedRef.current = `timeline:${id}@${stateVersion}`;
       });
     },
-    [applyTimelineResult, store.config?.items, store.state?.version],
+    [tryApplyTimeline, store.config?.items],
   );
 
   const refreshHealth = useCallback(async () => {
@@ -150,12 +179,14 @@ export function App() {
     if (!state || !config) {
       setTimeline(null);
       timelinePairLoadedRef.current = null;
+      timelineShownVersionRef.current = null;
       return;
     }
     if (!timelineViewActive || !state.selectedId) {
       setTimeline(null);
       if (!timelineViewActive) {
         timelinePairLoadedRef.current = null;
+        timelineShownVersionRef.current = null;
       }
       return;
     }
@@ -165,8 +196,15 @@ export function App() {
       state.activeTimeline.id === state.selectedId
     ) {
       if (timelinePairLoadedRef.current !== fetchKey) {
-        applyTimelineResult(state.activeTimeline.data);
-        timelinePairLoadedRef.current = fetchKey;
+        if (
+          tryApplyTimeline(
+            state.selectedId,
+            state.version,
+            state.activeTimeline.data,
+          )
+        ) {
+          timelinePairLoadedRef.current = fetchKey;
+        }
       }
       return;
     }
@@ -181,7 +219,7 @@ export function App() {
     state?.activeTimeline,
     state?.version,
     config,
-    applyTimelineResult,
+    tryApplyTimeline,
     state,
   ]);
 
@@ -582,7 +620,8 @@ function TimelineView({ data }: { data: unknown }) {
           <ul>
             {e.diff.map((diff) => (
               <li key={`${e.seq}-${diff.path}`}>
-                {diff.path}: {diff.op} {timelineEnumLabel(diff.before)} →{" "}
+                {diff.path}: {timelineDiffOpLabel(diff.op)}{" "}
+                {timelineEnumLabel(diff.before)} →{" "}
                 {timelineEnumLabel(diff.after)}
               </li>
             ))}

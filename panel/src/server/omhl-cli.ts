@@ -111,10 +111,7 @@ function isListItemElement(value: unknown): boolean {
   const row = value as Record<string, unknown>;
   if (typeof row.id !== "string") return false;
   const data = row.data;
-  if (
-    data !== undefined &&
-    (typeof data !== "object" || data === null || Array.isArray(data))
-  ) {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
     return false;
   }
   return true;
@@ -143,9 +140,8 @@ function validateListPage(
     if (!isListItemElement(item)) return false;
   }
   const cursor = page.next_after_seq;
-  if (cursor !== undefined && cursor !== null) {
-    if (parseListCursor(cursor) === null) return false;
-  }
+  if (cursor === null) return false;
+  if (cursor !== undefined && parseListCursor(cursor) === null) return false;
   return true;
 }
 
@@ -241,7 +237,7 @@ export async function listAllPages(
     const items = data.items;
     nodes.push(...items);
     pages++;
-    if (data.next_after_seq === undefined || data.next_after_seq === null) {
+    if (data.next_after_seq === undefined) {
       break;
     }
     const next = parseListCursor(data.next_after_seq);
