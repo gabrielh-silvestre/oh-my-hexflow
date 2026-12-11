@@ -12,6 +12,16 @@ export type PrecheckResult =
   | { ok: true; ctx: SqliteContext }
   | { ok: false; status: DbStatus; message?: string; version?: number };
 
+function isUnreadableWalError(e: unknown): boolean {
+  const msg = String(e);
+  return (
+    msg.includes("SQLITE_CANTOPEN") ||
+    msg.includes("CANTOPEN") ||
+    msg.includes("readonly database") ||
+    msg.includes("READONLY")
+  );
+}
+
 function sleepMs(ms: number): void {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -63,7 +73,7 @@ export function sqlitePrecheck(
     db = new DatabaseSync(effectiveDbPath, { readOnly: true });
   } catch (e) {
     const msg = String(e);
-    if (msg.includes("SQLITE_CANTOPEN") || msg.includes("CANTOPEN")) {
+    if (isUnreadableWalError(e)) {
       logEvent({ event: "sqlite_read_error", code: "db-unreadable-wal" });
       return {
         ok: false,
@@ -118,6 +128,14 @@ export function sqlitePrecheck(
       db.close();
     } catch {
       /* ignore */
+    }
+    if (isUnreadableWalError(e)) {
+      logEvent({ event: "sqlite_read_error", code: "db-unreadable-wal" });
+      return {
+        ok: false,
+        status: "db-unreadable-wal",
+        message: String(e),
+      };
     }
     throw e;
   }

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { DatabaseSync } from "node:sqlite";
 import type { SqliteContext } from "./sqlite.ts";
 import { isOutsideRoots } from "./resolve.ts";
 
@@ -41,16 +40,8 @@ export function createDisposableCopy(
 
   const copyPath = path.join(tmpDir, "copy.db");
   try {
-    const dest = new DatabaseSync(copyPath);
-    const src = ctx.db as DatabaseSync & {
-      backup?: (destination: DatabaseSync) => void;
-    };
-    if (typeof src.backup !== "function") {
-      dest.close();
-      throw new Error("DatabaseSync.backup is not available");
-    }
-    src.backup(dest);
-    dest.close();
+    const escaped = copyPath.replaceAll("'", "''");
+    ctx.db.exec(`VACUUM INTO '${escaped}'`);
   } catch (e) {
     cleanupCopy(tmpDir, copyPath);
     return {

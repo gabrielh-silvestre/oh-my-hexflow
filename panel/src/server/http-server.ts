@@ -10,7 +10,70 @@ import { handleAgui } from "./agui.ts";
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const panelDir = path.resolve(serverDir, "../..");
-const distIndex = path.join(panelDir, "dist", "index.html");
+const distDir = path.join(panelDir, "dist");
+const distIndex = path.join(distDir, "index.html");
+
+function distContentType(filePath: string): string | null {
+  switch (path.extname(filePath)) {
+    case ".js":
+      return "text/javascript";
+    case ".css":
+      return "text/css";
+    case ".svg":
+      return "image/svg+xml";
+    case ".html":
+      return "text/html; charset=utf-8";
+    default:
+      return null;
+  }
+}
+
+function serveDistFile(
+  pathname: string,
+  method: string,
+  res: http.ServerResponse,
+): boolean {
+  if (!pathname.startsWith("/assets/")) {
+    return false;
+  }
+  const relative = pathname.slice(1);
+  const filePath = path.resolve(distDir, relative);
+  const distRoot = path.resolve(distDir);
+  if (filePath !== distRoot && !filePath.startsWith(distRoot + path.sep)) {
+    res.writeHead(404);
+    res.end();
+    return true;
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    res.writeHead(404);
+    res.end();
+    return true;
+  }
+  if (!stat.isFile()) {
+    res.writeHead(404);
+    res.end();
+    return true;
+  }
+  const contentType = distContentType(filePath);
+  if (!contentType) {
+    res.writeHead(404);
+    res.end();
+    return true;
+  }
+  res.writeHead(200, {
+    "Content-Type": contentType,
+    ...(method === "HEAD" ? { "Content-Length": String(stat.size) } : {}),
+  });
+  if (method === "HEAD") {
+    res.end();
+  } else {
+    res.end(fs.readFileSync(filePath));
+  }
+  return true;
+}
 
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -135,6 +198,13 @@ export function createHttpServer(ctx: AppContext): http.Server {
           await handleMcpPost(ctx, req, res);
           return;
         }
+      }
+
+      if (
+        (req.method === "GET" || req.method === "HEAD") &&
+        serveDistFile(pathname, req.method, res)
+      ) {
+        return;
       }
 
       if (pathname === "/" && req.method === "GET") {
