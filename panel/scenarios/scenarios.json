@@ -52,7 +52,7 @@
     "id": "external-mcp-filter",
     "title": "An external MCP client changes the filter of the shared state",
     "profile": "primary",
-    "prompt": "Open GET /api/events. Over POST /mcp (Accept application/json and text/event-stream, MCP-Protocol-Version 2025-11-25) run initialize, then tools/call filter_items with arguments {\"guidelineKind\":\"business\"}. Report the protocolVersion of initialize, the filter of the state carried by the SSE state_changed event, and the item ids returned by the tool call.",
+    "prompt": "Open GET /api/events. Over POST /mcp (Accept application/json and text/event-stream, MCP-Protocol-Version 2025-11-25) run initialize, then tools/call filter_items with arguments {\"reset\":true,\"guidelineKind\":\"business\"}. Report the protocolVersion of initialize, the filter of the state carried by the SSE state_changed event, and the item ids returned by the tool call.",
     "expected": "protocolVersion is 2025-11-25; the state_changed state has lastActor mcp and filter.guidelineKind business; the returned items are guidelines of kind business only, including guidelines.business-rule."
   },
   {
