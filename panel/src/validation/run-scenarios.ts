@@ -73,11 +73,11 @@ function malformedEntry(entry: unknown): string | null {
   if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return "entry is not an object";
   const { scenario, actionsCalled, expected, observed, verdict } = entry as Partial<ReportEntry>;
   if (typeof scenario !== "string" || scenario === "") return "scenario must be a non-empty string";
-  if (!Array.isArray(actionsCalled) || actionsCalled.some((action) => typeof action !== "string" || action === "")) {
-    return "actionsCalled must be an array of non-empty strings";
+  if (!Array.isArray(actionsCalled) || actionsCalled.length === 0 || actionsCalled.some((action) => typeof action !== "string" || action === "")) {
+    return "actionsCalled must be a non-empty array of non-empty strings";
   }
-  if (typeof expected !== "string") return "expected must be a string";
-  if (typeof observed !== "string") return "observed must be a string";
+  if (typeof expected !== "string" || expected.trim() === "") return "expected must be a non-empty string";
+  if (typeof observed !== "string" || observed.trim() === "") return "observed must be a non-empty string";
   if (verdict !== "PASS" && verdict !== "FAIL") return "verdict must be PASS or FAIL";
   return null;
 }
@@ -105,7 +105,7 @@ function validateReport(scenarios: Scenario[], text: string): number {
     if (!ids.includes(report.scenario)) problems.push(`extra scenario "${report.scenario}"`);
     if (seen.has(report.scenario)) problems.push(`duplicate scenario "${report.scenario}"`);
     seen.add(report.scenario);
-    console.log(`${report.verdict}  ${report.scenario}  actions: ${report.actionsCalled.join(", ") || "none"}`);
+    console.log(`${report.verdict}  ${report.scenario}  actions: ${report.actionsCalled.join(", ")}`);
     if (report.verdict !== "PASS") {
       console.log(`  expected: ${report.expected}`);
       console.log(`  observed: ${report.observed}`);

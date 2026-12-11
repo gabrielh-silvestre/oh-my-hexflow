@@ -11,10 +11,15 @@ import {
   panelArgs,
   postAction,
   postAgui,
+  sendTogether,
   startPanel,
   toolResult,
   type EventStream,
+  type JsonResponse,
   type PanelProcess,
+  type SseEvent,
+  type WireRequest,
+  type WireResponse,
 } from "./helpers/panel.ts";
 import type { Envelope } from "./helpers/actions.ts";
 
@@ -96,7 +101,91 @@ describe("CA-014 shared state, FIFO queue and failure preservation", () => {
       events.close();
     }
   });
+
+  it("should keep a failing action in the middle of pending ones from changing the version order or the state", async () => {
+    const events = openEvents(port);
+    try {
+      const base = envelopeOf(await events.nextNamed("snapshot")).state.version;
+
+      const [first, failed, second] = await sendTogether(port, [
+        actionWire("open_item", { id: "checks.aligned-check" }),
+        actionWire("open_item", { id: "checks.no-such-check" }),
+        actionWire("open_item", { id: "checks.dirty-timeout" }),
+      ]);
+
+      const firstChange = envelopeOf(await events.nextNamed("state_changed")).state;
+      const secondChange = envelopeOf(await events.nextNamed("state_changed")).state;
+
+      expect(failed.status).toBe(404);
+      expect(failed.json()).toEqual({ error: { code: "item-not-found", message: expect.any(String) } });
+      expect([first, second].map((response) => stateVersionOf(response))).toEqual([base + 1, base + 2]);
+      expect([firstChange, secondChange].map((state) => [state.version, state.lastActor])).toEqual([
+        [base + 1, "ui"],
+        [base + 2, "ui"],
+      ]);
+      expect(firstChange).toMatchObject({ selectedId: "checks.aligned-check" });
+      expect(secondChange).toEqual({ ...firstChange, version: base + 2, updatedAt: expect.any(String), selectedId: "checks.dirty-timeout" });
+      expect(await events.idle(500)).toBeUndefined();
+      expect(events.received.filter((event) => event.event === "state_changed")).toHaveLength(2);
+      expect(await getHealth(port).then((health) => health.json())).toMatchObject({ version: base + 2 });
+    } finally {
+      events.close();
+    }
+  });
+
+  it("should give actions of REST, MCP and the embedded agent pending at the same time one consecutive version each, with their own actor", async () => {
+    const events = openEvents(port);
+    try {
+      const base = envelopeOf(await events.nextNamed("snapshot")).state.version;
+
+      const [agentRun, fromMcp, [first, second]] = await Promise.all([
+        postAgui(port, [{ id: "m1", role: "user", content: "destaque" }]),
+        callTool(port, "open_timeline", { id: "checks.retired-check" }),
+        sendTogether(port, [actionWire("open_item", { id: "checks.aligned-check" }), actionWire("open_item", { id: "checks.dirty-timeout" })]),
+      ]);
+
+      const traces = [
+        { version: stateVersionOf(first), effect: { lastActor: "ui", selectedId: "checks.aligned-check" } },
+        { version: stateVersionOf(second), effect: { lastActor: "ui", selectedId: "checks.dirty-timeout" } },
+        { version: mcpStateVersion(fromMcp), effect: { lastActor: "mcp", selectedId: "checks.retired-check", activeView: "timeline" } },
+        { version: agentSnapshotOf(agentRun).state.version, effect: { lastActor: "embedded-agent", highlightedIds: ["checks.dirty-timeout"], highlightReason: "fifo" } },
+      ].toSorted((left, right) => left.version - right.version);
+
+      const states = await Promise.all([0, 1, 2, 3].map(async () => envelopeOf(await events.nextNamed("state_changed")).state));
+
+      expect(traces.map((trace) => trace.version)).toEqual([base + 1, base + 2, base + 3, base + 4]);
+      expect(states.map((state) => [state.version, state.lastActor])).toEqual(traces.map(({ version, effect }) => [version, effect.lastActor]));
+      for (const [index, trace] of traces.entries()) expect(states[index]).toMatchObject(trace.effect);
+      expect(await events.idle(500)).toBeUndefined();
+      expect(events.received.filter((event) => event.event === "state_changed")).toHaveLength(4);
+      expect(await getHealth(port).then((health) => health.json())).toMatchObject({ version: base + 4 });
+    } finally {
+      events.close();
+    }
+  });
 });
+
+function actionWire(name: string, params: Record<string, unknown>): WireRequest {
+  return { method: "POST", path: `/api/actions/${name}`, body: JSON.stringify({ actor: "ui", params }) };
+}
+
+function stateVersionOf(response: WireResponse): number {
+  return (response.json() as { stateVersion: number }).stateVersion;
+}
+
+function mcpStateVersion(response: JsonResponse): number {
+  return (JSON.parse(String(toolResult(response).text)) as { stateVersion: number }).stateVersion;
+}
+
+function agentSnapshotOf(events: SseEvent[]): Envelope {
+  // The run also relays the state changes of other actors, so the agent's own action is told by its actor.
+  const own = events
+    .map((event) => JSON.parse(event.data) as { type: string; snapshot?: Envelope })
+    .filter((event) => event.type === "STATE_SNAPSHOT" && event.snapshot?.state.lastActor === "embedded-agent")
+    .map((event) => event.snapshot!);
+  if (own.length !== 1) throw new Error(`the agent run emitted ${own.length} snapshots of its own action`);
+  return own[0]!;
+}
 
 async function readSnapshot(port: number): Promise<Envelope> {
   const events: EventStream = openEvents(port);

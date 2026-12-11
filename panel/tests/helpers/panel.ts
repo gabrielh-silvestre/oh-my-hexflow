@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { OMHL_BIN } from "../../fixtures/omhl.ts";
@@ -225,6 +226,8 @@ export type RequestOptions = {
   method?: string;
   headers?: Record<string, string | undefined>;
   body?: string;
+  // Called inside the socket read of the response head, so it records the arrival before any promise settles.
+  onHeaders?: (status: number) => void;
 };
 
 // node:http instead of fetch: the MCP guard tests need a literal Host and Origin header.
@@ -237,7 +240,10 @@ export function rawRequest(port: number, requestPath: string, options: RequestOp
   return new Promise((resolve, reject) => {
     const req = http.request(
       { host: "127.0.0.1", port, method: options.method ?? "GET", path: requestPath, headers },
-      (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, res }),
+      (res) => {
+        options.onHeaders?.(res.statusCode ?? 0);
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, res });
+      },
     );
     req.on("error", reject);
     req.end(options.body);
@@ -397,13 +403,15 @@ export type EventStream = {
   close: () => void;
 };
 
-export function openEvents(port: number): EventStream {
+// onArrival runs when the bytes of an event reach this process, before any test code awaits for the event.
+export function openEvents(port: number, onArrival?: (event: SseEvent) => void): EventStream {
   const queue: SseEvent[] = [];
   const waiters: Array<(event: SseEvent | undefined) => void> = [];
   const received: SseEvent[] = [];
 
   const parser = createSseParser((event) => {
     received.push(event);
+    onArrival?.(event);
     const waiter = waiters.shift();
     if (waiter) waiter(event);
     else queue.push(event);
@@ -450,6 +458,75 @@ export function openEvents(port: number): EventStream {
     idle: (ms) => take(ms),
     close: () => req.destroy(),
   };
+}
+
+export type WireRequest = { method: string; path: string; body?: string };
+
+export type WireResponse = { status: number; text: string; json: () => unknown };
+
+// One socket, every request written before any response is read: the server takes them in this order, all pending at once.
+export function sendTogether(port: number, requests: WireRequest[]): Promise<WireResponse[]> {
+  const wire = requests
+    .map((request) => {
+      const headers = [`${request.method} ${request.path} HTTP/1.1`, `host: 127.0.0.1:${port}`, "content-type: application/json", "connection: keep-alive"];
+      if (request.body !== undefined) headers.push(`content-length: ${Buffer.byteLength(request.body)}`);
+      return [headers.join("\r\n"), "", request.body ?? ""].join("\r\n");
+    })
+    .join("");
+  const expected = requests.length;
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: "127.0.0.1", port });
+    const responses: WireResponse[] = [];
+    let buffer = Buffer.alloc(0);
+    socket.setTimeout(20000, () => socket.destroy(new Error(`no response to ${expected - responses.length} of the requests sent together`)));
+    socket.on("error", reject);
+    socket.on("connect", () => socket.write(wire));
+    socket.on("data", (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      try {
+        while (responses.length < expected) {
+          const headEnd = buffer.indexOf("\r\n\r\n");
+          if (headEnd === -1) return;
+          const head = buffer.subarray(0, headEnd).toString("utf8");
+          const body = /^transfer-encoding:\s*chunked/im.test(head)
+            ? takeChunked(buffer.subarray(headEnd + 4))
+            : takeSized(buffer.subarray(headEnd + 4), Number(/^content-length:\s*(\d+)$/im.exec(head)?.[1] ?? NaN));
+          if (!body) return;
+          buffer = body.rest;
+          responses.push({ status: Number(/^HTTP\/1\.1 (\d+)/.exec(head)?.[1]), text: body.text.toString("utf8"), json: () => JSON.parse(body.text.toString("utf8")) });
+        }
+      } catch (error) {
+        socket.destroy();
+        reject(error);
+        return;
+      }
+      socket.end();
+      resolve(responses);
+    });
+  });
+}
+
+type Taken = { text: Buffer; rest: Buffer };
+
+function takeSized(data: Buffer, length: number): Taken | undefined {
+  if (!Number.isInteger(length)) throw new Error(`a response sent together with others declares neither content-length nor chunked encoding:\n${data.toString("utf8").slice(0, 200)}`);
+  if (data.length < length) return undefined;
+  return { text: data.subarray(0, length), rest: data.subarray(length) };
+}
+
+function takeChunked(data: Buffer): Taken | undefined {
+  const parts: Buffer[] = [];
+  let offset = 0;
+  for (;;) {
+    const lineEnd = data.indexOf("\r\n", offset);
+    if (lineEnd === -1) return undefined;
+    const size = Number.parseInt(data.subarray(offset, lineEnd).toString("utf8"), 16);
+    const end = lineEnd + 2 + size + 2;
+    if (data.length < end) return undefined;
+    if (size === 0) return { text: Buffer.concat(parts), rest: data.subarray(end) };
+    parts.push(data.subarray(lineEnd + 2, lineEnd + 2 + size));
+    offset = end;
+  }
 }
 
 export async function freePort(): Promise<number> {

@@ -7,7 +7,7 @@ import {
   type PanelState,
 } from "../web/src/state/reducer.ts";
 import { useProfile } from "./helpers/profile.ts";
-import { isolatedEnv, openEvents, panelArgs, postAction, startPanel, type PanelProcess } from "./helpers/panel.ts";
+import { isolatedEnv, jsonHeaders, openEvents, panelArgs, postAction, request, startPanel, type PanelProcess } from "./helpers/panel.ts";
 import type { Envelope } from "./helpers/actions.ts";
 
 function stateAt(version: number): PanelState {
@@ -99,6 +99,38 @@ describe("CA-015 client version guard", () => {
         expect(changed.state.version).toBe(action.stateVersion);
         expect(changed.config).toEqual({ items: action.items, counts: action.counts });
         expect(changed.config).not.toEqual(before.config);
+      } finally {
+        events.close();
+      }
+    });
+
+    it("should deliver the REST response of a version before the SSE state_changed of that version", async () => {
+      const arrivals: string[] = [];
+      const events = openEvents(port, (event) => {
+        if (event.event === "state_changed") arrivals.push(`sse:v${(JSON.parse(event.data) as Envelope).state.version}`);
+      });
+      try {
+        const base = (JSON.parse((await events.nextNamed("snapshot")).data) as Envelope).state.version;
+        const actions = [
+          ["open_item", { id: "checks.aligned-check" }],
+          ["filter_items", { search: "arch-rule" }],
+          ["highlight_items", { ids: ["checks.dirty-timeout"] }],
+        ] as const;
+
+        for (const [step, [name, params]] of actions.entries()) {
+          const version = `v${base + step + 1}`;
+          const response = await request(port, `/api/actions/${name}`, {
+            method: "POST",
+            headers: jsonHeaders(),
+            body: JSON.stringify({ actor: "test", params }),
+            onHeaders: () => arrivals.push(`rest:${version}`),
+          });
+
+          expect((response.json() as { stateVersion: number }).stateVersion).toBe(base + step + 1);
+          await events.nextNamed("state_changed");
+        }
+
+        expect(arrivals).toEqual([1, 2, 3].map((step) => [`rest:v${base + step}`, `sse:v${base + step}`]).flat());
       } finally {
         events.close();
       }

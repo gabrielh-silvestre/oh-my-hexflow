@@ -2,10 +2,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Profile } from "../fixtures/builder.ts";
 import { isInside, runOmhl } from "../fixtures/omhl.ts";
-import { createSpy, startedCalls } from "./helpers/spy.ts";
+import { createSpy, startedCalls, type Spy } from "./helpers/spy.ts";
 import { useProfile } from "./helpers/profile.ts";
-import { getState, getHealth, isolatedEnv, panelArgs, spawnPanel, type PanelProcess } from "./helpers/panel.ts";
+import {
+  getState,
+  getHealth,
+  isolatedEnv,
+  panelArgs,
+  spawnPanel,
+  type JsonResponse,
+  type PanelProcess,
+} from "./helpers/panel.ts";
 import { all, journalMode, openDb, setJournalMode, sha256 } from "./helpers/sqlite.ts";
 
 const TENANT = "panel-fixture";
@@ -109,6 +118,75 @@ describe("CA-002 read-only SQLite pre-check and disposable CLI copy", () => {
     expect(fs.existsSync(profile.dbPath)).toBe(true);
   });
 
+  it("should give both list types and the dry-run of one refresh the same disposable copy", async () => {
+    const profile = profileOf();
+    const spy = createSpy(profile.root, "passthrough");
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), { OMHL_BIN: spy.bin }).started;
+    const callsBefore = startedCalls(spy).length;
+
+    await getState(started.port);
+
+    const refresh = startedCalls(spy).slice(callsBefore);
+    const commands = refresh.map((call) => commandOf(call.argv));
+    expect(commands).toEqual(expect.arrayContaining(REFRESH_COMMANDS));
+    expect(commands.every((command) => REFRESH_COMMANDS.includes(command))).toBe(true);
+    expect(new Set(refresh.map((call) => dbArg(call.argv))).size).toBe(1);
+    for (const call of refresh) {
+      expect(isInside(path.dirname(dbArg(call.argv)), profile.projectDir)).toBe(false);
+      expect(fs.existsSync(path.dirname(dbArg(call.argv)))).toBe(false);
+    }
+    expect(refresh.map((call) => dbArg(call.argv))).not.toContain(profile.dbPath);
+  });
+
+  it("should copy normally when the explicit database path goes through a symlink", async () => {
+    const profile = profileOf();
+    const { dbPath, realDbDir, spy } = databaseBehindSymlink(profile);
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath }), { OMHL_BIN: spy.bin }).started;
+
+    const state = await getState(started.port);
+
+    expect(state.status).toBe(200);
+    expect(await getHealth(started.port).then((health) => health.json())).toMatchObject({ dbPath, dbStatus: "ok" });
+    const copies = startedCalls(spy).map((call) => dbArg(call.argv));
+    expect(copies.length).toBeGreaterThan(0);
+    for (const copy of copies) {
+      expect(copy).not.toBe(dbPath);
+      expect(isInside(path.dirname(copy), realDbDir)).toBe(false);
+    }
+    expect(extensionsOf(state).some((item) => item.alignment !== "provenance-unavailable")).toBe(true);
+  });
+
+  it("should report db-copy-failed without calling omhl when TMPDIR reaches the project root through a symlink", async () => {
+    const profile = profileOf();
+    const inside = path.join(profile.projectDir, ".tmp-inside");
+    fs.mkdirSync(inside);
+    const tmpLink = path.join(profile.root, "tmp-link");
+    fs.symlinkSync(inside, tmpLink);
+    const spy = createSpy(profile.root, "passthrough");
+
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), {
+      OMHL_BIN: spy.bin,
+      TMPDIR: tmpLink,
+    }).started;
+
+    const state = await getState(started.port);
+
+    await expectCopyRefused(state, spy);
+    // tsx keeps its own cache in TMPDIR; the copy directory must not be left next to it.
+    expect(fs.readdirSync(inside).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
+  });
+
+  it("should report db-copy-failed without calling omhl when TMPDIR sits in the real directory of a database given through a symlink", async () => {
+    const profile = profileOf();
+    const { dbPath, realDbDir, spy } = databaseBehindSymlink(profile);
+    const tmpInsideRealDbDir = path.join(realDbDir, "tmp");
+    fs.mkdirSync(tmpInsideRealDbDir);
+
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath }), { OMHL_BIN: spy.bin, TMPDIR: tmpInsideRealDbDir }).started;
+
+    await expectCopyRefused(await getState(started.port), spy);
+  });
+
   it("should keep a rollback-mode database byte-identical after a read", async () => {
     const profile = profileOf();
     setJournalMode(profile.dbPath, "DELETE");
@@ -136,15 +214,7 @@ describe("CA-002 read-only SQLite pre-check and disposable CLI copy", () => {
     }).started;
     const state = await getState(started.port);
 
-    const extensions = (state.json() as { config: { items: Array<Record<string, unknown>> } }).config.items.filter(
-      (item) => item.type === "check" || item.type === "guideline",
-    );
-    expect(extensions.length).toBeGreaterThan(0);
-    for (const item of extensions) {
-      expect(item.alignment).toBe("provenance-unavailable");
-      expect(item.provenanceUnavailable).toEqual({ refusalCode: "db-copy-failed", message: expect.any(String), issues: [] });
-    }
-    expect(startedCalls(spy)).toEqual([]);
+    await expectCopyRefused(state, spy);
   });
 
   it("should expose an uncheckpointed WAL frame to omhl through the disposable copy", async () => {
@@ -196,3 +266,36 @@ describe("CA-002 read-only SQLite pre-check and disposable CLI copy", () => {
     expect(listCall?.stdout).toContain(`"${NODE}"`);
   });
 });
+
+type Extension = { type: string; alignment: string; provenanceUnavailable?: unknown };
+
+const REFRESH_COMMANDS = ["list check", "list guideline", "load --dry-run"];
+
+function extensionsOf(state: JsonResponse): Extension[] {
+  return (state.json() as { config: { items: Extension[] } }).config.items.filter(
+    (item) => item.type === "check" || item.type === "guideline",
+  );
+}
+
+function expectCopyRefused(state: JsonResponse, spy: Spy): void {
+  const extensions = extensionsOf(state);
+  expect(extensions.length).toBeGreaterThan(0);
+  for (const item of extensions) {
+    expect(item.alignment).toBe("provenance-unavailable");
+    expect(item.provenanceUnavailable).toEqual({ refusalCode: "db-copy-failed", message: expect.any(String), issues: [] });
+  }
+  expect(startedCalls(spy)).toEqual([]);
+}
+
+function commandOf(argv: string[]): string {
+  return argv[0] === "load" ? "load --dry-run" : `list ${argv[argv.indexOf("--type") + 1]}`;
+}
+
+// A copy of the profile database in a real directory, named through a symlink: the lexical and the real directory differ.
+function databaseBehindSymlink(profile: Profile): { dbPath: string; realDbDir: string; spy: Spy } {
+  const realDbDir = path.join(profile.root, "real-data");
+  fs.mkdirSync(realDbDir);
+  fs.copyFileSync(profile.dbPath, path.join(realDbDir, "fixture.db"));
+  fs.symlinkSync(realDbDir, path.join(profile.root, "data-link"));
+  return { dbPath: path.join(profile.root, "data-link", "fixture.db"), realDbDir, spy: createSpy(profile.root, "passthrough") };
+}

@@ -2,12 +2,14 @@ import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
 import type { Envelope } from "./helpers/actions.ts";
 import {
+  MCP_PROTOCOL_VERSION,
   callTool,
   getHealth,
   isolatedEnv,
   mcpCall,
   openEvents,
   panelArgs,
+  request,
   startPanel,
   toolResult,
   type JsonResponse,
@@ -166,5 +168,58 @@ describe("CA-016 MCP Streamable HTTP and Origin/Host guard", () => {
 
     expect(response.status).toBe(403);
     expect(await versionOf(port)).toBe(before);
+  });
+
+  describe("on every route", () => {
+    const ROUTES: Array<[method: string, path: string]> = [
+      ["GET", "/api/state"],
+      ["POST", "/api/actions/list_items"],
+      ["GET", "/api/events"],
+      ["POST", "/api/agui"],
+      ["GET", "/health"],
+      ["GET", "/"],
+      ["GET", "/assets/guard-probe.js"],
+    ];
+    const REQUESTS: Record<string, string | undefined> = {
+      "POST /api/actions/list_items": JSON.stringify({ actor: "test", params: {} }),
+      "POST /api/agui": JSON.stringify({ messages: [{ id: "m1", role: "user", content: "olá" }] }),
+    };
+    const rejectedHeaders: Array<[description: string, headersOf: (port: number) => Headers]> = [
+      ["a foreign Host", (): Headers => ({ host: "panel.example:443" })],
+      ["Origin: null", (): Headers => ({ origin: "null" })],
+      ["an Origin on another port", (port: number): Headers => ({ origin: `http://127.0.0.1:${port + 1}` })],
+      ["an external Origin", (): Headers => ({ origin: "https://evil.example" })],
+    ];
+
+    const REJECTED = rejectedHeaders.flatMap(
+      ([description, headersOf]) => ROUTES.map(([method, path]) => [description, method, path, headersOf] as const),
+    );
+
+    const send = (port: number, [method, path]: [string, string], headers: Headers = {}): Promise<JsonResponse> =>
+      request(port, path, { method, headers: { "content-type": "application/json", ...headers }, body: REQUESTS[`${method} ${path}`] });
+
+    it.each(REJECTED)("should return 403 for %s on %s %s", async (_description, method, path, headersOf) => {
+      const before = await versionOf(port);
+
+      const response = await send(port, [method, path], headersOf(port));
+
+      expect(response.status).toBe(403);
+      expect(await versionOf(port)).toBe(before);
+    });
+
+    it.each([
+      ["/api/actions/list_items", JSON.stringify({ actor: "test", params: {} })],
+      ["/api/agui", JSON.stringify({ messages: [{ id: "m1", role: "user", content: "olá" }] })],
+      ["/mcp", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })],
+    ])("should return 415 for a POST %s without Content-Type: application/json and run nothing", async (path, body) => {
+      const before = await versionOf(port);
+      const headers = { accept: "application/json, text/event-stream", "mcp-protocol-version": MCP_PROTOCOL_VERSION };
+
+      const missing = await request(port, path, { method: "POST", headers, body });
+      const other = await request(port, path, { method: "POST", headers: { ...headers, "content-type": "text/plain" }, body });
+
+      expect([missing.status, other.status]).toEqual([415, 415]);
+      expect(await versionOf(port)).toBe(before);
+    });
   });
 });
