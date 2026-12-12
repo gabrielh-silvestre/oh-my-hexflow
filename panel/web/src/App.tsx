@@ -706,7 +706,7 @@ export function App() {
           </div>
         </main>
 
-        {state.selectedId && (
+        {state.selectedId ? (
           <ItemDetail
             selectedId={state.selectedId}
             item={selectedInList}
@@ -719,6 +719,14 @@ export function App() {
             onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
             onOpenItem={onOpenItem}
           />
+        ) : (
+          <section
+            className="detail col detail-empty-state"
+            data-testid="detail-empty"
+          >
+            Selecione um item da lista para ver arquivo × banco, resumo e
+            linha do tempo.
+          </section>
         )}
 
         <aside

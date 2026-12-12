@@ -866,6 +866,16 @@ button.kpi:hover {
   min-height: 0;
 }
 
+.detail.detail-empty-state {
+  align-items: center;
+  justify-content: center;
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
 .dhead {
   padding: 16px 18px 0;
   border-bottom: 1px solid var(--line);
@@ -1412,6 +1422,9 @@ button.kpi:hover {
 @media (max-width: 1100px) {
   .body {
     grid-template-columns: minmax(0, 1fr) 420px;
+  }
+  .detail.detail-empty-state {
+    display: none;
   }
   .agent {
     display: none;
