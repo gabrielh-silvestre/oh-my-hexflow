@@ -314,7 +314,7 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
 - **Misalignment badges**: `'não carregado'` (`not-loaded`), `'apagado no arquivo'` (`deleted-in-file`), `'arquivo inválido'` (`invalid-file`), `'ignorado (retirado)'` (`skipped-retired`), `'procedência indisponível'` (`provenance-unavailable`).
 - **Side-by-side headers**: `'Valor no arquivo'`, `'Valor no banco'`.
 - **Navigation / tabs**: `'Configuração'`, `'Desalinhados'`, `'Linha do tempo'`, `'Agente'`.
-- **Empty states**: `'Nenhum item encontrado para o filtro atual.'`, `'Nenhum item desalinhado neste tenant.'`, `'Histórico indisponível para itens só arquivo.'`.
+- **Empty states**: `'Nenhum item encontrado para o filtro atual.'`, `'Tudo alinhado: nenhum item deste tenant precisa de ação.'`, `'Histórico indisponível para itens só arquivo.'`.
 - **Error banners**:
   - `'Banco de dados não encontrado.'`
   - `'Versão do schema do banco incompatível.'`

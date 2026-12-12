@@ -72,6 +72,50 @@ function listGroupLabel(type: Item["type"]): string {
 const AGENT_WELCOME_TEXT =
   "Eu opero esta mesma tela: filtro, abro itens, destaco e mostro a linha do tempo. Tudo só leitura.";
 
+const AGENT_DEBOUNCE_MS = 800;
+
+type AgentChatItem =
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "tool"; toolCallId: string; toolCallName: string; text: string }
+  | { kind: "error"; text: string };
+
+function agentSendableMessages(
+  items: AgentChatItem[],
+): Array<{ role: "user" | "assistant"; content: string }> {
+  return items
+    .filter(
+      (i): i is { kind: "user" | "assistant"; text: string } =>
+        i.kind === "user" || i.kind === "assistant",
+    )
+    .map((i) => ({ role: i.kind, content: i.text }));
+}
+
+function agentUserMessageCount(items: AgentChatItem[]): number {
+  return items.filter((i) => i.kind === "user").length;
+}
+
+function agentToolNoteText(toolCallName: string, id?: string): string {
+  switch (toolCallName) {
+    case "list_items":
+      return "Listou os itens";
+    case "filter_items":
+      return "Filtrou a lista";
+    case "open_item":
+      return id ? `Abriu ${id}` : "Abriu um item";
+    case "highlight_items":
+      return "Destacou itens";
+    case "list_misaligned":
+      return "Mostrou os desalinhados";
+    case "open_timeline":
+      return id
+        ? `Abriu a linha do tempo de ${id}`
+        : "Abriu a linha do tempo";
+    default:
+      return "Usou uma ferramenta";
+  }
+}
+
 const ALIGNMENT_CALLOUTS: Partial<
   Record<Item["alignment"], { title: string; text: string }>
 > = {
@@ -161,10 +205,9 @@ export function App() {
   const [store, setStore] = useState(initialStore);
   const [dbStatus, setDbStatus] = useState("ok");
   const [timeline, setTimeline] = useState<unknown>(null);
-  const [agentMessages, setAgentMessages] = useState<
-    Array<{ role: "user" | "assistant"; text: string }>
-  >([]);
+  const [agentMessages, setAgentMessages] = useState<AgentChatItem[]>([]);
   const [agentInput, setAgentInput] = useState("");
+  const [agentThinking, setAgentThinking] = useState(false);
   const [eventsView, setEventsView] = useState(false);
   const [detailTab, setDetailTab] = useState<"values" | "summary">("values");
   const [mobileSheet, setMobileSheet] = useState<"detail" | "agent" | null>(
@@ -180,7 +223,14 @@ export function App() {
   } | null>(null);
   const uiOpenTimelineIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
-  const agentInputRef = useRef<HTMLInputElement>(null);
+  const agentInputRef = useRef<HTMLTextAreaElement>(null);
+  const agentMsgsRef = useRef<HTMLDivElement>(null);
+  const agentMessagesRef = useRef(agentMessages);
+  const agentDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const agentRunInFlightRef = useRef(false);
+  const lastPostUserCountRef = useRef(0);
+  const streamingAssistantIndexRef = useRef<number | null>(null);
+  const flushAgentPostRef = useRef<() => Promise<void>>(async () => {});
   const [uiTimelineOpen, setUiTimelineOpen] = useState(false);
 
   const timelinePayloadFromResult = useCallback((r: unknown): unknown => {
@@ -252,6 +302,7 @@ export function App() {
     [],
   );
 
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
     if (!document.documentElement.dataset.theme) {
@@ -259,6 +310,7 @@ export function App() {
     }
   }, []);
 
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     let closed = false;
     let disconnect: (() => void) | null = null;
@@ -296,20 +348,24 @@ export function App() {
   const state = store.state;
   const config = store.config;
 
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     selectedIdRef.current = state?.selectedId ?? null;
   }, [state?.selectedId]);
 
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     if (state?.activeView !== "timeline") {
       setUiTimelineOpen(false);
     }
   }, [state?.activeView]);
 
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     setDetailTab("values");
   }, [state?.selectedId]);
 
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     setEventsView(false);
   }, [state?.version]);
@@ -318,6 +374,7 @@ export function App() {
     state?.activeView === "timeline" ||
     (uiTimelineOpen && !!state?.selectedId);
 
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     if (!state || !config) {
       setTimeline(null);
@@ -377,6 +434,229 @@ export function App() {
     [state?.activeView, state?.selectedId],
   );
 
+  const [agentPostScheduled, setAgentPostScheduled] = useState(false);
+
+  const scrollAgentMsgsToBottom = useCallback(() => {
+    queueMicrotask(() => {
+      const el = agentMsgsRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  }, []);
+
+  const commitAgentMessages = useCallback(
+    (updater: (m: AgentChatItem[]) => AgentChatItem[]) => {
+      setAgentMessages((m) => {
+        const next = updater(m);
+        agentMessagesRef.current = next;
+        scrollAgentMsgsToBottom();
+        return next;
+      });
+    },
+    [scrollAgentMsgsToBottom],
+  );
+
+  const showAgentThinking = useCallback(
+    (visible: boolean) => {
+      setAgentThinking(visible);
+      scrollAgentMsgsToBottom();
+    },
+    [scrollAgentMsgsToBottom],
+  );
+
+  const clearAgentDebounce = useCallback(() => {
+    if (agentDebounceRef.current) {
+      clearTimeout(agentDebounceRef.current);
+      agentDebounceRef.current = null;
+    }
+    setAgentPostScheduled(false);
+  }, []);
+
+  const handleAguiEvent = useCallback(
+    (ev: Record<string, unknown>, runGen: number) => {
+      if (ev.type === "TEXT_MESSAGE_START") {
+        streamingAssistantIndexRef.current = null;
+      }
+      if (ev.type === "TEXT_MESSAGE_CONTENT" && typeof ev.delta === "string") {
+        showAgentThinking(false);
+        const delta = ev.delta;
+        commitAgentMessages((m) => {
+          const idx = streamingAssistantIndexRef.current;
+          if (idx !== null && m[idx]?.kind === "assistant") {
+            const next = [...m];
+            const cur = next[idx];
+            if (cur.kind === "assistant") {
+              next[idx] = { kind: "assistant", text: cur.text + delta };
+            }
+            return next;
+          }
+          const next: AgentChatItem[] = [
+            ...m,
+            { kind: "assistant", text: delta },
+          ];
+          streamingAssistantIndexRef.current = next.length - 1;
+          return next;
+        });
+      }
+      if (
+        runGen === aguiGeneration.current &&
+        ev.type === "STATE_SNAPSHOT" &&
+        ev.snapshot
+      ) {
+        apply(ev.snapshot as { state: PanelState; config: PanelConfig });
+      }
+      if (ev.type === "TOOL_CALL_START") {
+        const toolCallId = String(ev.toolCallId ?? "");
+        const toolCallName = String(ev.toolCallName ?? "");
+        commitAgentMessages((m) => [
+          ...m,
+          {
+            kind: "tool",
+            toolCallId,
+            toolCallName,
+            text: agentToolNoteText(toolCallName),
+          },
+        ]);
+      }
+      if (ev.type === "TOOL_CALL_ARGS" && typeof ev.delta === "string") {
+        const toolCallId = String(ev.toolCallId ?? "");
+        try {
+          const parsed = JSON.parse(ev.delta) as { id?: unknown };
+          if (typeof parsed.id === "string") {
+            commitAgentMessages((m) =>
+              m.map((item) => {
+                if (item.kind !== "tool" || item.toolCallId !== toolCallId) {
+                  return item;
+                }
+                return {
+                  ...item,
+                  text: agentToolNoteText(item.toolCallName, parsed.id),
+                };
+              }),
+            );
+          }
+        } catch {
+          /* ignore partial JSON */
+        }
+      }
+      if (ev.type === "RUN_ERROR") {
+        showAgentThinking(false);
+        streamingAssistantIndexRef.current = null;
+        const errText =
+          ev.code === "missing-llm-credentials"
+            ? "Credenciais de LLM não configuradas para o agente embutido."
+            : typeof ev.message === "string"
+              ? ev.message
+              : "Erro ao executar o agente.";
+        commitAgentMessages((m) => [...m, { kind: "error", text: errText }]);
+      }
+    },
+    [apply, commitAgentMessages, showAgentThinking],
+  );
+
+  const flushAgentPost = useCallback(async () => {
+    const items = agentMessagesRef.current;
+    const userCount = agentUserMessageCount(items);
+    if (userCount <= lastPostUserCountRef.current) return;
+
+    const messages = agentSendableMessages(items).slice(-20);
+    if (messages.length === 0) return;
+
+    clearAgentDebounce();
+    lastPostUserCountRef.current = userCount;
+    agentRunInFlightRef.current = true;
+    showAgentThinking(true);
+    streamingAssistantIndexRef.current = null;
+
+    const ac = new AbortController();
+    aguiAbort.current = ac;
+    const runGen = aguiGeneration.current;
+
+    try {
+      const res = await fetch("/api/agui", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages }),
+        signal: ac.signal,
+      });
+      const reader = res.body?.getReader();
+      if (!reader) return;
+      const dec = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (runGen !== aguiGeneration.current) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() ?? "";
+        for (const block of parts) {
+          const line = block.split("\n").find((l) => l.startsWith("data: "));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as Record<string, unknown>;
+          handleAguiEvent(ev, runGen);
+        }
+      }
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        showAgentThinking(false);
+      }
+    } finally {
+      agentRunInFlightRef.current = false;
+      showAgentThinking(false);
+      streamingAssistantIndexRef.current = null;
+      const pendingUsers = agentUserMessageCount(agentMessagesRef.current);
+      if (pendingUsers > lastPostUserCountRef.current) {
+        void flushAgentPostRef.current();
+      }
+    }
+  }, [clearAgentDebounce, handleAguiEvent, showAgentThinking]);
+
+  flushAgentPostRef.current = flushAgentPost;
+
+  const scheduleAgentPost = useCallback(() => {
+    clearAgentDebounce();
+    setAgentPostScheduled(true);
+    agentDebounceRef.current = setTimeout(() => {
+      agentDebounceRef.current = null;
+      setAgentPostScheduled(false);
+      if (!agentRunInFlightRef.current) {
+        void flushAgentPostRef.current();
+      }
+    }, AGENT_DEBOUNCE_MS);
+  }, [clearAgentDebounce]);
+
+  const enqueueAgentSend = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      commitAgentMessages((m) => [...m, { kind: "user", text: trimmed }]);
+      setAgentInput("");
+      queueMicrotask(() => {
+        const el = agentInputRef.current;
+        if (el) resizeAgentTextarea(el);
+      });
+      scheduleAgentPost();
+    },
+    [commitAgentMessages, scheduleAgentPost],
+  );
+
+  const resetAgentChat = useCallback(() => {
+    aguiAbort.current?.abort();
+    aguiGeneration.current += 1;
+    clearAgentDebounce();
+    agentRunInFlightRef.current = false;
+    lastPostUserCountRef.current = 0;
+    streamingAssistantIndexRef.current = null;
+    showAgentThinking(false);
+    agentMessagesRef.current = [];
+    setAgentMessages([]);
+    setAgentInput("");
+    queueMicrotask(() => {
+      const el = agentInputRef.current;
+      if (el) resizeAgentTextarea(el);
+    });
+  }, [clearAgentDebounce, showAgentThinking]);
+
   if (!state || !config) {
     return (
       <header data-testid="project-header" className="top">
@@ -413,67 +693,15 @@ export function App() {
       ? config.items.find((i) => i.id === state.selectedId) ?? null
       : null;
 
-  const sendAgent = async () => {
-    aguiAbort.current?.abort();
-    const ac = new AbortController();
-    aguiAbort.current = ac;
-    const runGen = aguiGeneration.current;
-    const userText = agentInput;
-    if (userText.trim()) {
-      setAgentMessages((m) => [...m, { role: "user", text: userText }]);
-    }
-    const res = await fetch("/api/agui", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: [{ role: "user", content: userText }],
-      }),
-      signal: ac.signal,
-    });
-    const reader = res.body?.getReader();
-    if (!reader) return;
-    const dec = new TextDecoder();
-    let buf = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (runGen !== aguiGeneration.current) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split("\n\n");
-      buf = parts.pop() ?? "";
-      for (const block of parts) {
-        const line = block.split("\n").find((l) => l.startsWith("data: "));
-        if (!line) continue;
-        const ev = JSON.parse(line.slice(6)) as Record<string, unknown>;
-        if (ev.type === "TEXT_MESSAGE_CONTENT" && typeof ev.delta === "string") {
-          setAgentMessages((m) => [
-            ...m,
-            { role: "assistant", text: ev.delta },
-          ]);
-        }
-        if (
-          runGen === aguiGeneration.current &&
-          ev.type === "STATE_SNAPSHOT" &&
-          ev.snapshot
-        ) {
-          apply(ev.snapshot as { state: PanelState; config: PanelConfig });
-        }
-        if (ev.type === "RUN_ERROR") {
-          const errText =
-            ev.code === "missing-llm-credentials"
-              ? "Credenciais de LLM não configuradas para o agente embutido."
-              : typeof ev.message === "string"
-                ? ev.message
-                : "Erro ao executar o agente.";
-          setAgentMessages((m) => [
-            ...m,
-            { role: "assistant", text: errText },
-          ]);
-        }
-      }
-    }
-    setAgentInput("");
+  const sendAgent = () => {
+    enqueueAgentSend(agentInput);
   };
+
+  const agentNewChatDisabled =
+    agentMessages.length === 0 &&
+    !agentRunInFlightRef.current &&
+    !agentPostScheduled &&
+    agentUserMessageCount(agentMessages) <= lastPostUserCountRef.current;
 
   const emptyMisaligned =
     state.filter.alignment === "misaligned" &&
@@ -532,7 +760,7 @@ export function App() {
               setEventsView(false);
               setUiTimelineOpen(false);
               setDetailTab("values");
-              onFilterChange({});
+              onFilterChange({ alignment: "all" });
             }}
           >
             Configuração
@@ -658,7 +886,7 @@ export function App() {
           <div className="list-area">
             {emptyMisaligned && (
               <div data-testid="empty-state" className="empty">
-                Nenhum item desalinhado neste tenant.
+                Tudo alinhado: nenhum item deste tenant precisa de ação.
               </div>
             )}
             {emptyDefault && (
@@ -757,25 +985,61 @@ export function App() {
             collapsed={agentCollapsed}
             onClose={() => setMobileSheet(null)}
             onToggleCollapse={() => setAgentCollapsed((c) => !c)}
+            onNewChat={resetAgentChat}
+            newChatDisabled={agentNewChatDisabled}
           />
           <AgentChannels />
-          <div className="msgs" data-testid="agent-messages">
+          <div
+            className="msgs"
+            data-testid="agent-messages"
+            ref={agentMsgsRef}
+          >
             <AgentWelcome />
-            {agentMessages.map((m, i) => (
+            {agentMessages.map((m, i) => {
+              if (m.kind === "tool") {
+                return (
+                  <div
+                    key={`${m.toolCallId}-${i}`}
+                    className="agent-tool-note"
+                    data-testid="agent-tool-note"
+                  >
+                    {m.text}
+                  </div>
+                );
+              }
+              const isUser = m.kind === "user";
+              const isAssistant =
+                m.kind === "assistant" || m.kind === "error";
+              return (
+                <div
+                  key={i}
+                  className={`msg ${isUser ? "user" : "bot"}`}
+                  data-testid={
+                    isUser
+                      ? "agent-message-user"
+                      : "agent-message-assistant"
+                  }
+                >
+                  {isAssistant ? (
+                    <AgentMarkdown text={m.text} />
+                  ) : (
+                    m.text
+                  )}
+                </div>
+              );
+            })}
+            {agentThinking && (
               <div
-                key={i}
-                className={`msg ${m.role === "user" ? "user" : "bot"}`}
-                data-testid={
-                  m.role === "user"
-                    ? "agent-message-user"
-                    : "agent-message-assistant"
-                }
+                className="agent-thinking"
+                data-testid="agent-thinking"
               >
-                {m.text}
+                Pensando
               </div>
-            ))}
+            )}
           </div>
-          <AgentSuggestions setAgentInput={setAgentInput} />
+          {agentMessages.length === 0 && (
+            <AgentSuggestions onSend={enqueueAgentSend} />
+          )}
           <AgentCompose
             agentInput={agentInput}
             setAgentInput={setAgentInput}
@@ -1976,10 +2240,14 @@ function AgentHeader({
   collapsed,
   onClose,
   onToggleCollapse,
+  onNewChat,
+  newChatDisabled,
 }: {
   collapsed: boolean;
   onClose: () => void;
   onToggleCollapse: () => void;
+  onNewChat: () => void;
+  newChatDisabled: boolean;
 }) {
   return (
     <div
@@ -1992,6 +2260,16 @@ function AgentHeader({
         <b>Agente</b>
         <small>opera esta mesma tela, só leitura</small>
       </div>
+      <button
+        type="button"
+        className="agent-new-chat"
+        data-testid="agent-new-chat"
+        title="Apagar a conversa e começar outra"
+        disabled={newChatDisabled}
+        onClick={onNewChat}
+      >
+        Nova conversa
+      </button>
       <span className="spacer" />
       <button
         type="button"
@@ -2025,6 +2303,149 @@ function AgentChannels() {
   );
 }
 
+function safeMarkdownHref(href: string): string | null {
+  try {
+    const url = new URL(href, "https://example.invalid");
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      return url.href;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+type MdInline =
+  | { kind: "text"; value: string }
+  | { kind: "strong"; value: string }
+  | { kind: "em"; value: string }
+  | { kind: "code"; value: string }
+  | { kind: "link"; text: string; href: string };
+
+function parseMdInline(input: string): MdInline[] {
+  const out: MdInline[] = [];
+  let i = 0;
+  const pushText = (t: string) => {
+    if (t) out.push({ kind: "text", value: t });
+  };
+  while (i < input.length) {
+    if (input.startsWith("**", i)) {
+      const end = input.indexOf("**", i + 2);
+      if (end !== -1) {
+        out.push({ kind: "strong", value: input.slice(i + 2, end) });
+        i = end + 2;
+        continue;
+      }
+    }
+    if (input.startsWith("*", i) && !input.startsWith("**", i)) {
+      const end = input.indexOf("*", i + 1);
+      if (end !== -1) {
+        out.push({ kind: "em", value: input.slice(i + 1, end) });
+        i = end + 1;
+        continue;
+      }
+    }
+    if (input[i] === "`") {
+      const end = input.indexOf("`", i + 1);
+      if (end !== -1) {
+        out.push({ kind: "code", value: input.slice(i + 1, end) });
+        i = end + 1;
+        continue;
+      }
+    }
+    if (input[i] === "[") {
+      const closeLabel = input.indexOf("]", i + 1);
+      if (closeLabel !== -1 && input[closeLabel + 1] === "(") {
+        const closeUrl = input.indexOf(")", closeLabel + 2);
+        if (closeUrl !== -1) {
+          const text = input.slice(i + 1, closeLabel);
+          const href = input.slice(closeLabel + 2, closeUrl);
+          const safe = safeMarkdownHref(href);
+          if (safe) {
+            out.push({ kind: "link", text, href: safe });
+            i = closeUrl + 1;
+            continue;
+          }
+        }
+      }
+    }
+    const nextSpecial = (() => {
+      const marks = ["**", "*", "`", "["];
+      const idxs = marks
+        .map((m) => input.indexOf(m, i))
+        .filter((n) => n !== -1);
+      return idxs.length ? Math.min(...idxs) : -1;
+    })();
+    if (nextSpecial === -1) {
+      pushText(input.slice(i));
+      break;
+    }
+    pushText(input.slice(i, nextSpecial));
+    i = nextSpecial;
+  }
+  return out;
+}
+
+function renderMdInline(nodes: MdInline[]): ReactNode {
+  return nodes.map((n, idx) => {
+    if (n.kind === "text") return <span key={idx}>{n.value}</span>;
+    if (n.kind === "strong") return <strong key={idx}>{n.value}</strong>;
+    if (n.kind === "em") return <em key={idx}>{n.value}</em>;
+    if (n.kind === "code") return <code key={idx}>{n.value}</code>;
+    return (
+      <a
+        key={idx}
+        href={n.href}
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        {n.text}
+      </a>
+    );
+  });
+}
+
+function AgentMarkdown({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const blocks: ReactNode[] = [];
+  let listItems: ReactNode[] = [];
+
+  const flushList = (key: string) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={key} className="agent-md-list">
+        {listItems}
+      </ul>,
+    );
+    listItems = [];
+  };
+
+  lines.forEach((line, lineIdx) => {
+    const trimmed = line.trimEnd();
+    if (trimmed === "") {
+      flushList(`list-${lineIdx}`);
+      blocks.push(<div key={`sp-${lineIdx}`} className="agent-md-spacer" />);
+      return;
+    }
+    const bullet = /^\s*[-*]\s+(.+)$/.exec(trimmed);
+    if (bullet) {
+      listItems.push(
+        <li key={`li-${lineIdx}`}>{renderMdInline(parseMdInline(bullet[1]))}</li>,
+      );
+      return;
+    }
+    flushList(`list-${lineIdx}`);
+    blocks.push(
+      <p key={`p-${lineIdx}`} className="agent-md-p">
+        {renderMdInline(parseMdInline(trimmed))}
+      </p>,
+    );
+  });
+  flushList("list-end");
+
+  return <div className="agent-md">{blocks}</div>;
+}
+
 function AgentWelcome() {
   return (
     <div className="msg bot" data-testid="agent-welcome">
@@ -2033,11 +2454,7 @@ function AgentWelcome() {
   );
 }
 
-function AgentSuggestions({
-  setAgentInput,
-}: {
-  setAgentInput: (v: string) => void;
-}) {
+function AgentSuggestions({ onSend }: { onSend: (text: string) => void }) {
   const suggestions = [
     "O que está desalinhado?",
     "Quais checks bloqueiam o push?",
@@ -2050,7 +2467,7 @@ function AgentSuggestions({
           key={s}
           type="button"
           data-testid="agent-suggestion"
-          onClick={() => setAgentInput(s)}
+          onClick={() => onSend(s)}
         >
           {s}
         </button>
@@ -2063,6 +2480,18 @@ function SuggestWrap({ children }: { children: ReactNode }) {
   return <div className="suggest">{children}</div>;
 }
 
+function resizeAgentTextarea(el: HTMLTextAreaElement) {
+  el.style.height = "auto";
+  const lineHeight = 20;
+  const maxRows = 4;
+  const rows = Math.min(
+    maxRows,
+    Math.max(1, Math.ceil(el.scrollHeight / lineHeight)),
+  );
+  el.rows = rows;
+  el.style.height = `${rows * lineHeight + 16}px`;
+}
+
 function AgentCompose({
   agentInput,
   setAgentInput,
@@ -2071,22 +2500,34 @@ function AgentCompose({
 }: {
   agentInput: string;
   setAgentInput: (v: string) => void;
-  agentInputRef: RefObject<HTMLInputElement | null>;
+  agentInputRef: RefObject<HTMLTextAreaElement | null>;
   sendAgent: () => void;
 }) {
+  const bindInputRef = (el: HTMLTextAreaElement | null) => {
+    agentInputRef.current = el;
+    if (el) resizeAgentTextarea(el);
+  };
+
   return (
     <div className="compose">
-      <input
-        ref={agentInputRef}
+      <textarea
+        ref={bindInputRef}
         data-testid="agent-input"
         placeholder="Pergunte sobre o projeto…"
+        rows={1}
         value={agentInput}
-        onChange={(e) => setAgentInput(e.target.value)}
+        onChange={(e) => {
+          setAgentInput(e.target.value);
+          resizeAgentTextarea(e.target);
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") void sendAgent();
+          if (e.key !== "Enter") return;
+          if (e.shiftKey || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          sendAgent();
         }}
       />
-      <button type="button" data-testid="agent-send" onClick={() => void sendAgent()}>
+      <button type="button" data-testid="agent-send" onClick={sendAgent}>
         Enviar
       </button>
     </div>

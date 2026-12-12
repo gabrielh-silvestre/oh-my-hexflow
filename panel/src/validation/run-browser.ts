@@ -43,6 +43,16 @@ const SNAPSHOT_RECORDER = `
 
 const row = (page: Page, id: string): Locator => page.getByTestId(`item-row-${id}`);
 const testId = (page: Page, id: string): Locator => page.getByTestId(id);
+const suggestionChips = (page: Page): Locator =>
+  testId(page, "agent-sidebar")
+    .locator(
+      'button:not([data-testid="agent-new-chat"]):not([data-testid="agent-send"]):not([data-testid="agent-close"])',
+    )
+    .filter({ hasNotText: /^[›‹]$/ });
+
+function aguiSse(events: Array<Record<string, unknown>>): string {
+  return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+}
 
 async function eventually<T>(read: () => Promise<T>, check: (value: T) => boolean, description: string): Promise<T> {
   const deadline = Date.now() + 10000;
@@ -931,6 +941,405 @@ const flows = [
         await expectGone(testId(narrowPage, "agent-input"));
       } finally {
         await narrowContext.close();
+      }
+    },
+  },
+  {
+    ca: "R2-1",
+    name: "should leave misaligned view and reset alignment filter to all when clicking config tab",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "nav-tab-misaligned"));
+      await testId(page, "nav-tab-misaligned").click();
+      await eventually(
+        () => testId(page, "nav-tab-misaligned").getAttribute("aria-selected"),
+        (value) => value === "true",
+        'expected nav-tab-misaligned to have aria-selected="true"',
+      );
+
+      await testId(page, "nav-tab-config").click();
+
+      await eventually(
+        () => testId(page, "nav-tab-config").getAttribute("aria-selected"),
+        (value) => value === "true",
+        'expected nav-tab-config to have aria-selected="true"',
+      );
+      await eventually(
+        () => testId(page, "nav-tab-misaligned").getAttribute("aria-selected"),
+        (value) => value === "false",
+        'expected nav-tab-misaligned to have aria-selected="false"',
+      );
+      await eventually(
+        async () => {
+          const { state } = (await getState(port)).json() as { state: { filter: { alignment: string } } };
+          return state.filter.alignment;
+        },
+        (alignment) => alignment === "all",
+        'expected GET /api/state state.filter.alignment to be "all"',
+      );
+    },
+  },
+  {
+    ca: "R3-1",
+    name: "should clear input immediately on send and ignore empty sends",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "agent-input"));
+
+      const requests: unknown[] = [];
+      await page.route("**/api/agui", async (route) => {
+        requests.push(route.request().postDataJSON());
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: "r1" },
+            { type: "RUN_FINISHED", threadId: "t1", runId: "r1" },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        await testId(page, "agent-input").fill("   \n  ");
+        await testId(page, "agent-send").click();
+        await new Promise((resolve) => setTimeout(resolve, 950));
+        assert.equal(requests.length, 0, "empty send must not post to /api/agui");
+        assert.equal(await testId(page, "agent-message-user").count(), 0, "empty send must not add a user bubble");
+
+        await testId(page, "agent-input").fill("Primeira mensagem");
+        await testId(page, "agent-send").click();
+
+        assert.equal(await testId(page, "agent-input").inputValue(), "", "agent-input must clear immediately on send");
+        await expectText(testId(page, "agent-message-user"), "Primeira mensagem");
+        await eventually(() => Promise.resolve(requests.length), (count) => count === 1, "expected one debounced /api/agui request");
+      } finally {
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "R3-2",
+    name: "should debounce sends into one request and queue a send while a run is in flight without aborting",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "agent-input"));
+
+      type AguiBody = { messages: Array<{ role: string; content: string }> };
+      const requests: AguiBody[] = [];
+      let abortedCount = 0;
+      const onRequestFailed = (request: { url: () => string; failure: () => { errorText?: string } | null }) => {
+        if (request.url().includes("/api/agui") && request.failure()?.errorText === "net::ERR_ABORTED") {
+          abortedCount += 1;
+        }
+      };
+      page.on("requestfailed", onRequestFailed);
+
+      let markFirstStarted!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        markFirstStarted = resolve;
+      });
+      let releaseFirst!: () => void;
+      const firstReleased = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+
+      await page.route("**/api/agui", async (route) => {
+        const body = route.request().postDataJSON() as AguiBody;
+        requests.push(body);
+        const index = requests.length;
+        if (index === 1) {
+          markFirstStarted();
+          await firstReleased;
+        }
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: `r${index}` },
+            { type: "TEXT_MESSAGE_START", messageId: `m${index}`, role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: `m${index}`, delta: `Resposta ${index}` },
+            { type: "TEXT_MESSAGE_END", messageId: `m${index}` },
+            { type: "RUN_FINISHED", threadId: "t1", runId: `r${index}` },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        await testId(page, "agent-input").fill("Msg A");
+        await testId(page, "agent-send").click();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await testId(page, "agent-input").fill("Msg B");
+        await testId(page, "agent-send").click();
+
+        await firstStarted;
+        assert.equal(requests.length, 1, "expected two rapid sends to coalesce into one request");
+        assert.deepEqual(
+          requests[0].messages.slice(-2),
+          [
+            { role: "user", content: "Msg A" },
+            { role: "user", content: "Msg B" },
+          ],
+          "expected both debounced user messages at the end of the request",
+        );
+
+        await testId(page, "agent-input").fill("Msg C");
+        await testId(page, "agent-send").click();
+        await new Promise((resolve) => setTimeout(resolve, 950));
+        assert.equal(requests.length, 1, "second request must wait until the in-flight run finishes");
+        assert.equal(abortedCount, 0, "sending while a run is in flight must not abort the active run");
+
+        releaseFirst();
+        await eventually(() => Promise.resolve(requests.length), (count) => count === 2, "expected queued request after first run ended");
+        assert.equal(abortedCount, 0, "active run must not be aborted");
+        assert.deepEqual(requests[1].messages.at(-1), { role: "user", content: "Msg C" });
+      } finally {
+        releaseFirst?.();
+        page.off("requestfailed", onRequestFailed);
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "R3-3",
+    name: "should show agent-thinking while request is held, hide it on answer, and merge deltas into one bubble",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "agent-input"));
+
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      let releaseRun!: () => void;
+      const runReleased = new Promise<void>((resolve) => {
+        releaseRun = resolve;
+      });
+
+      await page.route("**/api/agui", async (route) => {
+        markStarted();
+        await runReleased;
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: "r1" },
+            { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Parte 1 " },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Parte 2" },
+            { type: "TEXT_MESSAGE_END", messageId: "m1" },
+            { type: "RUN_FINISHED", threadId: "t1", runId: "r1" },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        await testId(page, "agent-input").fill("Pergunta");
+        await testId(page, "agent-send").click();
+        await started;
+
+        await expectRendered(testId(page, "agent-thinking"));
+        await expectText(testId(page, "agent-thinking"), "Pensando");
+
+        releaseRun();
+
+        await expectNotRendered(testId(page, "agent-thinking"));
+        await expectText(testId(page, "agent-message-assistant"), "Parte 1 Parte 2");
+        assert.equal(await testId(page, "agent-message-assistant").count(), 1, "consecutive deltas must merge into one assistant bubble");
+      } finally {
+        releaseRun?.();
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "R3-4",
+    name: "should send conversation history in the second request body",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "agent-input"));
+
+      type AguiBody = { messages: Array<{ role: string; content: string }> };
+      const requests: AguiBody[] = [];
+
+      await page.route("**/api/agui", async (route) => {
+        requests.push(route.request().postDataJSON() as AguiBody);
+        const index = requests.length;
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: `r${index}` },
+            { type: "TEXT_MESSAGE_START", messageId: `m${index}`, role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: `m${index}`, delta: `Resposta ${index}` },
+            { type: "TEXT_MESSAGE_END", messageId: `m${index}` },
+            { type: "RUN_FINISHED", threadId: "t1", runId: `r${index}` },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        await testId(page, "agent-input").fill("Primeira pergunta");
+        await testId(page, "agent-send").click();
+        await expectText(testId(page, "agent-message-assistant"), "Resposta 1");
+
+        await testId(page, "agent-input").fill("Segunda pergunta");
+        await testId(page, "agent-send").click();
+        await eventually(() => Promise.resolve(requests.length), (count) => count === 2, "expected second /api/agui request");
+
+        assert.deepEqual(requests[1].messages, [
+          { role: "user", content: "Primeira pergunta" },
+          { role: "assistant", content: "Resposta 1" },
+          { role: "user", content: "Segunda pergunta" },
+        ]);
+      } finally {
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "R3-5",
+    name: "should clear messages and restore suggestions when clicking agent-new-chat",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "agent-input"));
+      assert.equal(await testId(page, "agent-new-chat").isDisabled(), true, "agent-new-chat should be disabled on empty conversation");
+
+      await page.route("**/api/agui", async (route) => {
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: "r1" },
+            { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Resposta" },
+            { type: "TEXT_MESSAGE_END", messageId: "m1" },
+            { type: "RUN_FINISHED", threadId: "t1", runId: "r1" },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        await testId(page, "agent-input").fill("Olá");
+        await testId(page, "agent-send").click();
+        await expectText(testId(page, "agent-message-assistant"), "Resposta");
+
+        await testId(page, "agent-new-chat").click();
+
+        await expectNotRendered(testId(page, "agent-message-user"));
+        await expectNotRendered(testId(page, "agent-message-assistant"));
+        await expectRendered(suggestionChips(page).first());
+      } finally {
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "R3-7",
+    name: "should hide suggestion chips after first message and send chip text on click",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(suggestionChips(page).first());
+
+      type AguiBody = { messages: Array<{ role: string; content: string }> };
+      const requests: AguiBody[] = [];
+
+      await page.route("**/api/agui", async (route) => {
+        requests.push(route.request().postDataJSON() as AguiBody);
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: "r1" },
+            { type: "RUN_FINISHED", threadId: "t1", runId: "r1" },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        const chip = suggestionChips(page).first();
+        const chipText = ((await chip.textContent()) ?? "").trim();
+        assert.ok(chipText.length > 0, "expected suggestion chip to have non-empty text");
+
+        await chip.click();
+
+        await expectText(testId(page, "agent-message-user"), chipText);
+        await expectNotRendered(suggestionChips(page));
+        await eventually(() => Promise.resolve(requests.length), (count) => count === 1, "expected /api/agui request after chip click");
+        assert.deepEqual(requests[0].messages.at(-1), { role: "user", content: chipText });
+      } finally {
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "R3-8",
+    name: "should render agent-tool-note with item id for open_item tool call",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "agent-input"));
+
+      await page.route("**/api/agui", async (route) => {
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: "r1" },
+            { type: "TOOL_CALL_START", toolCallId: "tc-1", toolCallName: "open_item", parentMessageId: "m1" },
+            { type: "TOOL_CALL_ARGS", toolCallId: "tc-1", delta: '{"id":"x"}' },
+            { type: "TOOL_CALL_END", toolCallId: "tc-1" },
+            { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Item aberto." },
+            { type: "TEXT_MESSAGE_END", messageId: "m1" },
+            { type: "RUN_FINISHED", threadId: "t1", runId: "r1" },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        await testId(page, "agent-input").fill("Abra o item x");
+        await testId(page, "agent-send").click();
+
+        await expectText(testId(page, "agent-tool-note"), "Abriu x");
+      } finally {
+        await page.unroute("**/api/agui").catch(() => undefined);
+      }
+    },
+  },
+  {
+    ca: "R3-9",
+    name: "should insert a newline on Shift+Enter without sending",
+    run: async ({ page, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "agent-input"));
+
+      const requests: unknown[] = [];
+      await page.route("**/api/agui", async (route) => {
+        requests.push(route.request().postDataJSON());
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: aguiSse([
+            { type: "RUN_STARTED", threadId: "t1", runId: "r1" },
+            { type: "RUN_FINISHED", threadId: "t1", runId: "r1" },
+          ]),
+        }).catch(() => undefined);
+      });
+
+      try {
+        const input = testId(page, "agent-input");
+        await input.click();
+        await page.keyboard.type("linha 1");
+        await page.keyboard.press("Shift+Enter");
+        await page.keyboard.type("linha 2");
+        await new Promise((resolve) => setTimeout(resolve, 950));
+
+        assert.equal(await input.inputValue(), "linha 1\nlinha 2");
+        assert.equal(await testId(page, "agent-message-user").count(), 0, "Shift+Enter must not send");
+        assert.equal(requests.length, 0, "Shift+Enter must not post to /api/agui");
+      } finally {
+        await page.unroute("**/api/agui").catch(() => undefined);
       }
     },
   },

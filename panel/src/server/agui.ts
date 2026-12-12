@@ -174,6 +174,12 @@ export async function handleAgui(
       );
     }
 
+    if (toolCount < 0) {
+      finish(false, 0);
+      res.end();
+      return;
+    }
+
     write({ type: EventType.RUN_FINISHED, threadId, runId });
     finish(true, toolCount);
     res.end();

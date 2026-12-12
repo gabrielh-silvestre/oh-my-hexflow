@@ -8,6 +8,39 @@ import { buildEmbeddedAgentSystemPrompt } from "./embedded-agent-prompt.ts";
 
 export type AguiEmit = (event: Record<string, unknown>) => void;
 
+export function toAnthropicMessages(
+  messages: { role: string; content: string }[],
+): { role: "user" | "assistant"; content: string }[] {
+  const filtered = messages
+    .filter(
+      (m) =>
+        (m.role === "user" || m.role === "assistant") &&
+        m.content.trim() !== "",
+    )
+    .map((m) => ({
+      role: m.role as "user" | "assistant",
+      content: m.content,
+    }));
+
+  let start = 0;
+  while (start < filtered.length && filtered[start].role === "assistant") {
+    start++;
+  }
+  const slice = filtered.slice(start);
+  if (slice.length === 0) return [];
+
+  const merged: { role: "user" | "assistant"; content: string }[] = [];
+  for (const entry of slice) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === entry.role) {
+      last.content = `${last.content}\n\n${entry.content}`;
+    } else {
+      merged.push({ ...entry });
+    }
+  }
+  return merged;
+}
+
 const catalogNames = new Set<string>(CATALOG_TOOLS.map((t) => t.name));
 const MAX_TOOL_ROUNDS = 8;
 
@@ -92,11 +125,19 @@ export async function runAnthropicAgent(
 ): Promise<number> {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   const system = buildEmbeddedAgentSystemPrompt(ctx);
-  const userText =
-    body.messages?.filter((m) => m.role === "user").at(-1)?.content ?? "";
-  let messages: Anthropic.Messages.MessageParam[] = [
-    { role: "user", content: userText },
-  ];
+  const converted = toAnthropicMessages(body.messages ?? []);
+  if (converted.length === 0) {
+    emit({
+      type: "RUN_ERROR",
+      code: "empty-message",
+      message: "Mensagem vazia.",
+    });
+    return -1;
+  }
+  let messages: Anthropic.Messages.MessageParam[] = converted.map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
 
   let toolCount = 0;
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
