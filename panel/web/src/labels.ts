@@ -1,5 +1,4 @@
-import type { Item } from "./state/types.ts";
-import type { DbStatus } from "./state/types.ts";
+import type { DbStatus, Item, PanelState } from "./state/types.ts";
 
 export function originLabel(origin: Item["origin"]): string {
   if (origin === "file") return "arquivo";
@@ -9,6 +8,7 @@ export function originLabel(origin: Item["origin"]): string {
 
 export function alignmentLabel(alignment: Item["alignment"]): string | null {
   const map: Partial<Record<Item["alignment"], string>> = {
+    aligned: "alinhado",
     "not-loaded": "não carregado",
     "deleted-in-file": "apagado no arquivo",
     "invalid-file": "arquivo inválido",
@@ -16,6 +16,17 @@ export function alignmentLabel(alignment: Item["alignment"]): string | null {
     "provenance-unavailable": "procedência indisponível",
   };
   return map[alignment] ?? null;
+}
+
+export function filterTypeSegmentLabel(value: string): string {
+  const map: Record<string, string> = {
+    all: "Todos",
+    check: "Checks",
+    guideline: "Diretrizes",
+    native: "Nativos",
+    workflow: "Workflow",
+  };
+  return map[value] ?? value;
 }
 
 export function filterTypeLabel(value: string): string {
@@ -39,6 +50,17 @@ export function filterOriginLabel(value: string): string {
   return map[value] ?? value;
 }
 
+/** Rótulos longos nas opções dos selects de filtro (valores inalterados). */
+export function filterOriginOptionLabel(value: string): string {
+  const map: Record<string, string> = {
+    all: "Qualquer origem",
+    file: "Arquivo",
+    "db-only": "Só banco",
+    "file-only": "Só arquivo",
+  };
+  return map[value] ?? value;
+}
+
 export function filterAlignmentLabel(value: string): string {
   const map: Record<string, string> = {
     all: "todos",
@@ -48,11 +70,29 @@ export function filterAlignmentLabel(value: string): string {
   return map[value] ?? value;
 }
 
+export function filterAlignmentOptionLabel(value: string): string {
+  const map: Record<string, string> = {
+    all: "Qualquer alinhamento",
+    aligned: "Alinhados",
+    misaligned: "Desalinhados",
+  };
+  return map[value] ?? value;
+}
+
 export function filterGuidelineKindLabel(value: string): string {
   if (value === "") return "qualquer";
   const map: Record<string, string> = {
     business: "negócio",
     architecture: "arquitetura",
+  };
+  return map[value] ?? value;
+}
+
+export function filterGuidelineKindOptionLabel(value: string): string {
+  if (value === "") return "Diretriz: qualquer";
+  const map: Record<string, string> = {
+    business: "Diretriz: negócio",
+    architecture: "Diretriz: arquitetura",
   };
   return map[value] ?? value;
 }
@@ -90,6 +130,52 @@ const TIMELINE_DIFF_OP_LABELS: Record<string, string> = {
 
 export function timelineDiffOpLabel(op: string): string {
   return TIMELINE_DIFF_OP_LABELS[op] ?? op;
+}
+
+export function eventOptionLabel(event: string): string {
+  const map: Record<string, string> = {
+    "before-commit": "Antes do commit",
+    "before-push": "Antes do push",
+    "before-merge": "Antes do merge",
+    "before-publishing-review-comments": "Antes de publicar comentários de revisão",
+  };
+  return map[event] ?? event;
+}
+
+export function eventLaneTitle(event: string): string {
+  return eventOptionLabel(event);
+}
+
+export function detailTypeLabel(type: Item["type"]): string {
+  const map: Record<Item["type"], string> = {
+    check: "check",
+    guideline: "diretriz",
+    native: "check nativo",
+    workflow: "workflow",
+  };
+  return map[type];
+}
+
+export function actorLabel(actor: NonNullable<PanelState["lastActor"]>): string {
+  const map = {
+    ui: "você",
+    "embedded-agent": "agente embutido",
+    mcp: "Claude Code (MCP)",
+    test: "teste",
+  };
+  return map[actor];
+}
+
+export function guidelineKindLabel(kind: string): string {
+  const map: Record<string, string> = {
+    business: "negócio",
+    architecture: "arquitetura",
+  };
+  return map[kind] ?? kind;
+}
+
+export function transpositionLabel(value: string): string {
+  return timelineEnumLabel(value);
 }
 
 export function timelineEnumLabel(value: unknown): string {

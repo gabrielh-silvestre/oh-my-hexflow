@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel OMHL · protótipo</title>
+<style>
+:root{
+  --bg:#f6f7f9; --surface:#ffffff; --surface-2:#f1f3f6; --surface-3:#e8ebf0;
+  --line:#e2e6ec; --line-strong:#cfd5de;
+  --text:#18202b; --text-2:#4a5568; --text-3:#7a8597;
+  --accent:#5b5bd6; --accent-soft:#ececfb; --accent-text:#4040b8;
+  --ok:#1f8f5f; --ok-soft:#e3f5ec;
+  --warn:#b7791f; --warn-soft:#fdf3e1;
+  --bad:#c53030; --bad-soft:#fde8e8;
+  --info:#2b6cb0; --info-soft:#e4eefa;
+  --violet:#7c3aed; --violet-soft:#f0e9fd;
+  --muted-soft:#eef0f3;
+  --hl:#f5b301; --hl-soft:#fff6d6;
+  --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06);
+  --shadow-lg:0 10px 30px rgba(16,24,40,.12);
+  --mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;
+  --sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --r:10px;
+}
+[data-theme="dark"]{
+  --bg:#0e1116; --surface:#151a21; --surface-2:#1b2129; --surface-3:#232a34;
+  --line:#262e39; --line-strong:#334050;
+  --text:#e6eaf0; --text-2:#a9b3c1; --text-3:#748094;
+  --accent:#8b8cf5; --accent-soft:#23244a; --accent-text:#b4b5ff;
+  --ok:#4ccb8d; --ok-soft:#10301f;
+  --warn:#f0b54a; --warn-soft:#33270f;
+  --bad:#f27171; --bad-soft:#3a1717;
+  --info:#6aa8f0; --info-soft:#13263d;
+  --violet:#b48cff; --violet-soft:#2a1d45;
+  --muted-soft:#1f252e;
+  --hl:#f5c542; --hl-soft:#33290c;
+  --shadow:0 1px 2px rgba(0,0,0,.3);
+  --shadow-lg:0 10px 30px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:14px/1.45 var(--sans);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select{font:inherit;color:inherit}
+code,.mono{font-family:var(--mono);font-size:12.5px}
+.app{display:grid;grid-template-rows:auto auto auto 1fr;height:100vh}
+
+/* header */
+.top{display:flex;align-items:center;gap:16px;padding:0 20px;height:56px;background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.01em}
+.logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent),#22b5a8);display:grid;place-items:center;color:#fff;font-size:13px;font-weight:700}
+.tenant{display:flex;align-items:center;gap:8px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;color:var(--text-2);font-size:13px}
+.tenant b{color:var(--text);font-weight:600}
+.tabs{display:flex;gap:2px;margin-left:12px;height:100%}
+.tab{background:none;border:0;padding:0 12px;height:100%;color:var(--text-2);border-bottom:2px solid transparent;display:flex;align-items:center;gap:6px;font-weight:500}
+.tab:hover{color:var(--text)}
+.tab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--accent)}
+.count{font-size:11.5px;padding:1px 7px;border-radius:999px;background:var(--surface-3);color:var(--text-2);font-weight:600}
+.count.warn{background:var(--warn-soft);color:var(--warn)}
+.spacer{flex:1}
+.sync{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+.dot.bad{background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
+.actor{padding:2px 8px;border-radius:6px;background:var(--surface-2);font-weight:500;color:var(--text)}
+.actor.agent{background:var(--accent-soft);color:var(--accent-text)}
+.iconbtn{width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--surface);display:grid;place-items:center;color:var(--text-2)}
+.iconbtn:hover{background:var(--surface-2);color:var(--text)}
+
+/* banners */
+.banners{display:flex;flex-direction:column}
+.banner{display:flex;gap:12px;align-items:flex-start;padding:10px 20px;border-bottom:1px solid var(--line);font-size:13.5px}
+.banner .ic{font-weight:700;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;flex:none;font-size:12px}
+.banner.bad{background:var(--bad-soft)} .banner.bad .ic{background:var(--bad);color:#fff}
+.banner.warn{background:var(--warn-soft)} .banner.warn .ic{background:var(--warn);color:#fff}
+.banner.hl{background:var(--hl-soft)} .banner.hl .ic{background:var(--hl);color:#1b1400}
+.banner ul{margin:4px 0 0;padding-left:18px;color:var(--text-2)}
+.banner .act{margin-left:auto;background:none;border:1px solid var(--line-strong);border-radius:6px;padding:2px 10px;font-size:12.5px}
+
+/* kpis */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.6fr);gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--surface)}
+.kpi{padding:10px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);text-align:left;display:flex;flex-direction:column;gap:2px}
+button.kpi:hover{border-color:var(--line-strong);background:var(--surface-2)}
+.kpi .lbl{font-size:12px;color:var(--text-3);font-weight:500;display:flex;align-items:center;gap:6px}
+.kpi .val{font-size:24px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.kpi .sub{font-size:12px;color:var(--text-3)}
+.kpi.ok .val{color:var(--ok)} .kpi.warn .val{color:var(--warn)} .kpi.bad .val{color:var(--bad)}
+.mix .bar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--surface-3);margin:8px 0 8px}
+.mix .bar span{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--text-2)}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+
+/* body */
+.body{display:grid;grid-template-columns:minmax(0,1fr) 440px var(--agent-w,360px);min-height:0}
+.body.agent-closed{--agent-w:52px}
+.col{min-height:0;overflow:auto}
+.main{display:flex;flex-direction:column}
+.toolbar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 20px;background:var(--bg);border-bottom:1px solid var(--line)}
+.seg{display:inline-flex;padding:2px;background:var(--surface-3);border-radius:8px}
+.seg button{border:0;background:none;padding:4px 10px;border-radius:6px;font-size:13px;color:var(--text-2);font-weight:500}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
+.sel{appearance:none;border:1px solid var(--line);background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%237a8597' fill='none' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center;border-radius:8px;padding:5px 26px 5px 10px;font-size:13px}
+.search{flex:1 1 180px;display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:0 10px}
+.search input{border:0;outline:0;background:none;padding:6px 0;width:100%;font-size:13px}
+.toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text-2);border:1px solid var(--line);border-radius:8px;padding:5px 10px;background:var(--surface)}
+.toggle[aria-pressed="true"]{border-color:var(--accent);color:var(--accent-text);background:var(--accent-soft)}
+.chip-reset{border:0;background:none;color:var(--accent-text);font-size:12.5px;font-weight:500}
+
+.list{padding:14px 20px 40px;display:flex;flex-direction:column;gap:18px}
+.group h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);font-weight:600;display:flex;gap:8px;align-items:center}
+.rows{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden;box-shadow:var(--shadow)}
+.row{display:grid;grid-template-columns:4px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 14px 10px 0;border-top:1px solid var(--line);cursor:pointer;position:relative}
+.row:first-child{border-top:0}
+.row:hover{background:var(--surface-2)}
+.row[aria-selected="true"]{background:var(--accent-soft)}
+.row .stripe{align-self:stretch;border-radius:0 3px 3px 0}
+.row.hl{box-shadow:inset 0 0 0 2px var(--hl)}
+.row .id{font-family:var(--mono);font-size:13px;font-weight:550;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;align-items:center;font-size:12.5px;color:var(--text-2)}
+.row .text{font-size:12.5px;color:var(--text-2);margin-top:3px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.badges{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.b{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap;background:var(--muted-soft);color:var(--text-2)}
+.b::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85}
+.b.plain::before{display:none}
+.b.ok{background:var(--ok-soft);color:var(--ok)}
+.b.warn{background:var(--warn-soft);color:var(--warn)}
+.b.bad{background:var(--bad-soft);color:var(--bad)}
+.b.info{background:var(--info-soft);color:var(--info)}
+.b.violet{background:var(--violet-soft);color:var(--violet)}
+.b.hl{background:var(--hl-soft);color:#8a6400}
+[data-theme="dark"] .b.hl{color:var(--hl)}
+.kv{display:inline-flex;gap:4px;align-items:center}
+.kv .k{color:var(--text-3)}
+.pill{font-family:var(--mono);font-size:11.5px;padding:1px 6px;border-radius:5px;background:var(--surface-3);color:var(--text-2)}
+.lock{font-size:11.5px;font-weight:600;color:var(--bad)}
+.empty{padding:48px 20px;text-align:center;color:var(--text-3)}
+.empty b{display:block;color:var(--text);font-size:15px;margin-bottom:4px}
+
+/* pipeline */
+.lane{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:14px;box-shadow:var(--shadow)}
+.lane h4{margin:0 0 2px;font-size:14px;display:flex;align-items:center;gap:8px}
+.lane p{margin:0 0 12px;color:var(--text-3);font-size:12.5px}
+.chain{display:flex;flex-wrap:nowrap;align-items:center;gap:0;overflow-x:auto;padding:4px 2px 6px}
+.node{border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px;background:var(--surface-2);min-width:128px;cursor:pointer;text-align:left;flex:none}
+.node:hover{border-color:var(--accent)}
+.node .id{font-family:var(--mono);font-size:12.5px;font-weight:600}
+.node .s{font-size:11.5px;color:var(--text-3);margin-top:2px;display:flex;gap:6px;flex-wrap:wrap}
+.node.mis{border-color:var(--warn);background:var(--warn-soft)}
+.node.sel{outline:2px solid var(--accent);outline-offset:1px}
+.node.hl{box-shadow:0 0 0 3px var(--hl)}
+.arrow{display:grid;place-items:center;width:22px;flex:none;color:var(--text-3)}
+.par{display:flex;flex-direction:column;gap:6px}
+
+/* detail */
+.detail{border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column}
+.dhead{padding:16px 18px 0;border-bottom:1px solid var(--line)}
+.dhead .t{display:flex;align-items:center;gap:8px;color:var(--text-3);font-size:12px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.dhead h2{margin:4px 0 8px;font-family:var(--mono);font-size:16px;font-weight:650;word-break:break-all}
+.dhead .badges{justify-content:flex-start;margin-bottom:12px}
+.dtabs{display:flex;gap:2px}
+.dtabs button{background:none;border:0;padding:8px 10px;color:var(--text-2);border-bottom:2px solid transparent;font-weight:500;font-size:13px}
+.dtabs button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--accent)}
+.dbody{padding:16px 18px 40px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+.callout{border-radius:8px;padding:10px 12px;font-size:13px;border:1px solid}
+.callout.warn{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.callout.bad{background:var(--bad-soft);border-color:color-mix(in srgb,var(--bad) 35%,transparent)}
+.callout.info{background:var(--info-soft);border-color:color-mix(in srgb,var(--info) 35%,transparent)}
+.callout b{display:block;margin-bottom:2px}
+.callout code{background:transparent}
+.sec h5{margin:0 0 8px;font-size:12px;color:var(--text-3);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.cmp{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.cmp th{text-align:left;font-weight:600;color:var(--text-3);font-size:11.5px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.cmp th:first-child{width:30%}
+.cmp td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top;font-family:var(--mono);font-size:12px;word-break:break-word}
+.cmp td:first-child{font-family:var(--sans);color:var(--text-2);font-size:12.5px}
+.cmp tr.diff td{background:var(--warn-soft)}
+.cmp tr.diff td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
+.cmp .none{color:var(--text-3);font-family:var(--sans);font-style:italic}
+.prose{font-size:13.5px;color:var(--text);background:var(--surface-2);border-radius:8px;padding:10px 12px;line-height:1.55}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.facts dt{color:var(--text-3)} .facts dd{margin:0}
+.depline{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.link{background:none;border:0;padding:0;color:var(--accent-text);font-family:var(--mono);font-size:12.5px;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 40%,transparent);text-underline-offset:2px}
+
+/* timeline */
+.tl{position:relative;padding-left:22px;display:flex;flex-direction:column;gap:14px}
+.tl::before{content:"";position:absolute;left:7px;top:6px;bottom:6px;width:2px;background:var(--line)}
+.ev{position:relative}
+.ev::before{content:"";position:absolute;left:-20px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--accent)}
+.ev.retirement::before{border-color:var(--bad)}
+.ev.added::before{border-color:var(--ok)}
+.ev .h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.ev .h b{font-size:13.5px}
+.ev .when{font-size:12px;color:var(--text-3)}
+.ev .who{font-size:12px;color:var(--text-2);margin-top:2px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.diffs{margin:8px 0 0;padding:0;list-style:none;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.diffs li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:6px 10px;border-top:1px solid var(--line);font-size:12px}
+.diffs li:first-child{border-top:0}
+.diffs .p{font-family:var(--mono)}
+.diffs .v{font-family:var(--mono);display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.del{background:var(--bad-soft);color:var(--bad);padding:0 5px;border-radius:4px;text-decoration:line-through}
+.ins{background:var(--ok-soft);color:var(--ok);padding:0 5px;border-radius:4px}
+.placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:100%;color:var(--text-3);text-align:center;padding:40px}
+.placeholder svg{opacity:.5}
+
+/* agent */
+.agent{border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;min-height:0}
+.ahead{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.ahead .av{width:26px;height:26px;border-radius:8px;background:var(--accent-soft);color:var(--accent-text);display:grid;place-items:center;font-weight:700;font-size:12px}
+.ahead b{font-size:13.5px}
+.ahead small{display:block;color:var(--text-3);font-size:11.5px}
+.msgs{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:92%;padding:8px 11px;border-radius:12px;font-size:13px;line-height:1.5}
+.msg.user{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.msg.bot{align-self:flex-start;background:var(--surface-2);border-bottom-left-radius:4px}
+.tool{align-self:flex-start;max-width:100%;display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--text-2);border:1px dashed var(--line-strong);border-radius:8px;padding:4px 8px;background:var(--surface)}
+.tool code{font-size:11.5px;white-space:nowrap}
+.tool code.args{overflow:hidden;text-overflow:ellipsis;color:var(--text-3)}
+.tool code:not(.args),.tool .okk{flex:none}
+.tool .okk{color:var(--ok);font-weight:700}
+.suggest{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
+.suggest button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 10px;font-size:12px;color:var(--text-2)}
+.suggest button:hover{border-color:var(--accent);color:var(--accent-text)}
+.compose{display:flex;gap:8px;padding:10px 14px 14px;border-top:1px solid var(--line)}
+.compose input{flex:1;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface-2);outline:0}
+.compose input:focus{border-color:var(--accent)}
+.compose button{border:0;background:var(--accent);color:#fff;border-radius:8px;padding:0 14px;font-weight:600}
+.channels{display:flex;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--text-3);align-items:center;flex-wrap:wrap}
+.agent.closed .ahead b,.agent.closed .ahead small,.agent.closed .channels,.agent.closed .msgs,.agent.closed .suggest,.agent.closed .compose{display:none}
+.agent.closed .ahead{flex-direction:column;padding:12px 0}
+.typing{display:inline-flex;gap:3px}
+.typing i{width:5px;height:5px;border-radius:50%;background:var(--text-3);animation:b 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes b{0%,60%,100%{opacity:.3}30%{opacity:1}}
+
+/* proto bar */
+.proto{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;padding:6px 8px 6px 12px;border-radius:999px;background:#18202b;color:#e6eaf0;box-shadow:var(--shadow-lg);font-size:12px;z-index:20}
+.proto b{color:#fff;letter-spacing:.04em;font-size:11px;text-transform:uppercase;opacity:.7}
+.proto select{background:#2a3442;border:0;border-radius:999px;padding:4px 10px;color:#fff;font-size:12px}
+.toast{position:fixed;top:66px;left:50%;transform:translateX(-50%) translateY(-8px);opacity:0;transition:.25s;background:var(--text);color:var(--bg);padding:7px 14px;border-radius:999px;font-size:12.5px;z-index:30;pointer-events:none}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.flash{animation:flash 1.2s ease}
+@keyframes flash{0%{background:var(--hl-soft)}100%{background:transparent}}
+
+.fab,.sheet-close{display:none}
+@media (max-width:1280px){
+  .body,.body.agent-closed{grid-template-columns:minmax(0,1fr) 400px}
+  .agent{display:none}
+  .body[data-sheet="agent"] .agent{display:flex;position:fixed;top:0;right:0;bottom:0;width:min(400px,100%);z-index:15;box-shadow:var(--shadow-lg)}
+  .fab{display:flex;align-items:center;gap:8px;position:fixed;right:16px;bottom:72px;z-index:14;border:0;border-radius:999px;padding:10px 16px 10px 10px;background:var(--accent);color:#fff;font-weight:600;box-shadow:var(--shadow-lg)}
+  .fab span{width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.2);display:grid;place-items:center;font-size:11px}
+  .kpis{grid-template-columns:repeat(4,1fr)} .kpis .mix{display:none}
+}
+@media (max-width:760px){
+  .app{display:block;height:auto}
+  .top{flex-wrap:wrap;height:auto;padding:10px 14px;gap:8px 10px}
+  .tenant{font-size:12px;padding:3px 8px}
+  .sync{order:2;margin-left:auto;font-size:11.5px;gap:5px}
+  .sync .long{display:none}
+  .tabs{order:3;width:100%;height:40px;margin:0 -14px;padding:0 6px;overflow-x:auto;border-top:1px solid var(--line)}
+  .tab{white-space:nowrap}
+  .spacer{display:none}
+  .banner{padding:10px 14px;flex-wrap:wrap}
+  .kpis{grid-template-columns:1fr 1fr;gap:8px;padding:12px 14px}
+  .kpis .mix{display:flex;grid-column:1/-1}
+  .kpi .val{font-size:21px}
+  .body,.body.agent-closed{display:block}
+  .col{overflow:visible}
+  .toolbar{position:static;padding:10px 14px;gap:6px}
+  .seg{width:100%;overflow-x:auto} .seg button{flex:1;white-space:nowrap}
+  .sel{flex:1 1 45%}
+  .list{padding:12px 14px 150px}
+  .row{grid-template-columns:4px minmax(0,1fr);padding-right:12px}
+  .row .badges{grid-column:2;justify-content:flex-start}
+  .detail{display:none}
+  .body[data-sheet="detail"] .detail{display:flex;position:fixed;inset:0;z-index:15;overflow:auto;border:0}
+  .body[data-sheet="agent"] .agent{width:100%}
+  .sheet-close{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:4px 10px;font-size:13px;margin-bottom:8px}
+  .dbody{padding-bottom:120px}
+  .cmp th:first-child{width:28%}
+  .proto{left:10px;right:10px;bottom:10px;transform:none;border-radius:999px;padding:6px}
+  .proto b{display:none}
+  .proto select{flex:1 1 140px;min-width:0}
+  .fab{bottom:72px}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ---------- dados de exemplo (formas de state/types.ts) ----------
+const T = "oh-my-hexflow";
+const RUN = (cmd) => ["cargo", ...cmd];
+const ITEMS = [
+  // checks do arquivo
+  { id:"checks.fmt", type:"check", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{concern:"style",variant:"fmt",blocking:true,when:{event:"before-commit"},run:["cargo","fmt","--all","--","--check"],timeout_secs:60},after:[]},
+    db:{data:{concern:"style",variant:"fmt",blocking:true,when:{event:"before-commit"},run:["cargo","fmt","--all","--","--check"],timeout_secs:60},after:[]},
+    text:"Runs `cargo fmt --all -- --check`; it passes when the workspace is already formatted." },
+  { id:"checks.lint", type:"check", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{concern:"style",variant:"lint",blocking:true,when:{event:"before-commit"},run:["cargo","clippy","--workspace","--all-targets","--profile","checks","--locked","--","-D","warnings"],timeout_secs:149},after:["checks.fmt"]},
+    db:{data:{concern:"style",variant:"lint",blocking:true,when:{event:"before-commit"},run:["cargo","clippy","--workspace","--all-targets","--profile","checks","--locked","--","-D","warnings"],timeout_secs:149},after:["checks.fmt"]},
+    text:"Runs `cargo clippy … -D warnings`; it passes when clippy reports no warning." },
+  { id:"checks.compile-validate", type:"check", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{concern:"compile",variant:"validate",blocking:true,when:{event:"before-push"},run:["cargo","check","--workspace","--all-targets","--profile","checks","--locked"],timeout_secs:180},after:[]},
+    db:{data:{concern:"compile",variant:"validate",blocking:true,when:{event:"before-push"},run:["cargo","check","--workspace","--all-targets","--profile","checks","--locked"],timeout_secs:180},after:[]},
+    text:"Runs `cargo check --workspace --all-targets`; every target type-checks with the locked dependencies." },
+  { id:"checks.compile-build", type:"check", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{concern:"compile",variant:"build",blocking:true,when:{event:"before-push"},run:["cargo","build","--workspace","--profile","checks","--locked"],timeout_secs:240},after:["checks.compile-validate"]},
+    db:{data:{concern:"compile",variant:"build",blocking:true,when:{event:"before-push"},run:["cargo","build","--workspace","--profile","checks","--locked"],timeout_secs:240},after:["checks.compile-validate"]},
+    text:"Runs `cargo build --workspace --profile checks --locked`; the workspace builds with the locked dependencies." },
+  { id:"checks.test-suite", type:"check", origin:"file", alignment:"not-loaded", historyAvailable:true,
+    file:{data:{concern:"test",variant:"suite",blocking:true,when:{event:"before-push"},run:["env","TMPDIR=/dev/shm","cargo","test","--workspace","--lib","--profile","checks","--locked","--","--test-threads=4"],timeout_secs:120},after:["checks.compile-build"]},
+    db:{data:{concern:"test",variant:"suite",blocking:true,when:{event:"before-push"},run:["cargo","test","--workspace","--lib","--profile","checks","--locked"],timeout_secs:300},after:["checks.compile-build"]},
+    text:"Runs the unit tests with TMPDIR=/dev/shm and at most 4 threads." },
+  { id:"checks.doc-review", type:"check", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{concern:"docs",variant:"review",blocking:true,when:{event:"before-push"}},after:[]},
+    db:{data:{concern:"docs",variant:"review",blocking:true,when:{event:"before-push"}},after:[]},
+    text:"Text check, not run by omhl: the code-reviewer reads the docs the PR changes; the human attests." },
+  { id:"checks.coverage-report", type:"check", origin:"file", alignment:"deleted-in-file", historyAvailable:true,
+    file:null,
+    db:{data:{concern:"test",variant:"coverage",blocking:false,when:{event:"before-push"},run:["cargo","llvm-cov","--workspace"],timeout_secs:600},after:["checks.test-suite"]},
+    text:"Coverage report, removed from .omhl/checks/ and still in the database." },
+  // nativos
+  { id:"checks.ci-green-before-merge", type:"native", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{blocking:true,when:{event:"before-merge"}},after:[]}, db:{data:{blocking:true,when:{event:"before-merge"}},after:[]},
+    text:"Wait until every check run on the head commit is green." },
+  { id:"checks.verify-review-comment-anchoring", type:"native", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{blocking:true,when:{event:"before-publishing-review-comments"}},after:[]}, db:{data:{blocking:true,when:{event:"before-publishing-review-comments"}},after:[]},
+    text:"Compare path, line and side of each inline comment with the diff of the head SHA." },
+  { id:"checks.config-loosening-review", type:"native", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{blocking:true,when:{event:"before-push"}},after:[]}, db:{data:{blocking:true,when:{event:"before-push"}},after:[]},
+    text:"The code-reviewer reviews every loosening of a check or gate configuration." },
+  // workflow
+  { id:"workflow", type:"workflow", origin:"file-only", alignment:"file-only", historyAvailable:false,
+    file:{data:{version:1,native:{checks:["checks.ci-green-before-merge","checks.verify-review-comment-anchoring","checks.config-loosening-review"]},branch:{integration:"develop",exception:[{pattern:"develop",mode:"dry-run-with-mark"},{pattern:"poc/*",mode:"skip"}]},git:{hooks:true},creation_gate:{enabled:true},provider:{name:"github",require_ci:true}},after:[]},
+    db:null, workflowStatus:{status:"ok"},
+    text:".omhl/workflow.toml: integração em develop, exceções develop e poc/*, provedor github com CI obrigatório." },
+  // diretrizes
+  { id:"guidelines.commit-policy", type:"guideline", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{kind:"business",force:"in-force",transposition:"transposed",transposition_confirmed_by:{by:"owner",question:"Commit e push no fim da tarefa só com pedido?",answer:"Sim, sempre perguntar."},text:"by default, ask before committing and pushing at the end of a task; a project guideline may state a different policy"},after:[]},
+    db:{data:{kind:"business",force:"in-force",transposition:"transposed",transposition_confirmed_by:{by:"owner"},text:"by default, ask before committing and pushing at the end of a task; a project guideline may state a different policy"},after:[]} },
+  { id:"guidelines.boundary-classification", type:"guideline", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{kind:"architecture",force:"in-force",transposition:"partially-transposed",text:"Every new behavior the plugin brings to a project is classified as Method, Optional default configuration or Exclusive to this repository by docs/plugin-and-project-boundary.md."},after:[]},
+    db:{data:{kind:"architecture",force:"in-force",transposition:"partially-transposed",text:"Every new behavior the plugin brings to a project is classified as Method, Optional default configuration or Exclusive to this repository by docs/plugin-and-project-boundary.md."},after:[]} },
+  { id:"guidelines.code-in-english-no-emoji", type:"guideline", origin:"file", alignment:"not-loaded", historyAvailable:true,
+    file:{data:{kind:"architecture",force:"in-force",transposition:"transposed",text:"Code, identifiers, error messages and tests are written in English and use no emoji. Test data may contain emoji when the test needs it."},after:[]},
+    db:{data:{kind:"architecture",force:"in-force",transposition:"transposed",text:"Code, identifiers, error messages and tests are written in English and use no emoji."},after:[]} },
+  { id:"guidelines.measure-before-performance-ceiling", type:"guideline", origin:"file", alignment:"aligned", historyAvailable:true,
+    file:{data:{kind:"architecture",force:"in-force",transposition:"not-transposed",text:"A performance ceiling enters a spec only when it is worth having and after a measurement taken during planning, in the same build the test runs in."},after:[]},
+    db:{data:{kind:"architecture",force:"in-force",transposition:"not-transposed",text:"A performance ceiling enters a spec only when it is worth having and after a measurement taken during planning, in the same build the test runs in."},after:[]} },
+  { id:"guidelines.diferencial", type:"guideline", origin:"file", alignment:"invalid-file", historyAvailable:true,
+    file:null, fileError:{code:"toml-parse",message:"expected `=` after key at line 3, column 9"},
+    db:{data:{kind:"business",force:"in-force",transposition:"not-transposed",text:"The panel is the place where the owner sees the whole project at once."},after:[]} },
+  { id:"guidelines.premissa-so-vale-confirmada", type:"guideline", origin:"db-only", alignment:"db-only", historyAvailable:true,
+    file:null,
+    db:{data:{kind:"business",force:"in-force",transposition:"transposed",transposition_confirmed_by:{by:"owner"},text:"A business premise binds only after a human confirms it, with the literal question and answer recorded."},after:[]} },
+  { id:"guidelines.adr-per-decision", type:"guideline", origin:"file", alignment:"skipped-retired", historyAvailable:true,
+    file:{data:{kind:"architecture",force:"in-force",text:"Every architecture decision gets an ADR under docs/adr/."},after:[]},
+    db:{data:{kind:"architecture",force:"retired",text:"Every architecture decision gets an ADR under docs/adr/."},after:[]} },
+];
+
+const TIMELINES = {
+  "checks.lint": {
+    retired:false, retirementMode:null, supersededBy:[],
+    entries:[
+      {seq:118,kind:"creation",at:"2026-11-20T14:02:11Z",author:{agent:"omhl:planner",model:"gemini-4-hydrogen-medium",client:"agy"},
+       diff:[{path:"blocking",op:"add",before:null,after:true},{path:"when.event",op:"add",before:null,after:"before-commit"},{path:"timeout_secs",op:"add",before:null,after:90}]},
+      {seq:402,kind:"revision",at:"2026-12-02T09:41:50Z",author:{agent:"claude",model:"opus",client:"claude-code"},
+       diff:[{path:"timeout_secs",op:"replace",before:90,after:149}]},
+      {seq:611,kind:"revision",at:"2026-12-09T18:15:03Z",author:{agent:"omhl:code-reviewer",model:"gpt-6.2-sol",client:"codex"},
+       diff:[{path:"run[0]",op:"replace",before:"cargo",after:"env"},{path:"run[1]",op:"add",before:null,after:"-u"}]},
+    ],
+    afterChanges:[{seq:119,at:"2026-11-20T14:02:12Z",author:{agent:"omhl:planner",model:"gemini-4-hydrogen-medium",client:"agy"},kind:"added",to:"checks.fmt"}],
+  },
+  "checks.test-suite": {
+    retired:false, retirementMode:null, supersededBy:[],
+    entries:[
+      {seq:140,kind:"creation",at:"2026-11-21T10:12:00Z",author:{agent:"claude",model:"opus",client:"claude-code"},
+       diff:[{path:"when.event",op:"add",before:null,after:"before-push"},{path:"timeout_secs",op:"add",before:null,after:300}]},
+    ],
+    afterChanges:[
+      {seq:141,at:"2026-11-21T10:12:01Z",author:{agent:"claude",model:"opus",client:"claude-code"},kind:"added",to:"checks.compile-build"},
+    ],
+  },
+  "guidelines.adr-per-decision": {
+    retired:true, retirementMode:"force-retired", supersededBy:["guidelines.boundary-classification"],
+    entries:[
+      {seq:22,kind:"creation",at:"2026-10-30T16:20:00Z",author:{agent:"claude",model:"opus",client:"claude-code"},
+       diff:[{path:"kind",op:"add",before:null,after:"architecture"},{path:"force",op:"add",before:null,after:"in-force"}]},
+      {seq:530,kind:"retirement",at:"2026-12-05T11:03:40Z",author:{agent:"owner",model:null,client:"cli"},
+       diff:[{path:"force",op:"replace",before:"in-force",after:"retired"}]},
+    ],
+    afterChanges:[],
+  },
+};
+function defaultTimeline(it){
+  return { retired:false, retirementMode:null, supersededBy:[],
+    entries:[{seq:90+ITEMS.indexOf(it)*7,kind:"creation",at:"2026-11-24T13:00:00Z",author:{agent:"claude",model:"opus",client:"claude-code"},diff:[{path:"(item)",op:"add",before:null,after:"criado"}]}],
+    afterChanges:[] };
+}
+
+// ---------- rótulos (labels.ts) ----------
+const TYPE_L = {all:"Todos",check:"Checks",guideline:"Diretrizes",native:"Nativos",workflow:"Workflow"};
+const TYPE_ONE = {check:"check",guideline:"diretriz",native:"check nativo",workflow:"workflow"};
+const ORIGIN = {file:["arquivo","info"],"db-only":["só banco","violet"],"file-only":["só arquivo","plain"]};
+const ALIGN = {
+  aligned:["alinhado","ok"],
+  "not-loaded":["não carregado","warn"],
+  "deleted-in-file":["apagado no arquivo","bad"],
+  "invalid-file":["arquivo inválido","bad"],
+  "skipped-retired":["ignorado (retirado)","plain"],
+  "provenance-unavailable":["procedência indisponível","bad"],
+  "file-only":["só arquivo","plain"],
+  "db-only":["só banco","violet"],
+};
+const ALIGN_HELP = {
+  "not-loaded":["O arquivo mudou e o banco ainda tem a versão anterior.","Rode <code>omhl load</code> para levar o arquivo ao banco."],
+  "deleted-in-file":["O arquivo foi apagado, mas o item continua no banco.","O próximo <code>omhl load</code> retira o item, ou restaure o arquivo."],
+  "invalid-file":["O arquivo existe, mas o loader não consegue lê-lo.","Corrija o arquivo; até lá vale o valor do banco."],
+  "skipped-retired":["O item está retirado no banco; o loader ignora o arquivo.","Apague o arquivo ou registre um novo item no lugar."],
+  "db-only":["O item vive só no banco; nenhum arquivo o declara.","Normal para premissas e diretrizes gravadas pela CLI."],
+  "file-only":["O arquivo não vira item no banco.","Sem histórico: a linha do tempo não se aplica."],
+};
+const EVENT_L = {"before-commit":"antes do commit","before-push":"antes do push","before-merge":"antes do merge","before-publishing-review-comments":"antes de publicar comentários de revisão"};
+const ENUM_L = {"in-force":"em vigor",retired:"retirada","not-transposed":"não transposta","partially-transposed":"parcialmente transposta",transposed:"transposta","force-retired":"retirada forçada",creation:"criação",revision:"revisão",retirement:"retirada",added:"adicionado",business:"negócio",architecture:"arquitetura"};
+const OP_L = {add:"adicionado",remove:"removido",replace:"alterado"};
+const ACTOR_L = {ui:"você",  "embedded-agent":"agente embutido", mcp:"Claude Code (MCP)", test:"teste"};
+
+// ---------- estado (PanelState) ----------
+const DEFAULT_FILTER = {type:"all",origin:"all",alignment:"all",search:"",blockingOnly:false,event:null,guidelineKind:null};
+const S = {
+  version:41, lastActor:"mcp", updatedAt:Date.now()-1000*60*3,
+  view:"config", selectedId:"checks.test-suite", detailTab:"value",
+  highlightedIds:[], highlightReason:null,
+  filter:{...DEFAULT_FILTER},
+  scenario:"normal", theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark":"light",
+  agentOpen:true, typing:false, sheet:null,
+  msgs:[
+    {role:"bot",text:"Oi. Eu opero esta mesma tela: filtro, abro itens, destaco e mostro a linha do tempo. Tudo só leitura."},
+  ],
+};
+
+// ---------- utilidades ----------
+const esc = (s) => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const val = (it) => it.file ?? it.db;
+const isMis = (it) => it.alignment !== "aligned";
+const eventOf = (it) => val(it)?.data?.when?.event ?? null;
+const blockingOf = (it) => val(it)?.data?.blocking;
+const fmtDate = (iso) => new Date(iso).toLocaleString("pt-BR",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
+const ago = (t) => { const s=Math.round((Date.now()-t)/1000); if(s<10) return "agora"; if(s<60) return `há ${s} s`; const m=Math.round(s/60); return m<60?`há ${m} min`:`há ${Math.round(m/60)} h`; };
+const show = (v) => v===null||v===undefined ? '<span class="none">—</span>' : esc(ENUM_L[v] && typeof v==="string" ? `${v}` : typeof v==="object"? JSON.stringify(v) : String(v));
+const isNarrow = () => matchMedia("(max-width:1280px)").matches;
+const isPhone = () => matchMedia("(max-width:760px)").matches;
+const badge = (txt,cls) => `<span class="b ${cls}">${esc(txt)}</span>`;
+
+function items(){
+  if (S.scenario==="empty") return ITEMS.filter(i=>i.alignment==="aligned");
+  if (S.scenario==="refusal") return ITEMS.map(i=> i.origin==="file" && i.type!=="workflow" ? {...i,alignment:"provenance-unavailable"} : i);
+  return ITEMS;
+}
+function filtered(){
+  const f=S.filter, q=f.search.trim().toLowerCase();
+  return items().filter(it=>{
+    if (f.type!=="all" && it.type!==f.type) return false;
+    if (f.origin!=="all" && it.origin!==f.origin) return false;
+    if (f.alignment==="aligned" && isMis(it)) return false;
+    if (f.alignment==="misaligned" && !isMis(it)) return false;
+    if (f.blockingOnly && blockingOf(it)!==true) return false;
+    if (f.event && eventOf(it)!==f.event) return false;
+    if (f.guidelineKind && val(it)?.data?.kind!==f.guidelineKind) return false;
+    if (q && !(it.id.toLowerCase().includes(q) || (it.text??val(it)?.data?.text??"").toLowerCase().includes(q))) return false;
+    return true;
+  });
+}
+function counts(){
+  const all=items();
+  return {total:all.length, aligned:all.filter(i=>!isMis(i)).length, misaligned:all.filter(isMis).length,
+    provenanceUnavailable:all.filter(i=>i.alignment==="provenance-unavailable").length,
+    actionable:all.filter(i=>["not-loaded","deleted-in-file","invalid-file","provenance-unavailable"].includes(i.alignment)).length,
+    byType:["check","native","guideline","workflow"].map(t=>[t,all.filter(i=>i.type===t).length])};
+}
+
+// ---------- ações (as seis do dispatcher) ----------
+function commit(actor){ S.version++; S.lastActor=actor; S.updatedAt=Date.now(); }
+const ACTIONS = {
+  list_items(a){ S.view="config"; S.filter={...DEFAULT_FILTER}; },
+  open_item({id}){ S.selectedId=id; if(S.detailTab==="timeline" && !byId(id).historyAvailable) S.detailTab="value"; },
+  filter_items(p){ S.filter={...S.filter,...p}; if(S.view==="misaligned" && p.alignment && p.alignment!=="misaligned") S.view="config"; },
+  highlight_items({ids,reason}){ S.highlightedIds=ids; S.highlightReason=reason; },
+  list_misaligned(){ S.view="misaligned"; S.filter={...DEFAULT_FILTER,alignment:"misaligned"}; },
+  open_timeline({id}){ S.selectedId=id; S.detailTab="timeline"; },
+};
+function act(name,args,actor="ui"){ ACTIONS[name](args??{}); commit(actor); render(); if(actor!=="ui") toast(`${ACTOR_L[actor]} executou ${name}`); }
+const byId = (id) => items().find(i=>i.id===id);
+
+// ---------- render ----------
+const $app = document.getElementById("app");
+function render(){
+  document.documentElement.dataset.theme=S.theme;
+  const keepScroll=[...document.querySelectorAll("[data-keep]")].map(e=>[e.dataset.keep,e.scrollTop]);
+  const c=counts();
+  $app.innerHTML = header(c) + banners() + kpis(c) + `
+    <div class="body ${S.agentOpen?"":"agent-closed"}" data-sheet="${S.sheet??""}">
+      <section class="col main">${toolbar()}${S.view==="events"?pipeline():list()}</section>
+      <section class="col detail" data-keep="detail">${detail()}</section>
+      <aside class="agent ${S.agentOpen?"":"closed"}" aria-label="Agente">${agent()}</aside>
+    </div>` + `<button class="fab" data-do="open-agent"><span>AI</span>Agente</button>` + proto();
+  keepScroll.forEach(([k,t])=>{const e=document.querySelector(`[data-keep="${k}"]`); if(e) e.scrollTop=t;});
+  const m=document.querySelector(".msgs"); if(m) m.scrollTop=m.scrollHeight;
+}
+
+function header(c){
+  const db = S.scenario==="busy" ? ["dot warn","banco ocupado"] : ["dot","banco ok"];
+  return `<header class="top">
+    <div class="brand"><div class="logo">hx</div>Painel OMHL</div>
+    <div class="tenant">tenant <b>${esc(T)}</b></div>
+    <nav class="tabs" role="tablist">
+      ${tab("config","Configuração",c.total)}
+      ${tab("misaligned","Desalinhados",c.misaligned,c.misaligned?"warn":"")}
+      ${tab("events","Por evento",null)}
+    </nav>
+    <div class="spacer"></div>
+    <div class="sync" title="Versão do estado compartilhado entre tela, agente embutido e MCP">
+      <span class="${db[0]}"></span>${db[1]}
+      <span>·</span> v${S.version}
+      <span class="long">·</span> <span class="long">mudou por</span> <span class="actor ${S.lastActor!=="ui"?"agent":""}">${ACTOR_L[S.lastActor]}</span> <span class="long">${ago(S.updatedAt)}</span>
+    </div>
+    <button class="iconbtn" data-do="theme" title="Alternar tema" aria-label="Alternar tema">${S.theme==="dark"?"☀":"☾"}</button>
+  </header>`;
+}
+function tab(v,label,n,cls=""){
+  return `<button class="tab" role="tab" aria-selected="${S.view===v}" data-view="${v}">${label}${n!==null?` <span class="count ${cls}">${n}</span>`:""}</button>`;
+}
+
+function banners(){
+  let h="";
+  if (S.scenario==="busy") h+=`<div class="banner warn"><span class="ic">!</span><div><b>Banco ocupado no momento.</b> A tela mostra a última leitura; o painel tenta de novo sozinho.</div></div>`;
+  if (S.scenario==="refusal") h+=`<div class="banner bad"><span class="ic">✕</span><div><b>O omhl recusou o <code>load --dry-run</code> (extensions-invalid).</b> Sem a leitura do loader, a tela não sabe dizer de onde vem cada item do arquivo.
+    <ul><li><code>.omhl/checks/lint.toml</code> · unknown field <code>timout_secs</code></li><li><code>.omhl/guidelines/diferencial.toml</code> · expected <code>=</code> after key</li></ul></div></div>`;
+  if (S.highlightedIds.length) h+=`<div class="banner hl"><span class="ic">★</span><div><b>${S.highlightedIds.length} ${S.highlightedIds.length>1?"itens destacados":"item destacado"} pelo agente.</b> ${esc(S.highlightReason??"")}</div><button class="act" data-do="clear-hl">Limpar destaque</button></div>`;
+  return `<div class="banners">${h}</div>`;
+}
+
+function kpis(c){
+  const colors={check:"var(--accent)",native:"#22b5a8",guideline:"var(--violet)",workflow:"var(--text-3)"};
+  return `<div class="kpis">
+    <button class="kpi" data-do="all"><span class="lbl">Itens no tenant</span><span class="val">${c.total}</span><span class="sub">checks, diretrizes, nativos e workflow</span></button>
+    <button class="kpi ok" data-do="aligned"><span class="lbl">Alinhados</span><span class="val">${c.aligned}</span><span class="sub">arquivo e banco iguais</span></button>
+    <button class="kpi ${c.misaligned?"warn":"ok"}" data-view="misaligned"><span class="lbl">Desalinhados</span><span class="val">${c.misaligned}</span><span class="sub">${c.misaligned?`${c.actionable} ${c.actionable===1?"pede":"pedem"} ação · ${c.misaligned-c.actionable} ${c.misaligned-c.actionable===1?"esperado":"esperados"}`:"nada a fazer"}</span></button>
+    <div class="kpi ${c.provenanceUnavailable?"bad":""}"><span class="lbl">Procedência indisponível</span><span class="val">${c.provenanceUnavailable}</span><span class="sub">${c.provenanceUnavailable?"o loader recusou a leitura":"o loader leu todos os arquivos"}</span></div>
+    <div class="kpi mix"><span class="lbl">Composição do tenant</span>
+      <div class="bar">${c.byType.map(([t,n])=>`<span style="width:${n/c.total*100}%;background:${colors[t]}" title="${TYPE_L[t]}: ${n}"></span>`).join("")}</div>
+      <div class="legend">${c.byType.map(([t,n])=>`<span><i style="background:${colors[t]}"></i>${TYPE_L[t]} ${n}</span>`).join("")}</div>
+    </div>
+  </div>`;
+}
+
+function toolbar(){
+  const f=S.filter;
+  const active = JSON.stringify(f)!==JSON.stringify(S.view==="misaligned"?{...DEFAULT_FILTER,alignment:"misaligned"}:DEFAULT_FILTER);
+  return `<div class="toolbar">
+    <div class="seg" role="group" aria-label="Tipo">${["all","check","guideline","native","workflow"].map(t=>`<button aria-pressed="${f.type===t}" data-f="type" data-v="${t}">${TYPE_L[t]}</button>`).join("")}</div>
+    <select class="sel" data-fsel="origin" aria-label="Origem">${[["all","Qualquer origem"],["file","Arquivo"],["db-only","Só banco"],["file-only","Só arquivo"]].map(([v,l])=>`<option value="${v}" ${f.origin===v?"selected":""}>${l}</option>`).join("")}</select>
+    <select class="sel" data-fsel="alignment" aria-label="Alinhamento">${[["all","Qualquer alinhamento"],["aligned","Alinhados"],["misaligned","Desalinhados"]].map(([v,l])=>`<option value="${v}" ${f.alignment===v?"selected":""}>${l}</option>`).join("")}</select>
+    <select class="sel" data-fsel="event" aria-label="Evento">${[["","Qualquer evento"],...Object.entries(EVENT_L)].map(([v,l])=>`<option value="${v}" ${(f.event??"")===v?"selected":""}>${l[0].toUpperCase()+l.slice(1)}</option>`).join("")}</select>
+    <select class="sel" data-fsel="guidelineKind" aria-label="Tipo de diretriz">${[["","Diretriz: qualquer"],["business","Diretriz: negócio"],["architecture","Diretriz: arquitetura"]].map(([v,l])=>`<option value="${v}" ${(f.guidelineKind??"")===v?"selected":""}>${l}</option>`).join("")}</select>
+    <button class="toggle" aria-pressed="${f.blockingOnly}" data-do="blocking">⛔ Só bloqueantes</button>
+    <label class="search"><span aria-hidden="true">⌕</span><input data-search value="${esc(f.search)}" placeholder="Buscar por id ou texto" aria-label="Buscar"></label>
+    ${active?`<button class="chip-reset" data-do="reset">Limpar filtros</button>`:""}
+  </div>`;
+}
+
+function list(){
+  const xs=filtered();
+  if(!xs.length){
+    const mis=S.filter.alignment==="misaligned";
+    return `<div class="empty"><b>${mis?"Nenhum item desalinhado neste tenant.":"Nenhum item encontrado para o filtro atual."}</b>${mis?"Arquivo e banco dizem a mesma coisa.":"Ajuste ou limpe os filtros."}</div>`;
+  }
+  const groups=["check","native","guideline","workflow"].map(t=>[t,xs.filter(i=>i.type===t)]).filter(([,v])=>v.length);
+  return `<div class="list">${groups.map(([t,v])=>`<div class="group"><h3>${TYPE_L[t]} <span class="count">${v.length}</span></h3><div class="rows" role="listbox">${v.map(row).join("")}</div></div>`).join("")}</div>`;
+}
+
+function stripeColor(it){ const c=ALIGN[it.alignment][1]; return c==="plain"?"var(--line-strong)":c==="violet"?"var(--violet)":`var(--${c})`; }
+function row(it){
+  const v=val(it), d=v?.data??{}, hl=S.highlightedIds.includes(it.id);
+  let meta="";
+  if(it.type==="check"||it.type==="native"){
+    const ev=d.when?.event;
+    meta+= ev?`<span class="pill">${esc(ev)}</span>`:"";
+    meta+= d.blocking===true?`<span class="lock">⛔ bloqueante</span>`:d.blocking===false?`<span class="k">não bloqueia</span>`:"";
+    if(v?.after?.length) meta+=`<span class="kv"><span class="k">depois de</span>${v.after.map(a=>`<span class="pill">${esc(a)}</span>`).join(" ")}</span>`;
+    if(it.type==="check" && !d.run) meta+=`<span class="k">check de texto</span>`;
+  }
+  if(it.type==="guideline"){
+    meta+= d.kind?`<span class="pill">${ENUM_L[d.kind]}</span>`:"";
+    meta+= d.force?`<span class="kv">${d.force==="retired"?"⊘":"●"} ${ENUM_L[d.force]}</span>`:"";
+    meta+= d.transposition?`<span class="kv"><span class="k">·</span>${ENUM_L[d.transposition]}</span>`:"";
+    meta+= d.transposition_confirmed_by?`<span class="kv"><span class="k">· confirmada por</span>${esc(d.transposition_confirmed_by.by)}</span>`:"";
+  }
+  if(it.type==="workflow") meta+=`<span class="pill">.omhl/workflow.toml</span><span class="kv"><span class="k">status</span> ${esc(it.workflowStatus?.status??"")}</span>`;
+  const text = it.type==="guideline" ? d.text : it.text;
+  const ob=ORIGIN[it.origin], al=ALIGN[it.alignment];
+  return `<div class="row ${hl?"hl":""}" role="option" tabindex="0" aria-selected="${S.selectedId===it.id}" data-open="${esc(it.id)}">
+    <span class="stripe" style="background:${stripeColor(it)}"></span>
+    <div><div class="id">${esc(it.id)}</div>${text?`<div class="text">${esc(text)}</div>`:""}<div class="meta">${meta}</div></div>
+    <div class="badges">${hl?badge("destacado","hl"):""}${it.alignment!==it.origin?badge(ob[0],ob[1]):""}${badge(al[0],al[1])}</div>
+  </div>`;
+}
+
+function pipeline(){
+  const all=items().filter(i=>i.type==="check"||i.type==="native");
+  const events=Object.keys(EVENT_L).filter(e=>all.some(i=>eventOf(i)===e));
+  const lanes=events.map(e=>{
+    const xs=all.filter(i=>eventOf(i)===e);
+    // camadas pela relação after
+    const level={}; const lv=(it,seen=new Set())=>{ if(level[it.id]!==undefined) return level[it.id]; if(seen.has(it.id)) return 0; seen.add(it.id);
+      const deps=(val(it)?.after??[]).map(byId).filter(x=>x&&eventOf(x)===e); return level[it.id]=deps.length?Math.max(...deps.map(d=>lv(d,seen)))+1:0; };
+    xs.forEach(x=>lv(x));
+    const cols=[]; xs.forEach(x=>{(cols[level[x.id]]??=[]).push(x)});
+    const blocking=xs.filter(x=>blockingOf(x)===true).length;
+    return `<div class="lane"><h4>${esc(EVENT_L[e][0].toUpperCase()+EVENT_L[e].slice(1))} <span class="pill">${e}</span></h4>
+      <p>${xs.length} ${xs.length>1?"checks":"check"}, ${blocking} ${blocking===1?"bloqueia":"bloqueiam"}. Da esquerda para a direita, a ordem que a relação <code>after</code> impõe.</p>
+      <div class="chain">${cols.map((col,i)=>`${i?'<div class="arrow">→</div>':""}<div class="par">${col.map(x=>`<button class="node ${isMis(x)?"mis":""} ${S.selectedId===x.id?"sel":""} ${S.highlightedIds.includes(x.id)?"hl":""}" data-open="${esc(x.id)}">
+        <div class="id">${esc(x.id.replace(/^checks\./,""))}</div>
+        <div class="s">${x.type==="native"?"nativo":"arquivo"}${blockingOf(x)?" · ⛔":""}${isMis(x)?` · ${ALIGN[x.alignment][0]}`:""}</div></button>`).join("")}</div>`).join("")}</div></div>`;
+  });
+  return `<div class="list">${lanes.join("")}</div>`;
+}
+
+function detail(){
+  const it=S.selectedId?byId(S.selectedId):null;
+  if(!it) return `<div class="placeholder"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg><b>Nenhum item aberto</b>Escolha um item na lista, ou peça ao agente.</div>`;
+  const ob=ORIGIN[it.origin], al=ALIGN[it.alignment];
+  const tabs=[["value","Arquivo × banco"],["about","Resumo"],["timeline","Linha do tempo"]];
+  return `<div class="dhead">
+    <button class="sheet-close" data-do="close-sheet">← Voltar à lista</button>
+    <div class="t">${TYPE_ONE[it.type]}</div>
+    <h2>${esc(it.id)}</h2>
+    <div class="badges">${badge(al[0],al[1])}${badge(ob[0],ob[1])}${it.historyAvailable?badge("com histórico","plain"):badge("sem histórico","plain")}</div>
+    <div class="dtabs" role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${S.detailTab===k}" data-dtab="${k}">${l}</button>`).join("")}</div>
+  </div>
+  <div class="dbody">${S.detailTab==="value"?valueTab(it):S.detailTab==="about"?aboutTab(it):timelineTab(it)}</div>`;
+}
+
+function flat(o,p="",out={}){ if(o===null||typeof o!=="object"||Array.isArray(o)){out[p]=o;return out;} for(const[k,v] of Object.entries(o)) flat(v,p?`${p}.${k}`:k,out); return out; }
+function valueTab(it){
+  let h="";
+  const help=ALIGN_HELP[it.alignment];
+  if(it.alignment==="provenance-unavailable") h+=`<div class="callout bad"><b>Procedência indisponível</b>O omhl recusou o <code>load --dry-run</code>; a tela mostra os dois valores sem dizer qual vale.</div>`;
+  else if(help) h+=`<div class="callout ${ALIGN[it.alignment][1]==="bad"?"bad":ALIGN[it.alignment][1]==="warn"?"warn":"info"}"><b>${esc(ALIGN[it.alignment][0][0].toUpperCase()+ALIGN[it.alignment][0].slice(1))}</b>${help[0]} ${help[1]}</div>`;
+  if(it.fileError) h+=`<div class="callout bad"><b>Erro no arquivo · ${esc(it.fileError.code)}</b><code>${esc(it.fileError.message)}</code></div>`;
+  const F=it.file?flat({...it.file.data,after:it.file.after}):{}, D=it.db?flat({...it.db.data,after:it.db.after}):{};
+  const keys=[...new Set([...Object.keys(F),...Object.keys(D)])].filter(k=>k!=="text").sort((a,b)=>a==="after"?1:b==="after"?-1:a.localeCompare(b));
+  const diffN=keys.filter(k=>JSON.stringify(F[k])!==JSON.stringify(D[k])).length;
+  const cell=(obj,has,k)=>!has?'<span class="none">sem valor</span>':obj[k]===undefined?'<span class="none">—</span>':Array.isArray(obj[k])?(obj[k].length?esc(obj[k].join(" ")):'<span class="none">[ ]</span>'):esc(typeof obj[k]==="string"?obj[k]:JSON.stringify(obj[k]));
+  h+=`<div class="sec"><h5>Campos ${it.file&&it.db?`· ${diffN?`${diffN} ${diffN>1?"diferenças":"diferença"}`:"sem diferenças"}`:""}</h5>
+    <table class="cmp"><thead><tr><th>Campo</th><th>Arquivo</th><th>Banco</th></tr></thead><tbody>
+    ${keys.map(k=>`<tr class="${it.file&&it.db&&JSON.stringify(F[k])!==JSON.stringify(D[k])?"diff":""}"><td>${esc(k==="after"?"depois de":k)}</td><td>${cell(F,!!it.file,k)}</td><td>${cell(D,!!it.db,k)}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  const ft=it.file?.data?.text, dt=it.db?.data?.text;
+  if(ft||dt){
+    if(ft&&dt&&ft!==dt) h+=`<div class="sec"><h5>Texto · difere</h5><div class="prose"><span class="del">${esc(dt)}</span></div><div class="prose" style="margin-top:6px"><span class="ins">${esc(ft)}</span></div></div>`;
+    else h+=`<div class="sec"><h5>Texto</h5><div class="prose">${esc(ft??dt)}</div></div>`;
+  }
+  return h;
+}
+
+function aboutTab(it){
+  const v=val(it), d=v?.data??{};
+  const dependents=items().filter(x=>(val(x)?.after??[]).includes(it.id));
+  let facts="";
+  if(it.type==="check"||it.type==="native"){
+    facts+=`<dt>Quando</dt><dd>${d.when?.event?esc(EVENT_L[d.when.event]??d.when.event):"—"}</dd>`;
+    facts+=`<dt>Bloqueia</dt><dd>${d.blocking?"sim, a ação para se ele falhar":"não"}</dd>`;
+    facts+=`<dt>Como roda</dt><dd>${d.run?`<code>${esc(d.run.join(" "))}</code>`:it.type==="native"?"definido pelo binário do omhl":"check de texto: o agente executa e o humano atesta"}</dd>`;
+    if(d.timeout_secs) facts+=`<dt>Tempo máximo</dt><dd>${d.timeout_secs} s</dd>`;
+  }
+  if(it.type==="guideline"){
+    facts+=`<dt>Tipo</dt><dd>${ENUM_L[d.kind]??"—"}</dd><dt>Vigência</dt><dd>${ENUM_L[d.force]??"—"}</dd><dt>Transposição</dt><dd>${ENUM_L[d.transposition]??"—"}</dd>`;
+    const c=d.transposition_confirmed_by; if(c) facts+=`<dt>Confirmada por</dt><dd>${esc(c.by)}${c.question?`<div class="prose" style="margin-top:6px"><b>P:</b> ${esc(c.question)}<br><b>R:</b> ${esc(c.answer)}</div>`:""}</dd>`;
+  }
+  if(it.type==="workflow"){
+    facts+=`<dt>Arquivo</dt><dd><code>.omhl/workflow.toml</code></dd><dt>Integração</dt><dd><code>${esc(d.branch.integration)}</code></dd>
+      <dt>Exceções</dt><dd>${d.branch.exception.map(e=>`<code>${esc(e.pattern)}</code> → ${esc(e.mode)}`).join("<br>")}</dd>
+      <dt>Nativos ligados</dt><dd>${d.native.checks.map(c=>`<button class="link" data-open="${c}">${c}</button>`).join("<br>")}</dd>
+      <dt>Provedor</dt><dd>${esc(d.provider.name)}${d.provider.require_ci?", CI obrigatório":""}</dd>`;
+  }
+  return `${it.text&&it.type!=="guideline"?`<div class="prose">${esc(it.text)}</div>`:""}
+    <dl class="facts">${facts}</dl>
+    ${(it.type==="check"||it.type==="native")?`<div class="sec"><h5>Ordem</h5>
+      <div class="depline"><span class="k" style="color:var(--text-3)">roda depois de</span> ${(v?.after??[]).length?v.after.map(a=>`<button class="link" data-open="${a}">${a}</button>`).join(", "):"—"}</div>
+      <div class="depline" style="margin-top:6px"><span style="color:var(--text-3)">antes de</span> ${dependents.length?dependents.map(x=>`<button class="link" data-open="${x.id}">${x.id}</button>`).join(", "):"—"}</div></div>`:""}`;
+}
+
+function timelineTab(it){
+  if(!it.historyAvailable) return `<div class="callout info"><b>Histórico indisponível para itens só arquivo.</b>O workflow não vira registro no banco; só a versão atual existe.</div>`;
+  const t=TIMELINES[it.id]??defaultTimeline(it);
+  const events=[...t.entries.map(e=>({...e,_k:"entry"})),...t.afterChanges.map(a=>({...a,_k:"after"}))].sort((a,b)=>b.seq-a.seq);
+  const who=(a)=>`<span class="pill">${esc(a.agent)}</span>${a.model?`<span>${esc(a.model)}</span>`:""}<span style="color:var(--text-3)">via ${esc(a.client)}</span>`;
+  const v=(x)=>x===null?'<span style="color:var(--text-3)">—</span>':esc(ENUM_L[x]??(typeof x==="string"?x:JSON.stringify(x)));
+  return `${t.retired?`<div class="callout bad"><b>${esc(ENUM_L[t.retirementMode]??"Retirada")}</b>${t.supersededBy.length?`Substituída por ${t.supersededBy.map(s=>`<button class="link" data-open="${s}">${s}</button>`).join(", ")}.`:""}</div>`:""}
+  <div class="sec"><h5>${t.entries.length} ${t.entries.length>1?"registros":"registro"}${t.afterChanges.length?` · ${t.afterChanges.length} na relação after`:""} · mais recente primeiro</h5>
+  <div class="tl">${events.map(e=>e._k==="entry"?`<div class="ev ${e.kind}">
+      <div class="h"><b>${esc(ENUM_L[e.kind])}</b><span class="when">#${e.seq} · ${fmtDate(e.at)}</span></div>
+      <div class="who">${who(e.author)}</div>
+      <ul class="diffs">${e.diff.map(d=>`<li><span class="p">${esc(d.path)} <span style="color:var(--text-3);font-family:var(--sans)">${OP_L[d.op]}</span></span><span class="v">${d.op!=="add"?`<span class="del">${v(d.before)}</span>`:""}${d.op==="replace"?"→":""}${d.op!=="remove"?`<span class="ins">${v(d.after)}</span>`:""}</span></li>`).join("")}</ul>
+    </div>`:`<div class="ev ${e.kind==="added"?"added":"retirement"}">
+      <div class="h"><b>after ${esc(ENUM_L[e.kind])}</b><span class="when">#${e.seq} · ${fmtDate(e.at)}</span></div>
+      <div class="who">${who(e.author)}</div>
+      <div style="margin-top:6px;font-size:12.5px">${e.kind==="added"?"passa a rodar depois de":"deixa de rodar depois de"} <button class="link" data-open="${e.to}">${e.to}</button></div>
+    </div>`).join("")}</div></div>`;
+}
+
+function agent(){
+  return `<div class="ahead"><div class="av">AI</div><div><b>Agente</b><small>opera esta mesma tela, só leitura</small></div><span class="spacer"></span>
+    <button class="iconbtn" data-do="agent" aria-label="${S.agentOpen?"Recolher":"Abrir"} agente" title="${S.agentOpen?"Recolher":"Abrir"}">${S.agentOpen?"›":"‹"}</button></div>
+  <div class="channels">Mesmo estado por <span class="pill">REST</span><span class="pill">MCP /mcp</span><span class="pill">AG-UI</span></div>
+  <div class="msgs">${S.msgs.map(m=>m.role==="tool"?`<div class="tool"><span class="okk">✓</span><code>${esc(m.name)}</code><code class="args" title="${esc(JSON.stringify(m.args))}">${esc(JSON.stringify(m.args))}</code></div>`:`<div class="msg ${m.role}">${m.html??esc(m.text)}</div>`).join("")}
+    ${S.typing?`<div class="msg bot"><span class="typing"><i></i><i></i><i></i></span></div>`:""}</div>
+  <div class="suggest">${SCRIPTS.map((s,i)=>`<button data-ask="${i}">${esc(s.q)}</button>`).join("")}</div>
+  <form class="compose" data-compose><input name="q" placeholder="Pergunte sobre o projeto…" autocomplete="off"><button>Enviar</button></form>`;
+}
+
+function proto(){
+  return `<div class="proto"><b>Protótipo</b>
+    <select data-scenario aria-label="Cenário">${[["normal","Cenário: normal"],["refusal","Cenário: recusa do loader"],["busy","Cenário: banco ocupado"],["empty","Cenário: tudo alinhado"]].map(([v,l])=>`<option value="${v}" ${S.scenario===v?"selected":""}>${l}</option>`).join("")}</select>
+    <select data-mcp aria-label="Simular MCP"><option value="">Simular chamada MCP…</option><option value="a">open_item checks.lint</option><option value="b">filter_items guideline / negócio</option><option value="c">highlight_items nativos</option></select>
+  </div>`;
+}
+
+// ---------- agente roteirizado ----------
+const SCRIPTS = [
+  { q:"O que está desalinhado?", run(){
+      const mis=items().filter(isMis);
+      return [["list_misaligned",{}],["highlight_items",{ids:mis.filter(i=>["not-loaded","deleted-in-file","invalid-file"].includes(i.alignment)).map(i=>i.id),reason:"Pedem ação: arquivo e banco divergem."}]].concat([[ "__say", `São ${mis.length} itens fora do alinhamento. Destaquei os ${mis.filter(i=>["not-loaded","deleted-in-file","invalid-file"].includes(i.alignment)).length} que pedem ação: <b>checks.test-suite</b> e <b>guidelines.code-in-english-no-emoji</b> mudaram no arquivo e esperam um <code>omhl load</code>; <b>checks.coverage-report</b> foi apagado do disco; <b>guidelines.diferencial</b> tem TOML inválido. Os outros (só banco, retirado, workflow) são esperados.`]]);
+  }},
+  { q:"Quais checks bloqueiam o push?", run(){
+      const xs=items().filter(i=>(i.type==="check"||i.type==="native")&&eventOf(i)==="before-push"&&blockingOf(i)===true);
+      return [["filter_items",{type:"all",event:"before-push",blockingOnly:true}],["highlight_items",{ids:xs.map(i=>i.id),reason:"Bloqueiam o push."}],["__say",`${xs.length} checks bloqueiam o push. A ordem é <code>compile-validate → compile-build → test-suite</code>; <code>doc-review</code> e o nativo <code>config-loosening-review</code> correm à parte. Atenção: <b>test-suite</b> está com o arquivo à frente do banco.`]];
+  }},
+  { q:"Mostra a história do checks.lint", run(){
+      return [["open_item",{id:"checks.lint"}],["open_timeline",{id:"checks.lint"}],["__say","Abri a linha do tempo do <b>checks.lint</b>: criado pelo planner em 20/11, timeout de 90 s para 149 s em 02/12, e o comando passou a limpar as variáveis do Rust em 09/12. Roda depois de <code>checks.fmt</code> desde a criação."]];
+  }},
+];
+function runScript(i, typed){
+  const s=SCRIPTS[i];
+  S.msgs.push({role:"user",text:typed??s.q}); S.typing=true; render();
+  const steps=s.run(); let k=0;
+  const next=()=>{
+    if(k>=steps.length){ S.typing=false;
+      if(isNarrow() && S.sheet==="agent"){ const opened=steps.some(([n])=>n==="open_item"||n==="open_timeline"); S.sheet=opened&&isPhone()?"detail":null; toast("O agente atualizou a tela"); }
+      render(); return; }
+    const [name,args]=steps[k++];
+    if(name==="__say"){ S.typing=false; S.msgs.push({role:"bot",html:args}); render(); setTimeout(next,10); return; }
+    S.msgs.push({role:"tool",name,args}); ACTIONS[name](args); commit("embedded-agent"); render(); flash();
+    setTimeout(next,550);
+  };
+  setTimeout(next,600);
+}
+function flash(){ document.querySelectorAll(".row.hl,.node.hl").forEach(e=>e.classList.add("flash")); }
+
+let toastT; function toast(t){ const e=document.getElementById("toast"); e.textContent=t; e.classList.add("on"); clearTimeout(toastT); toastT=setTimeout(()=>e.classList.remove("on"),1800); }
+
+// ---------- eventos ----------
+document.addEventListener("click",(e)=>{
+  const t=e.target.closest("[data-open],[data-view],[data-f],[data-do],[data-dtab],[data-ask]"); if(!t) return;
+  if(t.dataset.open){ if(isPhone()) S.sheet="detail"; act("open_item",{id:t.dataset.open}); return; }
+  if(t.dataset.view){ const v=t.dataset.view; if(v==="misaligned") act("list_misaligned"); else { if(S.view==="misaligned") S.filter={...DEFAULT_FILTER}; S.view=v; commit("ui"); render(); } return; }
+  if(t.dataset.f){ act("filter_items",{[t.dataset.f]:t.dataset.v}); return; }
+  if(t.dataset.dtab){ if(t.dataset.dtab==="timeline") act("open_timeline",{id:S.selectedId}); else { S.detailTab=t.dataset.dtab; render(); } return; }
+  if(t.dataset.ask){ runScript(+t.dataset.ask); return; }
+  switch(t.dataset.do){
+    case "theme": S.theme=S.theme==="dark"?"light":"dark"; render(); break;
+    case "agent": if(isNarrow()) S.sheet=null; else S.agentOpen=!S.agentOpen; render(); break;
+    case "open-agent": S.sheet="agent"; render(); break;
+    case "close-sheet": S.sheet=null; render(); break;
+    case "blocking": act("filter_items",{blockingOnly:!S.filter.blockingOnly}); break;
+    case "reset": act("list_items"); break;
+    case "all": act("list_items"); break;
+    case "aligned": S.view="config"; act("filter_items",{...DEFAULT_FILTER,alignment:"aligned"}); break;
+    case "clear-hl": act("highlight_items",{ids:[],reason:null}); break;
+  }
+});
+document.addEventListener("keydown",(e)=>{ if(e.key==="Enter" && e.target.matches(".row")) e.target.click(); });
+document.addEventListener("change",(e)=>{
+  const t=e.target;
+  if(t.dataset.fsel){ const v=t.value===""?null:t.value; act("filter_items",{[t.dataset.fsel]:v??(t.dataset.fsel==="origin"||t.dataset.fsel==="alignment"?"all":null)}); }
+  if(t.matches("[data-scenario]")){ S.scenario=t.value; S.highlightedIds=[]; S.highlightReason=null; if(S.selectedId && !byId(S.selectedId)) S.selectedId=null; render(); }
+  if(t.matches("[data-mcp]")){
+    const m={a:["open_item",{id:"checks.lint"}],b:["filter_items",{type:"guideline",guidelineKind:"business"}],c:["highlight_items",{ids:items().filter(i=>i.type==="native").map(i=>i.id),reason:"Pedido do Claude Code: checks nativos ligados no workflow."}]}[t.value];
+    if(m){ act(m[0],m[1],"mcp"); flash(); }
+  }
+});
+let searchT;
+document.addEventListener("input",(e)=>{
+  if(!e.target.matches("[data-search]")) return;
+  const v=e.target.value; clearTimeout(searchT);
+  searchT=setTimeout(()=>{ act("filter_items",{search:v}); const i=document.querySelector("[data-search]"); i.focus(); i.setSelectionRange(v.length,v.length); },180);
+});
+document.addEventListener("submit",(e)=>{
+  if(!e.target.matches("[data-compose]")) return; e.preventDefault();
+  const q=new FormData(e.target).get("q").toString().trim(); if(!q) return;
+  const lower=q.toLowerCase();
+  const i=lower.includes("desalinh")?0:lower.includes("push")||lower.includes("bloque")?1:lower.includes("lint")||lower.includes("hist")?2:-1;
+  if(i>=0) runScript(i,q);
+  else { S.msgs.push({role:"user",text:q},{role:"bot",text:"No protótipo eu só sigo três roteiros: desalinhados, bloqueios do push e a história do checks.lint. No painel real, a pergunta vai ao provedor de LLM configurado."}); render(); }
+});
+setInterval(()=>{ if(document.activeElement?.matches("input")) return; render(); }, 30000);
+render();
+</script>
+</body>
+</html>

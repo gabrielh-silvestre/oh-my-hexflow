@@ -706,6 +706,234 @@ const flows = [
       }
     },
   },
+  {
+    ca: "R7-T1",
+    name: "should render Por evento lanes, dependency columns, node selection, and return to list",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+      await expectRendered(row(page, "checks.aligned-check"));
+
+      await testId(page, "nav-tab-events").click();
+
+      await expectRendered(testId(page, "events-view"));
+      await expectNotRendered(testId(page, "item-list"));
+      const lane = testId(page, "event-lane-before-commit");
+      await expectText(lane.getByTestId("event-lane-title"), "Antes do commit");
+      await expectText(lane.getByTestId("event-lane-summary"), "7 checks · 1 bloqueante");
+      const columns = lane.getByTestId("event-column");
+      await expectRendered(columns.nth(0).getByTestId("event-node-checks.aligned-check"));
+      await expectRendered(columns.nth(1).getByTestId("event-node-checks.after-only"));
+
+      await lane.getByTestId("event-node-checks.after-only").click();
+
+      await expectRendered(testId(page, "item-detail"));
+      await expectContains(testId(page, "item-detail"), "checks.after-only");
+
+      await testId(page, "nav-tab-config").click();
+
+      await expectNotRendered(testId(page, "events-view"));
+      await expectRendered(testId(page, "item-list"));
+    },
+  },
+  {
+    ca: "R7-T2",
+    name: "should show exact Resumo tab values for checks.dirty-timeout and guidelines.arch-rule",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+      await expectRendered(row(page, "checks.dirty-timeout"));
+
+      await row(page, "checks.dirty-timeout").click();
+      await testId(page, "detail-tab-summary").click();
+
+      const summary = testId(page, "item-summary");
+      await expectRendered(summary);
+      await expectText(summary.getByTestId("summary-event"), "Antes do commit");
+      await expectText(summary.getByTestId("summary-blocking"), "sim");
+      await expectText(summary.getByTestId("summary-run"), "sh -c exit 0");
+      await expectText(summary.getByTestId("summary-timeout"), "120 s");
+      await expectText(summary.getByTestId("summary-after"), "—");
+      await expectText(summary.getByTestId("summary-before"), "—");
+      await expectText(summary.getByTestId("summary-text"), "Dirty timeout check");
+
+      await row(page, "guidelines.arch-rule").click();
+      await testId(page, "detail-tab-summary").click();
+
+      await expectText(summary.getByTestId("summary-kind"), "arquitetura");
+      await expectText(summary.getByTestId("summary-force"), "em vigor");
+      await expectText(summary.getByTestId("summary-transposition"), "não transposta");
+      await expectText(summary.getByTestId("summary-confirmation"), "—");
+      await expectText(summary.getByTestId("summary-text"), "Keep adapters isolated.");
+    },
+  },
+  {
+    ca: "R7-T3",
+    name: "should update KPI strip counts and aligned split for default and misaligned filters",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+      await expectRendered(testId(page, "kpi-strip"));
+
+      const assertKpisMatchState = async () => {
+        const { config } = (await getState(port)).json() as {
+          config: {
+            items: Array<{ alignment: string }>;
+            counts: { total: number; aligned: number; misaligned: number; provenanceUnavailable: number };
+          };
+        };
+        const expectedAligned = config.items.filter(
+          (item) => item.alignment === "file-only" || item.alignment === "db-only" || item.alignment === "skipped-retired",
+        ).length;
+        const exactAligned = config.counts.aligned - expectedAligned;
+        assert.equal(exactAligned + expectedAligned, config.counts.aligned, "aligned split must sum to kpi-aligned");
+
+        await expectText(testId(page, "kpi-total").getByTestId("kpi-value"), String(config.counts.total));
+        await expectText(testId(page, "kpi-aligned").getByTestId("kpi-value"), String(config.counts.aligned));
+        await expectText(testId(page, "kpi-aligned-exact"), String(exactAligned));
+        await expectText(testId(page, "kpi-aligned-expected"), String(expectedAligned));
+        await expectText(testId(page, "kpi-misaligned").getByTestId("kpi-value"), String(config.counts.misaligned));
+        await expectText(testId(page, "kpi-provenance").getByTestId("kpi-value"), String(config.counts.provenanceUnavailable));
+      };
+
+      await assertKpisMatchState();
+
+      await testId(page, "filter-alignment").selectOption("misaligned");
+      await expectText(testId(page, "kpi-aligned").getByTestId("kpi-value"), "0");
+
+      await assertKpisMatchState();
+    },
+  },
+  {
+    ca: "R7-T4",
+    name: "should render alignment callout and value diff in Values tab",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+      await expectRendered(row(page, "checks.dirty-timeout"));
+
+      await row(page, "checks.dirty-timeout").click();
+      await testId(page, "detail-tab-values").click();
+
+      const callout = testId(page, "alignment-callout");
+      await expectContains(callout, "Não carregado");
+      await expectContains(callout, "O arquivo mudou e o banco ainda tem a versão anterior. Rode omhl load para levar o arquivo ao banco.");
+      const diff = testId(page, "value-diff");
+      await expectRendered(diff);
+      const timeoutRow = diff.getByTestId("value-diff-row").filter({ hasText: "timeout_secs" });
+      await expectRendered(timeoutRow);
+      await expectContains(timeoutRow, "120");
+      await expectContains(timeoutRow, "60");
+
+      await row(page, "checks.deleted-orphan").click();
+
+      await expectContains(testId(page, "alignment-callout"), "Apagado no arquivo");
+      await expectNotRendered(testId(page, "value-diff"));
+    },
+  },
+  {
+    ca: "R7-T5",
+    name: "should update sync-status actor label across MCP and UI actions",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+      await expectContains(testId(page, "sync-status"), "banco ok · v");
+
+      const initialize = await rawRequest(port, "/mcp", {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 70,
+          method: "initialize",
+          params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "panel-browser", version: "0.0.0" } },
+        }),
+      });
+      assert.equal(initialize.status, 200, "POST /mcp initialize failed");
+      const filter = await rawRequest(port, "/mcp", {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 71,
+          method: "tools/call",
+          params: { name: "filter_items", arguments: { alignment: "misaligned" } },
+        }),
+      });
+      assert.equal(filter.status, 200, "POST /mcp filter_items failed");
+
+      await eventually(
+        async () => ((await testId(page, "sync-status").textContent()) ?? "").trim(),
+        (text) => text.endsWith("mudou por Claude Code (MCP)"),
+        "expected sync-status to end with 'mudou por Claude Code (MCP)'",
+      );
+
+      await testId(page, "nav-tab-config").click();
+
+      await eventually(
+        async () => ((await testId(page, "sync-status").textContent()) ?? "").trim(),
+        (text) => text.endsWith("mudou por você"),
+        "expected sync-status to end with 'mudou por você'",
+      );
+    },
+  },
+  {
+    ca: "R7-T6",
+    name: "should open and close detail and agent overlays on narrow 390x844 viewport",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance for narrow-screen context");
+      const narrowContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const narrowPage = await narrowContext.newPage();
+      narrowPage.setDefaultTimeout(15000);
+
+      try {
+        await narrowPage.goto(baseUrl);
+        await expectRendered(row(narrowPage, "checks.aligned-check"));
+
+        await row(narrowPage, "checks.aligned-check").click();
+
+        await expectRendered(testId(narrowPage, "detail-close"));
+        await expectRendered(testId(narrowPage, "item-detail"));
+
+        await testId(narrowPage, "detail-close").click();
+
+        await expectGone(testId(narrowPage, "detail-close"));
+        await expectRendered(testId(narrowPage, "item-list"));
+        await expectGone(testId(narrowPage, "agent-input"));
+
+        await testId(narrowPage, "agent-fab").click();
+
+        await expectRendered(testId(narrowPage, "agent-input"));
+        await eventually(
+          () => testId(narrowPage, "agent-input").isVisible(),
+          Boolean,
+          "expected agent-input to become visible",
+        );
+
+        await testId(narrowPage, "agent-close").click();
+
+        await expectGone(testId(narrowPage, "agent-input"));
+      } finally {
+        await narrowContext.close();
+      }
+    },
+  },
 ];
 
 let currentServer: PanelProcess;

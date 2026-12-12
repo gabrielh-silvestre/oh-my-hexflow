@@ -1,27 +1,108 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   applyEnvelope,
   resetClientVersion,
   type ClientStoreState,
 } from "./state/reducer.ts";
-import type { AfterChange, Item, PanelConfig, PanelState, TimelineEntry } from "./state/types.ts";
+import type {
+  AfterChange,
+  Item,
+  PanelConfig,
+  PanelFilter,
+  PanelState,
+  TimelineEntry,
+} from "./state/types.ts";
+import { DEFAULT_FILTER } from "./state/types.ts";
 import { connectEvents, fetchHealth, fetchState, postAction } from "./api.ts";
 import {
+  actorLabel,
   alignmentLabel,
   dbStatusBanner,
-  filterAlignmentLabel,
-  filterGuidelineKindLabel,
-  filterOriginLabel,
-  filterTypeLabel,
+  detailTypeLabel,
+  eventLaneTitle,
+  eventOptionLabel,
+  filterAlignmentOptionLabel,
+  filterGuidelineKindOptionLabel,
+  filterOriginOptionLabel,
+  filterTypeSegmentLabel,
+  guidelineKindLabel,
   originLabel,
   timelineDiffOpLabel,
   timelineEnumLabel,
+  transpositionLabel,
 } from "./labels.ts";
+import {
+  eventItemsForView,
+  itemEvent,
+  laneLevels,
+  orderedEvents,
+} from "./eventsLayout.ts";
+import { valueDiffRows } from "./valueDiff.ts";
 
 const initialStore: ClientStoreState = {
   lastSeenVersion: 0,
   state: null,
   config: null,
+};
+
+const LIST_GROUP_TYPES = [
+  "check",
+  "native",
+  "guideline",
+  "workflow",
+] as const satisfies readonly Item["type"][];
+
+function listGroupLabel(type: Item["type"]): string {
+  const map: Record<Item["type"], string> = {
+    check: "Checks",
+    native: "Nativos",
+    guideline: "Diretrizes",
+    workflow: "Workflow",
+  };
+  return map[type];
+}
+
+const AGENT_WELCOME_TEXT =
+  "Eu opero esta mesma tela: filtro, abro itens, destaco e mostro a linha do tempo. Tudo só leitura.";
+
+const ALIGNMENT_CALLOUTS: Partial<
+  Record<Item["alignment"], { title: string; text: string }>
+> = {
+  "not-loaded": {
+    title: "Não carregado",
+    text: "O arquivo mudou e o banco ainda tem a versão anterior. Rode omhl load para levar o arquivo ao banco.",
+  },
+  "deleted-in-file": {
+    title: "Apagado no arquivo",
+    text: "O arquivo foi apagado, mas o item continua no banco. O próximo omhl load retira o item; para mantê-lo, restaure o arquivo.",
+  },
+  "invalid-file": {
+    title: "Arquivo inválido",
+    text: "O omhl não consegue ler o arquivo. Corrija o arquivo; até lá vale o valor do banco.",
+  },
+  "skipped-retired": {
+    title: "Ignorado (retirado)",
+    text: "O item está retirado no banco e o omhl ignora o arquivo.",
+  },
+  "provenance-unavailable": {
+    title: "Procedência indisponível",
+    text: "O omhl recusou a leitura dos arquivos; a tela mostra os valores sem dizer de onde vêm.",
+  },
+  "file-only": {
+    title: "Só arquivo",
+    text: "O item vem só do arquivo e não tem registro no banco.",
+  },
+  "db-only": {
+    title: "Só banco",
+    text: "Nenhum arquivo declara este item; ele vive só no banco.",
+  },
 };
 
 function formatAfter(after: string[] | undefined): string {
@@ -42,6 +123,40 @@ function confirmationText(confirmation: unknown): string {
   return "—";
 }
 
+function filtersMatchDefault(filter: PanelFilter): boolean {
+  return (
+    filter.type === DEFAULT_FILTER.type &&
+    filter.origin === DEFAULT_FILTER.origin &&
+    filter.alignment === DEFAULT_FILTER.alignment &&
+    filter.search === DEFAULT_FILTER.search &&
+    filter.blockingOnly === DEFAULT_FILTER.blockingOnly &&
+    filter.event === DEFAULT_FILTER.event &&
+    filter.guidelineKind === DEFAULT_FILTER.guidelineKind
+  );
+}
+
+function isMisaligned(item: Item): boolean {
+  return item.alignment !== "aligned";
+}
+
+function badgeClass(alignment: Item["alignment"]): string {
+  if (alignment === "aligned") return "ok";
+  if (alignment === "db-only") return "violet";
+  if (
+    alignment === "file-only" ||
+    alignment === "skipped-retired"
+  )
+    return "plain";
+  return "warn";
+}
+
+function stripeStyle(alignment: Item["alignment"]): string {
+  const c = badgeClass(alignment);
+  if (c === "plain") return "var(--line-strong)";
+  if (c === "violet") return "var(--violet)";
+  return `var(--${c})`;
+}
+
 export function App() {
   const [store, setStore] = useState(initialStore);
   const [dbStatus, setDbStatus] = useState("ok");
@@ -50,6 +165,12 @@ export function App() {
     Array<{ role: "user" | "assistant"; text: string }>
   >([]);
   const [agentInput, setAgentInput] = useState("");
+  const [eventsView, setEventsView] = useState(false);
+  const [detailTab, setDetailTab] = useState<"values" | "summary">("values");
+  const [mobileSheet, setMobileSheet] = useState<"detail" | "agent" | null>(
+    null,
+  );
+  const [agentCollapsed, setAgentCollapsed] = useState(false);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
@@ -93,6 +214,7 @@ export function App() {
   const openTimelineFromUi = useCallback(
     (id: string) => {
       setUiTimelineOpen(true);
+      setDetailTab("values");
       uiOpenTimelineIdRef.current = id;
       const item = store.config?.items.find((i) => i.id === id);
       if (item && !item.historyAvailable) {
@@ -129,6 +251,13 @@ export function App() {
     },
     [],
   );
+
+  useEffect(() => {
+    const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    if (!document.documentElement.dataset.theme) {
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    }
+  }, []);
 
   useEffect(() => {
     let closed = false;
@@ -170,6 +299,20 @@ export function App() {
   useEffect(() => {
     selectedIdRef.current = state?.selectedId ?? null;
   }, [state?.selectedId]);
+
+  useEffect(() => {
+    if (state?.activeView !== "timeline") {
+      setUiTimelineOpen(false);
+    }
+  }, [state?.activeView]);
+
+  useEffect(() => {
+    setDetailTab("values");
+  }, [state?.selectedId]);
+
+  useEffect(() => {
+    setEventsView(false);
+  }, [state?.version]);
 
   const timelineViewActive =
     state?.activeView === "timeline" ||
@@ -223,8 +366,23 @@ export function App() {
     state,
   ]);
 
+  const leaveTimelineToTab = useCallback(
+    (tab: "values" | "summary") => {
+      setUiTimelineOpen(false);
+      setDetailTab(tab);
+      if (state?.activeView === "timeline" && state.selectedId) {
+        void postAction("open_item", { id: state.selectedId });
+      }
+    },
+    [state?.activeView, state?.selectedId],
+  );
+
   if (!state || !config) {
-    return <div data-testid="project-header">Carregando…</div>;
+    return (
+      <header data-testid="project-header" className="top">
+        Carregando…
+      </header>
+    );
   }
 
   const errBanner = dbStatus !== "ok" ? dbStatusBanner(dbStatus) : null;
@@ -236,15 +394,24 @@ export function App() {
   };
 
   const onOpenItem = (id: string) => {
+    setUiTimelineOpen(false);
+    setDetailTab("values");
+    setMobileSheet("detail");
     void postAction("open_item", { id });
   };
 
   const onMisaligned = () => {
+    setEventsView(false);
+    setUiTimelineOpen(false);
+    setDetailTab("values");
+    setEventsView(false);
     void postAction("list_misaligned", {});
   };
 
-  const selected =
-    config.items.find((i) => i.id === state.selectedId) ?? null;
+  const selectedInList =
+    state.selectedId !== null
+      ? config.items.find((i) => i.id === state.selectedId) ?? null
+      : null;
 
   const sendAgent = async () => {
     aguiAbort.current?.abort();
@@ -314,274 +481,1329 @@ export function App() {
   const emptyDefault =
     state.filter.alignment !== "misaligned" && config.items.length === 0;
 
+  const navTabSelected = eventsView
+    ? "events"
+    : timelineViewActive
+      ? "timeline"
+      : state.filter.alignment === "misaligned"
+        ? "misaligned"
+        : "config";
+
+  const alignedExpected = config.items.filter((i) =>
+    ["file-only", "db-only", "skipped-retired"].includes(i.alignment),
+  ).length;
+  const alignedExact = config.counts.aligned - alignedExpected;
+
+  const typeCounts = (
+    ["check", "native", "guideline", "workflow"] as const
+  ).map((t) => [t, config.items.filter((i) => i.type === t).length] as const);
+
+  const syncBase =
+    dbStatus === "ok"
+      ? `banco ok · v${state.version}`
+      : `banco com problema · v${state.version}`;
+  const syncStatus =
+    state.lastActor !== null
+      ? `${syncBase} · mudou por ${actorLabel(state.lastActor)}`
+      : syncBase;
+
+  const showFilterReset = !filtersMatchDefault(state.filter);
+
+  const eventViewItems = eventItemsForView(config.items);
+
   return (
-    <div>
-      <header data-testid="project-header">
-        <h1>Painel OMHL — {state.tenant}</h1>
+    <div className="app">
+      <header data-testid="project-header" className="top">
+        <div className="brand">
+          <div className="logo">hx</div>
+          Painel OMHL
+        </div>
+        <div className="tenant">
+          tenant <b>{state.tenant}</b>
+        </div>
+        <nav className="tabs" role="tablist">
+          <button
+            type="button"
+            className="tab"
+            role="tab"
+            aria-selected={navTabSelected === "config"}
+            data-testid="nav-tab-config"
+            onClick={() => {
+              setEventsView(false);
+              setUiTimelineOpen(false);
+              setDetailTab("values");
+              onFilterChange({});
+            }}
+          >
+            Configuração
+          </button>
+          <button
+            type="button"
+            className="tab"
+            role="tab"
+            aria-selected={navTabSelected === "misaligned"}
+            data-testid="nav-tab-misaligned"
+            onClick={() => onMisaligned()}
+          >
+            Desalinhados
+          </button>
+          <button
+            type="button"
+            className="tab"
+            role="tab"
+            aria-selected={navTabSelected === "events"}
+            data-testid="nav-tab-events"
+            onClick={() => setEventsView(true)}
+          >
+            Por evento
+          </button>
+          <button
+            type="button"
+            className="tab"
+            role="tab"
+            aria-selected={navTabSelected === "timeline"}
+            data-testid="nav-tab-timeline"
+            onClick={() =>
+              state.selectedId && openTimelineFromUi(state.selectedId)
+            }
+          >
+            Linha do tempo
+          </button>
+          <button
+            type="button"
+            className="tab"
+            role="tab"
+            data-testid="nav-tab-agent"
+            onClick={() => {
+              setAgentCollapsed(false);
+              setMobileSheet("agent");
+              queueMicrotask(() => agentInputRef.current?.focus());
+            }}
+          >
+            Agente
+          </button>
+        </nav>
+        <div className="spacer" />
+        <SyncStatus text={syncStatus} dbOk={dbStatus === "ok"} />
+        <button
+          type="button"
+          className="iconbtn"
+          data-testid="theme-toggle"
+          aria-label="Alternar tema"
+          onClick={() => {
+            const cur = document.documentElement.dataset.theme ?? "light";
+            document.documentElement.dataset.theme =
+              cur === "dark" ? "light" : "dark";
+          }}
+        >
+          ◐
+        </button>
       </header>
 
-      {errBanner && (
-        <div data-testid="error-banner">{errBanner}</div>
-      )}
+      <div className="banners">
+        {errBanner && (
+          <div className="banner warn" data-testid="error-banner">
+            <span className="ic">!</span>
+            {errBanner}
+          </div>
+        )}
+        {globalProv && (
+          <div className="banner bad" data-testid="provenance-banner">
+            <span className="ic">✕</span>
+            <div>
+              {globalProv.message}
+              {globalProv.issues.length > 0 && (
+                <ul>
+                  {globalProv.issues.map((iss) => (
+                    <li key={iss.path}>
+                      {iss.path} · {iss.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+        {highlightCount > 0 && (
+          <div className="banner hl" data-testid="highlight-banner">
+            <span className="ic">★</span>
+            Destacado pelo agente (
+            <span data-testid="highlight-count">{highlightCount}</span>
+            ){" "}
+            <span data-testid="highlight-reason">
+              {state.highlightReason ?? ""}
+            </span>
+          </div>
+        )}
+      </div>
 
-      {globalProv && (
-        <div data-testid="provenance-banner">{globalProv.message}</div>
-      )}
+      <KpiStrip
+        counts={config.counts}
+        alignedExact={alignedExact}
+        alignedExpected={alignedExpected}
+        typeCounts={typeCounts}
+        onMisaligned={onMisaligned}
+      />
 
-      {highlightCount > 0 && (
-        <div data-testid="highlight-banner">
-          Destacado pelo agente (
-          <span data-testid="highlight-count">{highlightCount}</span>
-          ){" "}
-          <span data-testid="highlight-reason">{state.highlightReason ?? ""}</span>
+      <div
+        className={`body${agentCollapsed ? " agent-closed" : ""}`}
+        data-sheet={mobileSheet ?? ""}
+      >
+        <main className="col main">
+          <Filters
+            filter={state.filter}
+            showReset={showFilterReset}
+            onFilterChange={onFilterChange}
+          />
+          <div className="list-area">
+            {emptyMisaligned && (
+              <div data-testid="empty-state" className="empty">
+                Nenhum item desalinhado neste tenant.
+              </div>
+            )}
+            {emptyDefault && (
+              <div data-testid="empty-state" className="empty">
+                Nenhum item encontrado para o filtro atual.
+              </div>
+            )}
+            {eventsView ? (
+              <EventsView
+                items={eventViewItems}
+                selectedId={state.selectedId}
+                highlightedIds={state.highlightedIds}
+                onOpen={onOpenItem}
+              />
+            ) : (
+              !emptyMisaligned &&
+              !emptyDefault && (
+                <div className="list" data-testid="item-list">
+                  {LIST_GROUP_TYPES.map((type) => {
+                    const groupItems = config.items.filter((i) => i.type === type);
+                    if (groupItems.length === 0) return null;
+                    return (
+                      <section key={type} className="group">
+                        <h3>
+                          {listGroupLabel(type)}
+                          <span className="count">{groupItems.length}</span>
+                        </h3>
+                        <ul className="rows">
+                          {groupItems.map((item) => (
+                            <ItemRow
+                              key={item.id}
+                              item={item}
+                              selected={state.selectedId === item.id}
+                              highlighted={state.highlightedIds.includes(item.id)}
+                              onOpen={() => onOpenItem(item.id)}
+                            />
+                          ))}
+                        </ul>
+                      </section>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </div>
+        </main>
+
+        {state.selectedId && (
+          <ItemDetail
+            selectedId={state.selectedId}
+            item={selectedInList}
+            allItems={config.items}
+            timeline={timeline}
+            timelineViewActive={timelineViewActive}
+            detailTab={detailTab}
+            onCloseMobile={() => setMobileSheet(null)}
+            onLeaveTimeline={leaveTimelineToTab}
+            onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
+            onOpenItem={onOpenItem}
+          />
+        )}
+
+        <aside
+          className={`agent col${agentCollapsed ? " agent-rail" : ""}`}
+          data-testid="agent-sidebar"
+          onClick={
+            agentCollapsed
+              ? () => {
+                  setAgentCollapsed(false);
+                  queueMicrotask(() => agentInputRef.current?.focus());
+                }
+              : undefined
+          }
+          onKeyDown={
+            agentCollapsed
+              ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    setAgentCollapsed(false);
+                    queueMicrotask(() => agentInputRef.current?.focus());
+                  }
+                }
+              : undefined
+          }
+          role={agentCollapsed ? "button" : undefined}
+          tabIndex={agentCollapsed ? 0 : undefined}
+        >
+          <AgentHeader
+            collapsed={agentCollapsed}
+            onClose={() => setMobileSheet(null)}
+            onToggleCollapse={() => setAgentCollapsed((c) => !c)}
+          />
+          <AgentChannels />
+          <div className="msgs" data-testid="agent-messages">
+            <AgentWelcome />
+            {agentMessages.map((m, i) => (
+              <div
+                key={i}
+                className={`msg ${m.role === "user" ? "user" : "bot"}`}
+                data-testid={
+                  m.role === "user"
+                    ? "agent-message-user"
+                    : "agent-message-assistant"
+                }
+              >
+                {m.text}
+              </div>
+            ))}
+          </div>
+          <AgentSuggestions setAgentInput={setAgentInput} />
+          <AgentCompose
+            agentInput={agentInput}
+            setAgentInput={setAgentInput}
+            agentInputRef={agentInputRef}
+            sendAgent={sendAgent}
+          />
+        </aside>
+      </div>
+
+      <button
+        type="button"
+        className="fab"
+        data-testid="agent-fab"
+        onClick={() => {
+          setMobileSheet("agent");
+          agentInputRef.current?.focus();
+        }}
+      >
+        <span className="fab-ai">AI</span>
+        Agente
+      </button>
+    </div>
+  );
+}
+
+function SyncStatus({
+  text,
+  dbOk,
+}: {
+  text: string;
+  dbOk: boolean;
+}) {
+  return (
+    <div className="sync" data-testid="sync-status">
+      <span className={`dot ${dbOk ? "" : "warn"}`} />
+      {text}
+    </div>
+  );
+}
+
+function KpiStrip({
+  counts,
+  alignedExact,
+  alignedExpected,
+  typeCounts,
+  onMisaligned,
+}: {
+  counts: PanelConfig["counts"];
+  alignedExact: number;
+  alignedExpected: number;
+  typeCounts: ReadonlyArray<readonly [string, number]>;
+  onMisaligned: () => void;
+}) {
+  const mixTotal = typeCounts.reduce((s, [, n]) => s + n, 0) || 1;
+  const colors: Record<string, string> = {
+    check: "var(--accent)",
+    native: "#22b5a8",
+    guideline: "var(--violet)",
+    workflow: "var(--text-3)",
+  };
+  const mixLabels: Record<string, string> = {
+    check: "Checks",
+    native: "Nativos",
+    guideline: "Diretrizes",
+    workflow: "Workflow",
+  };
+  return (
+    <div className="kpis" data-testid="kpi-strip">
+      <KpiCard testId="kpi-total" label="Itens na lista" value={counts.total}>
+        com o filtro atual
+      </KpiCard>
+      <KpiCard
+        testId="kpi-aligned"
+        label="Alinhados"
+        value={counts.aligned}
+        className="ok"
+      >
+        <span data-testid="kpi-aligned-exact">{alignedExact}</span> iguais ·{" "}
+        <span data-testid="kpi-aligned-expected">{alignedExpected}</span>{" "}
+        esperados
+      </KpiCard>
+      <button
+        type="button"
+        className={`kpi ${counts.misaligned > 0 ? "warn" : "ok"}`}
+        data-testid="kpi-misaligned"
+        onClick={onMisaligned}
+      >
+        <span className="lbl">Desalinhados</span>
+        <span className="val" data-testid="kpi-value">
+          {counts.misaligned}
+        </span>
+        <span className="sub">
+          {counts.misaligned > 0
+            ? "pedem ação: omhl load ou correção"
+            : "nada a fazer"}
+        </span>
+      </button>
+      <div
+        className={`kpi ${counts.provenanceUnavailable > 0 ? "bad" : ""}`}
+        data-testid="kpi-provenance"
+      >
+        <span className="lbl">Procedência indisponível</span>
+        <span className="val" data-testid="kpi-value">
+          {counts.provenanceUnavailable}
+        </span>
+        <span className="sub">
+          {counts.provenanceUnavailable > 0
+            ? "o omhl recusou a leitura"
+            : "o omhl leu todos os arquivos"}
+        </span>
+      </div>
+      <div className="kpi mix" data-testid="kpi-mix">
+        <span className="lbl">Composição da lista</span>
+        <div className="bar" data-testid="kpi-value">
+          {typeCounts
+            .filter(([, n]) => n > 0)
+            .map(([t, n]) => (
+              <span
+                key={t}
+                style={{
+                  width: `${(n / mixTotal) * 100}%`,
+                  background: colors[t],
+                }}
+              />
+            ))}
         </div>
-      )}
+        <div className="legend">
+          {typeCounts
+            .filter(([, n]) => n > 0)
+            .map(([t, n]) => (
+              <span key={t}>
+                <i style={{ background: colors[t] }} />
+                {mixLabels[t]} {n}
+              </span>
+            ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
-      <nav>
-        <button
-          type="button"
-          data-testid="nav-tab-config"
-          onClick={() => {
-            setUiTimelineOpen(false);
-            onFilterChange({});
-          }}
-        >
-          Configuração
-        </button>
-        <button
-          type="button"
-          data-testid="nav-tab-misaligned"
-          onClick={() => {
-            setUiTimelineOpen(false);
-            onMisaligned();
-          }}
-        >
-          Desalinhados
-        </button>
-        <button
-          type="button"
-          data-testid="nav-tab-timeline"
-          onClick={() => state.selectedId && openTimelineFromUi(state.selectedId)}
-        >
-          Linha do tempo
-        </button>
-        <button
-          type="button"
-          data-testid="nav-tab-agent"
-          onClick={() => agentInputRef.current?.focus()}
-        >
-          Agente
-        </button>
-      </nav>
+function KpiCard({
+  testId,
+  label,
+  value,
+  className,
+  children,
+}: {
+  testId: string;
+  label: string;
+  value: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`kpi ${className ?? ""}`} data-testid={testId}>
+      <span className="lbl">{label}</span>
+      <span className="val" data-testid="kpi-value">
+        {value}
+      </span>
+      <span className="sub">{children}</span>
+    </div>
+  );
+}
 
-      <div className="filters">
-        <select
-          data-testid="filter-type"
-          value={state.filter.type}
-          onChange={(e) => onFilterChange({ type: e.target.value })}
+function Filters({
+  filter,
+  showReset,
+  onFilterChange,
+}: {
+  filter: PanelFilter;
+  showReset: boolean;
+  onFilterChange: (patch: Record<string, unknown>) => void;
+}) {
+  const types = ["all", "check", "guideline", "native", "workflow"] as const;
+  return (
+    <div className="toolbar filters">
+      <div className="seg" role="group" aria-label="Tipo">
+        {types.map((v) => (
+          <button
+            key={v}
+            type="button"
+            data-testid={`filter-type-${v}`}
+            aria-pressed={filter.type === v}
+            onClick={() => onFilterChange({ type: v })}
+          >
+            {filterTypeSegmentLabel(v)}
+          </button>
+        ))}
+      </div>
+      <div className="filter-selects">
+      <select
+        className="sel"
+        data-testid="filter-origin"
+        value={filter.origin}
+        onChange={(e) => onFilterChange({ origin: e.target.value })}
+      >
+        {["all", "file", "db-only", "file-only"].map((v) => (
+          <option key={v} value={v}>
+            {filterOriginOptionLabel(v)}
+          </option>
+        ))}
+      </select>
+      <select
+        className="sel"
+        data-testid="filter-alignment"
+        value={filter.alignment}
+        onChange={(e) => onFilterChange({ alignment: e.target.value })}
+      >
+        {["all", "aligned", "misaligned"].map((v) => (
+          <option key={v} value={v}>
+            {filterAlignmentOptionLabel(v)}
+          </option>
+        ))}
+      </select>
+      <select
+        className="sel"
+        data-testid="filter-event"
+        value={filter.event ?? ""}
+        onChange={(e) =>
+          onFilterChange({
+            event: e.target.value === "" ? null : e.target.value,
+          })
+        }
+      >
+        <option value="">Qualquer evento</option>
+        <option value="before-commit">{eventOptionLabel("before-commit")}</option>
+        <option value="before-push">{eventOptionLabel("before-push")}</option>
+        <option value="before-merge">{eventOptionLabel("before-merge")}</option>
+        <option value="before-publishing-review-comments">
+          {eventOptionLabel("before-publishing-review-comments")}
+        </option>
+      </select>
+      <select
+        className="sel"
+        data-testid="filter-guideline-kind"
+        value={filter.guidelineKind ?? ""}
+        onChange={(e) =>
+          onFilterChange({
+            guidelineKind: e.target.value === "" ? null : e.target.value,
+          })
+        }
+      >
+        <option value="">{filterGuidelineKindOptionLabel("")}</option>
+        <option value="business">
+          {filterGuidelineKindOptionLabel("business")}
+        </option>
+        <option value="architecture">
+          {filterGuidelineKindOptionLabel("architecture")}
+        </option>
+      </select>
+      </div>
+      <div className="filter-inline">
+        <label
+          className={`toggle ${filter.blockingOnly ? "on" : ""}`}
+          aria-pressed={filter.blockingOnly}
         >
-          {["all", "check", "guideline", "native", "workflow"].map((v) => (
-            <option key={v} value={v}>
-              {filterTypeLabel(v)}
-            </option>
-          ))}
-        </select>
-        <select
-          data-testid="filter-origin"
-          value={state.filter.origin}
-          onChange={(e) => onFilterChange({ origin: e.target.value })}
-        >
-          {["all", "file", "db-only", "file-only"].map((v) => (
-            <option key={v} value={v}>
-              {filterOriginLabel(v)}
-            </option>
-          ))}
-        </select>
-        <select
-          data-testid="filter-alignment"
-          value={state.filter.alignment}
-          onChange={(e) => onFilterChange({ alignment: e.target.value })}
-        >
-          {["all", "aligned", "misaligned"].map((v) => (
-            <option key={v} value={v}>
-              {filterAlignmentLabel(v)}
-            </option>
-          ))}
-        </select>
-        <input
-          data-testid="filter-search"
-          type="text"
-          value={state.filter.search}
-          onChange={(e) => onFilterChange({ search: e.target.value })}
-        />
-        <label>
           <input
             data-testid="filter-blocking-only"
             type="checkbox"
-            checked={state.filter.blockingOnly}
-            onChange={(e) => onFilterChange({ blockingOnly: e.target.checked })}
+            checked={filter.blockingOnly}
+            onChange={(e) =>
+              onFilterChange({ blockingOnly: e.target.checked })
+            }
           />
-          bloqueante
+          Só bloqueantes
         </label>
-        <select
-          data-testid="filter-guideline-kind"
-          value={state.filter.guidelineKind ?? ""}
-          onChange={(e) =>
-            onFilterChange({
-              guidelineKind: e.target.value === "" ? null : e.target.value,
-            })
-          }
-        >
-          <option value="">{filterGuidelineKindLabel("")}</option>
-          <option value="business">{filterGuidelineKindLabel("business")}</option>
-          <option value="architecture">{filterGuidelineKindLabel("architecture")}</option>
-        </select>
+        <label className="search">
+          <input
+            data-testid="filter-search"
+            type="text"
+            placeholder="Buscar por id"
+            value={filter.search}
+            onChange={(e) => onFilterChange({ search: e.target.value })}
+          />
+        </label>
       </div>
-
-      {emptyMisaligned && (
-        <div data-testid="empty-state">Nenhum item desalinhado neste tenant.</div>
+      {showReset && (
+        <button
+          type="button"
+          className="chip-reset"
+          data-testid="filter-reset"
+          onClick={() => onFilterChange({ ...DEFAULT_FILTER })}
+        >
+          Limpar filtros
+        </button>
       )}
-      {emptyDefault && (
-        <div data-testid="empty-state">Nenhum item encontrado para o filtro atual.</div>
-      )}
+    </div>
+  );
+}
 
-      <ul data-testid="item-list">
-        {config.items.map((item) => (
-          <ItemRow
-            key={item.id}
-            item={item}
-            highlighted={state.highlightedIds.includes(item.id)}
-            onOpen={() => onOpenItem(item.id)}
+function EventsView({
+  items,
+  selectedId,
+  highlightedIds,
+  onOpen,
+}: {
+  items: Item[];
+  selectedId: string | null;
+  highlightedIds: string[];
+  onOpen: (id: string) => void;
+}) {
+  if (items.length === 0) {
+    return (
+      <div data-testid="events-view">
+        <EventsEmpty />
+      </div>
+    );
+  }
+  const events = orderedEvents([
+    ...new Set(items.map((i) => itemEvent(i)!)),
+  ]);
+  return (
+    <div data-testid="events-view">
+      {events.map((event) => {
+        const laneItems = items.filter((i) => itemEvent(i) === event);
+        const blocking = laneItems.filter(
+          (i) => (i.fileValue ?? i.dbValue)?.data.blocking === true,
+        ).length;
+        const cols = laneLevels(laneItems, event);
+        const title = eventLaneTitle(event);
+        const known = [
+          "before-commit",
+          "before-push",
+          "before-merge",
+          "before-publishing-review-comments",
+        ].includes(event);
+        return (
+          <EventLane
+            key={event}
+            event={event}
+            title={title}
+            known={known}
+            laneItems={laneItems}
+            blocking={blocking}
+            cols={cols}
+            selectedId={selectedId}
+            highlightedIds={highlightedIds}
+            onOpen={onOpen}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function EventsEmpty() {
+  return (
+    <div className="empty" data-testid="events-empty">
+      Nenhum check com evento na lista atual.
+    </div>
+  );
+}
+
+function EventLane({
+  event,
+  title,
+  known,
+  laneItems,
+  blocking,
+  cols,
+  selectedId,
+  highlightedIds,
+  onOpen,
+}: {
+  event: string;
+  title: string;
+  known: boolean;
+  laneItems: Item[];
+  blocking: number;
+  cols: Item[][];
+  selectedId: string | null;
+  highlightedIds: string[];
+  onOpen: (id: string) => void;
+}) {
+  const n = laneItems.length;
+  const summary = `${n} check${n === 1 ? "" : "s"} · ${blocking} bloqueante${blocking === 1 ? "" : "s"}`;
+  return (
+    <div className="lane" data-testid={`event-lane-${event}`}>
+      <h4>
+        <span data-testid="event-lane-title">{known ? title : event}</span>
+        <span className="pill">{event}</span>
+      </h4>
+      <p data-testid="event-lane-summary">{summary}</p>
+      <p className="lane-order-hint">
+        Da esquerda para a direita, a ordem que a relação after impõe.
+      </p>
+      <div className="chain">
+        {cols.map((col, ci) => (
+          <MotionLaneColumns
+            key={ci}
+            col={col}
+            ci={ci}
+            selectedId={selectedId}
+            highlightedIds={highlightedIds}
+            onOpen={onOpen}
           />
         ))}
-      </ul>
-
-      {selected && <ItemDetail item={selected} />}
-
-      {timelineViewActive && <TimelineView data={timeline} />}
-
-      <aside data-testid="agent-sidebar">
-        <div data-testid="agent-messages">
-          {agentMessages.map((m, i) => (
-            <div
-              key={i}
-              data-testid={
-                m.role === "user"
-                  ? "agent-message-user"
-                  : "agent-message-assistant"
-              }
-            >
-              {m.text}
-            </div>
-          ))}
-        </div>
-        <input
-          ref={agentInputRef}
-          data-testid="agent-input"
-          value={agentInput}
-          onChange={(e) => setAgentInput(e.target.value)}
-        />
-        <button type="button" data-testid="agent-send" onClick={() => void sendAgent()}>
-          Enviar
-        </button>
-      </aside>
+      </div>
     </div>
+  );
+}
+
+function MotionLaneColumns({
+  col,
+  ci,
+  selectedId,
+  highlightedIds,
+  onOpen,
+}: {
+  col: Item[];
+  ci: number;
+  selectedId: string | null;
+  highlightedIds: string[];
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <>
+      {ci > 0 && <div className="arrow">→</div>}
+      <div className="par" data-testid="event-column">
+        {col.map((item) => (
+          <EventNode
+            key={item.id}
+            item={item}
+            selected={selectedId === item.id}
+            highlighted={highlightedIds.includes(item.id)}
+            onOpen={() => onOpen(item.id)}
+          />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function EventNode({
+  item,
+  selected,
+  highlighted,
+  onOpen,
+}: {
+  item: Item;
+  selected: boolean;
+  highlighted: boolean;
+  onOpen: () => void;
+}) {
+  const blocking =
+    (item.fileValue ?? item.dbValue)?.data.blocking === true;
+  const align = alignmentLabel(item.alignment);
+  const cls = [
+    "node",
+    isMisaligned(item) ? "mis" : "",
+    selected ? "sel" : "",
+    highlighted ? "hl" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <button
+      type="button"
+      className={cls}
+      data-testid={`event-node-${item.id}`}
+      onClick={onOpen}
+    >
+      <div className="nid">{item.id}</div>
+      <div className="s">
+        {originLabel(item.origin)}
+        {blocking ? " · bloqueante" : ""}
+        {align && isMisaligned(item) ? ` · ${align}` : ""}
+      </div>
+    </button>
+  );
+}
+
+function FieldAfter({ value }: { value: string[] }) {
+  if (value.length === 0) {
+    return (
+      <span className="field-pill" data-testid="field-after">
+        —
+      </span>
+    );
+  }
+  return (
+    <span data-testid="field-after">
+      {value.map((id, i) => (
+        <span key={id}>
+          {i > 0 ? ", " : null}
+          <span className="field-pill">{id}</span>
+        </span>
+      ))}
+    </span>
   );
 }
 
 function ItemRow({
   item,
+  selected,
   highlighted,
   onOpen,
 }: {
   item: Item;
+  selected: boolean;
   highlighted: boolean;
   onOpen: () => void;
 }) {
   const align = alignmentLabel(item.alignment);
   const display = item.fileValue ?? item.dbValue;
-  const when = (display?.data.when as Record<string, unknown> | undefined)?.event;
-  const blocking = display?.data.blocking;
+  const data = display?.data ?? {};
+  const when = (data.when as Record<string, unknown> | undefined)?.event;
+  const blocking = data.blocking;
   const after = display?.after ?? [];
-  const kind = display?.data.kind;
-  const force = display?.data.force;
-  const transposition = display?.data.transposition;
+  const kind = data.kind;
+  const force = data.force;
+  const transposition = data.transposition;
   const confirmation =
     item.fileValue?.data.transposition_confirmed_by ??
     item.dbValue?.data.transposition_confirmed_by;
+  const blurb =
+    typeof data.how === "string"
+      ? data.how
+      : typeof data.text === "string"
+        ? data.text
+        : null;
+  const originBadgeClass =
+    item.origin === "db-only"
+      ? "violet"
+      : item.origin === "file-only"
+        ? "warn"
+        : "info";
 
   return (
     <li
       data-testid={`item-row-${item.id}`}
+      className={`row ${highlighted ? "hl" : ""}`}
       onClick={onOpen}
       onKeyDown={(e) => e.key === "Enter" && onOpen()}
       role="button"
       tabIndex={0}
+      aria-selected={selected}
     >
-      <span data-testid="origin-badge">{originLabel(item.origin)}</span>
-      {align && <span data-testid="alignment-badge">{align}</span>}
-      {highlighted && (
-        <span data-testid="highlight-badge">Destacado pelo agente</span>
-      )}
-      <span>{item.id}</span>
-      {item.type === "check" && (
-        <>
-          {when !== undefined && (
-            <span data-testid="field-event">{String(when)}</span>
+      <span
+        className="stripe"
+        style={{ background: stripeStyle(item.alignment) }}
+      />
+      <div className="row-main">
+        <div className="id">{item.id}</div>
+        {blurb && <div className="text">{blurb}</div>}
+        <div className="meta">
+          {item.type === "check" && (
+            <>
+              {when !== undefined && (
+                <span className="kv">
+                  <span className="k">evento</span>
+                  <span className="field-pill" data-testid="field-event">
+                    {String(when)}
+                  </span>
+                </span>
+              )}
+              {blocking !== undefined && (
+                <span className="kv">
+                  <span className="k">bloqueia</span>
+                  <span
+                    className={`field-pill${blocking === true ? " block-true" : ""}`}
+                    data-testid="field-blocking"
+                  >
+                    {String(blocking)}
+                  </span>
+                </span>
+              )}
+              <span className="kv">
+                <span className="k">depois de</span>
+                <FieldAfter value={after} />
+              </span>
+            </>
           )}
-          {blocking !== undefined && (
-            <span data-testid="field-blocking">{String(blocking)}</span>
+          {item.type === "guideline" && (
+            <>
+              {kind !== undefined && (
+                <span className="kv">
+                  <span className="k">tipo</span>
+                  <span className="field-pill" data-testid="field-kind">
+                    {String(kind)}
+                  </span>
+                </span>
+              )}
+              {force !== undefined && (
+                <span className="kv">
+                  <span className="k">vigência</span>
+                  <span className="field-pill" data-testid="field-force">
+                    {String(force)}
+                  </span>
+                </span>
+              )}
+              {transposition !== undefined && (
+                <span className="kv">
+                  <span className="k">transposição</span>
+                  <span className="field-pill" data-testid="field-transposition">
+                    {String(transposition)}
+                  </span>
+                </span>
+              )}
+              <span className="kv">
+                <span className="k">confirmada por</span>
+                <span className="field-pill" data-testid="field-confirmation">
+                  {confirmationText(confirmation)}
+                </span>
+              </span>
+            </>
           )}
-          <span data-testid="field-after">{formatAfter(after)}</span>
-        </>
-      )}
-      {item.type === "guideline" && (
-        <>
-          {kind !== undefined && (
-            <span data-testid="field-kind">{String(kind)}</span>
+        </div>
+      </div>
+      <div className="badges">
+        <span className={`b ${originBadgeClass}`} data-testid="origin-badge">
+          {originLabel(item.origin)}
+        </span>
+        {align &&
+          item.alignment !== "file-only" &&
+          item.alignment !== "db-only" && (
+            <span
+              className={`b ${badgeClass(item.alignment)}`}
+              data-testid="alignment-badge"
+            >
+              {align}
+            </span>
           )}
-          {force !== undefined && (
-            <span data-testid="field-force">{String(force)}</span>
-          )}
-          {transposition !== undefined && (
-            <span data-testid="field-transposition">{String(transposition)}</span>
-          )}
-          <span data-testid="field-confirmation">
-            {confirmationText(confirmation)}
+        {highlighted && (
+          <span className="b hl" data-testid="highlight-badge">
+            Destacado pelo agente
           </span>
-        </>
-      )}
+        )}
+      </div>
     </li>
   );
 }
 
-function ItemDetail({ item }: { item: Item }) {
+function ItemDetail({
+  selectedId,
+  item,
+  allItems,
+  timeline,
+  timelineViewActive,
+  detailTab,
+  onCloseMobile,
+  onLeaveTimeline,
+  onOpenTimeline,
+  onOpenItem,
+}: {
+  selectedId: string;
+  item: Item | null;
+  allItems: Item[];
+  timeline: unknown;
+  timelineViewActive: boolean;
+  detailTab: "values" | "summary";
+  onCloseMobile: () => void;
+  onLeaveTimeline: (tab: "values" | "summary") => void;
+  onOpenTimeline: () => void;
+  onOpenItem: (id: string) => void;
+}) {
+  const activeTab = timelineViewActive ? "timeline" : detailTab;
   return (
-    <div data-testid="item-detail">
-      <h2>{item.id}</h2>
-      {item.fileValue && (
-        <div data-testid="file-value-panel">
-          <h3>Valor no arquivo</h3>
-          <p data-testid="file-value-after">
-            depois: {formatAfter(item.fileValue.after)}
-          </p>
-          <pre>{JSON.stringify(item.fileValue.data, null, 2)}</pre>
+    <section className="detail col" data-testid="item-detail">
+      <div className="dhead">
+        <button
+          type="button"
+          className="sheet-close"
+          data-testid="detail-close"
+          onClick={onCloseMobile}
+        >
+          ← Voltar à lista
+        </button>
+        {item && <div className="t">{detailTypeLabel(item.type)}</div>}
+        <h2>{item?.id ?? selectedId}</h2>
+        {item && (
+          <div className="badges">
+            {alignmentLabel(item.alignment) &&
+              item.alignment !== "file-only" &&
+              item.alignment !== "db-only" && (
+                <span className={`b ${badgeClass(item.alignment)}`}>
+                  {alignmentLabel(item.alignment)}
+                </span>
+              )}
+            <span
+              className={`b ${item.origin === "db-only" ? "violet" : "info"}`}
+            >
+              {originLabel(item.origin)}
+            </span>
+            <span className="b plain">
+              {item.historyAvailable ? "com histórico" : "sem histórico"}
+            </span>
+          </div>
+        )}
+        <div className="dtabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "values"}
+            data-testid="detail-tab-values"
+            onClick={() => onLeaveTimeline("values")}
+          >
+            Arquivo × banco
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "summary"}
+            data-testid="detail-tab-summary"
+            onClick={() => onLeaveTimeline("summary")}
+          >
+            Resumo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "timeline"}
+            data-testid="detail-tab-timeline"
+            onClick={onOpenTimeline}
+          >
+            Linha do tempo
+          </button>
+        </div>
+      </div>
+      <div className="dbody">
+        {timelineViewActive ? (
+          <TimelineView data={timeline} onOpenItem={onOpenItem} />
+        ) : !item ? (
+          <p data-testid="detail-not-in-list">Item fora da lista atual.</p>
+        ) : detailTab === "summary" ? (
+          <ItemSummary item={item} allItems={allItems} onOpenItem={onOpenItem} />
+        ) : (
+          <ValuesTab item={item} />
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ValuesTab({ item }: { item: Item }) {
+  const callout =
+    item.alignment !== "aligned"
+      ? ALIGNMENT_CALLOUTS[item.alignment]
+      : undefined;
+  const both = item.fileValue && item.dbValue;
+  const diffRows =
+    both !== false && item.fileValue && item.dbValue
+      ? valueDiffRows(item.fileValue, item.dbValue)
+      : null;
+  return (
+    <>
+      {callout && (
+        <ChatCallout testId="alignment-callout" title={callout.title} text={callout.text} />
+      )}
+      {item.fileError && (
+        <div className="callout bad">
+          <b>{item.fileError.code}</b>
+          {item.fileError.message}
         </div>
       )}
-      {item.dbValue && (
-        <div data-testid="db-value-panel">
-          <h3>Valor no banco</h3>
-          <p data-testid="db-value-after">
-            depois: {formatAfter(item.dbValue.after)}
-          </p>
-          <pre>{JSON.stringify(item.dbValue.data, null, 2)}</pre>
+      {both && (
+        <div data-testid="value-diff">
+          <h5>
+            {diffRows && diffRows.length > 0
+              ? `Diferenças (${diffRows.length})`
+              : "Sem diferenças"}
+          </h5>
+          <table className="cmp">
+            <thead>
+              <tr>
+                <th>Campo</th>
+                <th>Arquivo</th>
+                <th>Banco</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(diffRows ?? []).map((row) => (
+                <tr key={row.path} className="diff" data-testid="value-diff-row">
+                  <td>{row.path}</td>
+                  <td>{row.file}</td>
+                  <td>{row.db}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="val-panels">
+        {item.fileValue && (
+          <div data-testid="file-value-panel">
+            <h3>Valor no arquivo</h3>
+            <p data-testid="file-value-after">
+              depois: {formatAfter(item.fileValue.after)}
+            </p>
+            <pre>{JSON.stringify(item.fileValue.data, null, 2)}</pre>
+          </div>
+        )}
+        {item.dbValue && (
+          <div data-testid="db-value-panel">
+            <h3>Valor no banco</h3>
+            <p data-testid="db-value-after">
+              depois: {formatAfter(item.dbValue.after)}
+            </p>
+            <pre>{JSON.stringify(item.dbValue.data, null, 2)}</pre>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function ChatCallout({
+  testId,
+  title,
+  text,
+}: {
+  testId: string;
+  title: string;
+  text: string;
+}) {
+  return (
+    <div className="callout warn" data-testid={testId}>
+      <b>{title}</b>
+      {text}
+    </div>
+  );
+}
+
+function ItemSummary({
+  item,
+  allItems,
+  onOpenItem,
+}: {
+  item: Item;
+  allItems: Item[];
+  onOpenItem: (id: string) => void;
+}) {
+  const display = item.fileValue ?? item.dbValue;
+  const data = display?.data ?? {};
+  const after = display?.after ?? [];
+  const beforeIds = allItems
+    .filter((i) => {
+      const a = (i.fileValue ?? i.dbValue)?.after ?? [];
+      return a.includes(item.id);
+    })
+    .map((i) => i.id)
+    .sort();
+
+  const confirmation =
+    item.fileValue?.data.transposition_confirmed_by ??
+    item.dbValue?.data.transposition_confirmed_by;
+
+  const eventRaw = (data.when as Record<string, unknown> | undefined)?.event;
+  const eventLabel =
+    typeof eventRaw === "string"
+      ? eventOptionLabel(eventRaw) !== eventRaw
+        ? eventOptionLabel(eventRaw)
+        : eventRaw
+      : "—";
+
+  const textField =
+    typeof data.how === "string"
+      ? data.how
+      : typeof data.text === "string"
+        ? data.text
+        : null;
+
+  return (
+    <div data-testid="item-summary">
+      {textField !== null && (
+        <div className="prose" data-testid="summary-text">
+          {textField}
+        </div>
+      )}
+      <dl className="facts">
+        {(item.type === "check" || item.type === "native") && (
+          <>
+            <dt>Quando</dt>
+            <dd data-testid="summary-event">{eventRaw ? eventLabel : "—"}</dd>
+            <dt>Bloqueia</dt>
+            <dd data-testid="summary-blocking">
+              {data.blocking === true
+                ? "sim"
+                : data.blocking === false
+                  ? "não"
+                  : "—"}
+            </dd>
+            <dt>Como roda</dt>
+            <dd data-testid="summary-run">
+              {Array.isArray(data.run) && data.run.length > 0 ? (
+                <code>{(data.run as string[]).join(" ")}</code>
+              ) : item.type === "native" ? (
+                "definido pelo omhl"
+              ) : (
+                "check de texto: o agente executa e o humano atesta"
+              )}
+            </dd>
+            {typeof data.timeout_secs === "number" && (
+              <>
+                <dt>Tempo máximo</dt>
+                <dd data-testid="summary-timeout">
+                  {data.timeout_secs} s
+                </dd>
+              </>
+            )}
+          </>
+        )}
+      {item.type === "guideline" && (
+        <>
+          <dt>Tipo</dt>
+          <dd data-testid="summary-kind">
+            {typeof data.kind === "string"
+              ? guidelineKindLabel(data.kind)
+              : "—"}
+          </dd>
+          <dt>Vigência</dt>
+          <dd data-testid="summary-force">
+            {data.force === "in-force"
+              ? "em vigor"
+              : data.force === "retired"
+                ? "retirada"
+                : "—"}
+          </dd>
+          <dt>Transposição</dt>
+          <dd data-testid="summary-transposition">
+            {typeof data.transposition === "string"
+              ? transpositionLabel(data.transposition)
+              : "—"}
+          </dd>
+          <dt>Confirmada por</dt>
+          <dd data-testid="summary-confirmation">
+            {confirmationText(confirmation)}
+          </dd>
+        </>
+      )}
+      {item.type === "workflow" && (
+        <>
+          <dt>Situação</dt>
+          <dd data-testid="summary-workflow-status">
+            {item.workflowStatus?.status === "ok"
+              ? "válido"
+              : item.workflowStatus?.status === "missing"
+                ? "ausente"
+                : item.workflowStatus?.status === "invalid"
+                  ? `inválido: ${item.workflowStatus.error ?? ""}`
+                  : "—"}
+          </dd>
+        </>
+      )}
+      </dl>
+      {(item.type === "check" || item.type === "native") && (
+        <div className="sec">
+          <h5>Ordem</h5>
+          <div className="depline">
+            <span className="k">roda depois de</span>
+            <span data-testid="summary-after">
+              {after.length > 0 ? (
+                <AfterButtons ids={after} onOpenItem={onOpenItem} />
+              ) : (
+                "—"
+              )}
+            </span>
+          </div>
+          <div className="depline ord-after">
+            <span className="k">antes de</span>
+            <span data-testid="summary-before">
+              {beforeIds.length > 0 ? (
+                <AfterButtons ids={beforeIds} onOpenItem={onOpenItem} />
+              ) : (
+                "—"
+              )}
+            </span>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function TimelineView({ data }: { data: unknown }) {
+function AfterButtons({
+  ids,
+  onOpenItem,
+}: {
+  ids: string[];
+  onOpenItem: (id: string) => void;
+}) {
+  return (
+    <span className="depline">
+      {ids.map((id) => (
+        <button
+          key={id}
+          type="button"
+          className="link"
+          onClick={() => onOpenItem(id)}
+        >
+          {id}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+function formatTimelineDate(iso: string): string {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? iso : new Date(t).toLocaleString("pt-BR");
+}
+
+function formatTimelineDiffValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "—";
+    return value.map((v) => formatTimelineDiffValue(v)).join(" ");
+  }
+  if (typeof value === "string") {
+    const labeled = timelineEnumLabel(value);
+    return labeled.startsWith('"') && labeled.endsWith('"') ? value : labeled;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return timelineEnumLabel(value);
+}
+
+function timelineAuthorPills(author: TimelineEntry["author"]) {
+  return (
+    <div className="who">
+      <span className="pill">{author.agent}</span>
+      {author.model ? <span>{author.model}</span> : null}
+      <span className="via">via {author.client}</span>
+    </div>
+  );
+}
+
+function TimelineView({
+  data,
+  onOpenItem,
+}: {
+  data: unknown;
+  onOpenItem: (id: string) => void;
+}) {
   if (!data) {
     return null;
   }
@@ -604,6 +1826,32 @@ function TimelineView({ data }: { data: unknown }) {
     entries?: TimelineEntry[];
     afterChanges?: AfterChange[];
   };
+  type Row =
+    | { kind: "entry"; seq: number; entry: TimelineEntry }
+    | { kind: "after"; seq: number; change: AfterChange };
+  const rows: Row[] = [
+    ...(d.entries ?? []).map((entry) => ({
+      kind: "entry" as const,
+      seq: entry.seq,
+      entry,
+    })),
+    ...(d.afterChanges ?? []).map((change) => ({
+      kind: "after" as const,
+      seq: change.seq,
+      change,
+    })),
+  ].sort((a, b) => b.seq - a.seq);
+
+  const afterSummary = (d.afterChanges ?? [])
+    .map((c) => {
+      const verb =
+        c.kind === "added"
+          ? "passa a rodar depois de"
+          : "deixa de rodar depois de";
+      return `${timelineEnumLabel(c.kind)} ${c.to} (${verb})`;
+    })
+    .join("; ");
+
   return (
     <div data-testid="timeline-panel">
       {d.retired && (
@@ -612,30 +1860,89 @@ function TimelineView({ data }: { data: unknown }) {
           supersededBy={d.supersededBy ?? []}
         />
       )}
-      {(d.entries ?? []).map((e) => (
-        <div key={e.seq} data-testid={`timeline-entry-${e.seq}`}>
-          <div>
-            {e.at} — {e.author.agent} ({timelineEnumLabel(e.kind)})
-          </div>
-          <ul>
-            {e.diff.map((diff) => (
-              <li key={`${e.seq}-${diff.path}`}>
-                {diff.path}: {timelineDiffOpLabel(diff.op)}{" "}
-                {timelineEnumLabel(diff.before)} →{" "}
-                {timelineEnumLabel(diff.after)}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      <div data-testid="timeline-after-changes">
-        {JSON.stringify(
-          (d.afterChanges ?? []).map((c) => ({
-            ...c,
-            kind: timelineEnumLabel(c.kind),
-          })),
+      {(() => {
+        const n = (d.entries ?? []).length;
+        const m = (d.afterChanges ?? []).length;
+        let line = `${n} registro${n === 1 ? "" : "s"}`;
+        if (m > 0) line += ` · ${m} na relação after`;
+        return <h5 className="tl-head">{line}</h5>;
+      })()}
+      <div className="tl">
+        {rows.map((row) =>
+          row.kind === "entry" ? (
+            <TimelineEntryRow
+              key={`e-${row.entry.seq}`}
+              entry={row.entry}
+            />
+          ) : (
+            <div
+              key={`a-${row.change.seq}-${row.change.to}`}
+              className={`ev ${row.change.kind === "added" ? "added" : "retirement"}`}
+            >
+              <div className="h">
+                <b>after {timelineEnumLabel(row.change.kind)}</b>
+                <span className="when">
+                  #{row.change.seq} · {formatTimelineDate(row.change.at)}
+                </span>
+              </div>
+              {timelineAuthorPills(row.change.author)}
+              <div className="after-line">
+                {row.change.kind === "added"
+                  ? "passa a rodar depois de"
+                  : "deixa de rodar depois de"}{" "}
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => onOpenItem(row.change.to)}
+                >
+                  {row.change.to}
+                </button>
+              </div>
+            </div>
+          ),
         )}
       </div>
+      <div data-testid="timeline-after-changes" hidden>
+        {afterSummary || "—"}
+      </div>
+    </div>
+  );
+}
+
+function TimelineEntryRow({ entry }: { entry: TimelineEntry }) {
+  return (
+    <div
+      className={`ev ${entry.kind}`}
+      data-testid={`timeline-entry-${entry.seq}`}
+    >
+      <div className="h">
+        <b>{timelineEnumLabel(entry.kind)}</b>
+        <span className="when">
+          #{entry.seq} · {formatTimelineDate(entry.at)}
+        </span>
+      </div>
+      {timelineAuthorPills(entry.author)}
+      {entry.diff.length > 0 && (
+        <ul className="diffs">
+          {entry.diff.map((diff) => (
+            <li key={`${entry.seq}-${diff.path}`}>
+              <span className="p">
+                {diff.path}{" "}
+                <span className="op">{timelineDiffOpLabel(diff.op)}</span>
+              </span>
+              <span className="v">
+                {diff.op !== "add" && (
+                  <span className="del">{formatTimelineDiffValue(diff.before)}</span>
+                )}
+                {diff.op === "replace" ? " → " : ""}
+                {diff.op !== "remove" && (
+                  <span className="ins">{formatTimelineDiffValue(diff.after)}</span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -653,6 +1960,127 @@ function TimelineRetirementMeta({
       {supersededBy.length > 0 && (
         <span> Substituída por: {supersededBy.join(", ")}</span>
       )}
+    </div>
+  );
+}
+
+function AgentHeader({
+  collapsed,
+  onClose,
+  onToggleCollapse,
+}: {
+  collapsed: boolean;
+  onClose: () => void;
+  onToggleCollapse: () => void;
+}) {
+  return (
+    <div
+      className="ahead"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <div className="av">AI</div>
+      <div className="agent-titles">
+        <b>Agente</b>
+        <small>opera esta mesma tela, só leitura</small>
+      </div>
+      <span className="spacer" />
+      <button
+        type="button"
+        className="iconbtn agent-collapse"
+        data-testid="agent-collapse"
+        aria-label={collapsed ? "Expandir agente" : "Recolher agente"}
+        title={collapsed ? "Expandir agente" : "Recolher agente"}
+        onClick={onToggleCollapse}
+      >
+        {collapsed ? "‹" : "›"}
+      </button>
+      <button
+        type="button"
+        className="agent-close"
+        data-testid="agent-close"
+        onClick={onClose}
+      >
+        Fechar
+      </button>
+    </div>
+  );
+}
+
+function AgentChannels() {
+  return (
+    <div className="channels">
+      Mesmo estado por <span className="pill">REST</span>
+      <span className="pill">MCP /mcp</span>
+      <span className="pill">AG-UI</span>
+    </div>
+  );
+}
+
+function AgentWelcome() {
+  return (
+    <div className="msg bot" data-testid="agent-welcome">
+      {AGENT_WELCOME_TEXT}
+    </div>
+  );
+}
+
+function AgentSuggestions({
+  setAgentInput,
+}: {
+  setAgentInput: (v: string) => void;
+}) {
+  const suggestions = [
+    "O que está desalinhado?",
+    "Quais checks bloqueiam o push?",
+    "Mostre a linha do tempo do item aberto",
+  ];
+  return (
+    <SuggestWrap>
+      {suggestions.map((s) => (
+        <button
+          key={s}
+          type="button"
+          data-testid="agent-suggestion"
+          onClick={() => setAgentInput(s)}
+        >
+          {s}
+        </button>
+      ))}
+    </SuggestWrap>
+  );
+}
+
+function SuggestWrap({ children }: { children: ReactNode }) {
+  return <div className="suggest">{children}</div>;
+}
+
+function AgentCompose({
+  agentInput,
+  setAgentInput,
+  agentInputRef,
+  sendAgent,
+}: {
+  agentInput: string;
+  setAgentInput: (v: string) => void;
+  agentInputRef: RefObject<HTMLInputElement | null>;
+  sendAgent: () => void;
+}) {
+  return (
+    <div className="compose">
+      <input
+        ref={agentInputRef}
+        data-testid="agent-input"
+        placeholder="Pergunte sobre o projeto…"
+        value={agentInput}
+        onChange={(e) => setAgentInput(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void sendAgent();
+        }}
+      />
+      <button type="button" data-testid="agent-send" onClick={() => void sendAgent()}>
+        Enviar
+      </button>
     </div>
   );
 }
