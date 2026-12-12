@@ -146,7 +146,7 @@ export function resolveLlmProviderModel():
     return {
       ok: true,
       provider: "anthropic",
-      model: process.env.PANEL_LLM_MODEL?.trim() || "claude-sonnet-5-5",
+      model: process.env.PANEL_LLM_MODEL?.trim() || "claude-haiku-5-5",
     };
   }
   return { ok: true, provider: "scripted", model: "scripted" };

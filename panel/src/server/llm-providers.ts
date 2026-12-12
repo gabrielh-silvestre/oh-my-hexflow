@@ -4,6 +4,7 @@ import type { AppContext } from "./app-context.ts";
 import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
 import { CATALOG_TOOLS } from "./mcp-tools.ts";
 import { snapshotEnvelope } from "./app-context.ts";
+import { buildEmbeddedAgentSystemPrompt } from "./embedded-agent-prompt.ts";
 
 export type AguiEmit = (event: Record<string, unknown>) => void;
 
@@ -90,6 +91,7 @@ export async function runAnthropicAgent(
   emit: AguiEmit,
 ): Promise<number> {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const system = buildEmbeddedAgentSystemPrompt(ctx);
   const userText =
     body.messages?.filter((m) => m.role === "user").at(-1)?.content ?? "";
   let messages: Anthropic.Messages.MessageParam[] = [
@@ -101,6 +103,7 @@ export async function runAnthropicAgent(
     const response = await client.messages.create({
       model,
       max_tokens: 4096,
+      system,
       messages,
       tools: anthropicTools(),
     });
@@ -153,12 +156,15 @@ export async function runOpenaiAgent(
   emit: AguiEmit,
 ): Promise<number> {
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = (
-    body.messages ?? []
-  ).map((m) => ({
-    role: m.role as "user" | "assistant" | "system",
-    content: m.content,
-  }));
+  const system = buildEmbeddedAgentSystemPrompt(ctx);
+  const history = (body.messages ?? []).filter((m) => m.role !== "system");
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: "system", content: system },
+    ...history.map((m) => ({
+      role: m.role as "user" | "assistant",
+      content: m.content,
+    })),
+  ];
 
   let toolCount = 0;
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {

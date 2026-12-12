@@ -71,7 +71,7 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
   - `OMHL_BIN` (`CMP-003`, `part-01.md:48`): executable path/name for `omhl` CLI (defaults to `"omhl"` on `PATH`). `OMHL_BIN` is spawned directly (no shell) with the argv of `part-01.md:51-53`, so a stub script can record its argv.
   - `TMPDIR` (`CMP-003`, `part-01.md:49`): respected via `os.tmpdir()`. `[choice]` If the `fs.mkdtemp` result is not outside `projectRoot`, `path.dirname(effectiveDbPath)` and the OMHL data root, production removes that empty directory, spawns no `omhl` and reports `db-copy-failed` (`part-01.md:57`). Black-box mechanism for `CA-002(d)`: start the server with `TMPDIR=<projectRoot>/.tmp-inside` (writable, so `tsx` still runs).
   - `PANEL_LLM_PROVIDER` (`CMP-011`, `part-02.md:66`): `"anthropic"` (default) | `"openai"` | `"scripted"`.
-  - `PANEL_LLM_MODEL` (`CMP-011`, `part-02.md:67-68`): optional for `"anthropic"` (default `"claude-sonnet-5-5"`), required non-empty for `"openai"`.
+  - `PANEL_LLM_MODEL` (`CMP-011`, `part-02.md:67-68`): optional for `"anthropic"` (default `"claude-haiku-5-5"`), required non-empty for `"openai"`.
   - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` (`CMP-011`, `part-02.md:67-68`).
   - `PANEL_LLM_SCRIPT` (`CMP-011`, `part-02.md:69`): path to JSON script file when `PANEL_LLM_PROVIDER=scripted`.
   - `SQLITE_BUSY` testing (`CA-004`, `part-01.md:92`): tests hold `PRAGMA locking_mode = EXCLUSIVE` with an active write on a second SQLite connection; no test-only env hook exists; the trigger is `GET /api/state` (see Refresh trigger).
