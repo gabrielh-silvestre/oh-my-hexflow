@@ -10,6 +10,8 @@ import { flushActionBroadcast } from "./dispatcher.ts";
 import { CATALOG_TOOLS } from "./mcp-tools.ts";
 import type { PanelWindow } from "./window-registry.ts";
 import { buildEmbeddedAgentSystemPrompt } from "./embedded-agent-prompt.ts";
+import fs from "node:fs";
+import { validateLlmScript } from "./llm-script.ts";
 
 export type AguiEmit = (event: Record<string, unknown>) => void;
 
@@ -214,6 +216,60 @@ export async function runAnthropicAgent(
     snapshot: addressedSnapshotEnvelope(win),
   });
   return toolCount;
+}
+
+export function summaryLlmModel(): string {
+  return (
+    process.env.PANEL_SUMMARY_MODEL?.trim() ||
+    process.env.PANEL_LLM_MODEL?.trim() ||
+    "claude-haiku-5-5"
+  );
+}
+
+export async function generateItemSummaryText(
+  sourceText: string,
+  itemLabel: string,
+): Promise<string> {
+  const model = summaryLlmModel();
+  const provider = process.env.PANEL_LLM_PROVIDER ?? "anthropic";
+  const prompt = [
+    "Resuma e traduza para pt-BR o texto de configuração abaixo.",
+    "Use linguagem clara para o dono do projeto; não invente regras novas.",
+    `Item: ${itemLabel}`,
+    "",
+    sourceText,
+  ].join("\n");
+
+  if (provider === "scripted") {
+    const scriptPath = process.env.PANEL_LLM_SCRIPT;
+    if (!scriptPath || !fs.existsSync(scriptPath)) {
+      throw new Error("Invalid or missing PANEL_LLM_SCRIPT");
+    }
+    const parsed = JSON.parse(fs.readFileSync(scriptPath, "utf8")) as unknown;
+    const validated = validateLlmScript(parsed);
+    if (!validated.ok) {
+      throw new Error(validated.message);
+    }
+    return validated.script.text.trim();
+  }
+
+  if (provider === "openai") {
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    const completion = await client.chat.completions.create({
+      model,
+      messages: [{ role: "user", content: prompt }],
+    });
+    return completion.choices[0]?.message?.content?.trim() ?? "";
+  }
+
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const response = await client.messages.create({
+    model,
+    max_tokens: 1024,
+    messages: [{ role: "user", content: prompt }],
+  });
+  const block = response.content.find((b) => b.type === "text");
+  return block && block.type === "text" ? block.text.trim() : "";
 }
 
 export async function runOpenaiAgent(

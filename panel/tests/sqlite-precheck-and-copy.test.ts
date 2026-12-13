@@ -497,7 +497,7 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
 
 type Extension = { type: string; alignment: string; provenanceUnavailable?: unknown };
 
-const REFRESH_COMMANDS = ["list check", "list guideline", "load --dry-run"];
+const REFRESH_COMMANDS = ["list check", "list guideline", "load --dry-run", "render"];
 
 function extensionsOf(state: JsonResponse): Extension[] {
   return (state.json() as { config: { items: Extension[] } }).config.items.filter(
@@ -547,7 +547,9 @@ function appendDbOnlyCheckRevision(projectDir: string, dbPath: string, how: stri
 }
 
 function commandOf(argv: string[]): string {
-  return argv[0] === "load" ? "load --dry-run" : `list ${argv[argv.indexOf("--type") + 1]}`;
+  if (argv[0] === "load") return "load --dry-run";
+  if (argv[0] === "render") return "render";
+  return `list ${argv[argv.indexOf("--type") + 1]}`;
 }
 
 // A copy of the profile database in a real directory, named through a symlink: the lexical and the real directory differ.

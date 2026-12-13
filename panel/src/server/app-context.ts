@@ -3,6 +3,7 @@ import { DEFAULT_FILTER } from "../../web/src/state/types.ts";
 import type { ResolvedPaths } from "./resolve.ts";
 import { sqlitePrecheck, closeSqlite, type SqliteContext } from "./sqlite.ts";
 import { buildStartupSnapshot } from "./build-config.ts";
+import { enrichServerSnapshotConfig } from "./config-reading.ts";
 import { readTenantMaxSeq } from "./db-read.ts";
 import { cleanupCopy } from "./db-copy.ts";
 import type { RetainedCopy, ServerSnapshot } from "./snapshot.ts";
@@ -121,7 +122,7 @@ export async function createAppContext(
 
   const windowRegistry = createWindowRegistry();
 
-  const publication = await buildStartupSnapshot(
+  const built = await buildStartupSnapshot(
     paths.projectRoot,
     paths.effectiveDbPath,
     paths.omhlDataRoot,
@@ -129,6 +130,10 @@ export async function createAppContext(
     sqliteCtx,
     startupDbStatus,
   );
+  const publication = {
+    ...built,
+    ...(await enrichServerSnapshotConfig(paths.projectRoot, built)),
+  };
 
   let toreDown = false;
   let refreshTail: Promise<void> = Promise.resolve();
@@ -274,7 +279,11 @@ export async function createAppContext(
         }
         let candidate: ServerSnapshot;
         try {
-          candidate = await buildStartupSnapshot(paths.projectRoot, paths.effectiveDbPath, paths.omhlDataRoot, paths.tenant, precheck.ctx, "ok");
+          const built = await buildStartupSnapshot(paths.projectRoot, paths.effectiveDbPath, paths.omhlDataRoot, paths.tenant, precheck.ctx, "ok");
+          candidate = {
+            ...built,
+            ...(await enrichServerSnapshotConfig(paths.projectRoot, built)),
+          };
         } finally {
           closeSqlite(precheck.ctx);
         }

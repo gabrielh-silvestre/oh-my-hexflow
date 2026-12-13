@@ -1,8 +1,47 @@
-export type ConfigReading = Record<string, never>;
+import type { Item, TimelineEntry } from "./types.ts";
+import type { GraphEdge } from "./types-graph.ts";
 
-export type AgentSummary = Record<string, never>;
+export type ConfigReadingFacts = {
+  blocking?: boolean;
+  event?: string | null;
+  timeoutSecs?: number | null;
+  after?: string[];
+};
 
-export type PredictedImpact = Record<string, never>;
+export type ConfigReading = {
+  kindLabel: string;
+  description: string;
+  facts?: ConfigReadingFacts;
+  nativeReason?: string;
+};
+
+export type ConfigItem = Item & {
+  reading: ConfigReading;
+  links: GraphEdge[];
+};
+
+export type AgentSummary = {
+  id: string;
+  sourceVersion: string;
+  text: string;
+  generatedAt: string;
+};
+
+export type ImpactEffectScope = "rule-count" | "defined-effect" | "undetermined";
+
+export type ImpactEffect = {
+  scope: ImpactEffectScope;
+  path: string;
+  rule?: string;
+  ids?: string[];
+  count?: number;
+  detail?: string;
+};
+
+export type PredictedImpact = {
+  effects: ImpactEffect[];
+  openWorkItems: "undetermined";
+};
 
 export type LooseningBranch =
   | "non-loosening"
@@ -11,8 +50,24 @@ export type LooseningBranch =
   | "gate-key-loosening"
   | "unclassifiable";
 
-export type LooseningClassification = Record<string, never>;
+export type LooseningConfirmationKind = "check-id" | "gate-key";
 
-export type ChangeRequestFilePreview = Record<string, never>;
+export type LooseningClassification = {
+  branch: LooseningBranch;
+  runEnabled: boolean;
+  requiresOwnerOverride: boolean;
+  confirmationKind?: LooseningConfirmationKind;
+  expectedConfirmation?: string;
+  affectedIds?: string[];
+  note?: string;
+};
+
+export type ChangeRequestFilePreview = {
+  file: string;
+  baseHash: string;
+  diff: TimelineEntry["diff"];
+  newHash: string;
+  newContent: string;
+};
 
 export type ChangeRequestEvent = Record<string, never>;

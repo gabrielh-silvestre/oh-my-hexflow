@@ -104,6 +104,13 @@ function adoptedItems(runtime: PanelRuntime) {
   return runtime.snapshot?.adoptedConfig.items ?? runtime.fullConfig.items;
 }
 
+export function findItemInAdoptedSnapshot(
+  runtime: PanelRuntime,
+  id: string,
+) {
+  return adoptedItems(runtime).find((i) => i.id === id);
+}
+
 function itemInAdoptedSnapshot(runtime: PanelRuntime, id: string) {
   return adoptedItems(runtime).some((i) => i.id === id);
 }
@@ -132,7 +139,7 @@ function notInSnapshotRefusal(
   };
 }
 
-async function notInSnapshotIfMissing(
+export async function refuseNotInSnapshot(
   runtime: PanelRuntime,
   id: string,
 ): Promise<ActionResult | null> {
@@ -306,7 +313,7 @@ async function planOpenItem(
   if (typeof id !== "string" || !id) {
     return { ok: false, error: invalidInput("open_item requires id", { id }) };
   }
-  const refusal = await notInSnapshotIfMissing(runtime, id);
+  const refusal = await refuseNotInSnapshot(runtime, id);
   if (refusal) {
     return { ok: false, error: refusal };
   }
@@ -342,7 +349,7 @@ async function planOpenTimeline(
   const inDb = historyCtx ? nodeExistsInDb(historyCtx, id) : false;
 
   if (scoped && !runtime.snapshot?.retainedCopy) {
-    const refusal = await notInSnapshotIfMissing(runtime, id);
+    const refusal = await refuseNotInSnapshot(runtime, id);
     if (refusal) {
       return { ok: false, error: refusal };
     }
@@ -410,7 +417,7 @@ async function planHighlight(
     };
   }
   for (const id of ids as string[]) {
-    const refusal = await notInSnapshotIfMissing(runtime, id);
+    const refusal = await refuseNotInSnapshot(runtime, id);
     if (refusal) {
       return { ok: false, error: refusal };
     }
