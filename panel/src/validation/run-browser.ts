@@ -46,7 +46,7 @@ const testId = (page: Page, id: string): Locator => page.getByTestId(id);
 const suggestionChips = (page: Page): Locator =>
   testId(page, "agent-sidebar")
     .locator(
-      'button:not([data-testid="agent-new-chat"]):not([data-testid="agent-send"]):not([data-testid="agent-close"])',
+      'button:not([data-testid="agent-new-chat"]):not([data-testid="agent-send"]):not([data-testid="agent-close"]):not([data-testid="agent-collapse"])',
     )
     .filter({ hasNotText: /^[›‹]$/ });
 
@@ -783,7 +783,7 @@ const flows = [
   },
   {
     ca: "narrow-screen overlays",
-    name: "should open and close detail and agent overlays on narrow 390x844 viewport",
+    name: "should open and close detail overlay and show non-overlapping footer agent bar on 390x844 viewport",
     run: async ({ page, baseUrl }: Context) => {
       const browser = page.context().browser();
       assert.ok(browser, "expected browser instance for narrow-screen context");
@@ -804,20 +804,32 @@ const flows = [
 
         await expectGone(testId(narrowPage, "detail-close"));
         await expectRendered(testId(narrowPage, "item-list"));
-        await expectGone(testId(narrowPage, "agent-input"));
-
-        await testId(narrowPage, "agent-fab").click();
-
+        await expectNotRendered(testId(narrowPage, "agent-fab"));
+        await expectRendered(testId(narrowPage, "agent-sidebar"));
         await expectRendered(testId(narrowPage, "agent-input"));
+        await expectRendered(testId(narrowPage, "agent-send"));
         await eventually(
           () => testId(narrowPage, "agent-input").isVisible(),
           Boolean,
-          "expected agent-input to become visible",
+          "expected agent-input to be visible in footer bar",
+        );
+        await eventually(
+          () => testId(narrowPage, "agent-send").isVisible(),
+          Boolean,
+          "expected agent-send to be visible in footer bar",
         );
 
-        await testId(narrowPage, "agent-close").click();
-
-        await expectGone(testId(narrowPage, "agent-input"));
+        const rows = testId(narrowPage, "item-list").locator('[data-testid^="item-row-"]');
+        const lastRow = rows.last();
+        await lastRow.scrollIntoViewIfNeeded();
+        const lastRowBox = await lastRow.boundingBox();
+        const sidebarBox = await testId(narrowPage, "agent-sidebar").boundingBox();
+        assert.ok(lastRowBox, "expected last item row bounding box");
+        assert.ok(sidebarBox, "expected agent-sidebar bounding box");
+        assert.ok(
+          lastRowBox.y + lastRowBox.height <= sidebarBox.y + 1,
+          `expected last item row (bottom ${lastRowBox.y + lastRowBox.height}) not to overlap agent-sidebar (top ${sidebarBox.y})`,
+        );
       } finally {
         await narrowContext.close();
       }
@@ -1119,6 +1131,7 @@ const flows = [
     name: "should hide suggestion chips after first message and send chip text on click",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await testId(page, "agent-collapse").click();
       await expectRendered(suggestionChips(page).first());
 
       type AguiBody = { messages: Array<{ role: string; content: string }> };
@@ -1317,6 +1330,44 @@ const flows = [
         async () => await rows.count(),
         (count) => count === fullCount,
         "full item list restored after clicking Limpar filtros",
+      );
+    },
+  },
+  {
+    ca: "empty list explanation and reset",
+    name: "should explain why no items match and restore item-list via empty-filter-reset",
+    run: async ({ page, port, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await resetFilters(page, port);
+      const windowId = await pageWindowId(page);
+      const initial = (await getState(port, { windowId })).json() as { config: { items: unknown[] } };
+      const fullCount = initial.config.items.length;
+      const rows = testId(page, "item-list").locator('[data-testid^="item-row-"]');
+      await eventually(async () => await rows.count(), (count) => count === fullCount, "full item list rendered");
+
+      await testId(page, "filter-search").fill("xyz-no-match");
+
+      const emptyState = testId(page, "empty-state");
+      await expectRendered(emptyState);
+      await eventually(
+        () => emptyState.isVisible(),
+        Boolean,
+        "expected empty-state to be visible",
+      );
+      await expectContains(emptyState, "xyz-no-match");
+
+      const emptyReset = testId(page, "empty-filter-reset");
+      await expectRendered(emptyReset);
+      await expectText(emptyReset, "Limpar filtros");
+
+      await emptyReset.click();
+
+      await expectNotRendered(emptyState);
+      await expectRendered(testId(page, "item-list"));
+      await eventually(
+        async () => await rows.count(),
+        (count) => count === fullCount,
+        "full item list restored after clicking empty-filter-reset",
       );
     },
   },

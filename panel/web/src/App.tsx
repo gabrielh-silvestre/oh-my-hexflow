@@ -45,9 +45,13 @@ import {
   detailTypeLabel,
   eventLaneTitle,
   eventOptionLabel,
+  filterAlignmentLabel,
   filterAlignmentOptionLabel,
+  filterGuidelineKindLabel,
   filterGuidelineKindOptionLabel,
+  filterOriginLabel,
   filterOriginOptionLabel,
+  filterTypeLabel,
   filterTypeSegmentLabel,
   guidelineKindLabel,
   originLabel,
@@ -196,6 +200,47 @@ function filtersMatchDefault(filter: PanelFilter): boolean {
   );
 }
 
+function filterOnlyMisalignedView(filter: PanelFilter): boolean {
+  return (
+    filter.alignment === "misaligned" &&
+    filter.type === DEFAULT_FILTER.type &&
+    filter.origin === DEFAULT_FILTER.origin &&
+    filter.search === DEFAULT_FILTER.search &&
+    !filter.blockingOnly &&
+    filter.event === DEFAULT_FILTER.event &&
+    filter.guidelineKind === DEFAULT_FILTER.guidelineKind
+  );
+}
+
+function emptyFilterExplanation(filter: PanelFilter): string {
+  if (filtersMatchDefault(filter)) {
+    return "Nenhum item neste tenant.";
+  }
+  const parts: string[] = [];
+  if (filter.search.trim()) {
+    parts.push(`busca «${filter.search.trim()}»`);
+  }
+  if (filter.type !== DEFAULT_FILTER.type) {
+    parts.push(`tipo ${filterTypeLabel(filter.type)}`);
+  }
+  if (filter.origin !== DEFAULT_FILTER.origin) {
+    parts.push(`origem ${filterOriginLabel(filter.origin)}`);
+  }
+  if (filter.alignment !== DEFAULT_FILTER.alignment) {
+    parts.push(`alinhamento ${filterAlignmentLabel(filter.alignment)}`);
+  }
+  if (filter.blockingOnly) {
+    parts.push("somente bloqueantes");
+  }
+  if (filter.event) {
+    parts.push(`evento ${eventOptionLabel(filter.event)}`);
+  }
+  if (filter.guidelineKind) {
+    parts.push(`diretriz ${filterGuidelineKindLabel(filter.guidelineKind)}`);
+  }
+  return `Nenhum item corresponde a: ${parts.join(", ")}.`;
+}
+
 function isMisaligned(item: Item): boolean {
   return item.alignment !== "aligned";
 }
@@ -230,7 +275,7 @@ export function App() {
   const [mobileSheet, setMobileSheet] = useState<"detail" | "agent" | null>(
     null,
   );
-  const [agentCollapsed, setAgentCollapsed] = useState(false);
+  const [agentCollapsed, setAgentCollapsed] = useState(true);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
@@ -946,6 +991,7 @@ export function App() {
       : null;
 
   const sendAgent = () => {
+    setAgentCollapsed(false);
     enqueueAgentSend(agentInput);
   };
 
@@ -955,11 +1001,9 @@ export function App() {
     !agentPostScheduled &&
     agentUserMessageCount(agentMessages) <= lastPostUserCountRef.current;
 
-  const emptyMisaligned =
-    state.filter.alignment === "misaligned" &&
-    config.items.length === 0;
-  const emptyDefault =
-    state.filter.alignment !== "misaligned" && config.items.length === 0;
+  const listEmpty = config.items.length === 0;
+  const emptyMisaligned = listEmpty && filterOnlyMisalignedView(state.filter);
+  const emptyDefault = listEmpty && !emptyMisaligned;
 
   const navTabSelected = eventsView
     ? "events"
@@ -1079,7 +1123,6 @@ export function App() {
             data-testid="nav-tab-agent"
             onClick={() => {
               setAgentCollapsed(false);
-              setMobileSheet("agent");
               queueMicrotask(() => agentInputRef.current?.focus());
             }}
           >
@@ -1193,10 +1236,8 @@ export function App() {
         onMisaligned={onMisaligned}
       />
 
-      <div
-        className={`body${agentCollapsed ? " agent-closed" : ""}`}
-        data-sheet={mobileSheet ?? ""}
-      >
+      <div className="shell">
+      <div className="body" data-sheet={mobileSheet ?? ""}>
         <main className="col main">
           <Filters
             filter={state.filter}
@@ -1211,7 +1252,17 @@ export function App() {
             )}
             {emptyDefault && (
               <div data-testid="empty-state" className="empty">
-                Nenhum item encontrado para o filtro atual.
+                <p>{emptyFilterExplanation(state.filter)}</p>
+                {showFilterReset && (
+                  <button
+                    type="button"
+                    className="chip-reset"
+                    data-testid="empty-filter-reset"
+                    onClick={() => onFilterChange({ ...DEFAULT_FILTER })}
+                  >
+                    Limpar filtros
+                  </button>
+                )}
               </div>
             )}
             {eventsView ? (
@@ -1276,111 +1327,93 @@ export function App() {
             linha do tempo.
           </section>
         )}
-
-        <aside
-          className={`agent col${agentCollapsed ? " agent-rail" : ""}`}
-          data-testid="agent-sidebar"
-          onClick={
-            agentCollapsed
-              ? () => {
-                  setAgentCollapsed(false);
-                  queueMicrotask(() => agentInputRef.current?.focus());
-                }
-              : undefined
-          }
-          onKeyDown={
-            agentCollapsed
-              ? (e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    setAgentCollapsed(false);
-                    queueMicrotask(() => agentInputRef.current?.focus());
-                  }
-                }
-              : undefined
-          }
-          role={agentCollapsed ? "button" : undefined}
-          tabIndex={agentCollapsed ? 0 : undefined}
-        >
-          <AgentHeader
-            collapsed={agentCollapsed}
-            onClose={() => setMobileSheet(null)}
-            onToggleCollapse={() => setAgentCollapsed((c) => !c)}
-            onNewChat={resetAgentChat}
-            newChatDisabled={agentNewChatDisabled}
-          />
-          <AgentChannels />
-          <div
-            className="msgs"
-            data-testid="agent-messages"
-            ref={agentMsgsRef}
-          >
-            <AgentWelcome />
-            {agentMessages.map((m, i) => {
-              if (m.kind === "tool") {
-                return (
-                  <div
-                    key={`${m.toolCallId}-${i}`}
-                    className="agent-tool-note"
-                    data-testid="agent-tool-note"
-                  >
-                    {m.text}
-                  </div>
-                );
-              }
-              const isUser = m.kind === "user";
-              const isAssistant =
-                m.kind === "assistant" || m.kind === "error";
-              return (
-                <div
-                  key={i}
-                  className={`msg ${isUser ? "user" : "bot"}`}
-                  data-testid={
-                    isUser
-                      ? "agent-message-user"
-                      : "agent-message-assistant"
-                  }
-                >
-                  {isAssistant ? (
-                    <AgentMarkdown text={m.text} />
-                  ) : (
-                    m.text
-                  )}
-                </div>
-              );
-            })}
-            {agentThinking && (
-              <div
-                className="agent-thinking"
-                data-testid="agent-thinking"
-              >
-                Pensando
-              </div>
-            )}
-          </div>
-          {agentMessages.length === 0 && (
-            <AgentSuggestions onSend={enqueueAgentSend} />
-          )}
-          <AgentCompose
-            agentInput={agentInput}
-            setAgentInput={setAgentInput}
-            agentInputRef={agentInputRef}
-            sendAgent={sendAgent}
-          />
-        </aside>
       </div>
 
-      <button
-        type="button"
-        className="fab"
-        data-testid="agent-fab"
-        onClick={() => {
-          setMobileSheet("agent");
-          agentInputRef.current?.focus();
-        }}
-      >
-        <span className="fab-ai">AI</span>
-        Agente
-      </button>
+        <aside
+          className={`agent${agentCollapsed ? " agent-collapsed" : ""}`}
+          data-testid="agent-sidebar"
+        >
+          <div className="agent-drawer">
+            <AgentHeader
+              collapsed={agentCollapsed}
+              onClose={() => setMobileSheet(null)}
+              onNewChat={resetAgentChat}
+              newChatDisabled={agentNewChatDisabled}
+            />
+            <AgentChannels />
+            <div
+              className="msgs"
+              data-testid="agent-messages"
+              ref={agentMsgsRef}
+            >
+              <AgentWelcome />
+              {agentMessages.map((m, i) => {
+                if (m.kind === "tool") {
+                  return (
+                    <div
+                      key={`${m.toolCallId}-${i}`}
+                      className="agent-tool-note"
+                      data-testid="agent-tool-note"
+                    >
+                      {m.text}
+                    </div>
+                  );
+                }
+                const isUser = m.kind === "user";
+                const isAssistant =
+                  m.kind === "assistant" || m.kind === "error";
+                return (
+                  <div
+                    key={i}
+                    className={`msg ${isUser ? "user" : "bot"}`}
+                    data-testid={
+                      isUser
+                        ? "agent-message-user"
+                        : "agent-message-assistant"
+                    }
+                  >
+                    {isAssistant ? (
+                      <AgentMarkdown text={m.text} />
+                    ) : (
+                      m.text
+                    )}
+                  </div>
+                );
+              })}
+              {agentThinking && (
+                <div
+                  className="agent-thinking"
+                  data-testid="agent-thinking"
+                >
+                  Pensando
+                </div>
+              )}
+            </div>
+            {agentMessages.length === 0 && (
+              <AgentSuggestions onSend={enqueueAgentSend} />
+            )}
+          </div>
+          <div className="agent-bottom-bar">
+            <span className="agent-bottom-label">Agente</span>
+            <AgentCompose
+              agentInput={agentInput}
+              setAgentInput={setAgentInput}
+              agentInputRef={agentInputRef}
+              sendAgent={sendAgent}
+            />
+            <button
+              type="button"
+              className="iconbtn agent-collapse"
+              data-testid="agent-collapse"
+              aria-label={agentCollapsed ? "Expandir agente" : "Recolher agente"}
+              title={agentCollapsed ? "Expandir agente" : "Recolher agente"}
+              onClick={() => setAgentCollapsed((c) => !c)}
+            >
+              {agentCollapsed ? "▲" : "▼"}
+            </button>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
@@ -2563,24 +2596,18 @@ function TimelineRetirementMeta({
 }
 
 function AgentHeader({
-  collapsed,
+  collapsed: _collapsed,
   onClose,
-  onToggleCollapse,
   onNewChat,
   newChatDisabled,
 }: {
   collapsed: boolean;
   onClose: () => void;
-  onToggleCollapse: () => void;
   onNewChat: () => void;
   newChatDisabled: boolean;
 }) {
   return (
-    <div
-      className="ahead"
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
+    <div className="ahead">
       <div className="av">AI</div>
       <div className="agent-titles">
         <b>Agente</b>
@@ -2597,16 +2624,6 @@ function AgentHeader({
         Nova conversa
       </button>
       <span className="spacer" />
-      <button
-        type="button"
-        className="iconbtn agent-collapse"
-        data-testid="agent-collapse"
-        aria-label={collapsed ? "Expandir agente" : "Recolher agente"}
-        title={collapsed ? "Expandir agente" : "Recolher agente"}
-        onClick={onToggleCollapse}
-      >
-        {collapsed ? "‹" : "›"}
-      </button>
       <button
         type="button"
         className="agent-close"
@@ -2839,7 +2856,7 @@ function AgentCompose({
       <textarea
         ref={bindInputRef}
         data-testid="agent-input"
-        placeholder="Pergunte sobre o projeto…"
+        placeholder="Pergunte ao agente"
         rows={1}
         value={agentInput}
         onChange={(e) => {
