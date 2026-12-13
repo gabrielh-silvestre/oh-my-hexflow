@@ -1285,6 +1285,41 @@ const flows = [
       await expectText(eventSelect.locator("option:checked"), "Qualquer evento");
     },
   },
+  {
+    ca: "filter reset",
+    name: "should reset all filters and restore full list when clicking Limpar filtros",
+    run: async ({ page, port, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await resetFilters(page, port);
+      const windowId = await pageWindowId(page);
+      const initial = (await getState(port, { windowId })).json() as { config: { items: unknown[] } };
+      const fullCount = initial.config.items.length;
+      const rows = testId(page, "item-list").locator('[data-testid^="item-row-"]');
+      await eventually(async () => await rows.count(), (count) => count === fullCount, "full item list rendered");
+
+      await page.getByRole("button", { name: "Diretrizes", exact: true }).click();
+      const guidelineKind = testId(page, "filter-guideline-kind");
+      await expectRendered(guidelineKind);
+      await guidelineKind.selectOption("business");
+
+      const resetButton = testId(page, "filter-reset");
+      await expectRendered(resetButton);
+      await eventually(
+        async () => await rows.count(),
+        (count) => count > 0 && count < fullCount,
+        "filtered guideline business items",
+      );
+
+      await resetButton.click();
+
+      await expectNotRendered(resetButton);
+      await eventually(
+        async () => await rows.count(),
+        (count) => count === fullCount,
+        "full item list restored after clicking Limpar filtros",
+      );
+    },
+  },
 ];
 
 let currentServer: PanelProcess;

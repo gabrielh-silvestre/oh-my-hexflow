@@ -37,6 +37,7 @@ export function validateFilterPatch(
       if (v !== null && typeof v !== "string") {
         return { ok: false, details: { field: k, expected: "enum|null" } };
       }
+      continue;
     }
     const enumSet = FILTER_ENUMS[k];
     if (enumSet && (typeof v !== "string" || !enumSet.has(v))) {
