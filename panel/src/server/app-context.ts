@@ -62,6 +62,15 @@ export type PendingWire = {
   pendingRecords: number | null;
 };
 
+const GRAPH_NAV = Symbol("graphNav");
+
+export function windowGraphNavigation(
+  runtime: PanelRuntime,
+): WindowNavigation | null {
+  const nav = (runtime as Record<symbol, WindowNavigation | undefined>)[GRAPH_NAV];
+  return nav ?? null;
+}
+
 export type AppContext = PanelRuntime & {
   paths: ResolvedPaths;
   effectivePort: number;
@@ -415,8 +424,12 @@ export function windowRuntime(ctx: AppContext, win: PanelWindow): PanelRuntime {
       shownSeq: win.adoptedSnapshot.shownSeq,
       retainedCopy: win.adoptedSnapshot.retainedCopy,
       liveSqlite: ctx.sqliteCtx,
+      graphProjection: win.adoptedSnapshot.graphProjection,
+      citationIndex: win.adoptedSnapshot.citationIndex,
     },
-  };
+    paths: ctx.paths,
+    [GRAPH_NAV]: nav,
+  } as PanelRuntime & { paths: ResolvedPaths; [GRAPH_NAV]: WindowNavigation };
 }
 
 export async function dispatchWindowAction(

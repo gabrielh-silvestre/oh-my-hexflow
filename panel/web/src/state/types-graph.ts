@@ -1,19 +1,104 @@
-export type GraphNode = Record<string, never>;
+export type RecordType =
+  | "work-item"
+  | "premise"
+  | "decision"
+  | "gap"
+  | "divergence"
+  | "pull-request"
+  | "harness-adjustment"
+  | "guideline"
+  | "check"
+  | "native"
+  | "workflow";
 
-export type GraphEdge = Record<string, never>;
+export type Liveness = "live" | "closed" | "abandoned" | "retired";
 
-export type VerificationMark = Record<string, never>;
+export type ColorState = "warn" | "bad" | "info";
 
-export type GraphProjection = Record<string, never>;
+export type GraphNode = {
+  id: string;
+  type: RecordType;
+  workItem: string | null;
+  liveness: Liveness;
+  revisionCount: number | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  lastVerification?: VerificationMark[];
+  dimmed?: boolean;
+  colorState: ColorState;
+};
 
-export type CitationIndex = Record<string, never>;
+export type EdgeKind = "field" | "relation" | "citation";
 
-export type GraphFilter = Record<string, never>;
+export type GraphEdge = {
+  from: string;
+  to: string;
+  kind: EdgeKind;
+  label: string;
+  retired: boolean;
+};
 
-export type ZoomFrame = Record<string, never>;
+export type VerificationMark = {
+  check: string;
+  workItem: string;
+  outcome: "passed" | "failed";
+  at: string;
+};
 
-export type TrailData = Record<string, never>;
+export type GraphFilter = {
+  liveness: Liveness[];
+  types: RecordType[];
+  edgeKinds: EdgeKind[];
+  period: { from: string; to: string } | null;
+  includeRetiredRelations: boolean;
+};
 
-export type RetroSuggestion = Record<string, never>;
+export type GraphProjection = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  verificationMarks: VerificationMark[];
+  defaultFilter: GraphFilter;
+};
 
-export type OccurredImpactEntry = Record<string, never>;
+export type CitationIndex = {
+  edges: GraphEdge[];
+  cacheKey: { tenant: string; maxSeq: number; configIdSetHash: string } | null;
+};
+
+export type ZoomFrame = { kind: "trail" | "revisions"; id: string };
+
+export type RetroSuggestion = {
+  group: string;
+  kind: "guideline" | "check" | "recurring-premise";
+  text: string;
+  source: "report-recurrences" | "embedded-agent";
+};
+
+export type TrailData = {
+  workItem: GraphNode;
+  span: { from: string; to: string };
+  counts: Partial<Record<RecordType, number>>;
+  retro: {
+    divergences: Array<{ kind: string; resolution: string; ids: string[] }>;
+    amendments: {
+      approved: Array<{ divergence: string; name: string }>;
+      pending: unknown[];
+    };
+    noCriterion: Array<{ gap: string; answeredBy: string }>;
+    openGaps: string[];
+  };
+  suggestions: RetroSuggestion[];
+  chronological: Array<{
+    seq: number;
+    at: string;
+    id: string;
+    type: RecordType;
+    event: "created" | "revised";
+  }>;
+  verifications: VerificationMark[];
+};
+
+export type OccurredImpactEntry = {
+  afterSeq: number;
+  items: Array<{ id: string; type: RecordType; via: string }>;
+};

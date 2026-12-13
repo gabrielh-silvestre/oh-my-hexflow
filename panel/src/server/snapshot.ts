@@ -1,4 +1,8 @@
-import type { PanelConfig } from "../../web/src/state/types.ts";
+import type {
+  CitationIndex,
+  GraphProjection,
+  PanelConfig,
+} from "../../web/src/state/types.ts";
 
 export type RetainedCopy = { tmpDir: string; copyPath: string };
 
@@ -7,4 +11,6 @@ export type ServerSnapshot = {
   config: PanelConfig;
   shownSeq: number | null;
   retainedCopy: RetainedCopy | null;
+  graphProjection: GraphProjection;
+  citationIndex: CitationIndex;
 };

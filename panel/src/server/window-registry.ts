@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
-import type { PanelState } from "../../web/src/state/types.ts";
+import type {
+  GraphFilter,
+  PanelState,
+  ZoomFrame,
+} from "../../web/src/state/types.ts";
 import { DEFAULT_FILTER } from "../../web/src/state/types.ts";
 import type { ServerSnapshot } from "./snapshot.ts";
 
 const WINDOW_TTL_MS = 86_400_000;
 
 export type WindowNavigation = PanelState & {
-  zoomStack: readonly [];
-  graphFilter: null;
+  zoomStack: ZoomFrame[];
+  graphFilter: GraphFilter | null;
   trailLens: "retro";
   liveMode: boolean;
   shownSeq: number | null;

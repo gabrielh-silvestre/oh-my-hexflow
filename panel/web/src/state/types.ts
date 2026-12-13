@@ -122,6 +122,10 @@ export type {
   TrailData,
   RetroSuggestion,
   OccurredImpactEntry,
+  Liveness,
+  RecordType,
+  EdgeKind,
+  ColorState,
 } from "./types-graph.ts";
 
 export type {

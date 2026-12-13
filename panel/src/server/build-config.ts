@@ -14,6 +14,8 @@ import { closeSqlite, openReadOnlyCopy } from "./sqlite.ts";
 import { loadDryRun, listAllPages } from "./omhl-cli.ts";
 import { createDisposableCopy, cleanupCopy } from "./db-copy.ts";
 import type { ServerSnapshot } from "./snapshot.ts";
+import { buildGraphProjection, emptyGraphProjection } from "./graph.ts";
+import { buildCitationIndex } from "./citations.ts";
 import {
   classifyExtension,
   invalidPathsFromIssues,
@@ -177,6 +179,8 @@ export async function buildStartupSnapshot(
       },
       shownSeq: null,
       retainedCopy: null,
+      graphProjection: emptyGraphProjection(),
+      citationIndex: { edges: [], cacheKey: null },
     };
   }
 
@@ -222,6 +226,8 @@ export async function buildStartupSnapshot(
       },
       shownSeq: null,
       retainedCopy: null,
+      graphProjection: emptyGraphProjection(),
+      citationIndex: { edges: [], cacheKey: null },
     };
   }
 
@@ -243,6 +249,8 @@ export async function buildStartupSnapshot(
       },
       shownSeq: null,
       retainedCopy: null,
+      graphProjection: emptyGraphProjection(),
+      citationIndex: { edges: [], cacheKey: null },
     };
   }
   shownSeq = readTenantMaxSeq(copyCtx);
@@ -266,9 +274,6 @@ export async function buildStartupSnapshot(
     listGuidelines = lg.data as unknown[];
     dry = dr.data as DryRun;
   }
-
-  closeSqlite(copyCtx);
-  copyCtx = null;
 
   const listCheckMap = new Map<string, unknown>();
   for (const n of listChecks) {
@@ -335,6 +340,28 @@ export async function buildStartupSnapshot(
   }
 
   items.sort((a, b) => a.id.localeCompare(b.id));
+
+  const graphProjection = buildGraphProjection(copyCtx, items, shownSeq);
+  const structural = new Set<string>();
+  for (const e of graphProjection.edges) {
+    if (e.kind === "field" || (e.kind === "relation" && !e.retired)) {
+      structural.add(`${e.from}\0${e.to}`);
+      structural.add(`${e.to}\0${e.from}`);
+    }
+  }
+  const configIds = items
+    .filter(
+      (i) =>
+        i.type === "guideline" ||
+        i.type === "check" ||
+        i.type === "native",
+    )
+    .map((i) => i.id);
+  const citationIndex = buildCitationIndex(copyCtx, configIds, structural);
+
+  closeSqlite(copyCtx);
+  copyCtx = null;
+
   return {
     config: {
       items,
@@ -349,5 +376,7 @@ export async function buildStartupSnapshot(
     },
     shownSeq,
     retainedCopy,
+    graphProjection,
+    citationIndex,
   };
 }
