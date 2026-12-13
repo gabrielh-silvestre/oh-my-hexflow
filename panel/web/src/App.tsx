@@ -1255,58 +1255,64 @@ function Filters({
           </option>
         ))}
       </select>
-      <select
-        className="sel"
-        data-testid="filter-event"
-        value={filter.event ?? ""}
-        onChange={(e) =>
-          onFilterChange({
-            event: e.target.value === "" ? null : e.target.value,
-          })
-        }
-      >
-        <option value="">Qualquer evento</option>
-        <option value="before-commit">{eventOptionLabel("before-commit")}</option>
-        <option value="before-push">{eventOptionLabel("before-push")}</option>
-        <option value="before-merge">{eventOptionLabel("before-merge")}</option>
-        <option value="before-publishing-review-comments">
-          {eventOptionLabel("before-publishing-review-comments")}
-        </option>
-      </select>
-      <select
-        className="sel"
-        data-testid="filter-guideline-kind"
-        value={filter.guidelineKind ?? ""}
-        onChange={(e) =>
-          onFilterChange({
-            guidelineKind: e.target.value === "" ? null : e.target.value,
-          })
-        }
-      >
-        <option value="">{filterGuidelineKindOptionLabel("")}</option>
-        <option value="business">
-          {filterGuidelineKindOptionLabel("business")}
-        </option>
-        <option value="architecture">
-          {filterGuidelineKindOptionLabel("architecture")}
-        </option>
-      </select>
+      {filter.type === "check" && (
+        <select
+          className="sel"
+          data-testid="filter-event"
+          value={filter.event ?? ""}
+          onChange={(e) =>
+            onFilterChange({
+              event: e.target.value === "" ? null : e.target.value,
+            })
+          }
+        >
+          <option value="">Qualquer evento</option>
+          <option value="before-commit">{eventOptionLabel("before-commit")}</option>
+          <option value="before-push">{eventOptionLabel("before-push")}</option>
+          <option value="before-merge">{eventOptionLabel("before-merge")}</option>
+          <option value="before-publishing-review-comments">
+            {eventOptionLabel("before-publishing-review-comments")}
+          </option>
+        </select>
+      )}
+      {filter.type === "guideline" && (
+        <select
+          className="sel"
+          data-testid="filter-guideline-kind"
+          value={filter.guidelineKind ?? ""}
+          onChange={(e) =>
+            onFilterChange({
+              guidelineKind: e.target.value === "" ? null : e.target.value,
+            })
+          }
+        >
+          <option value="">{filterGuidelineKindOptionLabel("")}</option>
+          <option value="business">
+            {filterGuidelineKindOptionLabel("business")}
+          </option>
+          <option value="architecture">
+            {filterGuidelineKindOptionLabel("architecture")}
+          </option>
+        </select>
+      )}
       </div>
       <div className="filter-inline">
-        <label
-          className={`toggle ${filter.blockingOnly ? "on" : ""}`}
-          aria-pressed={filter.blockingOnly}
-        >
-          <input
-            data-testid="filter-blocking-only"
-            type="checkbox"
-            checked={filter.blockingOnly}
-            onChange={(e) =>
-              onFilterChange({ blockingOnly: e.target.checked })
-            }
-          />
-          Só bloqueantes
-        </label>
+        {filter.type === "check" && (
+          <label
+            className={`toggle ${filter.blockingOnly ? "on" : ""}`}
+            aria-pressed={filter.blockingOnly}
+          >
+            <input
+              data-testid="filter-blocking-only"
+              type="checkbox"
+              checked={filter.blockingOnly}
+              onChange={(e) =>
+                onFilterChange({ blockingOnly: e.target.checked })
+              }
+            />
+            Só bloqueantes
+          </label>
+        )}
         <label className="search">
           <input
             data-testid="filter-search"

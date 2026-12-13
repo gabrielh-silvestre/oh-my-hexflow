@@ -172,6 +172,15 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
     }
   }
   ```
+- **Filter applicability by `filter.type`** (`event`, `blockingOnly`, `guidelineKind` only apply where marked):
+
+  | Filter field | all | check | guideline | native | workflow |
+  |---|---|---|---|---|---|
+  | `origin`, `alignment`, `search` | yes | yes | yes | yes | yes |
+  | `event`, `blockingOnly` | no | yes | no | no | no |
+  | `guidelineKind` | no | no | yes | no | no |
+
+  Not-applicable values: `event: null`, `blockingOnly: false`, `guidelineKind: null`. `filter_items` and `list_misaligned` run `normalizeFilter` in `panel/src/server/filter.ts` on the merged filter: when the patch omits `type`, setting a check-only field implies `type: "check"` (check signals win over `guidelineKind`), or a non-null `guidelineKind` implies `type: "guideline"`; then fields inapplicable to the resulting type are reset. `origin`, `alignment`, and `search` are never cleared by normalization.
 - `PanelConfig` (`CMP-008`, `part-02.md:37`; `CMP-010`, `part-02.md:57`):
   ```ts
   {

@@ -4,7 +4,7 @@ import type {
   PanelState,
 } from "../../web/src/state/types.ts";
 import { DEFAULT_FILTER } from "../../web/src/state/types.ts";
-import { configForFilter } from "./filter.ts";
+import { configForFilter, normalizeFilter } from "./filter.ts";
 import { logEvent } from "./log.ts";
 import { openTimeline } from "./timeline.ts";
 import type { SqliteContext } from "./sqlite.ts";
@@ -201,12 +201,14 @@ function planFilterItems(
   }
   const patch = { ...params };
   delete patch.reset;
-  const nextFilter = { ...filter, ...(patch as Partial<PanelFilter>) };
+  const merged = { ...filter, ...(patch as Partial<PanelFilter>) };
+  const nextFilter = normalizeFilter(merged, patch as Partial<PanelFilter>);
   return planConfigView(runtime, nextFilter, { filter: nextFilter });
 }
 
 function planListMisaligned(runtime: PanelRuntime): PlanResult {
-  const nextFilter = { ...runtime.state.filter, alignment: "misaligned" as const };
+  const merged = { ...runtime.state.filter, alignment: "misaligned" as const };
+  const nextFilter = normalizeFilter(merged, {});
   return planConfigView(runtime, nextFilter);
 }
 

@@ -1,5 +1,29 @@
 import type { Item, PanelConfig, PanelFilter } from "../../web/src/state/types.ts";
 
+export function normalizeFilter(
+  next: PanelFilter,
+  patch: Partial<PanelFilter>,
+): PanelFilter {
+  let result = { ...next };
+  if (!("type" in patch)) {
+    const checkSignal =
+      (patch.event !== undefined && patch.event !== null) ||
+      patch.blockingOnly === true;
+    const guidelineSignal =
+      patch.guidelineKind !== undefined && patch.guidelineKind !== null;
+    if (checkSignal) result = { ...result, type: "check" };
+    else if (guidelineSignal) result = { ...result, type: "guideline" };
+  }
+  const type = result.type;
+  if (type !== "check") {
+    result = { ...result, event: null, blockingOnly: false };
+  }
+  if (type !== "guideline") {
+    result = { ...result, guidelineKind: null };
+  }
+  return result;
+}
+
 const MISALIGNED = new Set([
   "not-loaded",
   "deleted-in-file",

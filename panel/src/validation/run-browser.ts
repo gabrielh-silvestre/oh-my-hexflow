@@ -354,7 +354,9 @@ const flows = [
       await expectText(banner.getByTestId("highlight-reason"), "Check bloqueante");
       await expectText(row(page, "checks.dirty-timeout").getByTestId("highlight-badge"), "Destacado pelo agente");
 
-      // The checkbox is controlled by the server state, so it only flips after the action returns: the rows below are the assertion.
+      // The checkbox is only rendered for Checks and is controlled by the server state: the rows below are the assertion.
+      await page.getByRole("button", { name: "Checks", exact: true }).click();
+      await expectRendered(testId(page, "filter-blocking-only"));
       await testId(page, "filter-blocking-only").click();
       await expectRendered(row(page, "checks.aligned-check"));
       await expectRendered(row(page, "checks.dirty-timeout"));
@@ -1341,6 +1343,71 @@ const flows = [
       } finally {
         await page.unroute("**/api/agui").catch(() => undefined);
       }
+    },
+  },
+  {
+    ca: "R4-1",
+    name: "should show only applicable filter controls per category",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+
+      const eventSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Qualquer evento" }) });
+      const blockingOnly = testId(page, "filter-blocking-only");
+      const guidelineKind = testId(page, "filter-guideline-kind");
+
+      await expectRendered(testId(page, "filter-origin"));
+      await expectRendered(testId(page, "filter-alignment"));
+      await expectRendered(testId(page, "filter-search"));
+      await expectNotRendered(eventSelect);
+      await expectNotRendered(blockingOnly);
+      await expectNotRendered(guidelineKind);
+
+      await page.getByRole("button", { name: "Checks", exact: true }).click();
+      await expectRendered(eventSelect);
+      await expectRendered(blockingOnly);
+      await expectNotRendered(guidelineKind);
+      await expectRendered(testId(page, "filter-origin"));
+      await expectRendered(testId(page, "filter-alignment"));
+      await expectRendered(testId(page, "filter-search"));
+
+      await page.getByRole("button", { name: "Diretrizes", exact: true }).click();
+      await expectRendered(guidelineKind);
+      await expectNotRendered(eventSelect);
+      await expectNotRendered(blockingOnly);
+      await expectRendered(testId(page, "filter-origin"));
+      await expectRendered(testId(page, "filter-alignment"));
+      await expectRendered(testId(page, "filter-search"));
+
+      await page.getByRole("button", { name: "Todos", exact: true }).click();
+      await expectNotRendered(eventSelect);
+      await expectNotRendered(blockingOnly);
+      await expectNotRendered(guidelineKind);
+    },
+  },
+  {
+    ca: "R4-2",
+    name: "should reset event select to default option when switching away from Checks and back",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const reset = await postAction(port, "filter_items", { reset: true });
+      assert.equal(reset.status, 200, "filter_items reset failed");
+      await page.goto(baseUrl);
+
+      const eventSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Qualquer evento" }) });
+
+      await page.getByRole("button", { name: "Checks", exact: true }).click();
+      await expectRendered(eventSelect);
+      await eventSelect.selectOption("before-push");
+      await expectText(eventSelect.locator("option:checked"), "Antes do push");
+
+      await page.getByRole("button", { name: "Diretrizes", exact: true }).click();
+      await expectRendered(testId(page, "filter-guideline-kind"));
+      await expectNotRendered(eventSelect);
+
+      await page.getByRole("button", { name: "Checks", exact: true }).click();
+      await expectRendered(eventSelect);
+      await expectText(eventSelect.locator("option:checked"), "Qualquer evento");
     },
   },
 ];
