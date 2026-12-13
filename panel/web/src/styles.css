@@ -1803,3 +1803,6 @@ button.kpi:hover {
     min-height: 36px;
   }
 }
+
+@import "./styles/graph.css";
+@import "./styles/requests.css";

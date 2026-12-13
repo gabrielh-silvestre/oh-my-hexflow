@@ -66,6 +66,11 @@ import {
   orderedEvents,
 } from "./eventsLayout.ts";
 import { valueDiffRows } from "./valueDiff.ts";
+import { GraphView } from "./components/GraphView.tsx";
+import {
+  ChangeRequestPanel,
+  type RetroIntent,
+} from "./components/ChangeRequestPanel.tsx";
 
 const initialStore: ClientStoreState = {
   lastSeenVersion: 0,
@@ -276,6 +281,7 @@ export function App() {
     null,
   );
   const [agentCollapsed, setAgentCollapsed] = useState(true);
+  const [retroIntent, setRetroIntent] = useState<RetroIntent>(null);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
@@ -1058,6 +1064,9 @@ export function App() {
       ? `${pendingCount} registros novos no banco`
       : null;
 
+  const panelWindowId = windowWire?.windowId ?? getPanelWindowId();
+  const graphViewActive = (state.activeView as string) === "graph";
+
   return (
     <div className="app">
       <header data-testid="project-header" className="top">
@@ -1237,8 +1246,25 @@ export function App() {
       />
 
       <div className="shell">
+      <GraphView
+        windowId={panelWindowId}
+        onOpenInConfig={onOpenItem}
+        onAskAgent={(prompt) => {
+          setAgentCollapsed(false);
+          enqueueAgentSend(prompt);
+        }}
+      />
       <div className="body" data-sheet={mobileSheet ?? ""}>
         <main className="col main">
+          {graphViewActive ? (
+            <div
+              className="list-area graph-view-active"
+              data-testid="graph-view-active"
+            >
+              Grafo (em breve)
+            </div>
+          ) : (
+            <>
           <Filters
             filter={state.filter}
             showReset={showFilterReset}
@@ -1303,6 +1329,8 @@ export function App() {
               )
             )}
           </div>
+            </>
+          )}
         </main>
 
         {state.selectedId ? (
@@ -1317,6 +1345,14 @@ export function App() {
             onLeaveTimeline={leaveTimelineToTab}
             onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
             onOpenItem={onOpenItem}
+          />
+        ) : null}
+        {state.selectedId ? (
+          <ChangeRequestPanel
+            windowId={panelWindowId}
+            selectedItem={selectedInList}
+            retroIntent={retroIntent}
+            onClearIntent={() => setRetroIntent(null)}
           />
         ) : (
           <section

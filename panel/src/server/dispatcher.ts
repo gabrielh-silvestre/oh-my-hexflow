@@ -16,6 +16,11 @@ import {
   actionExists,
   isActionParamsObject,
 } from "./action-validate.ts";
+import { dispatchGraphAction, isGraphAction } from "./routes-graph.ts";
+import {
+  dispatchRequestAction,
+  isRequestAction,
+} from "./routes-requests.ts";
 
 export type Actor = "ui" | "embedded-agent" | "mcp" | "test";
 
@@ -213,6 +218,13 @@ export async function dispatchAction(
     return {
       result: invalidInput(`Invalid ${name} params`, validation.details),
     };
+  }
+
+  if (isGraphAction(name)) {
+    return dispatchGraphAction(runtime, name, actor, params);
+  }
+  if (isRequestAction(name)) {
+    return dispatchRequestAction(runtime, name, actor, params);
   }
 
   const start = Date.now();

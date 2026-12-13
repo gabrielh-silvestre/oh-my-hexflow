@@ -1,4 +1,6 @@
 import { CATALOG_TOOLS, FILTER_PATCH_KEYS } from "./mcp-tools.ts";
+import { isGraphAction } from "./routes-graph.ts";
+import { isRequestAction } from "./routes-requests.ts";
 
 const FILTER_ENUMS: Record<string, Set<string>> = {
   type: new Set(["all", "check", "guideline", "native", "workflow"]),
@@ -104,7 +106,12 @@ function validateAgainstSchema(
 }
 
 export function actionExists(name: string): boolean {
-  return name === "list_misaligned" || toolSchemas.has(name);
+  return (
+    name === "list_misaligned" ||
+    isGraphAction(name) ||
+    isRequestAction(name) ||
+    toolSchemas.has(name)
+  );
 }
 
 export function isActionParamsObject(
@@ -119,6 +126,9 @@ export function validateActionParams(
   name: string,
   params: Record<string, unknown>,
 ): { ok: true } | { ok: false; details: unknown } {
+  if (isGraphAction(name) || isRequestAction(name)) {
+    return { ok: true };
+  }
   if (name === "list_misaligned") {
     if (Object.keys(params).length > 0) {
       return { ok: false, details: { rejected: Object.keys(params) } };

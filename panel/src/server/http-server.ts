@@ -13,6 +13,8 @@ import {
 import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
 import { handleMcpPostSdk } from "./mcp-server.ts";
 import { handleAgui } from "./agui.ts";
+import { handleGraphHttp } from "./routes-graph.ts";
+import { handleRequestHttp } from "./routes-requests.ts";
 import { canonicalPath } from "./path-canonical.ts";
 import { readJsonBody, requestGuard, requiresJsonBody } from "./http-guard.ts";
 import {
@@ -406,6 +408,30 @@ export function createHttpServer(ctx: AppContext): http.Server {
         ctx.windowRegistry.markOwnerUse(header.value);
         const body = await readJsonBody(req);
         await handleAgui(ctx, aguiWin, req, res, body);
+        return;
+      }
+
+      if (
+        handleGraphHttp(
+          req,
+          res,
+          ctx,
+          pathname,
+          req.method ?? "GET",
+        )
+      ) {
+        return;
+      }
+
+      if (
+        handleRequestHttp(
+          req,
+          res,
+          ctx,
+          pathname,
+          req.method ?? "GET",
+        )
+      ) {
         return;
       }
 
