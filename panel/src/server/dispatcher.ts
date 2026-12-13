@@ -8,7 +8,9 @@ import { configForFilter, normalizeFilter } from "./filter.ts";
 import { logEvent } from "./log.ts";
 import { openTimeline } from "./timeline.ts";
 import type { SqliteContext } from "./sqlite.ts";
-import { nodeExistsInDb } from "./db-read.ts";
+import { openReadOnlyCopy } from "./sqlite.ts";
+import { nodeExistsInDb, readTenantMaxSeq } from "./db-read.ts";
+import type { RetainedCopy } from "./snapshot.ts";
 import {
   validateActionParams,
   actionExists,
@@ -17,6 +19,13 @@ import {
 
 export type Actor = "ui" | "embedded-agent" | "mcp" | "test";
 
+export type SnapshotScope = {
+  adoptedConfig: PanelConfig;
+  shownSeq: number | null;
+  retainedCopy: RetainedCopy | null;
+  liveSqlite: SqliteContext | null;
+};
+
 export type PanelRuntime = {
   state: PanelState;
   fullConfig: PanelConfig;
@@ -24,6 +33,7 @@ export type PanelRuntime = {
   dbStatus: string;
   enqueue: <T>(fn: () => Promise<T>) => Promise<T>;
   broadcast: (state: PanelState, config: PanelConfig) => void;
+  snapshot?: SnapshotScope;
 };
 
 type ActionResult =
@@ -85,11 +95,75 @@ function planConfigView(
   };
 }
 
-function planAction(
+function adoptedItems(runtime: PanelRuntime) {
+  return runtime.snapshot?.adoptedConfig.items ?? runtime.fullConfig.items;
+}
+
+function itemInAdoptedSnapshot(runtime: PanelRuntime, id: string) {
+  return adoptedItems(runtime).some((i) => i.id === id);
+}
+
+async function pendingRecordsForRefusal(
+  runtime: PanelRuntime,
+): Promise<number | null> {
+  const shownSeq = runtime.snapshot?.shownSeq;
+  if (shownSeq === null || shownSeq === undefined) return null;
+  const live = runtime.snapshot?.liveSqlite ?? runtime.sqliteCtx;
+  if (!live || runtime.dbStatus !== "ok") return null;
+  const max = readTenantMaxSeq(live);
+  return Math.max(0, max - shownSeq);
+}
+
+function notInSnapshotRefusal(
+  id: string,
+  pendingRecords: number | null,
+): ActionResult {
+  return {
+    error: {
+      code: "not-in-snapshot",
+      message: `Item not in snapshot: ${id}`,
+      details: { id, pendingRecords },
+    },
+  };
+}
+
+async function notInSnapshotIfMissing(
+  runtime: PanelRuntime,
+  id: string,
+): Promise<ActionResult | null> {
+  if (!runtime.snapshot) return null;
+  if (itemInAdoptedSnapshot(runtime, id)) return null;
+  const pendingRecords = await pendingRecordsForRefusal(runtime);
+  return notInSnapshotRefusal(id, pendingRecords);
+}
+
+function timelineSqlite(runtime: PanelRuntime): SqliteContext | null {
+  const copy = runtime.snapshot?.retainedCopy;
+  if (copy) {
+    return openReadOnlyCopy(copy.copyPath, runtime.state.tenant);
+  }
+  return runtime.sqliteCtx;
+}
+
+function capTimelinePayload<
+  T extends {
+    entries: { seq: number }[];
+    afterChanges: { seq: number }[];
+  },
+>(tl: T, shownSeq: number | null): T {
+  if (shownSeq === null) return tl;
+  return {
+    ...tl,
+    entries: tl.entries.filter((e) => e.seq <= shownSeq),
+    afterChanges: tl.afterChanges.filter((e) => e.seq <= shownSeq),
+  };
+}
+
+async function planAction(
   runtime: PanelRuntime,
   name: string,
   params: Record<string, unknown>,
-): PlanResult {
+): Promise<PlanResult> {
   switch (name) {
     case "list_items":
       return planListItems(runtime, params);
@@ -145,7 +219,7 @@ export async function dispatchAction(
   let emitBroadcast: (() => void) | undefined;
 
   const result = await runtime.enqueue(async () => {
-    const planned = planAction(runtime, name, params);
+    const planned = await planAction(runtime, name, params);
     if (!planned.ok) {
       return planned.error;
     }
@@ -212,15 +286,19 @@ function planListMisaligned(runtime: PanelRuntime): PlanResult {
   return planConfigView(runtime, nextFilter);
 }
 
-function planOpenItem(
+async function planOpenItem(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): PlanResult {
+): Promise<PlanResult> {
   const id = params.id;
   if (typeof id !== "string" || !id) {
     return { ok: false, error: invalidInput("open_item requires id", { id }) };
   }
-  const item = runtime.fullConfig.items.find((i) => i.id === id);
+  const refusal = await notInSnapshotIfMissing(runtime, id);
+  if (refusal) {
+    return { ok: false, error: refusal };
+  }
+  const item = adoptedItems(runtime).find((i) => i.id === id);
   if (!item) {
     return {
       ok: false,
@@ -235,10 +313,10 @@ function planOpenItem(
   return { ok: true, nextState, payload: { item } };
 }
 
-function planOpenTimeline(
+async function planOpenTimeline(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): PlanResult {
+): Promise<PlanResult> {
   const id = params.id;
   if (typeof id !== "string" || !id) {
     return {
@@ -246,7 +324,26 @@ function planOpenTimeline(
       error: invalidInput("open_timeline requires id", { id }),
     };
   }
-  const item = runtime.fullConfig.items.find((i) => i.id === id);
+  const item = adoptedItems(runtime).find((i) => i.id === id);
+  const scoped = runtime.snapshot !== undefined;
+  const historyCtx = timelineSqlite(runtime);
+  const inDb = historyCtx ? nodeExistsInDb(historyCtx, id) : false;
+
+  if (scoped && !runtime.snapshot?.retainedCopy) {
+    const refusal = await notInSnapshotIfMissing(runtime, id);
+    if (refusal) {
+      return { ok: false, error: refusal };
+    }
+  } else if (scoped && runtime.snapshot?.retainedCopy) {
+    if (!item && !inDb) {
+      const pendingRecords = await pendingRecordsForRefusal(runtime);
+      return {
+        ok: false,
+        error: notInSnapshotRefusal(id, pendingRecords),
+      };
+    }
+  }
+
   if (item && !item.historyAvailable) {
     return {
       ok: false,
@@ -258,15 +355,13 @@ function planOpenTimeline(
       },
     };
   }
-  const inDb =
-    runtime.sqliteCtx && nodeExistsInDb(runtime.sqliteCtx, id);
   if (!item && !inDb) {
     return {
       ok: false,
       error: { error: { code: "item-not-found", message: `Item not found: ${id}` } },
     };
   }
-  if (!runtime.sqliteCtx || runtime.dbStatus !== "ok") {
+  if (!historyCtx || runtime.dbStatus !== "ok") {
     return {
       ok: false,
       error: {
@@ -277,7 +372,11 @@ function planOpenTimeline(
       },
     };
   }
-  const tl = openTimeline(runtime.sqliteCtx, id);
+  let tl = openTimeline(historyCtx, id);
+  tl = capTimelinePayload(
+    tl,
+    runtime.snapshot?.shownSeq ?? null,
+  );
   const nextState: PanelState = {
     ...stateWithoutTimeline(runtime.state),
     selectedId: id,
@@ -287,16 +386,22 @@ function planOpenTimeline(
   return { ok: true, nextState, payload: { ...tl } };
 }
 
-function planHighlight(
+async function planHighlight(
   runtime: PanelRuntime,
   params: Record<string, unknown>,
-): PlanResult {
+): Promise<PlanResult> {
   const ids = params.ids;
   if (!Array.isArray(ids) || !ids.every((x) => typeof x === "string")) {
     return {
       ok: false,
       error: invalidInput("highlight_items requires ids array", { ids }),
     };
+  }
+  for (const id of ids as string[]) {
+    const refusal = await notInSnapshotIfMissing(runtime, id);
+    if (refusal) {
+      return { ok: false, error: refusal };
+    }
   }
   const reason =
     params.reason === undefined

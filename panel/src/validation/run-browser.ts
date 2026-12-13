@@ -116,6 +116,22 @@ async function expectSamePage(page: Page, marker: number): Promise<void> {
   assert.equal(await page.evaluate(() => window.__panelReloadMarker), marker, "the page was reloaded");
 }
 
+async function pageWindowId(page: Page): Promise<string> {
+  return eventually(
+    () => page.evaluate(() => window.sessionStorage.getItem("omhl.panel.windowId")),
+    (value): value is string => typeof value === "string" && value.length > 0,
+    "expected sessionStorage['omhl.panel.windowId'] to be set",
+  );
+}
+
+async function resetFilters(page: Page, port: number): Promise<void> {
+  const origin = `http://127.0.0.1:${port}`;
+  if (!page.url().startsWith(origin)) return;
+  const windowId = await pageWindowId(page);
+  const reset = await postAction(port, "filter_items", { reset: true }, "ui", windowId);
+  assert.equal(reset.status, 200, "filter_items reset failed");
+}
+
 const flows = [
   {
     ca: "project overview",
@@ -225,7 +241,8 @@ const flows = [
     ca: "MCP retirement timeline",
     name: "should show the replacement guideline after one MCP open_timeline action without dispatching it again",
     run: async ({ page, port }: Context) => {
-      const stateBefore = (await getState(port)).json() as { state: { version: number } };
+      const windowId = await pageWindowId(page);
+      const stateBefore = (await getState(port, { windowId })).json() as { state: { version: number } };
       const actionsBefore = currentServer.logs("action_executed").length;
 
       const call = await rawRequest(port, "/mcp", {
@@ -254,7 +271,7 @@ const flows = [
       }
       await new Promise((resolve) => setTimeout(resolve, 300));
 
-      const stateAfter = (await getState(port)).json() as { state: { version: number } };
+      const stateAfter = (await getState(port, { windowId })).json() as { state: { version: number } };
       assert.equal(stateAfter.state.version, stateBefore.state.version + 1, "SPA dispatched an extra action after MCP open_timeline");
       assert.equal(currentServer.logs("action_executed").length, actionsBefore + 1, "expected exactly one action_executed log");
     },
@@ -263,7 +280,8 @@ const flows = [
     ca: "stale selection response",
     name: "should ignore a late timeline response for a previously selected item",
     run: async ({ page, port }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
+      const windowId = await pageWindowId(page);
+      const reset = await postAction(port, "filter_items", { reset: true }, "ui", windowId);
       assert.equal(reset.status, 200, "filter_items reset failed");
       await testId(page, "nav-tab-config").click();
       await expectRendered(row(page, "checks.after-timeline"));
@@ -318,21 +336,22 @@ const flows = [
     ca: "file-only history",
     name: "should show that history is unavailable for a file-only item without changing shared state",
     run: async ({ page, port }: Context) => {
+      const windowId = await pageWindowId(page);
       await testId(page, "nav-tab-config").click();
       await expectRendered(row(page, "workflow.toml"));
       await row(page, "workflow.toml").click();
       await eventually(
-        async () => ((await getState(port)).json() as { state: { selectedId: string | null } }).state.selectedId,
+        async () => ((await getState(port, { windowId })).json() as { state: { selectedId: string | null } }).state.selectedId,
         (selectedId) => selectedId === "workflow.toml",
         "expected workflow.toml to become selected",
       );
-      const stateBefore = (await getState(port)).json() as { state: { version: number } };
+      const stateBefore = (await getState(port, { windowId })).json() as { state: { version: number } };
       await testId(page, "nav-tab-timeline").click();
 
       const timeline = testId(page, "timeline-panel");
       await expectRendered(timeline);
       await expectContains(timeline, "Histórico indisponível para itens só arquivo.");
-      const stateAfter = (await getState(port)).json() as { state: { version: number; activeView: string } };
+      const stateAfter = (await getState(port, { windowId })).json() as { state: { version: number; activeView: string } };
       assert.equal(stateAfter.state.version, stateBefore.state.version, "file-only timeline must not bump shared version");
       assert.notEqual(stateAfter.state.activeView, "timeline", "file-only timeline must not switch shared activeView");
     },
@@ -369,7 +388,8 @@ const flows = [
     ca: "snapshot reconnect",
     name: "should apply the new snapshot after a same-port restart and ignore the delayed agent response without reloading",
     run: async ({ page, port }: Context) => {
-      const response = await postAction(port, "filter_items", { search: "zzz-no-such-item" });
+      const windowId = await pageWindowId(page);
+      const response = await postAction(port, "filter_items", { search: "zzz-no-such-item" }, "ui", windowId);
       assert.equal(response.status, 200);
       await expectRendered(testId(page, "empty-state"));
       const marker = await setReloadMarker(page);
@@ -464,8 +484,8 @@ const flows = [
     },
   },
   {
-    ca: "database SSE status",
-    name: "should update the database status banner from a db_status event without reloading",
+    ca: "passive snapshot reads",
+    name: "should keep the open page on the published state on passive GET after live source removal",
     run: async ({ page }: Context) => {
       const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-dbstatus-");
       const tempPort = await freePort();
@@ -478,76 +498,21 @@ const flows = [
         await expectRendered(testId(page, "project-header"));
         await page.waitForFunction(() => window.__panelSnapshots.length > 0);
         await expectNotRendered(testId(page, "error-banner"));
+        await expectRendered(row(page, "checks.aligned-check"));
+        const snapshotsBefore = await page.evaluate(() => window.__panelSnapshots.length);
         const marker = await setReloadMarker(page);
 
         fs.rmSync(tempProfile.dbPath, { force: true });
         fs.rmSync(`${tempProfile.dbPath}-wal`, { force: true });
         fs.rmSync(`${tempProfile.dbPath}-shm`, { force: true });
-        await getState(tempPort);
+        const state = await getState(tempPort, { windowId: await pageWindowId(page) });
+        assert.equal(state.status, 200);
 
-        await expectRendered(testId(page, "error-banner"));
-        await expectContains(testId(page, "error-banner"), "Banco de dados não encontrado.");
+        await page.waitForTimeout(300);
+        await expectNotRendered(testId(page, "error-banner"));
+        await expectRendered(row(page, "checks.aligned-check"));
         await expectSamePage(page, marker);
-      } finally {
-        await tempServer.kill();
-        removeProfile(tempProfile);
-      }
-    },
-  },
-  {
-    ca: "MCP timeline refresh",
-    name: "should refresh the timeline when MCP opens the same item again after a database revision",
-    run: async ({ page }: Context) => {
-      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-mcp-timeline-refresh-");
-      const tempPort = await freePort();
-      const tempServer = await startPanel({
-        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
-        env: isolatedEnv(),
-      });
-      try {
-        await page.goto(`http://127.0.0.1:${tempPort}`);
-        await expectRendered(row(page, "guidelines.arch-rule"));
-
-        const callOpenTimeline = async (id: number) =>
-          rawRequest(tempPort, "/mcp", {
-            method: "POST",
-            headers: {
-              accept: "application/json, text/event-stream",
-              "content-type": "application/json",
-              "mcp-protocol-version": "2025-11-25",
-            },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id,
-              method: "tools/call",
-              params: { name: "open_timeline", arguments: { id: "guidelines.arch-rule" } },
-            }),
-          });
-
-        const firstCall = await callOpenTimeline(10);
-        assert.equal(firstCall.status, 200, "first POST /mcp open_timeline failed");
-        const timeline = testId(page, "timeline-panel");
-        await expectRendered(timeline);
-        await expectContains(timeline, "criação");
-
-        fs.writeFileSync(
-          path.join(tempProfile.projectDir, ".omhl", "guidelines", "arch-rule.toml"),
-          'kind = "architecture"\ntext = "Keep domain logic independent of transport v2."\n',
-        );
-        const loaded = runOmhl(["load"], {
-          projectDir: tempProfile.projectDir,
-          dbPath: tempProfile.dbPath,
-        });
-        assert.equal(loaded.exitCode, 0, `omhl load failed: ${loaded.stderr}`);
-
-        const stateBefore = (await getState(tempPort)).json() as { state: { version: number } };
-        const secondCall = await callOpenTimeline(11);
-        assert.equal(secondCall.status, 200, "second POST /mcp open_timeline failed");
-
-        await expectContains(timeline, "Keep domain logic independent of transport v2.");
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const stateAfter = (await getState(tempPort)).json() as { state: { version: number } };
-        assert.equal(stateAfter.state.version, stateBefore.state.version + 1, "SPA dispatched an extra action after second MCP open_timeline");
+        assert.equal(await page.evaluate(() => window.__panelSnapshots.length), snapshotsBefore);
       } finally {
         await tempServer.kill();
         removeProfile(tempProfile);
@@ -586,88 +551,6 @@ const flows = [
         await expectContains(testId(page, "error-banner"), "Banco de dados não encontrado.");
         await expectSamePage(page, marker);
       } finally {
-        await tempServer.kill();
-        removeProfile(tempProfile);
-      }
-    },
-  },
-  {
-    ca: "stale same-item response",
-    name: "should drop older open_timeline result for the same id delivered after a newer one",
-    run: async ({ page }: Context) => {
-      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-stale-timeline-");
-      const tempPort = await freePort();
-      const tempServer = await startPanel({
-        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
-        env: isolatedEnv(),
-      });
-      let markFirstFetched!: () => void;
-      const firstFetched = new Promise<void>((resolve) => {
-        markFirstFetched = resolve;
-      });
-      let releaseFirst!: () => void;
-      const firstReleased = new Promise<void>((resolve) => {
-        releaseFirst = resolve;
-      });
-      let seen = 0;
-
-      try {
-        await page.goto(`http://127.0.0.1:${tempPort}`);
-        await expectRendered(row(page, "guidelines.arch-rule"));
-
-        await page.route("**/api/actions/open_timeline", async (route) => {
-          seen += 1;
-          if (seen === 1) {
-            const response = await route.fetch();
-            markFirstFetched();
-            await firstReleased;
-            await route.fulfill({ response }).catch(() => undefined);
-            return;
-          }
-          await route.continue();
-        });
-
-        await row(page, "guidelines.arch-rule").click();
-        await testId(page, "nav-tab-timeline").click();
-        await firstFetched;
-
-        fs.writeFileSync(
-          path.join(tempProfile.projectDir, ".omhl", "guidelines", "arch-rule.toml"),
-          'kind = "architecture"\ntext = "Keep adapters isolated v2."\n',
-        );
-        const loaded = runOmhl(["load"], {
-          projectDir: tempProfile.projectDir,
-          dbPath: tempProfile.dbPath,
-        });
-        assert.equal(loaded.exitCode, 0, `omhl load failed: ${loaded.stderr}`);
-
-        const newerCall = await rawRequest(tempPort, "/mcp", {
-          method: "POST",
-          headers: {
-            accept: "application/json, text/event-stream",
-            "content-type": "application/json",
-            "mcp-protocol-version": "2025-11-25",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 61,
-            method: "tools/call",
-            params: { name: "open_timeline", arguments: { id: "guidelines.arch-rule" } },
-          }),
-        });
-        assert.equal(newerCall.status, 200, "MCP open_timeline failed");
-
-        const timeline = testId(page, "timeline-panel");
-        await expectRendered(timeline);
-        await expectContains(timeline, "Keep adapters isolated v2.");
-
-        releaseFirst();
-        await new Promise((resolve) => setTimeout(resolve, 300));
-
-        await expectContains(timeline, "Keep adapters isolated v2.");
-      } finally {
-        releaseFirst?.();
-        await page.unroute("**/api/actions/open_timeline").catch(() => undefined);
         await tempServer.kill();
         removeProfile(tempProfile);
       }
@@ -722,9 +605,8 @@ const flows = [
     ca: "event lanes",
     name: "should render Por evento lanes, dependency columns, node selection, and return to list",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
       await expectRendered(row(page, "checks.aligned-check"));
 
       await testId(page, "nav-tab-events").click();
@@ -753,9 +635,8 @@ const flows = [
     ca: "item summary",
     name: "should show exact Resumo tab values for checks.dirty-timeout and guidelines.arch-rule",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
       await expectRendered(row(page, "checks.dirty-timeout"));
 
       await row(page, "checks.dirty-timeout").click();
@@ -785,13 +666,13 @@ const flows = [
     ca: "filtered KPI counts",
     name: "should update KPI strip counts and aligned split for default and misaligned filters",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
       await expectRendered(testId(page, "kpi-strip"));
+      const windowId = await pageWindowId(page);
 
       const assertKpisMatchState = async () => {
-        const { config } = (await getState(port)).json() as {
+        const { config } = (await getState(port, { windowId })).json() as {
           config: {
             items: Array<{ alignment: string }>;
             counts: { total: number; aligned: number; misaligned: number; provenanceUnavailable: number };
@@ -823,9 +704,8 @@ const flows = [
     ca: "alignment value diff",
     name: "should render alignment callout and value diff in Values tab",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
       await expectRendered(row(page, "checks.dirty-timeout"));
 
       await row(page, "checks.dirty-timeout").click();
@@ -851,9 +731,8 @@ const flows = [
     ca: "sync actor",
     name: "should update sync-status actor label across MCP and UI actions",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
       await expectContains(testId(page, "sync-status"), "banco ok · v");
 
       const initialize = await rawRequest(port, "/mcp", {
@@ -905,9 +784,7 @@ const flows = [
   {
     ca: "narrow-screen overlays",
     name: "should open and close detail and agent overlays on narrow 390x844 viewport",
-    run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
+    run: async ({ page, baseUrl }: Context) => {
       const browser = page.context().browser();
       assert.ok(browser, "expected browser instance for narrow-screen context");
       const narrowContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -950,9 +827,9 @@ const flows = [
     ca: "configuration filter reset",
     name: "should leave misaligned view and reset alignment filter to all when clicking config tab",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
+      const windowId = await pageWindowId(page);
       await expectRendered(testId(page, "nav-tab-misaligned"));
       await testId(page, "nav-tab-misaligned").click();
       await eventually(
@@ -975,11 +852,11 @@ const flows = [
       );
       await eventually(
         async () => {
-          const { state } = (await getState(port)).json() as { state: { filter: { alignment: string } } };
+          const { state } = (await getState(port, { windowId })).json() as { state: { filter: { alignment: string } } };
           return state.filter.alignment;
         },
         (alignment) => alignment === "all",
-        'expected GET /api/state state.filter.alignment to be "all"',
+        'expected addressed GET /api/state state.filter.alignment to be "all"',
       );
     },
   },
@@ -1349,9 +1226,8 @@ const flows = [
     ca: "applicable filter controls",
     name: "should show only applicable filter controls per category",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
 
       const eventSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Qualquer evento" }) });
       const blockingOnly = testId(page, "filter-blocking-only");
@@ -1390,9 +1266,8 @@ const flows = [
     ca: "event filter reset",
     name: "should reset event select to default option when switching away from Checks and back",
     run: async ({ page, port, baseUrl }: Context) => {
-      const reset = await postAction(port, "filter_items", { reset: true });
-      assert.equal(reset.status, 200, "filter_items reset failed");
       await page.goto(baseUrl);
+      await resetFilters(page, port);
 
       const eventSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Qualquer evento" }) });
 

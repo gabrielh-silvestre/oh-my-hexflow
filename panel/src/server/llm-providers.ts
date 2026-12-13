@@ -1,9 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import type { AppContext } from "./app-context.ts";
-import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
+import {
+  addressedSnapshotEnvelope,
+  dispatchWindowAction,
+  windowRuntime,
+} from "./app-context.ts";
+import { flushActionBroadcast } from "./dispatcher.ts";
 import { CATALOG_TOOLS } from "./mcp-tools.ts";
-import { snapshotEnvelope } from "./app-context.ts";
+import type { PanelWindow } from "./window-registry.ts";
 import { buildEmbeddedAgentSystemPrompt } from "./embedded-agent-prompt.ts";
 
 export type AguiEmit = (event: Record<string, unknown>) => void;
@@ -81,6 +86,7 @@ function emitTextMessage(emit: AguiEmit, round: number, text: string): void {
 
 async function executeToolCall(
   ctx: AppContext,
+  win: PanelWindow,
   emit: AguiEmit,
   toolCallId: string,
   name: string,
@@ -96,20 +102,35 @@ async function executeToolCall(
     toolCallId,
     delta: JSON.stringify(args),
   });
-  const actionResult = await dispatchTool(ctx, name, args);
+  const actionResult = await dispatchTool(ctx, win, name, args);
   emit({ type: "TOOL_CALL_END", toolCallId });
+  if ("error" in actionResult) {
+    emit({
+      type: "TOOL_CALL_RESULT",
+      toolCallId,
+      messageId: `tool-result-${toolCallId}`,
+      content: JSON.stringify(actionResult),
+    });
+  }
   return actionResult;
 }
 
 async function dispatchTool(
   ctx: AppContext,
+  win: PanelWindow,
   name: string,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   if (!catalogNames.has(name)) {
     throw new Error(`Tool outside catalog: ${name}`);
   }
-  const dispatched = await dispatchAction(ctx, name, "embedded-agent", args);
+  const dispatched = await dispatchWindowAction(
+    ctx,
+    win,
+    name,
+    "embedded-agent",
+    args,
+  );
   const result = dispatched.result as Record<string, unknown>;
   if (!("error" in result)) {
     flushActionBroadcast(dispatched.emitBroadcast);
@@ -119,12 +140,13 @@ async function dispatchTool(
 
 export async function runAnthropicAgent(
   ctx: AppContext,
+  win: PanelWindow,
   body: AguiRequest,
   model: string,
   emit: AguiEmit,
 ): Promise<number> {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const system = buildEmbeddedAgentSystemPrompt(ctx);
+  const system = buildEmbeddedAgentSystemPrompt(windowRuntime(ctx, win));
   const converted = toAnthropicMessages(body.messages ?? []);
   if (converted.length === 0) {
     emit({
@@ -171,6 +193,7 @@ export async function runAnthropicAgent(
       const args = (block.input as Record<string, unknown>) ?? {};
       const actionResult = await executeToolCall(
         ctx,
+        win,
         emit,
         block.id,
         block.name,
@@ -186,18 +209,22 @@ export async function runAnthropicAgent(
     messages.push({ role: "user", content: toolResults });
   }
 
-  emit({ type: "STATE_SNAPSHOT", snapshot: snapshotEnvelope(ctx) });
+  emit({
+    type: "STATE_SNAPSHOT",
+    snapshot: addressedSnapshotEnvelope(win),
+  });
   return toolCount;
 }
 
 export async function runOpenaiAgent(
   ctx: AppContext,
+  win: PanelWindow,
   body: AguiRequest,
   model: string,
   emit: AguiEmit,
 ): Promise<number> {
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  const system = buildEmbeddedAgentSystemPrompt(ctx);
+  const system = buildEmbeddedAgentSystemPrompt(windowRuntime(ctx, win));
   const history = (body.messages ?? []).filter((m) => m.role !== "system");
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: system },
@@ -238,6 +265,7 @@ export async function runOpenaiAgent(
       >;
       const actionResult = await executeToolCall(
         ctx,
+        win,
         emit,
         tc.id,
         tc.function.name,
@@ -252,6 +280,9 @@ export async function runOpenaiAgent(
     }
   }
 
-  emit({ type: "STATE_SNAPSHOT", snapshot: snapshotEnvelope(ctx) });
+  emit({
+    type: "STATE_SNAPSHOT",
+    snapshot: addressedSnapshotEnvelope(win),
+  });
   return toolCount;
 }

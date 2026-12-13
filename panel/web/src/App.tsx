@@ -20,7 +20,19 @@ import type {
   TimelineEntry,
 } from "./state/types.ts";
 import { DEFAULT_FILTER } from "./state/types.ts";
-import { connectEvents, fetchHealth, fetchState, postAction } from "./api.ts";
+import {
+  bootstrapBrowserWindow,
+  connectEvents,
+  envelopeFromAddressed,
+  fetchHealth,
+  fetchPassiveTimeline,
+  getPanelWindowId,
+  panelHeaders,
+  postAction,
+  setPanelWindowRebindHandler,
+  startWindowBroadcastListener,
+  type AddressedEnvelope,
+} from "./api.ts";
 import {
   actorLabel,
   alignmentLabel,
@@ -217,6 +229,10 @@ export function App() {
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
+  const mobileBootstrapRestoreRef = useRef(false);
+  const passiveTimelineInFlightRef = useRef<string | null>(null);
+  const stopBroadcastRef = useRef<(() => void) | null>(null);
+  const stopEventsRef = useRef<(() => void) | null>(null);
   const timelineShownVersionRef = useRef<{
     id: string;
     stateVersion: number;
@@ -310,43 +326,101 @@ export function App() {
     }
   }, []);
 
+  const applyAddressed = useCallback(
+    (envelope: AddressedEnvelope) => {
+      apply(envelopeFromAddressed(envelope));
+    },
+    [apply],
+  );
+
+  const handleWindowRebind = useCallback(
+    (envelope: AddressedEnvelope) => {
+      setStore((s) => resetClientVersion(s));
+      setTimeline(null);
+      timelinePairLoadedRef.current = null;
+      timelineShownVersionRef.current = null;
+      passiveTimelineInFlightRef.current = null;
+      aguiAbort.current?.abort();
+      aguiGeneration.current += 1;
+      applyAddressed(envelope);
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = startWindowBroadcastListener(
+        envelope.windowId,
+      );
+    },
+    [applyAddressed],
+  );
+
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     let closed = false;
-    let disconnect: (() => void) | null = null;
+
+    setPanelWindowRebindHandler((envelope) => {
+      if (!closed) handleWindowRebind(envelope);
+    });
 
     const boot = async () => {
       setStore((s) => resetClientVersion(s));
+      setTimeline(null);
       aguiAbort.current?.abort();
       aguiGeneration.current += 1;
-      disconnect = connectEvents(
-        (env) => {
+      const envelope = await bootstrapBrowserWindow();
+      if (closed) return;
+      applyAddressed(envelope);
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = startWindowBroadcastListener(
+        envelope.windowId,
+      );
+      stopEventsRef.current?.();
+      stopEventsRef.current = connectEvents({
+        onEnvelope: (env) => {
           if (!closed) apply(env);
         },
-        (status) => {
+        onDbStatus: (status) => {
           if (!closed) setDbStatus(status);
         },
-        async () => {
+        onReconnect: () => {
           if (!closed) {
             setStore((s) => resetClientVersion(s));
             aguiAbort.current?.abort();
             aguiGeneration.current += 1;
-            await refreshHealth();
+            void refreshHealth();
           }
         },
-      );
-      await fetchState();
-      if (!closed) await refreshHealth();
+        onWindowRebound: (env) => {
+          if (!closed) handleWindowRebind(env);
+        },
+      });
+      await refreshHealth();
     };
     void boot();
     return () => {
       closed = true;
-      disconnect?.();
+      setPanelWindowRebindHandler(null);
+      stopEventsRef.current?.();
+      stopEventsRef.current = null;
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = null;
     };
-  }, [apply, refreshHealth]);
+  }, [apply, applyAddressed, handleWindowRebind, refreshHealth]);
 
   const state = store.state;
   const config = store.config;
+
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
+  useEffect(() => {
+    if (!state?.selectedId) {
+      setMobileSheet((sheet) => (sheet === "detail" ? null : sheet));
+      return;
+    }
+    if (mobileBootstrapRestoreRef.current) return;
+    if (!window.matchMedia("(max-width: 760px)").matches) return;
+    mobileBootstrapRestoreRef.current = true;
+    setMobileSheet("detail");
+    if (state.activeView === "timeline") {
+      setUiTimelineOpen(true);
+    }
+  }, [state?.selectedId, state?.activeView]);
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
@@ -391,16 +465,17 @@ export function App() {
       return;
     }
     const fetchKey = `timeline:${state.selectedId}@${state.version}`;
-    if (
-      state.activeTimeline &&
-      state.activeTimeline.id === state.selectedId
-    ) {
+    const activeForSelection =
+      state.activeTimeline?.id === state.selectedId
+        ? state.activeTimeline
+        : null;
+    if (activeForSelection?.data != null) {
       if (timelinePairLoadedRef.current !== fetchKey) {
         if (
           tryApplyTimeline(
             state.selectedId,
             state.version,
-            state.activeTimeline.data,
+            activeForSelection.data,
           )
         ) {
           timelinePairLoadedRef.current = fetchKey;
@@ -412,6 +487,25 @@ export function App() {
     if (item && !item.historyAvailable) {
       setTimeline({ historyUnavailable: true });
       timelinePairLoadedRef.current = fetchKey;
+      return;
+    }
+    if (
+      activeForSelection &&
+      activeForSelection.data == null &&
+      passiveTimelineInFlightRef.current !== fetchKey
+    ) {
+      passiveTimelineInFlightRef.current = fetchKey;
+      void fetchPassiveTimeline().then((res) => {
+        passiveTimelineInFlightRef.current = null;
+        if (!res) return;
+        if (selectedIdRef.current !== state.selectedId) return;
+        if (res.windowId !== getPanelWindowId()) return;
+        if (res.stateVersion !== state.version) return;
+        if (!res.timeline || res.timeline.id !== state.selectedId) return;
+        if (tryApplyTimeline(state.selectedId, res.stateVersion, res.timeline.data)) {
+          timelinePairLoadedRef.current = fetchKey;
+        }
+      });
     }
   }, [
     timelineViewActive,
@@ -502,7 +596,19 @@ export function App() {
         ev.type === "STATE_SNAPSHOT" &&
         ev.snapshot
       ) {
-        apply(ev.snapshot as { state: PanelState; config: PanelConfig });
+        const snap = ev.snapshot as AddressedEnvelope | {
+          state: PanelState;
+          config: PanelConfig;
+        };
+        if (
+          "windowId" in snap &&
+          typeof snap.windowId === "string" &&
+          snap.windowId === getPanelWindowId()
+        ) {
+          applyAddressed(snap as AddressedEnvelope);
+        } else if (!getPanelWindowId()) {
+          apply(snap as { state: PanelState; config: PanelConfig });
+        }
       }
       if (ev.type === "TOOL_CALL_START") {
         const toolCallId = String(ev.toolCallId ?? "");
@@ -550,7 +656,7 @@ export function App() {
         commitAgentMessages((m) => [...m, { kind: "error", text: errText }]);
       }
     },
-    [apply, commitAgentMessages, showAgentThinking],
+    [apply, applyAddressed, commitAgentMessages, showAgentThinking],
   );
 
   const flushAgentPost = useCallback(async () => {
@@ -574,7 +680,10 @@ export function App() {
     try {
       const res = await fetch("/api/agui", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...panelHeaders(),
+        },
         body: JSON.stringify({ messages }),
         signal: ac.signal,
       });

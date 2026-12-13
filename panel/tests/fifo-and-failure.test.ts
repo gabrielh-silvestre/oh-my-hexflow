@@ -6,6 +6,7 @@ import { openItem } from "./helpers/actions.ts";
 import {
   callTool,
   getHealth,
+  getState,
   isolatedEnv,
   mcpCall,
   openEvents,
@@ -56,15 +57,16 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
   });
 
   it("should run actions from REST, MCP and the embedded agent in order, each bumping the version by one and naming its actor", async () => {
-    const events = openEvents(port);
+    const win = ((await getState(port, { bootstrap: true })).json() as { windowId: string }).windowId;
+    const events = openEvents(port, undefined, { windowId: win });
     try {
       const base = envelopeOf(await events.nextNamed("snapshot")).state.version;
 
-      const fromUi = await postAction(port, "open_item", { id: "checks.aligned-check" }, "ui");
+      const fromUi = await postAction(port, "open_item", { id: "checks.aligned-check" }, "ui", win);
       const first = envelopeOf(await events.nextNamed("state_changed")).state;
       const fromMcp = await callTool(port, "open_timeline", { id: "checks.retired-check" });
       const second = envelopeOf(await events.nextNamed("state_changed")).state;
-      await postAgui(port, [{ id: "m1", role: "user", content: "highlight" }]);
+      await postAgui(port, [{ id: "m1", role: "user", content: "highlight" }], win);
       const third = envelopeOf(await events.nextNamed("state_changed")).state;
 
       expect(fromUi.status).toBe(200);
@@ -80,7 +82,7 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
       expect(third).toMatchObject({ highlightedIds: ["checks.dirty-timeout"], highlightReason: "fifo" });
       expect(await events.idle(500)).toBeUndefined();
       expect(events.received.filter((event) => event.event === "state_changed")).toHaveLength(3);
-      expect(await getHealth(port).then((health) => health.json())).toMatchObject({ version: base + 3 });
+      expect(((await getState(port, { windowId: win })).json() as Envelope).state).toMatchObject({ version: base + 3 });
     } finally {
       events.close();
     }
@@ -136,14 +138,19 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
   });
 
   it("should give actions of REST, MCP and the embedded agent pending at the same time one consecutive version each, with their own actor", async () => {
-    const events = openEvents(port);
+    const win = ((await getState(port, { bootstrap: true })).json() as { windowId: string }).windowId;
+    expect((await postAction(port, "filter_items", { reset: true }, "ui", win)).status).toBe(200);
+    const events = openEvents(port, undefined, { windowId: win });
     try {
       const base = envelopeOf(await events.nextNamed("snapshot")).state.version;
 
       const [agentRun, fromMcp, [first, second]] = await Promise.all([
-        postAgui(port, [{ id: "m1", role: "user", content: "destaque" }]),
+        postAgui(port, [{ id: "m1", role: "user", content: "destaque" }], win),
         callTool(port, "open_timeline", { id: "checks.retired-check" }),
-        sendTogether(port, [actionWire("open_item", { id: "checks.aligned-check" }), actionWire("open_item", { id: "checks.dirty-timeout" })]),
+        sendTogether(port, [
+          actionWire("open_item", { id: "checks.aligned-check" }, win),
+          actionWire("open_item", { id: "checks.dirty-timeout" }, win),
+        ]),
       ]);
 
       const traces = [
@@ -160,7 +167,7 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
       for (const [index, trace] of traces.entries()) expect(states[index]).toMatchObject(trace.effect);
       expect(await events.idle(500)).toBeUndefined();
       expect(events.received.filter((event) => event.event === "state_changed")).toHaveLength(4);
-      expect(await getHealth(port).then((health) => health.json())).toMatchObject({ version: base + 4 });
+      expect(((await getState(port, { windowId: win })).json() as Envelope).state).toMatchObject({ version: base + 4 });
     } finally {
       events.close();
     }
@@ -256,11 +263,12 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
         args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
         env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: badScript }),
       });
-      const events = openEvents(aguiServer.port());
+      const win = ((await getState(aguiServer.port(), { bootstrap: true })).json() as { windowId: string }).windowId;
+      const events = openEvents(aguiServer.port(), undefined, { windowId: win });
       try {
         await events.nextNamed("snapshot");
 
-        const aguiEvents = (await postAgui(aguiServer.port(), [{ id: "m1", role: "user", content: "open" }])).map(
+        const aguiEvents = (await postAgui(aguiServer.port(), [{ id: "m1", role: "user", content: "open" }], win)).map(
           (event) => JSON.parse(event.data) as Record<string, unknown>,
         );
 
@@ -269,7 +277,7 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
           code: "invalid-llm-script",
         });
         expect(await events.idle(300)).toBeUndefined();
-        expect(await getHealth(aguiServer.port()).then((health) => health.json())).toMatchObject({ version: 1 });
+        expect(((await getState(aguiServer.port(), { windowId: win })).json() as Envelope).state).toMatchObject({ version: 1 });
       } finally {
         events.close();
         await aguiServer.kill();
@@ -278,8 +286,13 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
   );
 });
 
-function actionWire(name: string, params: Record<string, unknown>): WireRequest {
-  return { method: "POST", path: `/api/actions/${name}`, body: JSON.stringify({ actor: "ui", params }) };
+function actionWire(name: string, params: Record<string, unknown>, windowId?: string): WireRequest {
+  return {
+    method: "POST",
+    path: `/api/actions/${name}`,
+    headers: windowId === undefined ? undefined : { "x-panel-window": windowId },
+    body: JSON.stringify({ actor: "ui", params }),
+  };
 }
 
 function stateVersionOf(response: WireResponse): number {

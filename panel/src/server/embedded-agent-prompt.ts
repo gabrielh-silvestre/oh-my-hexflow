@@ -1,4 +1,4 @@
-import type { AppContext } from "./app-context.ts";
+import type { PanelRuntime } from "./dispatcher.ts";
 import type { Item, PanelFilter, PanelState } from "../../web/src/state/types.ts";
 import { DEFAULT_FILTER } from "../../web/src/state/types.ts";
 import {
@@ -160,8 +160,8 @@ function noItemSection(): string {
   ].join("\n");
 }
 
-export function buildEmbeddedAgentSystemPrompt(ctx: AppContext): string {
-  const { state } = ctx;
+export function buildEmbeddedAgentSystemPrompt(runtime: PanelRuntime): string {
+  const { state } = runtime;
   const tenant = state.tenant;
   const view = panelViewLabel(state);
   const filterLines = filterDiffLines(state.filter);
@@ -172,7 +172,7 @@ export function buildEmbeddedAgentSystemPrompt(ctx: AppContext): string {
 
   const selected =
     state.selectedId !== null
-      ? ctx.fullConfig.items.find((i) => i.id === state.selectedId)
+      ? runtime.fullConfig.items.find((i) => i.id === state.selectedId)
       : undefined;
 
   const parts = [

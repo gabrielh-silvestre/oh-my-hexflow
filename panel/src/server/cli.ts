@@ -9,6 +9,19 @@ async function main(): Promise<void> {
   const ctx = await createAppContext(paths);
 
   const server = createHttpServer(ctx);
+  let exiting = false;
+  const onSignal = () => {
+    if (exiting) return;
+    exiting = true;
+    server.closeAllConnections();
+    ctx.shutdown();
+    server.close(() => {
+      process.exit(0);
+    });
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+
   await new Promise<void>((resolve, reject) => {
     server.listen(paths.port, "127.0.0.1", () => resolve());
     server.on("error", reject);

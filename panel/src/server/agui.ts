@@ -2,8 +2,12 @@ import type http from "node:http";
 import { EventType, type BaseEvent } from "@ag-ui/core";
 import { EventEncoder } from "@ag-ui/encoder";
 import type { AppContext } from "./app-context.ts";
-import { snapshotEnvelope } from "./app-context.ts";
-import { dispatchAction } from "./dispatcher.ts";
+import {
+  addressedSnapshotEnvelope,
+  dispatchWindowAction,
+  type AddressedStateEnvelope,
+} from "./app-context.ts";
+import type { PanelWindow } from "./window-registry.ts";
 import { logEvent } from "./log.ts";
 import fs from "node:fs";
 import { runAnthropicAgent, runOpenaiAgent } from "./llm-providers.ts";
@@ -17,8 +21,15 @@ type AguiRequest = {
   messages?: Array<{ role: string; content: string }>;
 };
 
+function addressedSnapshotForRun(
+  win: PanelWindow,
+): AddressedStateEnvelope {
+  return addressedSnapshotEnvelope(win);
+}
+
 export async function handleAgui(
   ctx: AppContext,
+  win: PanelWindow,
   req: http.IncomingMessage,
   res: http.ServerResponse,
   body: unknown,
@@ -107,14 +118,26 @@ export async function handleAgui(
           toolCallId,
           delta: JSON.stringify(tc.args),
         });
-        const dispatched = await dispatchAction(
+        const dispatched = await dispatchWindowAction(
           ctx,
+          win,
           tc.name,
           "embedded-agent",
           tc.args,
         );
-        flushActionBroadcast(dispatched.emitBroadcast);
+        const actionResult = dispatched.result as Record<string, unknown>;
+        if (!("error" in actionResult)) {
+          flushActionBroadcast(dispatched.emitBroadcast);
+        }
         write({ type: EventType.TOOL_CALL_END, toolCallId });
+        if ("error" in actionResult) {
+          write({
+            type: EventType.TOOL_CALL_RESULT,
+            toolCallId,
+            messageId: `tool-result-${toolCallId}`,
+            content: JSON.stringify(actionResult),
+          });
+        }
         count++;
       }
       const text = script.text;
@@ -134,7 +157,7 @@ export async function handleAgui(
       }
       write({
         type: EventType.STATE_SNAPSHOT,
-        snapshot: snapshotEnvelope(ctx),
+        snapshot: addressedSnapshotForRun(win),
       });
       write({ type: EventType.RUN_FINISHED, threadId, runId });
       finish(true, count);
@@ -165,11 +188,11 @@ export async function handleAgui(
 
     let toolCount = 0;
     if (provider === "anthropic") {
-      toolCount = await runAnthropicAgent(ctx, reqBody, model, (ev) =>
+      toolCount = await runAnthropicAgent(ctx, win, reqBody, model, (ev) =>
         write(ev as BaseEvent),
       );
     } else if (provider === "openai") {
-      toolCount = await runOpenaiAgent(ctx, reqBody, model, (ev) =>
+      toolCount = await runOpenaiAgent(ctx, win, reqBody, model, (ev) =>
         write(ev as BaseEvent),
       );
     }

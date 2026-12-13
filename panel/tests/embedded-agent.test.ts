@@ -3,7 +3,23 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
 import type { Profile } from "../fixtures/builder.ts";
-import { getHealth, isolatedEnv, openEvents, panelArgs, postAgui, spawnPanel, startPanel, type PanelProcess, type SseEvent } from "./helpers/panel.ts";
+import {
+  callTool,
+  getHealth,
+  getState,
+  isolatedEnv,
+  jsonHeaders,
+  openEvents,
+  panelArgs,
+  postAction,
+  postAgui,
+  request,
+  spawnPanel,
+  startPanel,
+  toolResult,
+  type PanelProcess,
+  type SseEvent,
+} from "./helpers/panel.ts";
 
 type Script = { toolCalls: Array<{ name: string; args: Record<string, unknown> }>; text: string };
 
@@ -33,6 +49,12 @@ function scriptFile(profile: Profile, script: unknown): string {
 
 function typed(events: SseEvent[]): Array<Record<string, unknown>> {
   return events.map((event) => JSON.parse(event.data) as Record<string, unknown>);
+}
+
+async function bootstrapWindow(port: number): Promise<string> {
+  const response = await getState(port, { bootstrap: true });
+  expect(response.status).toBe(200);
+  return (response.json() as { windowId: string }).windowId;
 }
 
 describe("Embedded AG-UI agent and LLM configuration", () => {
@@ -79,8 +101,9 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
       args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
       env: isolatedEnv(),
     });
+    const windowId = await bootstrapWindow(server.port());
 
-    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }]));
+    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }], windowId));
 
     expect(events[0]).toMatchObject({ type: "RUN_STARTED" });
     expect(events.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "missing-llm-credentials" });
@@ -92,8 +115,9 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
       args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
       env: isolatedEnv({ PANEL_LLM_PROVIDER: "openai", PANEL_LLM_MODEL: "gpt-test" }),
     });
+    const windowId = await bootstrapWindow(server.port());
 
-    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }]));
+    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }], windowId));
 
     expect(events.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "missing-llm-credentials" });
   });
@@ -104,8 +128,9 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
       args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
       env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: scriptFile(profile, HIGHLIGHT_SCRIPT) }),
     });
+    const windowId = await bootstrapWindow(server.port());
 
-    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "destaque" }]));
+    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "destaque" }], windowId));
 
     const types = events.map((event) => event.type);
     expect(types[0]).toBe("RUN_STARTED");
@@ -134,11 +159,12 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
         PANEL_LLM_SCRIPT: scriptFile(profile, { toolCalls: [{ name: "shell", args: { command: "ls" } }], text: "never" }),
       }),
     });
-    const events = openEvents(server.port());
+    const windowId = await bootstrapWindow(server.port());
+    const events = openEvents(server.port(), undefined, { windowId });
     try {
       await events.nextNamed("snapshot");
 
-      const run = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "rode um comando" }]));
+      const run = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "rode um comando" }], windowId));
 
       expect(run[0]).toMatchObject({ type: "RUN_STARTED" });
       expect(run.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "invalid-llm-script" });
@@ -156,8 +182,9 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
       args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
       env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: path.join(profile.root, "no-such-script.json") }),
     });
+    const windowId = await bootstrapWindow(server.port());
 
-    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }]));
+    const events = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }], windowId));
 
     expect(events.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "invalid-llm-script" });
   });
@@ -173,11 +200,12 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
       args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
       env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: scriptFile(profile, badScript) }),
     });
-    const events = openEvents(server.port());
+    const windowId = await bootstrapWindow(server.port());
+    const events = openEvents(server.port(), undefined, { windowId });
     try {
       await events.nextNamed("snapshot");
 
-      const run = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }]));
+      const run = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }], windowId));
 
       expect(run.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "invalid-llm-script" });
       expect(await events.idle(300)).toBeUndefined();
@@ -185,6 +213,107 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
       expect(await getHealth(server.port()).then((health) => health.json())).toMatchObject({ version: 1 });
     } finally {
       events.close();
+    }
+  });
+});
+
+describe("AG-UI window routing, pre-stream errors, and run recency", () => {
+  const fresh = useProfile("primary");
+  let server: PanelProcess | undefined;
+
+  afterEach(async () => {
+    await server?.kill();
+    server = undefined;
+  });
+
+  it("should reject missing, empty, repeated, or unknown window headers before streaming", async () => {
+    const profile = fresh();
+    server = await startPanel({
+      args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
+      env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: scriptFile(profile, HIGHLIGHT_SCRIPT) }),
+    });
+    const port = server.port();
+    const body = JSON.stringify({ threadId: "agui-guard", messages: [{ id: "m1", role: "user", content: "destaque" }] });
+
+    const missing = await request(port, "/api/agui", { method: "POST", headers: jsonHeaders(), body });
+    const empty = await request(port, "/api/agui", { method: "POST", headers: jsonHeaders({ "x-panel-window": "   " }), body });
+    const repeated = await request(port, "/api/agui", {
+      method: "POST",
+      headers: jsonHeaders({ "x-panel-window": ["win-1", "win-2"] }),
+      body,
+    });
+    const unknown = await request(port, "/api/agui", { method: "POST", headers: jsonHeaders({ "x-panel-window": "missing-win" }), body });
+
+    for (const res of [missing, empty, repeated]) {
+      expect(res.status).toBe(400);
+      expect(String(res.headers["content-type"])).toContain("application/json");
+      expect(res.json()).toEqual({ error: { code: "invalid-input", message: "Invalid window request" } });
+    }
+    expect(unknown.status).toBe(404);
+    expect(String(unknown.headers["content-type"])).toContain("application/json");
+    expect(unknown.json()).toEqual({ error: { code: "window-not-found", message: "Window not found" } });
+    expect(server.logs("agui_run")).toEqual([]);
+  });
+
+  it("should route AG-UI tools and SSE to the calling window, isolate other windows, and update MCP recency", async () => {
+    const profile = fresh();
+    server = await startPanel({
+      args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
+      env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: scriptFile(profile, HIGHLIGHT_SCRIPT) }),
+    });
+    const port = server.port();
+    const first = await bootstrapWindow(port);
+    const second = await bootstrapWindow(port);
+
+    expect((await postAction(port, "open_item", { id: "checks.aligned-check" }, "ui", first)).status).toBe(200);
+    expect((await postAction(port, "open_item", { id: "checks.aligned-check" }, "ui", second)).status).toBe(200);
+
+    const firstStream = openEvents(port, undefined, { windowId: first });
+    const secondStream = openEvents(port, undefined, { windowId: second });
+    try {
+      await firstStream.nextNamed("snapshot");
+      const secondBefore = JSON.parse((await secondStream.nextNamed("snapshot")).data) as { state: Record<string, unknown> };
+
+      const run = typed(await postAgui(port, [{ id: "m1", role: "user", content: "destaque" }], first));
+
+      const firstChanged = JSON.parse((await firstStream.nextNamed("state_changed")).data) as {
+        windowId: string;
+        state: { lastActor: string; highlightedIds: string[]; highlightReason: string };
+      };
+      expect(firstChanged.windowId).toBe(first);
+      expect(firstChanged.state).toMatchObject({
+        lastActor: "embedded-agent",
+        highlightedIds: ["checks.dirty-timeout"],
+        highlightReason: "Check bloqueante",
+      });
+
+      const snapshotEvent = run.filter((event) => event.type === "STATE_SNAPSHOT").at(-1);
+      expect(snapshotEvent?.snapshot).toMatchObject({
+        windowId: first,
+        state: {
+          lastActor: "embedded-agent",
+          highlightedIds: ["checks.dirty-timeout"],
+          highlightReason: "Check bloqueante",
+        },
+        config: { items: expect.any(Array) },
+      });
+
+      expect(await secondStream.idle(200)).toBeUndefined();
+      expect(((await getState(port, { windowId: second })).json() as { state: Record<string, unknown> }).state).toEqual(secondBefore.state);
+
+      const mcp = await callTool(port, "filter_items", { guidelineKind: "business" });
+      expect(mcp.status).toBe(200);
+      expect(toolResult(mcp).isError).toBe(false);
+      const afterMcp = JSON.parse((await firstStream.nextNamed("state_changed")).data) as {
+        windowId: string;
+        state: { lastActor: string; filter: { guidelineKind: string | null } };
+      };
+      expect(afterMcp.windowId).toBe(first);
+      expect(afterMcp.state).toMatchObject({ lastActor: "mcp", filter: { guidelineKind: "business" } });
+      expect(await secondStream.idle(200)).toBeUndefined();
+    } finally {
+      firstStream.close();
+      secondStream.close();
     }
   });
 });

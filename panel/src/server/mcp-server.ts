@@ -4,7 +4,8 @@ import { InitializeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type http from "node:http";
 import * as z from "zod/v4";
 import type { AppContext } from "./app-context.ts";
-import { isActionParamsObject } from "./action-validate.ts";
+import { dispatchMcpAction, MCP_NO_WINDOW } from "./app-context.ts";
+import { isActionParamsObject, actionExists } from "./action-validate.ts";
 import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
 import { readJsonBody } from "./http-guard.ts";
 import { FILTER_INPUT_PROPERTIES } from "./mcp-tools.ts";
@@ -41,7 +42,10 @@ export function createMcpServer(ctx: AppContext): McpServer {
     name: string,
     args: Record<string, unknown>,
   ): Promise<ReturnType<typeof toolResultFromAction>> => {
-    const dispatched = await dispatchAction(ctx, name, "mcp", args);
+    const dispatched = await dispatchMcpAction(ctx, name, args);
+    if (!dispatched) {
+      return toolResultFromAction(MCP_NO_WINDOW);
+    }
     const actionResult = dispatched.result as Record<string, unknown>;
     if (!("error" in actionResult)) {
       flushActionBroadcast(dispatched.emitBroadcast);
@@ -130,9 +134,41 @@ async function respondToolsCallBypass(
   },
   res: http.ServerResponse,
 ): Promise<void> {
+  const toolName = body.params.name;
+  if (actionExists(toolName)) {
+    const dispatched = await dispatchMcpAction(
+      ctx,
+      toolName,
+      body.params.arguments,
+    );
+    if (!dispatched) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: body.id ?? null,
+          result: toolResultFromAction(MCP_NO_WINDOW),
+        }),
+      );
+      return;
+    }
+    const actionResult = dispatched.result as Record<string, unknown>;
+    if (!("error" in actionResult)) {
+      flushActionBroadcast(dispatched.emitBroadcast);
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: body.id ?? null,
+        result: toolResultFromAction(actionResult),
+      }),
+    );
+    return;
+  }
   const dispatched = await dispatchAction(
     ctx,
-    body.params.name,
+    toolName,
     "mcp",
     body.params.arguments,
   );
