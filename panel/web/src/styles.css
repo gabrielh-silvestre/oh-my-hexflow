@@ -1382,6 +1382,38 @@ button.kpi:hover {
 
 .agent-collapsed {
   max-height: none;
+  flex: none;
+}
+
+.agent-collapsed .agent-bottom-bar {
+  align-items: center;
+  padding: 6px 14px;
+  border-top: 0;
+}
+
+.agent-collapsed .agent-bottom-label {
+  padding-bottom: 0;
+}
+
+.agent-collapsed .compose {
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-collapsed .compose textarea {
+  min-height: 28px;
+  height: 28px !important;
+  max-height: 28px;
+  padding: 4px 8px;
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+.agent-collapsed .compose button {
+  min-height: 28px;
+  height: 28px;
+  align-self: center;
+  padding: 0 12px;
 }
 
 .agent-drawer {
@@ -1735,6 +1767,20 @@ button.kpi:hover {
   .agent-bottom-bar .agent-bottom-label,
   .agent-bottom-bar .agent-collapse {
     display: none;
+  }
+  .agent-collapsed .agent-bottom-bar {
+    padding: 6px 14px;
+  }
+  .agent-collapsed .compose textarea {
+    min-height: 28px;
+    height: 28px !important;
+    max-height: 28px;
+    padding: 4px 8px;
+  }
+  .agent-collapsed .compose button {
+    min-height: 28px;
+    height: 28px;
+    padding: 0 12px;
   }
   .app {
     display: flex;

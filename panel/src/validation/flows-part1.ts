@@ -21,6 +21,8 @@ import {
   restartOnSamePort,
   row,
   setReloadMarker,
+  startServerOnSamePort,
+  stopServer,
   suggestionChips,
   testId,
   type Context,
@@ -1467,6 +1469,140 @@ export const flowsPart1: FlowDef[] = [
       await page.keyboard.press("Enter");
       await expectRendered(testId(page, "item-detail"));
       await expectContains(testId(page, "item-detail"), "checks.aligned-check");
+    },
+  },
+  {
+    ca: "graph tab availability",
+    name: "should have zero disabled graph tabs at desktop and phone viewports",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      for (const viewport of [
+        { width: 1440, height: 980 },
+        { width: 390, height: 844 },
+      ]) {
+        const ctx = await browser.newContext({ viewport });
+        const vpPage = await ctx.newPage();
+        vpPage.setDefaultTimeout(15000);
+        try {
+          await vpPage.goto(baseUrl);
+          await expectRendered(testId(vpPage, "project-header"));
+          const disabledCount = await vpPage
+            .locator('[data-testid="tab-graph"][disabled], [data-testid="tab-graph"][aria-disabled="true"]')
+            .count();
+          assert.equal(disabledCount, 0, `expected zero disabled tab-graph elements at ${viewport.width}x${viewport.height}`);
+        } finally {
+          await ctx.close();
+        }
+      }
+    },
+  },
+  {
+    ca: "summary tab diff table and collapsed raw json",
+    name: "should open detail on summary tab with visible value-diff-table and closed raw json details",
+    run: async ({ page, port, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await resetFilters(page, port);
+      await expectRendered(testId(page, "item-list"));
+
+      await testId(page, "item-list").locator('[data-testid^="item-row-"]').first().click();
+
+      await expectRendered(testId(page, "item-detail"));
+      await eventually(
+        () => testId(page, "detail-tab-summary").getAttribute("aria-selected"),
+        (value) => value === "true",
+        "expected detail-tab-summary to be selected on open",
+      );
+
+      const diffTable = testId(page, "value-diff-table");
+      await eventually(() => diffTable.isVisible(), Boolean, "expected value-diff-table to be visible on summary tab");
+      await expectText(diffTable.locator("caption"), "Arquivo × banco");
+
+      const rawJson = testId(page, "detail-raw-json");
+      await expectRendered(rawJson);
+      const tagName = await rawJson.evaluate((el) => el.tagName.toLowerCase());
+      assert.equal(tagName, "details", "expected detail-raw-json to be a <details> element");
+      assert.equal(await rawJson.getAttribute("open"), null, "expected detail-raw-json to start closed");
+    },
+  },
+  {
+    ca: "server down recovery",
+    name: "should show server-down-screen within 10s on stop and recover without reload on restart",
+    run: async ({ page, port, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await resetFilters(page, port);
+      await expectRendered(testId(page, "item-list"));
+      const marker = await setReloadMarker(page);
+
+      await stopServer();
+      try {
+        await eventually(
+          () => testId(page, "server-down-screen").isVisible(),
+          Boolean,
+          "expected server-down-screen to become visible within 10s after server stop",
+        );
+        await eventually(
+          () => testId(page, "server-retry").isEnabled(),
+          Boolean,
+          "expected server-retry to be enabled while server is down",
+        );
+      } finally {
+        await startServerOnSamePort();
+      }
+
+      await expectGone(testId(page, "server-down-screen"));
+      await eventually(
+        () => testId(page, "item-list").isVisible(),
+        Boolean,
+        "expected item-list to become visible within 10s after server restart",
+      );
+      await expectSamePage(page, marker);
+    },
+  },
+  {
+    ca: "hidden selection notice on phone",
+    name: "should show hidden-selection-notice inside phone viewport when detail is closed and search hides selection",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const narrowContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const narrowPage = await narrowContext.newPage();
+      narrowPage.setDefaultTimeout(15000);
+
+      try {
+        await narrowPage.goto(baseUrl);
+        await resetFilters(narrowPage, port);
+        await expectRendered(testId(narrowPage, "item-list"));
+
+        await testId(narrowPage, "item-list").locator('[data-testid^="item-row-"]').first().click();
+        await expectRendered(testId(narrowPage, "item-detail"));
+        await testId(narrowPage, "detail-close").click();
+        await expectGone(testId(narrowPage, "item-detail"));
+
+        const toggle = testId(narrowPage, "mobile-filters-toggle");
+        await expectRendered(toggle);
+        if ((await toggle.getAttribute("aria-expanded")) === "false") {
+          await toggle.click();
+        }
+        await expectRendered(testId(narrowPage, "filter-search"));
+        await testId(narrowPage, "filter-search").fill("xyz-no-match");
+
+        const notice = testId(narrowPage, "hidden-selection-notice");
+        await eventually(() => notice.isVisible(), Boolean, "expected hidden-selection-notice to be visible");
+        const box = await notice.boundingBox();
+        assert.ok(box && box.width > 0 && box.height > 0, `expected non-zero size for hidden-selection-notice, got ${JSON.stringify(box)}`);
+        assert.ok(
+          box.x >= 0 && box.y >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844,
+          `expected hidden-selection-notice inside 390x844 viewport, got ${JSON.stringify(box)}`,
+        );
+
+        const resetBtn = testId(narrowPage, "hidden-selection-reset");
+        await eventually(() => resetBtn.isVisible(), Boolean, "expected hidden-selection-reset to be visible");
+      } finally {
+        await resetFilters(narrowPage, port).catch(() => undefined);
+        await narrowContext.close();
+      }
     },
   },
 ];

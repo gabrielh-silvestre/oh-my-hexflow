@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -314,7 +315,24 @@ function stripeStyle(selected: boolean): string {
   return selected ? "var(--accent)" : "var(--line-strong)";
 }
 
+const WIDE_DETAIL_QUERY = "(min-width: 1101px)";
+
+function subscribeWideDetailLayout(onChange: () => void): () => void {
+  const mq = window.matchMedia(WIDE_DETAIL_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+function wideDetailLayoutSnapshot(): boolean {
+  return window.matchMedia(WIDE_DETAIL_QUERY).matches;
+}
+
 export function App() {
+  const wideDetailLayout = useSyncExternalStore(
+    subscribeWideDetailLayout,
+    wideDetailLayoutSnapshot,
+    () => true,
+  );
   const [store, setStore] = useState(initialStore);
   const [dbStatus, setDbStatus] = useState("ok");
   const [timeline, setTimeline] = useState<unknown>(null);
@@ -605,6 +623,9 @@ export function App() {
         },
         onServerUnreachable: () => {
           if (!closed) setServerDown(true);
+        },
+        onServerReachable: () => {
+          if (!closed) setServerDown(false);
         },
       });
       await refreshHealth();
@@ -1052,6 +1073,7 @@ export function App() {
         },
         onWindowRebound: (env) => handleWindowRebind(env),
         onServerUnreachable: () => setServerDown(true),
+        onServerReachable: () => setServerDown(false),
       });
       await refreshHealth();
     } catch {
@@ -1137,6 +1159,14 @@ export function App() {
       ? config.items.find((i) => i.id === state.selectedId) ?? null
       : null;
 
+  const hiddenSelectionActive =
+    state.selectedId !== null && selectedInList === null;
+  const hiddenNoticeInDetail =
+    hiddenSelectionActive &&
+    (wideDetailLayout || mobileSheet === "detail");
+  const hiddenNoticeAboveList =
+    hiddenSelectionActive && !hiddenNoticeInDetail;
+
   const sendAgent = () => {
     setAgentCollapsed(false);
     enqueueAgentSend(agentInput);
@@ -1154,7 +1184,7 @@ export function App() {
 
   const panelWindowId = windowWire?.windowId ?? getPanelWindowId();
   const graphViewActive = (state.activeView as string) === "graph";
-  const navTabSelected = eventsView ? "events" : graphViewActive ? "graph" : "list";
+  const navTabSelected = eventsView ? "events" : "list";
 
   const actionCount = config.items.filter(itemNeedsAction).length;
   const typeCounts = {
@@ -1237,17 +1267,6 @@ export function App() {
             }}
           >
             Por evento
-          </button>
-          <button
-            type="button"
-            className="tab tab-placeholder"
-            role="tab"
-            aria-selected={navTabSelected === "graph"}
-            data-testid="tab-graph"
-            disabled
-            aria-disabled="true"
-          >
-            Grafo
           </button>
         </nav>
         <div className="spacer" />
@@ -1382,6 +1401,11 @@ export function App() {
             onFilterChange={onFilterChange}
           />
           <div className="list-area">
+            {hiddenNoticeAboveList && (
+              <HiddenSelectionNotice
+                onReset={() => onFilterChange({ ...DEFAULT_FILTER })}
+              />
+            )}
             {emptyMisaligned && (
               <div data-testid="empty-state" className="empty">
                 Tudo alinhado: nenhum item deste tenant precisa de ação.
@@ -1452,6 +1476,7 @@ export function App() {
             timeline={timeline}
             timelineViewActive={timelineViewActive}
             detailTab={detailTab}
+            showHiddenNotice={hiddenNoticeInDetail}
             onCloseMobile={() => setMobileSheet(null)}
             onLeaveTimeline={leaveTimelineToTab}
             onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
@@ -2124,6 +2149,7 @@ function ItemDetail({
   timeline,
   timelineViewActive,
   detailTab,
+  showHiddenNotice,
   onCloseMobile,
   onLeaveTimeline,
   onOpenTimeline,
@@ -2136,6 +2162,7 @@ function ItemDetail({
   timeline: unknown;
   timelineViewActive: boolean;
   detailTab: "values" | "summary";
+  showHiddenNotice: boolean;
   onCloseMobile: () => void;
   onLeaveTimeline: (tab: "values" | "summary") => void;
   onOpenTimeline: () => void;
@@ -2202,21 +2229,9 @@ function ItemDetail({
       <div className="dbody">
         {timelineViewActive ? (
           <TimelineView data={timeline} onOpenItem={onOpenItem} />
-        ) : !item ? (
-          <div data-testid="hidden-selection-notice" className="callout warn">
-            <p>
-              O item selecionado não aparece na lista com os filtros atuais.
-            </p>
-            <button
-              type="button"
-              className="chip-reset"
-              data-testid="hidden-selection-reset"
-              onClick={onResetFilters}
-            >
-              Limpar filtros
-            </button>
-          </div>
-        ) : detailTab === "summary" ? (
+        ) : !item && showHiddenNotice ? (
+          <HiddenSelectionNotice onReset={onResetFilters} />
+        ) : !item ? null : detailTab === "summary" ? (
           <ItemSummary item={item} allItems={allItems} onOpenItem={onOpenItem} />
         ) : (
           <ValuesTab item={item} />
@@ -2231,28 +2246,6 @@ function ValuesTab({ item }: { item: Item }) {
     item.alignment !== "aligned"
       ? ALIGNMENT_CALLOUTS[item.alignment]
       : undefined;
-  const both = item.fileValue && item.dbValue;
-  const diffRows =
-    both !== false && item.fileValue && item.dbValue
-      ? valueDiffRows(item.fileValue, item.dbValue)
-      : [];
-  const factRows: Array<{ path: string; file: string; db: string }> = [
-    {
-      path: "origem",
-      file: item.fileValue ? originDetailLabel(item.origin) : "—",
-      db: item.dbValue ? originDetailLabel(item.origin) : "—",
-    },
-    {
-      path: "alinhamento",
-      file: alignmentLabel(item.alignment) ?? item.alignment,
-      db: alignmentLabel(item.alignment) ?? item.alignment,
-    },
-  ];
-  const tableRows = [...factRows, ...diffRows];
-  const rawPayload = {
-    file: item.fileValue,
-    db: item.dbValue,
-  };
   return (
     <>
       {callout && (
@@ -2264,35 +2257,7 @@ function ValuesTab({ item }: { item: Item }) {
           {item.fileError.message}
         </div>
       )}
-      {(both || item.fileValue || item.dbValue) && (
-        <table className="cmp" data-testid="value-diff-table">
-          <caption>Arquivo × banco</caption>
-          <thead>
-            <tr>
-              <th>Campo</th>
-              <th>Arquivo</th>
-              <th>Banco</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tableRows.map((row) => (
-              <tr
-                key={row.path}
-                className={diffRows.some((d) => d.path === row.path) ? "diff" : ""}
-                data-testid="value-diff-row"
-              >
-                <td>{row.path}</td>
-                <td>{row.file}</td>
-                <td>{row.db}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <details data-testid="detail-raw-json">
-        <summary>Ver o JSON</summary>
-        <pre className="mono">{JSON.stringify(rawPayload, null, 2)}</pre>
-      </details>
+      <ValueDiffBlock item={item} />
     </>
   );
 }
@@ -2461,7 +2426,83 @@ function ItemSummary({
           </div>
         </div>
       )}
+      <ValueDiffBlock item={item} />
     </div>
+  );
+}
+
+function HiddenSelectionNotice({ onReset }: { onReset: () => void }) {
+  return (
+    <div data-testid="hidden-selection-notice" className="callout warn">
+      <p>O item selecionado não aparece na lista com os filtros atuais.</p>
+      <button
+        type="button"
+        className="chip-reset"
+        data-testid="hidden-selection-reset"
+        onClick={onReset}
+      >
+        Limpar filtros
+      </button>
+    </div>
+  );
+}
+
+function ValueDiffBlock({ item }: { item: Item }) {
+  const both = item.fileValue && item.dbValue;
+  const diffRows =
+    both !== false && item.fileValue && item.dbValue
+      ? valueDiffRows(item.fileValue, item.dbValue)
+      : [];
+  const factRows: Array<{ path: string; file: string; db: string }> = [
+    {
+      path: "origem",
+      file: item.fileValue ? originDetailLabel(item.origin) : "—",
+      db: item.dbValue ? originDetailLabel(item.origin) : "—",
+    },
+    {
+      path: "alinhamento",
+      file: alignmentLabel(item.alignment) ?? item.alignment,
+      db: alignmentLabel(item.alignment) ?? item.alignment,
+    },
+  ];
+  const tableRows = [...factRows, ...diffRows];
+  const rawPayload = {
+    file: item.fileValue,
+    db: item.dbValue,
+  };
+  if (!both && !item.fileValue && !item.dbValue) {
+    return null;
+  }
+  return (
+    <>
+      <table className="cmp" data-testid="value-diff-table">
+        <caption>Arquivo × banco</caption>
+        <thead>
+          <tr>
+            <th>Campo</th>
+            <th>Arquivo</th>
+            <th>Banco</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tableRows.map((row) => (
+            <tr
+              key={row.path}
+              className={diffRows.some((d) => d.path === row.path) ? "diff" : ""}
+              data-testid="value-diff-row"
+            >
+              <td>{row.path}</td>
+              <td>{row.file}</td>
+              <td>{row.db}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <details data-testid="detail-raw-json">
+        <summary>Ver o JSON</summary>
+        <pre className="mono">{JSON.stringify(rawPayload, null, 2)}</pre>
+      </details>
+    </>
   );
 }
 

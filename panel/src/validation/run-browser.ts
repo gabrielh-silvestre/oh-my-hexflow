@@ -139,9 +139,17 @@ let currentArgs: string[];
 let currentEnv: NodeJS.ProcessEnv;
 
 // The open page must reconnect by itself, so the new instance takes exactly the flags of the old one.
-export async function restartOnSamePort(): Promise<void> {
+export async function stopServer(): Promise<void> {
   await currentServer.kill();
+}
+
+export async function startServerOnSamePort(): Promise<void> {
   currentServer = await startPanel({ args: currentArgs, env: currentEnv });
+}
+
+export async function restartOnSamePort(): Promise<void> {
+  await stopServer();
+  await startServerOnSamePort();
 }
 
 async function runFlow(flow: FlowDef, context: Context): Promise<FlowResult> {

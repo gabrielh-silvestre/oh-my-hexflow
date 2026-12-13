@@ -360,19 +360,62 @@ export type ConnectEventsCallbacks = {
   onReconnect?: () => void;
   onWindowRebound?: (envelope: AddressedEnvelope) => void;
   onServerUnreachable?: () => void;
+  onServerReachable?: () => void;
 };
+
+const UNREACHABLE_AFTER_MS = 5000;
+const RETRY_WHILE_DOWN_MS = 2000;
+const RETRY_DURING_GRACE_MS = 500;
 
 export function connectEvents(callbacks: ConnectEventsCallbacks): () => void {
   let es: EventSource | null = null;
   let generation = 0;
   let recoveryInFlight = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let unreachableSince: number | null = null;
+  let unreachableAnnounced = false;
 
   const clearRetry = () => {
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+  };
+
+  const noteHttpResponse = (): void => {
+    unreachableSince = null;
+    unreachableAnnounced = false;
+    callbacks.onServerReachable?.();
+  };
+
+  const noteNetworkFailure = (): void => {
+    if (unreachableSince === null) {
+      unreachableSince = Date.now();
+    }
+    if (
+      !unreachableAnnounced &&
+      Date.now() - unreachableSince >= UNREACHABLE_AFTER_MS
+    ) {
+      unreachableAnnounced = true;
+      callbacks.onServerUnreachable?.();
+    }
+  };
+
+  const scheduleRecoveryOpen = (): void => {
+    const delay =
+      unreachableSince !== null &&
+      Date.now() - unreachableSince >= UNREACHABLE_AFTER_MS
+        ? RETRY_WHILE_DOWN_MS
+        : unreachableSince !== null
+          ? Math.min(
+              RETRY_DURING_GRACE_MS,
+              Math.max(
+                50,
+                UNREACHABLE_AFTER_MS - (Date.now() - unreachableSince),
+              ),
+            )
+          : RETRY_DURING_GRACE_MS;
+    retryTimer = setTimeout(() => open(), delay);
   };
 
   const open = (): void => {
@@ -397,7 +440,8 @@ export function connectEvents(callbacks: ConnectEventsCallbacks): () => void {
         try {
           const id = getPanelWindowId();
           if (!id) {
-            retryTimer = setTimeout(() => open(), 500);
+            noteNetworkFailure();
+            scheduleRecoveryOpen();
             return;
           }
           let res: Response | null = null;
@@ -409,9 +453,11 @@ export function connectEvents(callbacks: ConnectEventsCallbacks): () => void {
             res = null;
           }
           if (!res) {
-            retryTimer = setTimeout(() => open(), 500);
+            noteNetworkFailure();
+            scheduleRecoveryOpen();
             return;
           }
+          noteHttpResponse();
           let body: unknown = null;
           try {
             body = await res.json();
@@ -431,7 +477,7 @@ export function connectEvents(callbacks: ConnectEventsCallbacks): () => void {
             open();
             return;
           }
-          retryTimer = setTimeout(() => open(), 500);
+          scheduleRecoveryOpen();
         } finally {
           recoveryInFlight = false;
         }
