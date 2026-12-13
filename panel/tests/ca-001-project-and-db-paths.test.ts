@@ -7,7 +7,7 @@ import { PANEL_DIR } from "./helpers/paths.ts";
 
 const TENANT = "panel-fixture";
 
-describe("CA-001 project and database path resolution", () => {
+describe("Project and database path resolution", () => {
   const profileOf = useProfile("primary");
   let server: PanelProcess | undefined;
 

@@ -6,7 +6,7 @@ import { storedAfterRelations, storedNodes, timelineAuthor } from "./helpers/fix
 
 const ID = "checks.after-timeline";
 
-describe("CA-013 revision diff and after history", () => {
+describe("Check revision diffs and dependency history", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let dbPath: string;

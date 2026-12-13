@@ -86,7 +86,7 @@ function evidenceOf(scenario: Scenario): Entry {
   return { scenario: scenario.id, actionsCalled: ["list_items"], expected: "the item list", observed: "the item list", verdict: "PASS" };
 }
 
-describe("CA-024 scenario report gate", () => {
+describe("Scenario report validation", () => {
   it("should accept a report where every scenario passes with its actions, expectation and observation", async () => {
     const run = await runGate((scenarios) => scenarios.map(evidenceOf));
 

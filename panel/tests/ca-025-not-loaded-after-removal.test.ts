@@ -3,7 +3,7 @@ import { useProfile } from "./helpers/profile.ts";
 import { isolatedEnv, panelArgs, startPanel, type PanelProcess } from "./helpers/panel.ts";
 import { openItem } from "./helpers/actions.ts";
 
-describe("CA-025 after relation removal", () => {
+describe("Unloaded removals of check dependencies", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
 

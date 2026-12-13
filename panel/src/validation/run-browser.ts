@@ -118,8 +118,8 @@ async function expectSamePage(page: Page, marker: number): Promise<void> {
 
 const flows = [
   {
-    ca: "CA-018",
-    name: "project view",
+    ca: "project overview",
+    name: "should show the project navigation, item origins, and type-specific fields",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await expectRendered(testId(page, "project-header"));
@@ -148,8 +148,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-019",
-    name: "misalignment side by side",
+    ca: "misaligned values",
+    name: "should compare file and database values for an edited check and show only the database value for a deleted file",
     run: async ({ page }: Context) => {
       await testId(page, "nav-tab-misaligned").click();
       const dirty = row(page, "checks.dirty-timeout");
@@ -174,8 +174,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-020",
-    name: "external MCP filter without reload",
+    ca: "MCP filter sync",
+    name: "should apply an external MCP filter to the open page without reloading",
     run: async ({ page, port }: Context) => {
       await testId(page, "filter-alignment").selectOption("all");
       await expectRendered(row(page, "checks.aligned-check"));
@@ -222,8 +222,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-013",
-    name: "MCP open_timeline without duplicate dispatch and Substituída por",
+    ca: "MCP retirement timeline",
+    name: "should show the replacement guideline after one MCP open_timeline action without dispatching it again",
     run: async ({ page, port }: Context) => {
       const stateBefore = (await getState(port)).json() as { state: { version: number } };
       const actionsBefore = currentServer.logs("action_executed").length;
@@ -260,8 +260,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-013",
-    name: "drop stale timeline response",
+    ca: "stale selection response",
+    name: "should ignore a late timeline response for a previously selected item",
     run: async ({ page, port }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
       assert.equal(reset.status, 200, "filter_items reset failed");
@@ -315,8 +315,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-018",
-    name: "file-only timeline shows history-unavailable",
+    ca: "file-only history",
+    name: "should show that history is unavailable for a file-only item without changing shared state",
     run: async ({ page, port }: Context) => {
       await testId(page, "nav-tab-config").click();
       await expectRendered(row(page, "workflow.toml"));
@@ -338,8 +338,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-021",
-    name: "embedded agent highlight",
+    ca: "agent highlight",
+    name: "should highlight the blocking check through the embedded agent and keep it highlighted when filters change",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await expectRendered(row(page, "checks.aligned-check"));
@@ -366,8 +366,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-015",
-    name: "snapshot after a restart on the same port",
+    ca: "snapshot reconnect",
+    name: "should apply the new snapshot after a same-port restart and ignore the delayed agent response without reloading",
     run: async ({ page, port }: Context) => {
       const response = await postAction(port, "filter_items", { search: "zzz-no-such-item" });
       assert.equal(response.status, 200);
@@ -420,8 +420,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-009",
-    name: "provenance-banner with single invalid-file extension",
+    ca: "invalid-file banner",
+    name: "should keep the provenance banner visible when a filter hides the invalid check",
     run: async ({ page }: Context) => {
       const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-single-invalid-"));
       const projectDir = path.join(tempRoot, "project");
@@ -464,8 +464,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-018",
-    name: "db_status SSE updates status banner without reload",
+    ca: "database SSE status",
+    name: "should update the database status banner from a db_status event without reloading",
     run: async ({ page }: Context) => {
       const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-dbstatus-");
       const tempPort = await freePort();
@@ -495,8 +495,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-013",
-    name: "second MCP open_timeline of same id after db revision refreshes timeline",
+    ca: "MCP timeline refresh",
+    name: "should refresh the timeline when MCP opens the same item again after a database revision",
     run: async ({ page }: Context) => {
       const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r5p2-");
       const tempPort = await freePort();
@@ -555,8 +555,8 @@ const flows = [
     },
   },
   {
-    ca: "CA-015",
-    name: "status banner updates after restart with different dbStatus",
+    ca: "database status reconnect",
+    name: "should update the status banner after reconnecting to a server with a different database status",
     run: async ({ page }: Context) => {
       const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r5p4-");
       const tempPort = await freePort();
@@ -592,7 +592,7 @@ const flows = [
     },
   },
   {
-    ca: "CA-013",
+    ca: "stale same-item response",
     name: "should drop older open_timeline result for the same id delivered after a newer one",
     run: async ({ page }: Context) => {
       const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r6p1-");
@@ -674,7 +674,7 @@ const flows = [
     },
   },
   {
-    ca: "CA-013",
+    ca: "localized timeline diff",
     name: "should show timeline diff operations in pt-BR without raw add, remove or replace",
     run: async ({ page }: Context) => {
       const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r6p2-");
@@ -719,7 +719,7 @@ const flows = [
     },
   },
   {
-    ca: "R7-T1",
+    ca: "event lanes",
     name: "should render Por evento lanes, dependency columns, node selection, and return to list",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -750,7 +750,7 @@ const flows = [
     },
   },
   {
-    ca: "R7-T2",
+    ca: "item summary",
     name: "should show exact Resumo tab values for checks.dirty-timeout and guidelines.arch-rule",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -782,7 +782,7 @@ const flows = [
     },
   },
   {
-    ca: "R7-T3",
+    ca: "filtered KPI counts",
     name: "should update KPI strip counts and aligned split for default and misaligned filters",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -820,7 +820,7 @@ const flows = [
     },
   },
   {
-    ca: "R7-T4",
+    ca: "alignment value diff",
     name: "should render alignment callout and value diff in Values tab",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -848,7 +848,7 @@ const flows = [
     },
   },
   {
-    ca: "R7-T5",
+    ca: "sync actor",
     name: "should update sync-status actor label across MCP and UI actions",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -903,7 +903,7 @@ const flows = [
     },
   },
   {
-    ca: "R7-T6",
+    ca: "narrow-screen overlays",
     name: "should open and close detail and agent overlays on narrow 390x844 viewport",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -947,7 +947,7 @@ const flows = [
     },
   },
   {
-    ca: "R2-1",
+    ca: "configuration filter reset",
     name: "should leave misaligned view and reset alignment filter to all when clicking config tab",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -984,7 +984,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-1",
+    ca: "chat input clearing",
     name: "should clear input immediately on send and ignore empty sends",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1022,7 +1022,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-2",
+    ca: "chat send queue",
     name: "should debounce sends into one request and queue a send while a run is in flight without aborting",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1104,7 +1104,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-3",
+    ca: "chat response streaming",
     name: "should show agent-thinking while request is held, hide it on answer, and merge deltas into one bubble",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1156,7 +1156,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-4",
+    ca: "conversation history",
     name: "should send conversation history in the second request body",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1201,7 +1201,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-5",
+    ca: "new chat reset",
     name: "should clear messages and restore suggestions when clicking agent-new-chat",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1238,7 +1238,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-7",
+    ca: "suggestion chips",
     name: "should hide suggestion chips after first message and send chip text on click",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1276,7 +1276,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-8",
+    ca: "tool call note",
     name: "should render agent-tool-note with item id for open_item tool call",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1310,7 +1310,7 @@ const flows = [
     },
   },
   {
-    ca: "R3-9",
+    ca: "chat newline",
     name: "should insert a newline on Shift+Enter without sending",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
@@ -1346,7 +1346,7 @@ const flows = [
     },
   },
   {
-    ca: "R4-1",
+    ca: "applicable filter controls",
     name: "should show only applicable filter controls per category",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });
@@ -1387,7 +1387,7 @@ const flows = [
     },
   },
   {
-    ca: "R4-2",
+    ca: "event filter reset",
     name: "should reset event select to default option when switching away from Checks and back",
     run: async ({ page, port, baseUrl }: Context) => {
       const reset = await postAction(port, "filter_items", { reset: true });

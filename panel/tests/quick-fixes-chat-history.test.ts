@@ -77,7 +77,7 @@ describe("toAnthropicMessages", () => {
   });
 });
 
-describe("R3-4 empty-message refusal on Anthropic path", () => {
+describe("Empty-message refusal for Anthropic requests", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess | undefined;
 

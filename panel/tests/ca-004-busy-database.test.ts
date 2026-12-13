@@ -17,7 +17,7 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-describe("CA-004 busy database", () => {
+describe("Database status and retry during an exclusive write", () => {
   const profileOf = useProfile("primary");
   let server: PanelProcess | undefined;
 

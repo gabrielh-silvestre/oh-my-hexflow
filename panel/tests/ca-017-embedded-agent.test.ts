@@ -35,7 +35,7 @@ function typed(events: SseEvent[]): Array<Record<string, unknown>> {
   return events.map((event) => JSON.parse(event.data) as Record<string, unknown>);
 }
 
-describe("CA-017 embedded AG-UI agent and LLM configuration", () => {
+describe("Embedded AG-UI agent and LLM configuration", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess | undefined;
 

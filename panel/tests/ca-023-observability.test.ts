@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
 import { getHealth, isolatedEnv, panelArgs, postAction, request, startPanel, type PanelProcess } from "./helpers/panel.ts";
 
-describe("CA-023 observability and health", () => {
+describe("Observability and health", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let port: number;

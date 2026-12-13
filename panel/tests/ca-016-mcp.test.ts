@@ -43,7 +43,7 @@ const INITIALIZE = {
   params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "panel-tests", version: "0.0.0" } },
 };
 
-describe("CA-016 MCP Streamable HTTP and Origin/Host guard", () => {
+describe("MCP Streamable HTTP and Origin/Host guard", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let port: number;

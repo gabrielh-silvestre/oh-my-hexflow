@@ -32,7 +32,7 @@ function storeAt(version: number, state: PanelState, config: PanelConfig): Clien
   return { lastSeenVersion: version, state, config };
 }
 
-describe("CA-015 client version guard", () => {
+describe("Client state versioning and stale updates", () => {
   describe("reducer", () => {
     it("should ignore an envelope whose version is not newer than the last one seen", () => {
       const current = storeAt(3, stateAt(3), configOf(["a"]));

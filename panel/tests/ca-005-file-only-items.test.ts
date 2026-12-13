@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
 import { isolatedEnv, panelArgs, postAction, startPanel, type PanelProcess } from "./helpers/panel.ts";
 
-describe("CA-005 workflow and native checks as file-only items", () => {
+describe("Workflow and native checks as file-only items", () => {
   const profileOf = useProfile("primary");
   let server: PanelProcess | undefined;
 

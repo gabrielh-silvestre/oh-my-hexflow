@@ -6,7 +6,7 @@ import { storedNodes, timelineAuthor } from "./helpers/fixture-db.ts";
 
 const ID = "guidelines.retired-rule";
 
-describe("CA-012 guideline retirement and supersedes", () => {
+describe("Guideline retirement and replacement history", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let dbPath: string;

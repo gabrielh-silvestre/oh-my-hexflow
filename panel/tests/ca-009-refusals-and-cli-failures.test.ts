@@ -30,7 +30,7 @@ function refusalOf(items: Item[]): Item["provenanceUnavailable"][] {
   return items.map((item) => item.provenanceUnavailable);
 }
 
-describe("CA-009 invalid TOML, loosening refusal and CLI failures", () => {
+describe("Invalid TOML, loosening refusal and CLI failures", () => {
   const freshPrimary = useProfile("primary");
   const freshInvalidToml = useProfile("invalid-toml");
   const freshLoosening = useProfile("loosening");

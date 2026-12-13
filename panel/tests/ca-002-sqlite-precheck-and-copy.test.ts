@@ -21,7 +21,7 @@ import { all, journalMode, openDb, setJournalMode, sha256 } from "./helpers/sqli
 const TENANT = "panel-fixture";
 const NODE = "checks.wal-only-check";
 
-describe("CA-002 read-only SQLite pre-check and disposable CLI copy", () => {
+describe("Read-only SQLite pre-check and disposable CLI copy", () => {
   const profileOf = useProfile("primary");
   let server: PanelProcess | undefined;
 

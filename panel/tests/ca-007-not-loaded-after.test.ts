@@ -3,7 +3,7 @@ import { useProfile } from "./helpers/profile.ts";
 import { isolatedEnv, panelArgs, startPanel, type PanelProcess } from "./helpers/panel.ts";
 import { openItem } from "./helpers/actions.ts";
 
-describe("CA-007 after relation addition", () => {
+describe("Unloaded additions to check dependencies", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
 

@@ -3,7 +3,7 @@ import { useProfile } from "./helpers/profile.ts";
 import { isolatedEnv, panelArgs, startPanel, type PanelProcess } from "./helpers/panel.ts";
 import { openItem } from "./helpers/actions.ts";
 
-describe("CA-008 deleted-in-file and db-only items", () => {
+describe("Deleted-in-file and db-only items", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
 

@@ -29,7 +29,7 @@ function envelopeOf(event: { data: string }): Envelope {
   return JSON.parse(event.data) as Envelope;
 }
 
-describe("CA-014 shared state, FIFO queue and failure preservation", () => {
+describe("Shared action state, FIFO execution, and failed actions", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let port: number;

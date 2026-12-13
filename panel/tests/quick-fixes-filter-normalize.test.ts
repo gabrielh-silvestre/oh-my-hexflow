@@ -145,7 +145,7 @@ describe("normalizeFilter", () => {
   });
 });
 
-describe("R4-1 filter normalization over REST API", () => {
+describe("Filter normalization over the REST API", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let port: number;

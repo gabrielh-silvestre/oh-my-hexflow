@@ -4,7 +4,7 @@ import { useProfile } from "./helpers/profile.ts";
 import { getHealth, isolatedEnv, panelArgs, spawnPanel, type PanelProcess } from "./helpers/panel.ts";
 import { all, openDb } from "./helpers/sqlite.ts";
 
-describe("CA-003 schema version guard", () => {
+describe("Schema version guard", () => {
   const profileOf = useProfile("primary");
   let server: PanelProcess | undefined;
 

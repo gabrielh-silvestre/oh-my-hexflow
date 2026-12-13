@@ -7,7 +7,7 @@ import { isolatedEnv, panelArgs, postAction, startPanel, type PanelProcess } fro
 
 const FOREIGN = "checks.other-tenant-check";
 
-describe("CA-022 cross-tenant isolation", () => {
+describe("Cross-tenant isolation", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let port: number;

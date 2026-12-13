@@ -3,7 +3,7 @@ import { useProfile } from "./helpers/profile.ts";
 import { isolatedEnv, panelArgs, startPanel, type PanelProcess } from "./helpers/panel.ts";
 import { openItem } from "./helpers/actions.ts";
 
-describe("CA-006 check normalization and not-loaded", () => {
+describe("Check normalization and unloaded file changes", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
 

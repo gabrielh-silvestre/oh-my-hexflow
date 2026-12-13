@@ -6,7 +6,7 @@ import { storedNodes, timelineAuthor } from "./helpers/fixture-db.ts";
 
 const ID = "checks.retired-check";
 
-describe("CA-011 check tombstone timeline", () => {
+describe("Timeline tombstones for retired checks", () => {
   const fresh = useProfile("primary");
   let server: PanelProcess;
   let dbPath: string;
