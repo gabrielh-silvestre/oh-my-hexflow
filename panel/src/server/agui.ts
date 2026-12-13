@@ -11,9 +11,126 @@ import type { PanelWindow } from "./window-registry.ts";
 import { logEvent } from "./log.ts";
 import fs from "node:fs";
 import { runAnthropicAgent, runOpenaiAgent } from "./llm-providers.ts";
-import { validateLlmScript } from "./llm-script.ts";
+import type { ValidScript } from "./llm-script.ts";
 import { flushActionBroadcast } from "./dispatcher.ts";
 import { resolveLlmProviderModel } from "./resolve.ts";
+import { CATALOG_TOOLS } from "./mcp-tools.ts";
+import { validateActionParams } from "./action-validate.ts";
+import { isGraphAction } from "./routes-graph.ts";
+
+/** Graph verbs for the embedded agent only; MCP catalog stays unchanged. */
+export const EMBEDDED_AGENT_GRAPH_TOOLS = [
+  {
+    name: "select_node",
+    description: "Select a graph node and focus the projection",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+    },
+  },
+  {
+    name: "open_trail",
+    description: "Open the work-item trail lens in the graph",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+    },
+  },
+  {
+    name: "open_revisions",
+    description: "Open revision history for a graph node",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+    },
+  },
+  {
+    name: "zoom_back",
+    description: "Pop one graph zoom frame",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "filter_graph",
+    description: "Patch graph liveness/type/edge filters",
+    inputSchema: {
+      type: "object",
+      properties: {
+        liveness: { type: "array", items: { type: "string" } },
+        types: { type: "array", items: { type: "string" } },
+        edgeKinds: { type: "array", items: { type: "string" } },
+        includeRetiredRelations: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "highlight_nodes",
+    description: "Highlight nodes in the graph",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ids: { type: "array", items: { type: "string" } },
+        reason: { type: "string" },
+      },
+      required: ["ids"],
+    },
+  },
+] as const;
+
+const embeddedToolNames = new Set<string>([
+  ...CATALOG_TOOLS.map((t) => t.name),
+  ...EMBEDDED_AGENT_GRAPH_TOOLS.map((t) => t.name),
+]);
+
+function validateEmbeddedAgentScript(
+  raw: unknown,
+): { ok: true; script: ValidScript } | { ok: false; message: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, message: "Script must be a JSON object" };
+  }
+  const doc = raw as Record<string, unknown>;
+  if (typeof doc.text !== "string") {
+    return { ok: false, message: "text must be a string" };
+  }
+  if (!Array.isArray(doc.toolCalls)) {
+    return { ok: false, message: "toolCalls must be an array" };
+  }
+  const toolCalls: ValidScript["toolCalls"] = [];
+  for (const entry of doc.toolCalls) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return { ok: false, message: "Each toolCalls entry must be an object" };
+    }
+    const row = entry as Record<string, unknown>;
+    if (typeof row.name !== "string" || !embeddedToolNames.has(row.name)) {
+      return {
+        ok: false,
+        message: `Unknown or missing tool name: ${String(row.name)}`,
+      };
+    }
+    if (
+      !row.args ||
+      typeof row.args !== "object" ||
+      Array.isArray(row.args)
+    ) {
+      return { ok: false, message: `Invalid args for ${row.name}` };
+    }
+    const args = row.args as Record<string, unknown>;
+    if (!isGraphAction(row.name)) {
+      const check = validateActionParams(row.name, args);
+      if (!check.ok) {
+        return { ok: false, message: `Invalid args for ${row.name}` };
+      }
+    }
+    toolCalls.push({ name: row.name, args });
+  }
+  return { ok: true, script: { toolCalls, text: doc.text } };
+}
+
+export function embeddedAgentToolCatalog() {
+  return [...CATALOG_TOOLS, ...EMBEDDED_AGENT_GRAPH_TOOLS];
+}
 
 type AguiRequest = {
   threadId?: string;
@@ -93,7 +210,7 @@ export async function handleAgui(
         res.end();
         return;
       }
-      const validated = validateLlmScript(parsed);
+      const validated = validateEmbeddedAgentScript(parsed);
       if (!validated.ok) {
         write({
           type: EventType.RUN_ERROR,

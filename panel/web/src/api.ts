@@ -1,4 +1,9 @@
 import type { PanelConfig, PanelState } from "./state/types.ts";
+import type {
+  GraphFilter,
+  GraphProjection,
+  TrailData,
+} from "./state/types-graph.ts";
 
 const WINDOW_STORAGE_KEY = "omhl.panel.windowId";
 const BROADCAST_CHANNEL = "omhl.panel.window";
@@ -349,6 +354,41 @@ export async function fetchPassiveTimeline(): Promise<PassiveTimelineResponse | 
 export async function fetchHealth(): Promise<{ dbStatus?: string }> {
   const res = await fetch("/health");
   return res.json();
+}
+
+export type GraphSnapshot = {
+  windowId: string;
+  shownSeq?: number;
+  filter: GraphFilter;
+  selectedId: string | null;
+  projection: GraphProjection;
+};
+
+export async function fetchGraphSnapshot(): Promise<GraphSnapshot | null> {
+  const res = await fetch("/api/graph", { headers: panelHeaders() });
+  const body = await res.json();
+  if (await handleStaleWindowResponse(res, body)) return null;
+  if (!res.ok) return null;
+  return body as GraphSnapshot;
+}
+
+export async function fetchTrailForWorkItem(
+  id: string,
+): Promise<{ trail: TrailData } | { error: { code: string; message: string } }> {
+  const params = new URLSearchParams({ id });
+  const res = await fetch(`/api/window/trail?${params}`, {
+    headers: panelHeaders(),
+  });
+  const body = await res.json();
+  await handleStaleWindowResponse(res, body);
+  return body as { trail: TrailData } | { error: { code: string; message: string } };
+}
+
+export async function postGraphAction(
+  name: string,
+  params: Record<string, unknown> = {},
+): Promise<unknown> {
+  return postAction(name, params);
 }
 
 export type ConnectEventsCallbacks = {

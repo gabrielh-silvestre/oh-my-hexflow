@@ -37,6 +37,7 @@ function truncate(text: string, max = FIELD_TRUNCATE): string {
 }
 
 function panelViewLabel(state: PanelState): string {
+  if ((state.activeView as string) === "graph") return "Grafo";
   if (state.activeView === "timeline") return "Linha do tempo";
   if (state.filter.alignment === "misaligned") return "Desalinhados";
   return "Configuração";
@@ -178,7 +179,7 @@ export function buildEmbeddedAgentSystemPrompt(runtime: PanelRuntime): string {
   const parts = [
     `Você é o ajudante do painel OMHL do tenant ${tenant}. Explique o contexto das diretrizes e dos itens que o usuário vê no painel e tire dúvidas sobre o oh-my-hexflow. Você só lê: não altera nada. Responda em português brasileiro, de forma breve.`,
     "Explique itens em linguagem clara: o que fazem, quando rodam, se bloqueiam o fluxo e de quais dependências precisam.",
-    "Você pode usar ferramentas somente leitura (list_items, open_item, filter_items, highlight_items, list_misaligned, open_timeline) quando os dados abaixo não bastarem.",
+    "Você pode usar ferramentas somente leitura (list_items, open_item, filter_items, highlight_items, list_misaligned, open_timeline, select_node, open_trail, open_revisions, zoom_back, filter_graph, highlight_nodes) quando os dados abaixo não bastarem. As seis ferramentas do grafo só afetam a janela em que você está.",
     "",
     OMHL_PRIMER,
     "",

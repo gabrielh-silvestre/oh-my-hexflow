@@ -140,6 +140,18 @@ function agentToolNoteText(toolCallName: string, id?: string): string {
       return id
         ? `Abriu a linha do tempo de ${id}`
         : "Abriu a linha do tempo";
+    case "select_node":
+      return id ? `Selecionou ${id} no grafo` : "Selecionou um nó no grafo";
+    case "open_trail":
+      return id ? `Abriu o rastro de ${id}` : "Abriu um rastro";
+    case "open_revisions":
+      return id ? `Abriu revisões de ${id}` : "Abriu revisões";
+    case "zoom_back":
+      return "Voltou um nível no grafo";
+    case "filter_graph":
+      return "Filtrou o grafo";
+    case "highlight_nodes":
+      return "Destacou nós no grafo";
     default:
       return "Usou uma ferramenta";
   }
@@ -349,6 +361,8 @@ export function App() {
   const [serverDown, setServerDown] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [retroIntent, setRetroIntent] = useState<RetroIntent>(null);
+  const [graphUiOpen, setGraphUiOpen] = useState(false);
+  const [graphFocusId, setGraphFocusId] = useState<string | null>(null);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
@@ -1141,10 +1155,30 @@ export function App() {
   };
 
   const onOpenItem = (id: string) => {
+    setGraphUiOpen(false);
     setUiTimelineOpen(false);
     setDetailTab("summary");
     setMobileSheet("detail");
     void postAction("open_item", { id });
+  };
+
+  const openGraphFocused = (id: string) => {
+    setEventsView(false);
+    setUiTimelineOpen(false);
+    setGraphUiOpen(true);
+    setGraphFocusId(id);
+    setMobileSheet(null);
+  };
+
+  const exitGraphView = () => {
+    setGraphUiOpen(false);
+    setGraphFocusId(null);
+  };
+
+  const askAgentFromRetro = (prompt: string) => {
+    setRetroIntent({ text: prompt });
+    setAgentCollapsed(false);
+    enqueueAgentSend(prompt);
   };
 
   const onMisaligned = () => {
@@ -1183,8 +1217,13 @@ export function App() {
   const emptyDefault = listEmpty && !emptyMisaligned;
 
   const panelWindowId = windowWire?.windowId ?? getPanelWindowId();
-  const graphViewActive = (state.activeView as string) === "graph";
-  const navTabSelected = eventsView ? "events" : "list";
+  const graphViewActive =
+    graphUiOpen || (state.activeView as string) === "graph";
+  const navTabSelected = graphViewActive
+    ? "graph"
+    : eventsView
+      ? "events"
+      : "list";
 
   const actionCount = config.items.filter(itemNeedsAction).length;
   const typeCounts = {
@@ -1250,6 +1289,7 @@ export function App() {
             onClick={() => {
               setEventsView(false);
               setUiTimelineOpen(false);
+              exitGraphView();
               onFilterChange({ alignment: "all" });
             }}
           >
@@ -1264,9 +1304,25 @@ export function App() {
             onClick={() => {
               setEventsView(true);
               setUiTimelineOpen(false);
+              exitGraphView();
             }}
           >
             Por evento
+          </button>
+          <button
+            type="button"
+            className="tab"
+            role="tab"
+            aria-selected={navTabSelected === "graph"}
+            data-testid="tab-graph"
+            onClick={() => {
+              setEventsView(false);
+              setUiTimelineOpen(false);
+              setGraphUiOpen(true);
+              setGraphFocusId(null);
+            }}
+          >
+            Grafo
           </button>
         </nav>
         <div className="spacer" />
@@ -1369,23 +1425,20 @@ export function App() {
       </div>
 
       <div className="shell">
-      <GraphView
-        windowId={panelWindowId}
-        onOpenInConfig={onOpenItem}
-        onAskAgent={(prompt) => {
-          setAgentCollapsed(false);
-          enqueueAgentSend(prompt);
-        }}
-      />
       <div className="body" data-sheet={mobileSheet ?? ""}>
         <main className="col main">
           {graphViewActive ? (
-            <div
-              className="list-area graph-view-active"
-              data-testid="graph-view-active"
-            >
-              Grafo (em breve)
-            </div>
+            <GraphView
+              active
+              windowId={panelWindowId}
+              wideLayout={wideDetailLayout}
+              highlightedIds={state.highlightedIds}
+              focusId={graphFocusId}
+              onFocusApplied={() => setGraphFocusId(null)}
+              onOpenInConfig={onOpenItem}
+              onAskAgent={askAgentFromRetro}
+              onExitGraph={exitGraphView}
+            />
           ) : (
             <>
           <TopAnswerBar
@@ -1468,7 +1521,7 @@ export function App() {
           )}
         </main>
 
-        {state.selectedId ? (
+        {state.selectedId && !graphViewActive ? (
           <ItemDetail
             selectedId={state.selectedId}
             item={selectedInList}
@@ -1481,6 +1534,7 @@ export function App() {
             onLeaveTimeline={leaveTimelineToTab}
             onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
             onOpenItem={onOpenItem}
+            onOpenInGraph={openGraphFocused}
             onResetFilters={() => onFilterChange({ ...DEFAULT_FILTER })}
           />
         ) : null}
@@ -2154,6 +2208,7 @@ function ItemDetail({
   onLeaveTimeline,
   onOpenTimeline,
   onOpenItem,
+  onOpenInGraph,
   onResetFilters,
 }: {
   selectedId: string;
@@ -2167,6 +2222,7 @@ function ItemDetail({
   onLeaveTimeline: (tab: "values" | "summary") => void;
   onOpenTimeline: () => void;
   onOpenItem: (id: string) => void;
+  onOpenInGraph: (id: string) => void;
   onResetFilters: () => void;
 }) {
   const activeTab = timelineViewActive ? "timeline" : detailTab;
@@ -2196,6 +2252,16 @@ function ItemDetail({
             </span>
           </div>
         )}
+        <div className="detail-graph-bridge">
+          <button
+            type="button"
+            className="btn"
+            data-testid="open-in-graph"
+            onClick={() => onOpenInGraph(selectedId)}
+          >
+            Ver no grafo
+          </button>
+        </div>
         <div className="dtabs" role="tablist">
           <button
             type="button"
