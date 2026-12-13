@@ -359,6 +359,7 @@ export type ConnectEventsCallbacks = {
   onDbStatus: (status: string) => void;
   onReconnect?: () => void;
   onWindowRebound?: (envelope: AddressedEnvelope) => void;
+  onServerUnreachable?: () => void;
 };
 
 export function connectEvents(callbacks: ConnectEventsCallbacks): () => void {

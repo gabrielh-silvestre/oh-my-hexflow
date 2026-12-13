@@ -41,6 +41,7 @@ import {
 import {
   actorLabel,
   alignmentLabel,
+  blockingLabel,
   dbStatusBanner,
   detailTypeLabel,
   eventLaneTitle,
@@ -54,6 +55,7 @@ import {
   filterTypeLabel,
   filterTypeSegmentLabel,
   guidelineKindLabel,
+  originDetailLabel,
   originLabel,
   timelineDiffOpLabel,
   timelineEnumLabel,
@@ -250,22 +252,66 @@ function isMisaligned(item: Item): boolean {
   return item.alignment !== "aligned";
 }
 
+const ACTION_ALIGNMENTS = new Set<Item["alignment"]>([
+  "not-loaded",
+  "deleted-in-file",
+  "invalid-file",
+  "provenance-unavailable",
+]);
+
+function isDbOnlyGuideline(item: Item): boolean {
+  return (
+    item.type === "guideline" &&
+    (item.origin === "db-only" || item.alignment === "db-only")
+  );
+}
+
+function itemNeedsAction(item: Item): boolean {
+  if (isDbOnlyGuideline(item)) return false;
+  return ACTION_ALIGNMENTS.has(item.alignment);
+}
+
+function rowStatusBadge(item: Item): {
+  className: string;
+  label: string;
+} {
+  if (isDbOnlyGuideline(item)) {
+    return { className: "info", label: "só no banco" };
+  }
+  if (item.alignment === "aligned") {
+    return { className: "ok", label: "alinhado" };
+  }
+  const label = alignmentLabel(item.alignment);
+  if (item.alignment === "provenance-unavailable" || item.alignment === "invalid-file") {
+    return { className: "bad", label: label ?? item.alignment };
+  }
+  if (
+    item.alignment === "file-only" ||
+    item.alignment === "skipped-retired" ||
+    item.alignment === "db-only"
+  ) {
+    return {
+      className: "info",
+      label: label ?? alignmentLabel("db-only") ?? "—",
+    };
+  }
+  return { className: "warn", label: label ?? item.alignment };
+}
+
 function badgeClass(alignment: Item["alignment"]): string {
   if (alignment === "aligned") return "ok";
-  if (alignment === "db-only") return "violet";
-  if (
-    alignment === "file-only" ||
-    alignment === "skipped-retired"
-  )
-    return "plain";
+  if (alignment === "db-only") return "info";
+  if (alignment === "provenance-unavailable" || alignment === "invalid-file") {
+    return "bad";
+  }
+  if (alignment === "file-only" || alignment === "skipped-retired") {
+    return "info";
+  }
   return "warn";
 }
 
-function stripeStyle(alignment: Item["alignment"]): string {
-  const c = badgeClass(alignment);
-  if (c === "plain") return "var(--line-strong)";
-  if (c === "violet") return "var(--violet)";
-  return `var(--${c})`;
+function stripeStyle(selected: boolean): string {
+  return selected ? "var(--accent)" : "var(--line-strong)";
 }
 
 export function App() {
@@ -276,11 +322,14 @@ export function App() {
   const [agentInput, setAgentInput] = useState("");
   const [agentThinking, setAgentThinking] = useState(false);
   const [eventsView, setEventsView] = useState(false);
-  const [detailTab, setDetailTab] = useState<"values" | "summary">("values");
+  const [detailTab, setDetailTab] = useState<"values" | "summary">("summary");
   const [mobileSheet, setMobileSheet] = useState<"detail" | "agent" | null>(
     null,
   );
   const [agentCollapsed, setAgentCollapsed] = useState(true);
+  const [bootstrapping, setBootstrapping] = useState(true);
+  const [serverDown, setServerDown] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [retroIntent, setRetroIntent] = useState<RetroIntent>(null);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
@@ -488,12 +537,24 @@ export function App() {
     });
 
     const boot = async () => {
+      setBootstrapping(true);
+      setServerDown(false);
       setStore((s) => resetClientVersion(s));
       setTimeline(null);
       aguiAbort.current?.abort();
       aguiGeneration.current += 1;
-      const envelope = await bootstrapBrowserWindow();
+      let envelope: AddressedEnvelope;
+      try {
+        envelope = await bootstrapBrowserWindow();
+      } catch {
+        if (!closed) {
+          setServerDown(true);
+          setBootstrapping(false);
+        }
+        return;
+      }
       if (closed) return;
+      setBootstrapping(false);
       applyAddressed(envelope);
       stopBroadcastRef.current?.();
       stopBroadcastRef.current = startWindowBroadcastListener(
@@ -541,6 +602,9 @@ export function App() {
         },
         onWindowRebound: (env) => {
           if (!closed) handleWindowRebind(env);
+        },
+        onServerUnreachable: () => {
+          if (!closed) setServerDown(true);
         },
       });
       await refreshHealth();
@@ -600,13 +664,19 @@ export function App() {
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
-    setDetailTab("values");
-  }, [state?.selectedId]);
+    setEventsView(false);
+  }, [state?.version]);
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
-    setEventsView(false);
-  }, [state?.version]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMobileSheet((sheet) => (sheet ? null : sheet));
+      setMobileFiltersOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const timelineViewActive =
     state?.activeView === "timeline" ||
@@ -942,6 +1012,62 @@ export function App() {
     }
   }, [applyAddressed]);
 
+  const retryServerConnection = useCallback(async () => {
+    setServerDown(false);
+    setBootstrapping(true);
+    try {
+      const envelope = await bootstrapBrowserWindow();
+      applyAddressed(envelope);
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = startWindowBroadcastListener(envelope.windowId);
+      stopEventsRef.current?.();
+      stopEventsRef.current = connectEvents({
+        onEnvelope: (env) => apply(env),
+        onAddressedEnvelope: (env) => syncWindowWire(env),
+        onPending: (payload) => {
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          pendingSampleRef.current = payload;
+          setPendingSample(payload);
+          const wire = windowWireRef.current;
+          if (wire && wire.windowId === bound && wire.liveMode) {
+            void maybeAutomaticRefresh(wire.liveMode, payload, bound);
+          }
+        },
+        onRefreshFailed: (payload) => {
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          setWindowWire((prev) =>
+            prev && prev.windowId === bound
+              ? { ...prev, refreshFailureCode: payload.refreshFailure.code }
+              : prev,
+          );
+        },
+        onDbStatus: (status) => setDbStatus(status),
+        onReconnect: () => {
+          setStore((s) => resetClientVersion(s));
+          aguiAbort.current?.abort();
+          aguiGeneration.current += 1;
+          void refreshHealth();
+        },
+        onWindowRebound: (env) => handleWindowRebind(env),
+        onServerUnreachable: () => setServerDown(true),
+      });
+      await refreshHealth();
+    } catch {
+      setServerDown(true);
+    } finally {
+      setBootstrapping(false);
+    }
+  }, [
+    apply,
+    applyAddressed,
+    handleWindowRebind,
+    maybeAutomaticRefresh,
+    refreshHealth,
+    syncWindowWire,
+  ]);
+
   const onLiveSwitchToggle = useCallback(async () => {
     const wire = windowWireRef.current;
     const windowId = getPanelWindowId();
@@ -960,11 +1086,27 @@ export function App() {
     }
   }, [maybeAutomaticRefresh]);
 
-  if (!state || !config) {
+  if (serverDown) {
     return (
-      <header data-testid="project-header" className="top">
-        Carregando…
-      </header>
+      <div className="screen-full" data-testid="server-down-screen">
+        <p>O servidor do painel está offline. Verifique se o processo está em execução.</p>
+        <button
+          type="button"
+          className="btn"
+          data-testid="server-retry"
+          onClick={() => void retryServerConnection()}
+        >
+          Tentar reconectar
+        </button>
+      </div>
+    );
+  }
+
+  if (bootstrapping || !state || !config) {
+    return (
+      <div className="screen-full" data-testid="loading-screen">
+        Carregando painel…
+      </div>
     );
   }
 
@@ -978,7 +1120,7 @@ export function App() {
 
   const onOpenItem = (id: string) => {
     setUiTimelineOpen(false);
-    setDetailTab("values");
+    setDetailTab("summary");
     setMobileSheet("detail");
     void postAction("open_item", { id });
   };
@@ -986,8 +1128,7 @@ export function App() {
   const onMisaligned = () => {
     setEventsView(false);
     setUiTimelineOpen(false);
-    setDetailTab("values");
-    setEventsView(false);
+    setDetailTab("summary");
     void postAction("list_misaligned", {});
   };
 
@@ -1011,22 +1152,17 @@ export function App() {
   const emptyMisaligned = listEmpty && filterOnlyMisalignedView(state.filter);
   const emptyDefault = listEmpty && !emptyMisaligned;
 
-  const navTabSelected = eventsView
-    ? "events"
-    : timelineViewActive
-      ? "timeline"
-      : state.filter.alignment === "misaligned"
-        ? "misaligned"
-        : "config";
+  const panelWindowId = windowWire?.windowId ?? getPanelWindowId();
+  const graphViewActive = (state.activeView as string) === "graph";
+  const navTabSelected = eventsView ? "events" : graphViewActive ? "graph" : "list";
 
-  const alignedExpected = config.items.filter((i) =>
-    ["file-only", "db-only", "skipped-retired"].includes(i.alignment),
-  ).length;
-  const alignedExact = config.counts.aligned - alignedExpected;
-
-  const typeCounts = (
-    ["check", "native", "guideline", "workflow"] as const
-  ).map((t) => [t, config.items.filter((i) => i.type === t).length] as const);
+  const actionCount = config.items.filter(itemNeedsAction).length;
+  const typeCounts = {
+    guideline: config.items.filter((i) => i.type === "guideline").length,
+    check: config.items.filter((i) => i.type === "check").length,
+    native: config.items.filter((i) => i.type === "native").length,
+    workflow: config.items.filter((i) => i.type === "workflow").length,
+  };
 
   const syncBase =
     dbStatus === "ok"
@@ -1064,9 +1200,6 @@ export function App() {
       ? `${pendingCount} registros novos no banco`
       : null;
 
-  const panelWindowId = windowWire?.windowId ?? getPanelWindowId();
-  const graphViewActive = (state.activeView as string) === "graph";
-
   return (
     <div className="app">
       <header data-testid="project-header" className="top">
@@ -1082,60 +1215,39 @@ export function App() {
             type="button"
             className="tab"
             role="tab"
-            aria-selected={navTabSelected === "config"}
-            data-testid="nav-tab-config"
+            aria-selected={navTabSelected === "list"}
+            data-testid="tab-list"
             onClick={() => {
               setEventsView(false);
               setUiTimelineOpen(false);
-              setDetailTab("values");
               onFilterChange({ alignment: "all" });
             }}
           >
-            Configuração
-          </button>
-          <button
-            type="button"
-            className="tab"
-            role="tab"
-            aria-selected={navTabSelected === "misaligned"}
-            data-testid="nav-tab-misaligned"
-            onClick={() => onMisaligned()}
-          >
-            Desalinhados
+            Lista
           </button>
           <button
             type="button"
             className="tab"
             role="tab"
             aria-selected={navTabSelected === "events"}
-            data-testid="nav-tab-events"
-            onClick={() => setEventsView(true)}
+            data-testid="tab-events"
+            onClick={() => {
+              setEventsView(true);
+              setUiTimelineOpen(false);
+            }}
           >
             Por evento
           </button>
           <button
             type="button"
-            className="tab"
+            className="tab tab-placeholder"
             role="tab"
-            aria-selected={navTabSelected === "timeline"}
-            data-testid="nav-tab-timeline"
-            onClick={() =>
-              state.selectedId && openTimelineFromUi(state.selectedId)
-            }
+            aria-selected={navTabSelected === "graph"}
+            data-testid="tab-graph"
+            disabled
+            aria-disabled="true"
           >
-            Linha do tempo
-          </button>
-          <button
-            type="button"
-            className="tab"
-            role="tab"
-            data-testid="nav-tab-agent"
-            onClick={() => {
-              setAgentCollapsed(false);
-              queueMicrotask(() => agentInputRef.current?.focus());
-            }}
-          >
-            Agente
+            Grafo
           </button>
         </nav>
         <div className="spacer" />
@@ -1237,14 +1349,6 @@ export function App() {
         )}
       </div>
 
-      <KpiStrip
-        counts={config.counts}
-        alignedExact={alignedExact}
-        alignedExpected={alignedExpected}
-        typeCounts={typeCounts}
-        onMisaligned={onMisaligned}
-      />
-
       <div className="shell">
       <GraphView
         windowId={panelWindowId}
@@ -1265,9 +1369,16 @@ export function App() {
             </div>
           ) : (
             <>
+          <TopAnswerBar
+            actionCount={actionCount}
+            typeCounts={typeCounts}
+            onMisaligned={onMisaligned}
+          />
           <Filters
             filter={state.filter}
             showReset={showFilterReset}
+            mobileOpen={mobileFiltersOpen}
+            onMobileToggle={() => setMobileFiltersOpen((o) => !o)}
             onFilterChange={onFilterChange}
           />
           <div className="list-area">
@@ -1345,6 +1456,7 @@ export function App() {
             onLeaveTimeline={leaveTimelineToTab}
             onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
             onOpenItem={onOpenItem}
+            onResetFilters={() => onFilterChange({ ...DEFAULT_FILTER })}
           />
         ) : null}
         {state.selectedId ? (
@@ -1469,127 +1581,51 @@ function SyncStatus({
   );
 }
 
-function KpiStrip({
-  counts,
-  alignedExact,
-  alignedExpected,
+function TopAnswerBar({
+  actionCount,
   typeCounts,
   onMisaligned,
 }: {
-  counts: PanelConfig["counts"];
-  alignedExact: number;
-  alignedExpected: number;
-  typeCounts: ReadonlyArray<readonly [string, number]>;
+  actionCount: number;
+  typeCounts: {
+    guideline: number;
+    check: number;
+    native: number;
+    workflow: number;
+  };
   onMisaligned: () => void;
 }) {
-  const mixTotal = typeCounts.reduce((s, [, n]) => s + n, 0) || 1;
-  const colors: Record<string, string> = {
-    check: "var(--accent)",
-    native: "#22b5a8",
-    guideline: "var(--violet)",
-    workflow: "var(--text-3)",
-  };
-  const mixLabels: Record<string, string> = {
-    check: "Checks",
-    native: "Nativos",
-    guideline: "Diretrizes",
-    workflow: "Workflow",
-  };
+  const answerClass = actionCount === 0 ? "ok" : "warn";
+  const answerText =
+    actionCount === 0
+      ? "✔ Nada pede ação"
+      : actionCount === 1
+        ? "⚠ 1 item pede ação"
+        : `⚠ ${actionCount} itens pedem ação`;
+  const wfLabel =
+    typeCounts.workflow === 1
+      ? "1 arquivo de fluxo"
+      : `${typeCounts.workflow} arquivo(s) de fluxo`;
   return (
-    <div className="kpis" data-testid="kpi-strip">
-      <KpiCard testId="kpi-total" label="Itens na lista" value={counts.total}>
-        com o filtro atual
-      </KpiCard>
-      <KpiCard
-        testId="kpi-aligned"
-        label="Alinhados"
-        value={counts.aligned}
-        className="ok"
-      >
-        <span data-testid="kpi-aligned-exact">{alignedExact}</span> iguais ·{" "}
-        <span data-testid="kpi-aligned-expected">{alignedExpected}</span>{" "}
-        esperados
-      </KpiCard>
-      <button
-        type="button"
-        className={`kpi ${counts.misaligned > 0 ? "warn" : "ok"}`}
-        data-testid="kpi-misaligned"
-        onClick={onMisaligned}
-      >
-        <span className="lbl">Desalinhados</span>
-        <span className="val" data-testid="kpi-value">
-          {counts.misaligned}
-        </span>
-        <span className="sub">
-          {counts.misaligned > 0
-            ? "pedem ação: omhl load ou correção"
-            : "nada a fazer"}
-        </span>
-      </button>
-      <div
-        className={`kpi ${counts.provenanceUnavailable > 0 ? "bad" : ""}`}
-        data-testid="kpi-provenance"
-      >
-        <span className="lbl">Procedência indisponível</span>
-        <span className="val" data-testid="kpi-value">
-          {counts.provenanceUnavailable}
-        </span>
-        <span className="sub">
-          {counts.provenanceUnavailable > 0
-            ? "o omhl recusou a leitura"
-            : "o omhl leu todos os arquivos"}
-        </span>
-      </div>
-      <div className="kpi mix" data-testid="kpi-mix">
-        <span className="lbl">Composição da lista</span>
-        <div className="bar" data-testid="kpi-value">
-          {typeCounts
-            .filter(([, n]) => n > 0)
-            .map(([t, n]) => (
-              <span
-                key={t}
-                style={{
-                  width: `${(n / mixTotal) * 100}%`,
-                  background: colors[t],
-                }}
-              />
-            ))}
-        </div>
-        <div className="legend">
-          {typeCounts
-            .filter(([, n]) => n > 0)
-            .map(([t, n]) => (
-              <span key={t}>
-                <i style={{ background: colors[t] }} />
-                {mixLabels[t]} {n}
-              </span>
-            ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function KpiCard({
-  testId,
-  label,
-  value,
-  className,
-  children,
-}: {
-  testId: string;
-  label: string;
-  value: number;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`kpi ${className ?? ""}`} data-testid={testId}>
-      <span className="lbl">{label}</span>
-      <span className="val" data-testid="kpi-value">
-        {value}
-      </span>
-      <span className="sub">{children}</span>
+    <div className="top-answer-bar">
+      {actionCount === 0 ? (
+        <p className={`top-answer ${answerClass}`} data-testid="top-answer">
+          {answerText}
+        </p>
+      ) : (
+        <button
+          type="button"
+          className={`top-answer ${answerClass}`}
+          data-testid="top-answer"
+          onClick={onMisaligned}
+        >
+          {answerText}
+        </button>
+      )}
+      <p className="top-counts" data-testid="top-counts">
+        {typeCounts.guideline} diretrizes · {typeCounts.check} checks ·{" "}
+        {typeCounts.native} nativos · {wfLabel}
+      </p>
     </div>
   );
 }
@@ -1597,16 +1633,33 @@ function KpiCard({
 function Filters({
   filter,
   showReset,
+  mobileOpen,
+  onMobileToggle,
   onFilterChange,
 }: {
   filter: PanelFilter;
   showReset: boolean;
+  mobileOpen: boolean;
+  onMobileToggle: () => void;
   onFilterChange: (patch: Record<string, unknown>) => void;
 }) {
   const types = ["all", "check", "guideline", "native", "workflow"] as const;
   return (
-    <div className="toolbar filters">
-      <div className="seg" role="group" aria-label="Tipo">
+    <>
+      <button
+        type="button"
+        className="mobile-filters-toggle"
+        data-testid="mobile-filters-toggle"
+        aria-expanded={mobileOpen}
+        onClick={onMobileToggle}
+      >
+        Filtros
+      </button>
+      <div
+        className={`toolbar filters filters-bar${mobileOpen ? " filters-expanded" : ""}`}
+        data-testid="filters-bar"
+      >
+      <div className="seg" role="group" aria-label="Tipo" data-testid="filter-type">
         {types.map((v) => (
           <button
             key={v}
@@ -1723,6 +1776,7 @@ function Filters({
         </button>
       )}
     </div>
+    </>
   );
 }
 
@@ -1939,7 +1993,6 @@ function ItemRow({
   highlighted: boolean;
   onOpen: () => void;
 }) {
-  const align = alignmentLabel(item.alignment);
   const display = item.fileValue ?? item.dbValue;
   const data = display?.data ?? {};
   const when = (data.when as Record<string, unknown> | undefined)?.event;
@@ -1957,26 +2010,26 @@ function ItemRow({
       : typeof data.text === "string"
         ? data.text
         : null;
-  const originBadgeClass =
-    item.origin === "db-only"
-      ? "violet"
-      : item.origin === "file-only"
-        ? "warn"
-        : "info";
+  const status = rowStatusBadge(item);
 
   return (
     <li
       data-testid={`item-row-${item.id}`}
-      className={`row ${highlighted ? "hl" : ""}`}
+      className={`row ${selected ? "sel" : ""} ${highlighted ? "hl" : ""}`}
       onClick={onOpen}
-      onKeyDown={(e) => e.key === "Enter" && onOpen()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
       role="button"
       tabIndex={0}
       aria-selected={selected}
     >
       <span
         className="stripe"
-        style={{ background: stripeStyle(item.alignment) }}
+        style={{ background: stripeStyle(selected) }}
       />
       <div className="row-main">
         <div className="id">{item.id}</div>
@@ -1988,7 +2041,9 @@ function ItemRow({
                 <span className="kv">
                   <span className="k">evento</span>
                   <span className="field-pill" data-testid="field-event">
-                    {String(when)}
+                    {typeof when === "string"
+                      ? eventOptionLabel(when)
+                      : String(when)}
                   </span>
                 </span>
               )}
@@ -1999,7 +2054,7 @@ function ItemRow({
                     className={`field-pill${blocking === true ? " block-true" : ""}`}
                     data-testid="field-blocking"
                   >
-                    {String(blocking)}
+                    {blockingLabel(blocking)}
                   </span>
                 </span>
               )}
@@ -2046,19 +2101,12 @@ function ItemRow({
         </div>
       </div>
       <div className="badges">
-        <span className={`b ${originBadgeClass}`} data-testid="origin-badge">
-          {originLabel(item.origin)}
+        <span
+          className={`b ${status.className}`}
+          data-testid="row-status-badge"
+        >
+          {status.label}
         </span>
-        {align &&
-          item.alignment !== "file-only" &&
-          item.alignment !== "db-only" && (
-            <span
-              className={`b ${badgeClass(item.alignment)}`}
-              data-testid="alignment-badge"
-            >
-              {align}
-            </span>
-          )}
         {highlighted && (
           <span className="b hl" data-testid="highlight-badge">
             Destacado pelo agente
@@ -2080,6 +2128,7 @@ function ItemDetail({
   onLeaveTimeline,
   onOpenTimeline,
   onOpenItem,
+  onResetFilters,
 }: {
   selectedId: string;
   item: Item | null;
@@ -2091,6 +2140,7 @@ function ItemDetail({
   onLeaveTimeline: (tab: "values" | "summary") => void;
   onOpenTimeline: () => void;
   onOpenItem: (id: string) => void;
+  onResetFilters: () => void;
 }) {
   const activeTab = timelineViewActive ? "timeline" : detailTab;
   return (
@@ -2108,17 +2158,11 @@ function ItemDetail({
         <h2>{item?.id ?? selectedId}</h2>
         {item && (
           <div className="badges">
-            {alignmentLabel(item.alignment) &&
-              item.alignment !== "file-only" &&
-              item.alignment !== "db-only" && (
-                <span className={`b ${badgeClass(item.alignment)}`}>
-                  {alignmentLabel(item.alignment)}
-                </span>
-              )}
-            <span
-              className={`b ${item.origin === "db-only" ? "violet" : "info"}`}
-            >
-              {originLabel(item.origin)}
+            <span className={`b ${badgeClass(item.alignment)}`}>
+              {alignmentLabel(item.alignment) ?? originDetailLabel(item.origin)}
+            </span>
+            <span className={`b ${item.origin === "db-only" ? "info" : "plain"}`}>
+              {originDetailLabel(item.origin)}
             </span>
             <span className="b plain">
               {item.historyAvailable ? "com histórico" : "sem histórico"}
@@ -2129,20 +2173,20 @@ function ItemDetail({
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "values"}
-            data-testid="detail-tab-values"
-            onClick={() => onLeaveTimeline("values")}
-          >
-            Arquivo × banco
-          </button>
-          <button
-            type="button"
-            role="tab"
             aria-selected={activeTab === "summary"}
             data-testid="detail-tab-summary"
             onClick={() => onLeaveTimeline("summary")}
           >
             Resumo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "values"}
+            data-testid="detail-tab-values"
+            onClick={() => onLeaveTimeline("values")}
+          >
+            Arquivo × banco
           </button>
           <button
             type="button"
@@ -2159,7 +2203,19 @@ function ItemDetail({
         {timelineViewActive ? (
           <TimelineView data={timeline} onOpenItem={onOpenItem} />
         ) : !item ? (
-          <p data-testid="detail-not-in-list">Item fora da lista atual.</p>
+          <div data-testid="hidden-selection-notice" className="callout warn">
+            <p>
+              O item selecionado não aparece na lista com os filtros atuais.
+            </p>
+            <button
+              type="button"
+              className="chip-reset"
+              data-testid="hidden-selection-reset"
+              onClick={onResetFilters}
+            >
+              Limpar filtros
+            </button>
+          </div>
         ) : detailTab === "summary" ? (
           <ItemSummary item={item} allItems={allItems} onOpenItem={onOpenItem} />
         ) : (
@@ -2179,7 +2235,24 @@ function ValuesTab({ item }: { item: Item }) {
   const diffRows =
     both !== false && item.fileValue && item.dbValue
       ? valueDiffRows(item.fileValue, item.dbValue)
-      : null;
+      : [];
+  const factRows: Array<{ path: string; file: string; db: string }> = [
+    {
+      path: "origem",
+      file: item.fileValue ? originDetailLabel(item.origin) : "—",
+      db: item.dbValue ? originDetailLabel(item.origin) : "—",
+    },
+    {
+      path: "alinhamento",
+      file: alignmentLabel(item.alignment) ?? item.alignment,
+      db: alignmentLabel(item.alignment) ?? item.alignment,
+    },
+  ];
+  const tableRows = [...factRows, ...diffRows];
+  const rawPayload = {
+    file: item.fileValue,
+    db: item.dbValue,
+  };
   return (
     <>
       {callout && (
@@ -2191,53 +2264,35 @@ function ValuesTab({ item }: { item: Item }) {
           {item.fileError.message}
         </div>
       )}
-      {both && (
-        <div data-testid="value-diff">
-          <h5>
-            {diffRows && diffRows.length > 0
-              ? `Diferenças (${diffRows.length})`
-              : "Sem diferenças"}
-          </h5>
-          <table className="cmp">
-            <thead>
-              <tr>
-                <th>Campo</th>
-                <th>Arquivo</th>
-                <th>Banco</th>
+      {(both || item.fileValue || item.dbValue) && (
+        <table className="cmp" data-testid="value-diff-table">
+          <caption>Arquivo × banco</caption>
+          <thead>
+            <tr>
+              <th>Campo</th>
+              <th>Arquivo</th>
+              <th>Banco</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tableRows.map((row) => (
+              <tr
+                key={row.path}
+                className={diffRows.some((d) => d.path === row.path) ? "diff" : ""}
+                data-testid="value-diff-row"
+              >
+                <td>{row.path}</td>
+                <td>{row.file}</td>
+                <td>{row.db}</td>
               </tr>
-            </thead>
-            <tbody>
-              {(diffRows ?? []).map((row) => (
-                <tr key={row.path} className="diff" data-testid="value-diff-row">
-                  <td>{row.path}</td>
-                  <td>{row.file}</td>
-                  <td>{row.db}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       )}
-      <div className="val-panels">
-        {item.fileValue && (
-          <div data-testid="file-value-panel">
-            <h3>Valor no arquivo</h3>
-            <p data-testid="file-value-after">
-              depois: {formatAfter(item.fileValue.after)}
-            </p>
-            <pre>{JSON.stringify(item.fileValue.data, null, 2)}</pre>
-          </div>
-        )}
-        {item.dbValue && (
-          <div data-testid="db-value-panel">
-            <h3>Valor no banco</h3>
-            <p data-testid="db-value-after">
-              depois: {formatAfter(item.dbValue.after)}
-            </p>
-            <pre>{JSON.stringify(item.dbValue.data, null, 2)}</pre>
-          </div>
-        )}
-      </div>
+      <details data-testid="detail-raw-json">
+        <summary>Ver o JSON</summary>
+        <pre className="mono">{JSON.stringify(rawPayload, null, 2)}</pre>
+      </details>
     </>
   );
 }

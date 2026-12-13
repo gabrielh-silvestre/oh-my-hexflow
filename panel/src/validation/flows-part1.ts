@@ -36,18 +36,20 @@ export const flowsPart1: FlowDef[] = [
       await expectRendered(testId(page, "project-header"));
       await expectContains(testId(page, "project-header"), "Painel OMHL");
 
-      await expectText(testId(page, "nav-tab-config"), "Configuração");
-      await expectText(testId(page, "nav-tab-misaligned"), "Desalinhados");
-      await expectText(testId(page, "nav-tab-timeline"), "Linha do tempo");
-      await expectText(testId(page, "nav-tab-agent"), "Agente");
-      await expectText(row(page, "workflow.toml").getByTestId("origin-badge"), "só arquivo");
-      await expectText(row(page, "checks.ci-green-before-merge").getByTestId("origin-badge"), "só arquivo");
-      await expectText(row(page, "checks.aligned-check").getByTestId("origin-badge"), "arquivo");
-      await expectText(row(page, "checks.db-only-check").getByTestId("origin-badge"), "só banco");
+      await expectText(testId(page, "tab-list"), "Lista");
+      await expectText(testId(page, "tab-events"), "Por evento");
+      await expectNotRendered(testId(page, "nav-tab-misaligned"));
+      await expectNotRendered(testId(page, "nav-tab-timeline"));
+      await expectNotRendered(testId(page, "nav-tab-agent"));
+      await expectRendered(row(page, "workflow.toml").getByTestId("row-status-badge"));
+      await expectRendered(row(page, "checks.ci-green-before-merge").getByTestId("row-status-badge"));
+      await expectRendered(row(page, "checks.aligned-check").getByTestId("row-status-badge"));
+      await expectRendered(row(page, "checks.db-only-check").getByTestId("row-status-badge"));
+      await expectNotRendered(row(page, "checks.aligned-check").getByTestId("origin-badge"));
 
       const check = row(page, "checks.aligned-check");
-      await expectText(check.getByTestId("field-event"), "before-commit");
-      await expectText(check.getByTestId("field-blocking"), "false");
+      await expectText(check.getByTestId("field-event"), "Antes do commit");
+      await expectText(check.getByTestId("field-blocking"), "não");
       await expectText(check.getByTestId("field-after"), "—");
       const guideline = row(page, "guidelines.arch-rule");
       await expectText(guideline.getByTestId("field-kind"), "architecture");
@@ -62,26 +64,26 @@ export const flowsPart1: FlowDef[] = [
     ca: "misaligned values",
     name: "should compare file and database values for an edited check and show only the database value for a deleted file",
     run: async ({ page }: Context) => {
-      await testId(page, "nav-tab-misaligned").click();
+      await testId(page, "filter-alignment").selectOption("misaligned");
       const dirty = row(page, "checks.dirty-timeout");
-      await expectText(dirty.getByTestId("alignment-badge"), "não carregado");
-      await expectText(dirty.getByTestId("field-event"), "before-commit");
-      await expectText(dirty.getByTestId("field-blocking"), "true");
+      await expectText(dirty.getByTestId("row-status-badge"), "não carregado");
+      await expectText(dirty.getByTestId("field-event"), "Antes do commit");
+      await expectText(dirty.getByTestId("field-blocking"), "sim");
       await expectText(dirty.getByTestId("field-after"), "—");
 
       await dirty.click();
-      const fileValue = testId(page, "file-value-panel");
-      const dbValue = testId(page, "db-value-panel");
-      await expectContains(fileValue, "Valor no arquivo");
-      await expectContains(fileValue, '"timeout_secs": 120');
-      await expectContains(dbValue, "Valor no banco");
-      await expectContains(dbValue, '"timeout_secs": 60');
+      await testId(page, "detail-tab-values").click();
+      const diffTable = testId(page, "value-diff-table");
+      await expectRendered(diffTable);
+      await expectContains(diffTable, "Arquivo × banco");
+      await expectContains(diffTable, "120");
+      await expectContains(diffTable, "60");
 
       const orphan = row(page, "checks.deleted-orphan");
-      await expectText(orphan.getByTestId("alignment-badge"), "apagado no arquivo");
+      await expectText(orphan.getByTestId("row-status-badge"), "apagado no arquivo");
       await orphan.click();
-      await expectContains(testId(page, "db-value-panel"), "Valor no banco");
-      await expectNotRendered(testId(page, "file-value-panel"));
+      await testId(page, "detail-tab-values").click();
+      await expectContains(testId(page, "alignment-callout"), "Apagado no arquivo");
     },
   },
   {
@@ -178,7 +180,7 @@ export const flowsPart1: FlowDef[] = [
       const windowId = await pageWindowId(page);
       const reset = await postAction(port, "filter_items", { reset: true }, "ui", windowId);
       assert.equal(reset.status, 200, "filter_items reset failed");
-      await testId(page, "nav-tab-config").click();
+      await testId(page, "tab-list").click();
       await expectRendered(row(page, "checks.after-timeline"));
 
       let markFirstFetched!: () => void;
@@ -205,12 +207,12 @@ export const flowsPart1: FlowDef[] = [
 
       try {
         await row(page, "checks.after-timeline").click();
-        await testId(page, "nav-tab-timeline").click();
+        await testId(page, "detail-tab-timeline").click();
         await firstFetched;
 
-        await testId(page, "nav-tab-config").click();
+        await testId(page, "tab-list").click();
         await row(page, "guidelines.retired-rule").click();
-        await testId(page, "nav-tab-timeline").click();
+        await testId(page, "detail-tab-timeline").click();
 
         const timeline = testId(page, "timeline-panel");
         await expectContains(timeline, "guidelines.business-rule");
@@ -232,7 +234,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should show that history is unavailable for a file-only item without changing shared state",
     run: async ({ page, port }: Context) => {
       const windowId = await pageWindowId(page);
-      await testId(page, "nav-tab-config").click();
+      await testId(page, "tab-list").click();
       await expectRendered(row(page, "workflow.toml"));
       await row(page, "workflow.toml").click();
       await eventually(
@@ -241,7 +243,7 @@ export const flowsPart1: FlowDef[] = [
         "expected workflow.toml to become selected",
       );
       const stateBefore = (await getState(port, { windowId })).json() as { state: { version: number } };
-      await testId(page, "nav-tab-timeline").click();
+      await testId(page, "detail-tab-timeline").click();
 
       const timeline = testId(page, "timeline-panel");
       await expectRendered(timeline);
@@ -366,7 +368,7 @@ export const flowsPart1: FlowDef[] = [
         await page.goto(`http://127.0.0.1:${tempPort}`);
         await expectRendered(testId(page, "provenance-banner"));
         await expectContains(testId(page, "provenance-banner"), expectedMessage);
-        await expectText(row(page, "checks.broken").getByTestId("alignment-badge"), "arquivo inválido");
+        await expectText(row(page, "checks.broken").getByTestId("row-status-badge"), "arquivo inválido");
 
         await testId(page, "filter-origin").selectOption("file-only");
         await expectGone(row(page, "checks.broken"));
@@ -476,7 +478,7 @@ export const flowsPart1: FlowDef[] = [
         await page.goto(`http://127.0.0.1:${tempPort}`);
         await expectRendered(row(page, "checks.aligned-check"));
         await row(page, "checks.aligned-check").click();
-        await testId(page, "nav-tab-timeline").click();
+        await testId(page, "detail-tab-timeline").click();
 
         const timeline = testId(page, "timeline-panel");
         await expectRendered(timeline);
@@ -504,7 +506,7 @@ export const flowsPart1: FlowDef[] = [
       await resetFilters(page, port);
       await expectRendered(row(page, "checks.aligned-check"));
 
-      await testId(page, "nav-tab-events").click();
+      await testId(page, "tab-events").click();
 
       await expectRendered(testId(page, "events-view"));
       await expectNotRendered(testId(page, "item-list"));
@@ -520,7 +522,7 @@ export const flowsPart1: FlowDef[] = [
       await expectRendered(testId(page, "item-detail"));
       await expectContains(testId(page, "item-detail"), "checks.after-only");
 
-      await testId(page, "nav-tab-config").click();
+      await testId(page, "tab-list").click();
 
       await expectNotRendered(testId(page, "events-view"));
       await expectRendered(testId(page, "item-list"));
@@ -558,41 +560,34 @@ export const flowsPart1: FlowDef[] = [
     },
   },
   {
-    ca: "filtered KPI counts",
-    name: "should update KPI strip counts and aligned split for default and misaligned filters",
+    ca: "top answer and counts",
+    name: "should show top-answer and top-counts instead of KPI strip across default and aligned filters",
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
-      await expectRendered(testId(page, "kpi-strip"));
+      await expectRendered(testId(page, "top-answer"));
+      await expectRendered(testId(page, "top-counts"));
+      await expectNotRendered(testId(page, "kpi-strip"));
       const windowId = await pageWindowId(page);
 
-      const assertKpisMatchState = async () => {
-        const { config } = (await getState(port, { windowId })).json() as {
-          config: {
-            items: Array<{ alignment: string }>;
-            counts: { total: number; aligned: number; misaligned: number; provenanceUnavailable: number };
-          };
+      const { config } = (await getState(port, { windowId })).json() as {
+        config: {
+          items: Array<{ type: string; origin?: string; alignment?: string }>;
         };
-        const expectedAligned = config.items.filter(
-          (item) => item.alignment === "file-only" || item.alignment === "db-only" || item.alignment === "skipped-retired",
-        ).length;
-        const exactAligned = config.counts.aligned - expectedAligned;
-        assert.equal(exactAligned + expectedAligned, config.counts.aligned, "aligned split must sum to kpi-aligned");
-
-        await expectText(testId(page, "kpi-total").getByTestId("kpi-value"), String(config.counts.total));
-        await expectText(testId(page, "kpi-aligned").getByTestId("kpi-value"), String(config.counts.aligned));
-        await expectText(testId(page, "kpi-aligned-exact"), String(exactAligned));
-        await expectText(testId(page, "kpi-aligned-expected"), String(expectedAligned));
-        await expectText(testId(page, "kpi-misaligned").getByTestId("kpi-value"), String(config.counts.misaligned));
-        await expectText(testId(page, "kpi-provenance").getByTestId("kpi-value"), String(config.counts.provenanceUnavailable));
       };
+      const guidelinesCount = config.items.filter((item) => item.type === "guideline").length;
+      const checksCount = config.items.filter((item) => item.type === "check").length;
+      const nativeCount = config.items.filter((item) => item.type === "native").length;
+      const workflowCount = config.items.filter((item) => item.type === "workflow").length;
 
-      await assertKpisMatchState();
+      await expectContains(testId(page, "top-answer"), "⚠ ");
+      await expectText(
+        testId(page, "top-counts"),
+        `${guidelinesCount} ${guidelinesCount === 1 ? "diretriz" : "diretrizes"} · ${checksCount} ${checksCount === 1 ? "check" : "checks"} · ${nativeCount} nativos · ${workflowCount} ${workflowCount === 1 ? "arquivo de fluxo" : "arquivos de fluxo"}`,
+      );
 
-      await testId(page, "filter-alignment").selectOption("misaligned");
-      await expectText(testId(page, "kpi-aligned").getByTestId("kpi-value"), "0");
-
-      await assertKpisMatchState();
+      await testId(page, "filter-alignment").selectOption("aligned");
+      await expectText(testId(page, "top-answer"), "✔ Nada pede ação");
     },
   },
   {
@@ -609,17 +604,23 @@ export const flowsPart1: FlowDef[] = [
       const callout = testId(page, "alignment-callout");
       await expectContains(callout, "Não carregado");
       await expectContains(callout, "O arquivo mudou e o banco ainda tem a versão anterior. Rode omhl load para levar o arquivo ao banco.");
-      const diff = testId(page, "value-diff");
+      const diff = testId(page, "value-diff-table");
       await expectRendered(diff);
-      const timeoutRow = diff.getByTestId("value-diff-row").filter({ hasText: "timeout_secs" });
+      const timeoutRow = diff.locator("tbody tr").filter({ hasText: "timeout_secs" });
       await expectRendered(timeoutRow);
       await expectContains(timeoutRow, "120");
       await expectContains(timeoutRow, "60");
 
       await row(page, "checks.deleted-orphan").click();
+      await testId(page, "detail-tab-values").click();
 
       await expectContains(testId(page, "alignment-callout"), "Apagado no arquivo");
-      await expectNotRendered(testId(page, "value-diff"));
+      await expectRendered(testId(page, "value-diff-table"));
+      assert.equal(
+        await testId(page, "value-diff-table").locator("tbody tr").filter({ hasText: "timeout_secs" }).count(),
+        0,
+        "expected no timeout_secs diff row for deleted-orphan",
+      );
     },
   },
   {
@@ -667,7 +668,7 @@ export const flowsPart1: FlowDef[] = [
         "expected sync-status to end with 'mudou por Claude Code (MCP)'",
       );
 
-      await testId(page, "nav-tab-config").click();
+      await testId(page, "tab-list").click();
 
       await eventually(
         async () => ((await testId(page, "sync-status").textContent()) ?? "").trim(),
@@ -732,30 +733,30 @@ export const flowsPart1: FlowDef[] = [
   },
   {
     ca: "configuration filter reset",
-    name: "should leave misaligned view and reset alignment filter to all when clicking config tab",
+    name: "should reset alignment filter to all when clicking filter-reset after filtering misaligned",
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await expectRendered(testId(page, "tab-list"));
+      await expectRendered(row(page, "checks.aligned-check"));
       const windowId = await pageWindowId(page);
-      await expectRendered(testId(page, "nav-tab-misaligned"));
-      await testId(page, "nav-tab-misaligned").click();
+      await testId(page, "filter-alignment").selectOption("misaligned");
+      await expectGone(row(page, "checks.aligned-check"));
       await eventually(
-        () => testId(page, "nav-tab-misaligned").getAttribute("aria-selected"),
-        (value) => value === "true",
-        'expected nav-tab-misaligned to have aria-selected="true"',
+        async () => {
+          const { state } = (await getState(port, { windowId })).json() as { state: { filter: { alignment: string } } };
+          return state.filter.alignment;
+        },
+        (alignment) => alignment === "misaligned",
+        'expected state.filter.alignment to be "misaligned"',
       );
 
-      await testId(page, "nav-tab-config").click();
+      await testId(page, "filter-reset").click();
 
       await eventually(
-        () => testId(page, "nav-tab-config").getAttribute("aria-selected"),
+        () => testId(page, "tab-list").getAttribute("aria-selected"),
         (value) => value === "true",
-        'expected nav-tab-config to have aria-selected="true"',
-      );
-      await eventually(
-        () => testId(page, "nav-tab-misaligned").getAttribute("aria-selected"),
-        (value) => value === "false",
-        'expected nav-tab-misaligned to have aria-selected="false"',
+        'expected tab-list to have aria-selected="true"',
       );
       await eventually(
         async () => {
@@ -1264,6 +1265,208 @@ export const flowsPart1: FlowDef[] = [
         (count) => count === fullCount,
         "full item list restored after clicking empty-filter-reset",
       );
+    },
+  },
+  {
+    ca: "single row badge and summary default",
+    name: "should render one row-status-badge per row, default detail to Summary with collapsed agent, show value-diff-table and collapsed raw JSON",
+    run: async ({ page, port, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await resetFilters(page, port);
+      await expectRendered(testId(page, "item-list"));
+
+      const rows = testId(page, "item-list").locator('[data-testid^="item-row-"]');
+      const rowCount = await rows.count();
+      assert.ok(rowCount > 0, "expected at least one row in item-list");
+      for (let i = 0; i < rowCount; i += 1) {
+        const currentRow = rows.nth(i);
+        assert.equal(await currentRow.getByTestId("row-status-badge").count(), 1, `expected 1 row-status-badge on row ${i}`);
+        assert.equal(await currentRow.getByTestId("origin-badge").count(), 0, `expected no origin-badge on row ${i}`);
+        assert.equal(await currentRow.getByTestId("alignment-badge").count(), 0, `expected no alignment-badge on row ${i}`);
+      }
+
+      await expectGone(testId(page, "agent-messages"));
+      await expectRendered(testId(page, "agent-input"));
+      await expectRendered(testId(page, "agent-send"));
+
+      await row(page, "checks.dirty-timeout").click();
+
+      await expectRendered(testId(page, "item-detail"));
+      await eventually(
+        () => testId(page, "detail-tab-summary").getAttribute("aria-selected"),
+        (value) => value === "true",
+        'expected detail-tab-summary to be active by default',
+      );
+      await expectRendered(testId(page, "item-summary"));
+
+      await testId(page, "detail-tab-values").click();
+      const diffTable = testId(page, "value-diff-table");
+      await expectRendered(diffTable);
+      await expectContains(diffTable, "Arquivo × banco");
+      await expectContains(diffTable, "timeout_secs");
+      await expectContains(diffTable, "120");
+      await expectContains(diffTable, "60");
+
+      const rawJson = testId(page, "detail-raw-json");
+      await expectRendered(rawJson);
+      assert.equal(await rawJson.getAttribute("open"), null, "expected detail-raw-json to start collapsed");
+      await rawJson.locator("summary").click();
+      await eventually(
+        () => rawJson.getAttribute("open"),
+        (value) => value !== null,
+        "expected detail-raw-json to expand on summary click",
+      );
+    },
+  },
+  {
+    ca: "db-only guideline gray and nothing pending",
+    name: "should render db-only guideline in gray and show Nada pede ação when no item needs action",
+    run: async ({ page }: Context) => {
+      const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-nothing-pending-"));
+      const projectDir = path.join(tempRoot, "project");
+      fs.mkdirSync(path.join(projectDir, ".omhl", "checks"), { recursive: true });
+      fs.writeFileSync(path.join(projectDir, ".omhl.toml"), 'version = 1\ntenant = "panel-nothing-pending"\n');
+      fs.writeFileSync(
+        path.join(projectDir, ".omhl", "checks", "aligned-check.toml"),
+        'blocking = false\nhow = "Always passes"\ntimeout_secs = 30\nrun = ["sh", "-c", "exit 0"]\n[when]\nevent = "before-commit"\n[[expect]]\nexit = 0\noutcome = "passed"\n',
+      );
+      const dbPath = path.join(tempRoot, "fixture.db");
+      const loadResult = runOmhl(["load"], { projectDir, dbPath });
+      assert.equal(loadResult.exitCode, 0, `omhl load failed: ${loadResult.stderr}`);
+
+      const appendPayload = JSON.stringify({
+        key: "fixture-db-only-guideline",
+        items: [
+          {
+            body: {
+              kind: "node",
+              id: "guidelines.db-only-rule",
+              type: "guideline",
+              data: {
+                kind: "architecture",
+                force: "in-force",
+                transposition: "not-transposed",
+                text: "DB-only guideline.",
+                confirmed_by: { by: "person:ana", question: "Confirm guideline?", answer: "Yes" },
+              },
+            },
+          },
+        ],
+      });
+      const appendResult = runOmhl(["append"], { projectDir, dbPath, input: appendPayload });
+      assert.equal(appendResult.exitCode, 0, `omhl append failed: ${appendResult.stderr}`);
+
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir, dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      try {
+        await page.goto(`http://127.0.0.1:${tempPort}`);
+        await expectText(testId(page, "top-answer"), "✔ Nada pede ação");
+        await expectRendered(testId(page, "top-counts"));
+
+        const badge = row(page, "guidelines.db-only-rule").getByTestId("row-status-badge");
+        await expectRendered(badge);
+        const rgb = await badge.evaluate((el) => getComputedStyle(el).color);
+        const match = rgb.match(/\d+/g)?.map(Number) ?? [];
+        assert.equal(match.length >= 3, true, `expected RGB color for db-only badge, got "${rgb}"`);
+        const [r, g, b] = match;
+        assert.ok(
+          Math.abs(r - g) < 30 && Math.abs(g - b) < 30,
+          `expected gray neutral color for db-only guideline badge, got "${rgb}"`,
+        );
+      } finally {
+        await tempServer.kill();
+        fs.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    ca: "mobile filters collapse and phone order",
+    name: "should collapse filters behind mobile-filters-toggle and keep phone layout order on 390x844",
+    run: async ({ page, port, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance for mobile filters context");
+      const narrowContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const narrowPage = await narrowContext.newPage();
+      narrowPage.setDefaultTimeout(15000);
+
+      try {
+        await narrowPage.goto(baseUrl);
+        await resetFilters(narrowPage, port);
+        const toggle = testId(narrowPage, "mobile-filters-toggle");
+        await expectRendered(toggle);
+        assert.equal(await toggle.getAttribute("aria-expanded"), "false", "expected mobile-filters-toggle to start collapsed");
+        await expectGone(testId(narrowPage, "filter-search"));
+
+        await toggle.click();
+
+        assert.equal(await toggle.getAttribute("aria-expanded"), "true", "expected mobile-filters-toggle to expand");
+        await expectRendered(testId(narrowPage, "filters-bar"));
+        await expectRendered(testId(narrowPage, "filter-search"));
+
+        const topAnswerBox = await testId(narrowPage, "top-answer").boundingBox();
+        const filtersBox = await testId(narrowPage, "filters-bar").boundingBox();
+        const listBox = await testId(narrowPage, "item-list").boundingBox();
+        const agentBox = await testId(narrowPage, "agent-sidebar").boundingBox();
+        assert.ok(topAnswerBox && filtersBox && listBox && agentBox, "expected bounding boxes on 390x844");
+        assert.ok(topAnswerBox.y < filtersBox.y, "expected top-answer above filters-bar");
+        assert.ok(filtersBox.y < listBox.y, "expected filters-bar above item-list");
+        assert.ok(listBox.y < agentBox.y, "expected item-list above agent-sidebar");
+      } finally {
+        await narrowContext.close();
+      }
+    },
+  },
+  {
+    ca: "hidden selection notice",
+    name: "should explain hidden selection and restore list via hidden-selection-reset",
+    run: async ({ page, port, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await resetFilters(page, port);
+      await expectRendered(row(page, "checks.aligned-check"));
+
+      await row(page, "checks.aligned-check").click();
+      await expectRendered(testId(page, "item-detail"));
+
+      await testId(page, "filter-search").fill("dirty-timeout");
+
+      await expectGone(row(page, "checks.aligned-check"));
+      const notice = testId(page, "hidden-selection-notice");
+      await expectRendered(notice);
+      const resetBtn = testId(page, "hidden-selection-reset");
+      await expectRendered(resetBtn);
+
+      await resetBtn.click();
+
+      await expectNotRendered(notice);
+      await expectRendered(row(page, "checks.aligned-check"));
+    },
+  },
+  {
+    ca: "keyboard navigation",
+    name: "should navigate header tabs and list rows with Tab and Enter",
+    run: async ({ page, port, baseUrl }: Context) => {
+      await page.goto(baseUrl);
+      await resetFilters(page, port);
+      await expectRendered(testId(page, "tab-list"));
+
+      await testId(page, "tab-list").focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+
+      await expectRendered(testId(page, "events-view"));
+      await expectNotRendered(testId(page, "item-list"));
+
+      await testId(page, "tab-list").focus();
+      await page.keyboard.press("Enter");
+      await expectRendered(testId(page, "item-list"));
+
+      await row(page, "checks.aligned-check").focus();
+      await page.keyboard.press("Enter");
+      await expectRendered(testId(page, "item-detail"));
+      await expectContains(testId(page, "item-detail"), "checks.aligned-check");
     },
   },
 ];
