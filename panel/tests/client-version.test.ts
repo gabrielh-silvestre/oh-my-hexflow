@@ -104,7 +104,7 @@ describe("Client state versioning and stale updates", () => {
       }
     });
 
-    // Instável (~1 em 10): o servidor envia a resposta REST e o SSE no mesmo tick, por conexões distintas; a correção ficou fora do POC por decisão do dono.
+    // O POC ainda não garante que a resposta REST chegue antes do evento SSE, pois isso exige coordenar os dois envios no servidor.
     it.skip("should deliver the REST response of a version before the SSE state_changed of that version", async () => {
       const arrivals: string[] = [];
       const events = openEvents(port, (event) => {

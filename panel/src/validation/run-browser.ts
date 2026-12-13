@@ -498,7 +498,7 @@ const flows = [
     ca: "MCP timeline refresh",
     name: "should refresh the timeline when MCP opens the same item again after a database revision",
     run: async ({ page }: Context) => {
-      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r5p2-");
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-mcp-timeline-refresh-");
       const tempPort = await freePort();
       const tempServer = await startPanel({
         args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
@@ -558,7 +558,7 @@ const flows = [
     ca: "database status reconnect",
     name: "should update the status banner after reconnecting to a server with a different database status",
     run: async ({ page }: Context) => {
-      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r5p4-");
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-db-status-reconnect-");
       const tempPort = await freePort();
       let tempServer = await startPanel({
         args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
@@ -595,7 +595,7 @@ const flows = [
     ca: "stale same-item response",
     name: "should drop older open_timeline result for the same id delivered after a newer one",
     run: async ({ page }: Context) => {
-      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r6p1-");
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-stale-timeline-");
       const tempPort = await freePort();
       const tempServer = await startPanel({
         args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
@@ -677,7 +677,7 @@ const flows = [
     ca: "localized timeline diff",
     name: "should show timeline diff operations in pt-BR without raw add, remove or replace",
     run: async ({ page }: Context) => {
-      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-r6p2-");
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-localized-timeline-diff-");
       const alignedCheckPath = path.join(tempProfile.projectDir, ".omhl", "checks", "aligned-check.toml");
       const checkTail = 'timeout_secs = 30\nrun = ["sh", "-c", "exit 0"]\n[when]\nevent = "before-commit"\n[[expect]]\nexit = 0\noutcome = "passed"\n';
 
