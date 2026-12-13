@@ -135,7 +135,7 @@ describe("Window navigation over REST and SSE", () => {
       expect(firstChanged.state.version).toBe(filterBody.stateVersion);
       expect(firstChanged.state.lastActor).toBe("ui");
       expect(firstChanged.config).toEqual({ items: filterBody.items, counts: filterBody.counts });
-      expect(await secondEvents.idle(150)).toBeUndefined();
+      expect(await secondEvents.idle(150, ["pending"])).toBeUndefined();
 
       const openRes = await postAction(port, "open_item", { id: "checks.aligned-check" }, "ui", second.windowId);
       expect(openRes.status).toBe(200);
@@ -147,7 +147,7 @@ describe("Window navigation over REST and SSE", () => {
       expect(secondChanged.windowId).toBe(second.windowId);
       expect(secondChanged.state.version).toBe(openBody.stateVersion);
       expect(secondChanged.state.selectedId).toBe("checks.aligned-check");
-      expect(await firstEvents.idle(150)).toBeUndefined();
+      expect(await firstEvents.idle(150, ["pending"])).toBeUndefined();
 
       const firstRead = (await getState(port, { windowId: first.windowId })).json() as AddressedEnvelope;
       const secondRead = (await getState(port, { windowId: second.windowId })).json() as AddressedEnvelope;
@@ -171,7 +171,7 @@ describe("Window navigation over REST and SSE", () => {
       const errorRes = await postAction(port, "open_item", { id: "checks.does-not-exist" }, "ui", win.windowId);
 
       expect(errorRes.status).toBeGreaterThanOrEqual(400);
-      expect(await events.idle(150)).toBeUndefined();
+      expect(await events.idle(150, ["pending"])).toBeUndefined();
       const stateAfter = (await getState(port, { windowId: win.windowId })).json() as AddressedEnvelope;
       expect(stateAfter.state.version).toBe(1);
     } finally {
@@ -275,7 +275,7 @@ describe("Window navigation over REST and SSE", () => {
       });
 
       // Passive timeline reads must not mutate window state or emit SSE navigation events.
-      expect(await firstEvents.idle(150)).toBeUndefined();
+      expect(await firstEvents.idle(150, ["pending"])).toBeUndefined();
       const stateAfter = (await getState(port, { windowId: first.windowId })).json() as AddressedEnvelope;
       expect(stateAfter.state.version).toBe(stateVersion);
       expect(stateAfter.state.activeTimeline).toBe("checks.dirty-timeout");
@@ -404,7 +404,7 @@ describe("Window navigation over REST and SSE", () => {
       const legacyRes = await postAction(port, "filter_items", { search: "dirty-timeout" }, "test");
       expect(legacyRes.status).toBe(200);
       await legacyStream.nextNamed("state_changed");
-      expect(await addressedStream.idle(150)).toBeUndefined();
+      expect(await addressedStream.idle(150, ["pending"])).toBeUndefined();
     } finally {
       legacyStream.close();
       addressedStream.close();
@@ -664,7 +664,7 @@ describe("Window restart, passive reads, and envelope variants", () => {
       });
       expect(JSON.parse(String(toolCallResult?.content))).toEqual(expectedError);
 
-      expect(await stream.idle(300)).toBeUndefined();
+      expect(await stream.idle(300, ["pending"])).toBeUndefined();
       const afterRefusals = (await getState(port, { windowId: win.windowId })).json() as AddressedEnvelope;
       expect(afterRefusals.shownSeq).toBe(beforeRefusals.shownSeq);
       expect({

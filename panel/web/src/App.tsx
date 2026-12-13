@@ -29,9 +29,14 @@ import {
   getPanelWindowId,
   panelHeaders,
   postAction,
+  postRefreshRequest,
+  postSetLiveMode,
+  readLiveRefreshWatermark,
   setPanelWindowRebindHandler,
   startWindowBroadcastListener,
+  writeLiveRefreshWatermark,
   type AddressedEnvelope,
+  type PendingEventPayload,
 } from "./api.ts";
 import {
   actorLabel,
@@ -248,6 +253,18 @@ export function App() {
   const streamingAssistantIndexRef = useRef<number | null>(null);
   const flushAgentPostRef = useRef<() => Promise<void>>(async () => {});
   const [uiTimelineOpen, setUiTimelineOpen] = useState(false);
+  const [windowWire, setWindowWire] = useState<{
+    windowId: string;
+    shownSeq: number | undefined;
+    liveMode: boolean;
+    refreshFailureCode: string | null;
+  } | null>(null);
+  const [pendingSample, setPendingSample] =
+    useState<PendingEventPayload | null>(null);
+  const refreshInFlightRef = useRef(false);
+  const liveWatermarkMemoryRef = useRef(new Map<string, number>());
+  const pendingSampleRef = useRef<PendingEventPayload | null>(null);
+  const windowWireRef = useRef(windowWire);
 
   const timelinePayloadFromResult = useCallback((r: unknown): unknown => {
     if (!r || typeof r !== "object" || "error" in (r as object)) return r;
@@ -326,11 +343,69 @@ export function App() {
     }
   }, []);
 
+  const syncWindowWire = useCallback((envelope: AddressedEnvelope) => {
+    const bound = getPanelWindowId();
+    if (bound !== envelope.windowId) return;
+    setWindowWire({
+      windowId: envelope.windowId,
+      shownSeq:
+        "shownSeq" in envelope && typeof envelope.shownSeq === "number"
+          ? envelope.shownSeq
+          : undefined,
+      liveMode: envelope.liveMode === true,
+      refreshFailureCode: envelope.refreshFailure?.code ?? null,
+    });
+  }, []);
+
   const applyAddressed = useCallback(
     (envelope: AddressedEnvelope) => {
+      syncWindowWire(envelope);
       apply(envelopeFromAddressed(envelope));
     },
-    [apply],
+    [apply, syncWindowWire],
+  );
+
+  const liveRefreshWatermark = useCallback((windowId: string): number | null => {
+    const stored = readLiveRefreshWatermark(windowId);
+    if (stored !== null) return stored;
+    return liveWatermarkMemoryRef.current.get(windowId) ?? null;
+  }, []);
+
+  const saveLiveRefreshWatermark = useCallback((windowId: string, maxSeq: number) => {
+    writeLiveRefreshWatermark(windowId, maxSeq);
+    liveWatermarkMemoryRef.current.set(windowId, maxSeq);
+  }, []);
+
+  const maybeAutomaticRefresh = useCallback(
+    async (liveMode: boolean, pending: PendingEventPayload | null, windowId: string) => {
+      if (!liveMode || !pending || pending.windowId !== windowId) return;
+      if (pending.pendingRecords === null || pending.pendingRecords <= 0) return;
+      if (pending.maxSeq === null) return;
+      const watermark = liveRefreshWatermark(windowId);
+      if (watermark !== null && pending.maxSeq <= watermark) return;
+      if (refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
+      saveLiveRefreshWatermark(windowId, pending.maxSeq);
+      try {
+        const res = await postRefreshRequest(true);
+        if (
+          res.status === 200 &&
+          res.body &&
+          typeof res.body === "object" &&
+          "state" in (res.body as object)
+        ) {
+          applyAddressed(res.body as AddressedEnvelope);
+        }
+      } finally {
+        refreshInFlightRef.current = false;
+        const latest = pendingSampleRef.current;
+        const wire = windowWireRef.current;
+        if (latest && wire?.liveMode) {
+          void maybeAutomaticRefresh(wire.liveMode, latest, wire.windowId);
+        }
+      }
+    },
+    [applyAddressed, liveRefreshWatermark, saveLiveRefreshWatermark],
   );
 
   const handleWindowRebind = useCallback(
@@ -340,6 +415,8 @@ export function App() {
       timelinePairLoadedRef.current = null;
       timelineShownVersionRef.current = null;
       passiveTimelineInFlightRef.current = null;
+      setPendingSample(null);
+      pendingSampleRef.current = null;
       aguiAbort.current?.abort();
       aguiGeneration.current += 1;
       applyAddressed(envelope);
@@ -376,6 +453,30 @@ export function App() {
         onEnvelope: (env) => {
           if (!closed) apply(env);
         },
+        onAddressedEnvelope: (env) => {
+          if (!closed) syncWindowWire(env);
+        },
+        onPending: (payload) => {
+          if (closed) return;
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          pendingSampleRef.current = payload;
+          setPendingSample(payload);
+          const wire = windowWireRef.current;
+          if (wire && wire.windowId === bound && wire.liveMode) {
+            void maybeAutomaticRefresh(wire.liveMode, payload, bound);
+          }
+        },
+        onRefreshFailed: (payload) => {
+          if (closed) return;
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          setWindowWire((prev) =>
+            prev && prev.windowId === bound
+              ? { ...prev, refreshFailureCode: payload.refreshFailure.code }
+              : prev,
+          );
+        },
         onDbStatus: (status) => {
           if (!closed) setDbStatus(status);
         },
@@ -402,7 +503,19 @@ export function App() {
       stopBroadcastRef.current?.();
       stopBroadcastRef.current = null;
     };
-  }, [apply, applyAddressed, handleWindowRebind, refreshHealth]);
+  }, [
+    apply,
+    applyAddressed,
+    handleWindowRebind,
+    maybeAutomaticRefresh,
+    refreshHealth,
+    syncWindowWire,
+  ]);
+
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
+  useEffect(() => {
+    windowWireRef.current = windowWire;
+  }, [windowWire]);
 
   const state = store.state;
   const config = store.config;
@@ -766,6 +879,36 @@ export function App() {
     });
   }, [clearAgentDebounce, showAgentThinking]);
 
+  const runExplicitRefresh = useCallback(async () => {
+    const res = await postRefreshRequest(false);
+    if (
+      res.status === 200 &&
+      res.body &&
+      typeof res.body === "object" &&
+      "state" in (res.body as object)
+    ) {
+      applyAddressed(res.body as AddressedEnvelope);
+    }
+  }, [applyAddressed]);
+
+  const onLiveSwitchToggle = useCallback(async () => {
+    const wire = windowWireRef.current;
+    const windowId = getPanelWindowId();
+    if (!wire || !windowId || wire.windowId !== windowId) return;
+    const next = !wire.liveMode;
+    const res = await postSetLiveMode(next);
+    if (res.status !== 200) return;
+    setWindowWire((prev) =>
+      prev && prev.windowId === windowId ? { ...prev, liveMode: next } : prev,
+    );
+    if (next) {
+      const pending = pendingSampleRef.current;
+      if (pending && pending.windowId === windowId) {
+        await maybeAutomaticRefresh(true, pending, windowId);
+      }
+    }
+  }, [maybeAutomaticRefresh]);
+
   if (!state || !config) {
     return (
       <header data-testid="project-header" className="top">
@@ -848,6 +991,29 @@ export function App() {
 
   const eventViewItems = eventItemsForView(config.items);
 
+  const liveModeOn = windowWire?.liveMode === true;
+  const refreshFailureCode = windowWire?.refreshFailureCode ?? null;
+  const boundWindowId = windowWire?.windowId ?? getPanelWindowId();
+  let pendingCount: number | null = null;
+  if (
+    windowWire &&
+    !liveModeOn &&
+    pendingSample &&
+    boundWindowId &&
+    pendingSample.windowId === boundWindowId
+  ) {
+    if (
+      pendingSample.maxSeq !== null &&
+      windowWire.shownSeq !== undefined
+    ) {
+      pendingCount = Math.max(0, pendingSample.maxSeq - windowWire.shownSeq);
+    }
+  }
+  const pendingNoticeText =
+    pendingCount !== null && pendingCount > 0
+      ? `${pendingCount} registros novos no banco`
+      : null;
+
   return (
     <div className="app">
       <header data-testid="project-header" className="top">
@@ -921,6 +1087,51 @@ export function App() {
           </button>
         </nav>
         <div className="spacer" />
+        <div className="refresh-controls" data-testid="refresh-controls">
+          {pendingNoticeText && (
+            <span className="pending-notice" data-testid="pending-notice">
+              {pendingNoticeText}
+            </span>
+          )}
+          {refreshFailureCode ? (
+            <div
+              className="refresh-failure"
+              role="alert"
+              data-testid="refresh-failure-alert"
+            >
+              {`Não foi possível atualizar. Motivo: ${refreshFailureCode}.`}
+              <button
+                type="button"
+                className="btn"
+                name="Tentar de novo"
+                onClick={() => void runExplicitRefresh()}
+              >
+                Tentar de novo
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              name="Atualizar"
+              data-testid="refresh-explicit"
+              onClick={() => void runExplicitRefresh()}
+            >
+              Atualizar
+            </button>
+          )}
+          <button
+            type="button"
+            className="live-switch"
+            role="switch"
+            aria-checked={liveModeOn}
+            aria-label="Modo satisfatório"
+            data-testid="live-mode-switch"
+            onClick={() => void onLiveSwitchToggle()}
+          >
+            Modo satisfatório
+          </button>
+        </div>
         <SyncStatus text={syncStatus} dbOk={dbStatus === "ok"} />
         <button
           type="button"

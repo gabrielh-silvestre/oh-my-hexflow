@@ -382,6 +382,7 @@ export function createHttpServer(ctx: AppContext): http.Server {
           }
         };
         clients.add(send);
+        ctx.writePendingSse(win, send);
         req.on("close", () => clients.delete(send));
         return;
       }

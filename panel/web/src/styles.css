@@ -106,12 +106,16 @@ code,
 
 .top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
-  padding: 0 20px;
-  height: 56px;
+  padding: 8px 20px;
+  min-height: 56px;
+  box-sizing: border-box;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  position: relative;
+  z-index: 2;
 }
 
 .brand {
@@ -154,7 +158,8 @@ code,
   display: flex;
   gap: 2px;
   margin-left: 12px;
-  height: 100%;
+  height: auto;
+  min-height: 40px;
 }
 
 .tab {
@@ -290,6 +295,8 @@ code,
   padding: 14px 20px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
+  position: relative;
+  z-index: 0;
 }
 
 .kpi {
@@ -397,6 +404,63 @@ button.kpi:hover {
   padding: 12px 20px;
   background: var(--bg);
   border-bottom: 1px solid var(--line);
+}
+
+.refresh-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 100%;
+  order: 10;
+  max-width: 100%;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.refresh-controls .pending-notice {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.refresh-controls .refresh-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--bad);
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.refresh-controls .btn {
+  padding: 4px 10px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.refresh-controls .live-switch {
+  padding: 4px 10px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-2);
+}
+
+.refresh-controls .live-switch[aria-checked="true"] {
+  border-color: var(--ok);
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .refresh-controls {
+    padding-top: 4px;
+  }
 }
 
 .toolbar.filters {

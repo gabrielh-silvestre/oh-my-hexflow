@@ -168,8 +168,8 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
 
       expect(run[0]).toMatchObject({ type: "RUN_STARTED" });
       expect(run.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "invalid-llm-script" });
-      expect(await events.idle(500)).toBeUndefined();
-      expect(events.received.map((event) => event.event)).toEqual(["snapshot"]);
+      expect(await events.idle(500, ["pending"])).toBeUndefined();
+      expect(events.received.map((event) => event.event).filter((name) => name !== "pending")).toEqual(["snapshot"]);
       expect(await getHealth(server.port()).then((health) => health.json())).toMatchObject({ version: 1 });
     } finally {
       events.close();
@@ -208,8 +208,8 @@ describe("Embedded AG-UI agent and LLM configuration", () => {
       const run = typed(await postAgui(server.port(), [{ id: "m1", role: "user", content: "olá" }], windowId));
 
       expect(run.at(-1)).toEqual({ type: "RUN_ERROR", message: expect.any(String), code: "invalid-llm-script" });
-      expect(await events.idle(300)).toBeUndefined();
-      expect(events.received.map((event) => event.event)).toEqual(["snapshot"]);
+      expect(await events.idle(300, ["pending"])).toBeUndefined();
+      expect(events.received.map((event) => event.event).filter((name) => name !== "pending")).toEqual(["snapshot"]);
       expect(await getHealth(server.port()).then((health) => health.json())).toMatchObject({ version: 1 });
     } finally {
       events.close();
@@ -298,7 +298,7 @@ describe("AG-UI window routing, pre-stream errors, and run recency", () => {
         config: { items: expect.any(Array) },
       });
 
-      expect(await secondStream.idle(200)).toBeUndefined();
+      expect(await secondStream.idle(200, ["pending"])).toBeUndefined();
       expect(((await getState(port, { windowId: second })).json() as { state: Record<string, unknown> }).state).toEqual(secondBefore.state);
 
       const mcp = await callTool(port, "filter_items", { guidelineKind: "business" });
@@ -310,7 +310,7 @@ describe("AG-UI window routing, pre-stream errors, and run recency", () => {
       };
       expect(afterMcp.windowId).toBe(first);
       expect(afterMcp.state).toMatchObject({ lastActor: "mcp", filter: { guidelineKind: "business" } });
-      expect(await secondStream.idle(200)).toBeUndefined();
+      expect(await secondStream.idle(200, ["pending"])).toBeUndefined();
     } finally {
       firstStream.close();
       secondStream.close();

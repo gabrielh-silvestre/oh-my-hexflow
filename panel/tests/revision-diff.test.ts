@@ -76,8 +76,8 @@ describe("Check revision diffs and dependency history", () => {
       expect(mcp.status).toBe(200);
       expect(toolResult(mcp).isError).toBe(true);
       expect(String(toolResult(mcp).text)).toContain("history-unavailable");
-      expect(await events.idle(300)).toBeUndefined();
-      expect(events.received.map((event) => event.event)).toEqual(["snapshot"]);
+      expect(await events.idle(300, ["pending"])).toBeUndefined();
+      expect(events.received.map((event) => event.event).filter((name) => name !== "pending")).toEqual(["snapshot"]);
       expect(((await getState(server.port(), { windowId: win })).json() as { state: { version: number } }).state).toMatchObject({ version: before.state.version });
     } finally {
       events.close();

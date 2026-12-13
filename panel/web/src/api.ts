@@ -11,6 +11,19 @@ export type AddressedEnvelope = {
   config: PanelConfig;
   windowId: string;
   shownSeq?: number;
+  liveMode?: boolean;
+  refreshFailure?: { code: string };
+};
+
+export type PendingEventPayload = {
+  windowId: string;
+  maxSeq: number | null;
+  pendingRecords: number | null;
+};
+
+export type RefreshFailedPayload = {
+  windowId: string;
+  refreshFailure: { code: string };
 };
 
 export type PassiveTimelineResponse = {
@@ -271,6 +284,60 @@ export async function postAction(
   return body;
 }
 
+async function postAddressedActionRaw(
+  name: string,
+  params: Record<string, unknown>,
+): Promise<{ status: number; body: unknown }> {
+  const res = await fetch(`/api/actions/${name}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...panelHeaders(),
+    },
+    body: JSON.stringify({ actor: "ui", params }),
+  });
+  const body = await res.json();
+  await handleStaleWindowResponse(res, body);
+  return { status: res.status, body };
+}
+
+export async function postSetLiveMode(
+  liveMode: boolean,
+): Promise<{ status: number; body: unknown }> {
+  return postAddressedActionRaw("set_live_mode", { liveMode });
+}
+
+export async function postRefreshRequest(
+  automatic: boolean,
+): Promise<{ status: number; body: unknown }> {
+  const params = automatic ? { automatic: true } : {};
+  return postAddressedActionRaw("refresh", params);
+}
+
+const LIVE_WATERMARK_KEY = "omhl.panel.liveRefreshMax";
+
+export function readLiveRefreshWatermark(windowId: string): number | null {
+  try {
+    const raw = sessionStorage.getItem(`${LIVE_WATERMARK_KEY}:${windowId}`);
+    if (raw === null) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLiveRefreshWatermark(
+  windowId: string,
+  maxSeq: number,
+): void {
+  try {
+    sessionStorage.setItem(`${LIVE_WATERMARK_KEY}:${windowId}`, String(maxSeq));
+  } catch {
+    /* page memory fallback handled by callers */
+  }
+}
+
 export async function fetchPassiveTimeline(): Promise<PassiveTimelineResponse | null> {
   const res = await fetch("/api/timeline", { headers: panelHeaders() });
   const body = await res.json();
@@ -286,6 +353,9 @@ export async function fetchHealth(): Promise<{ dbStatus?: string }> {
 
 export type ConnectEventsCallbacks = {
   onEnvelope: (envelope: { state: PanelState; config: PanelConfig }) => void;
+  onAddressedEnvelope?: (envelope: AddressedEnvelope) => void;
+  onPending?: (payload: PendingEventPayload) => void;
+  onRefreshFailed?: (payload: RefreshFailedPayload) => void;
   onDbStatus: (status: string) => void;
   onReconnect?: () => void;
   onWindowRebound?: (envelope: AddressedEnvelope) => void;
@@ -370,11 +440,20 @@ export function connectEvents(callbacks: ConnectEventsCallbacks): () => void {
       if (gen !== generation) return;
       if (ev.type === "snapshot" || ev.type === "state_changed") {
         const raw = JSON.parse(ev.data) as AddressedEnvelope;
+        callbacks.onAddressedEnvelope?.(raw);
         callbacks.onEnvelope(envelopeFromAddressed(raw));
       }
     };
     es.addEventListener("snapshot", envelopeHandler);
     es.addEventListener("state_changed", envelopeHandler);
+    es.addEventListener("pending", (ev: MessageEvent) => {
+      if (gen !== generation) return;
+      callbacks.onPending?.(JSON.parse(ev.data) as PendingEventPayload);
+    });
+    es.addEventListener("refresh_failed", (ev: MessageEvent) => {
+      if (gen !== generation) return;
+      callbacks.onRefreshFailed?.(JSON.parse(ev.data) as RefreshFailedPayload);
+    });
     es.addEventListener("db_status", (ev: MessageEvent) => {
       if (gen !== generation) return;
       const data = JSON.parse(ev.data) as { dbStatus?: string };

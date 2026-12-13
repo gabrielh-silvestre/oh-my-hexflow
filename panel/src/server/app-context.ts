@@ -56,6 +56,12 @@ function addressedStateFromNavigation(nav: WindowNavigation): AddressedPanelStat
   };
 }
 
+export type PendingWire = {
+  windowId: string;
+  maxSeq: number | null;
+  pendingRecords: number | null;
+};
+
 export type AppContext = PanelRuntime & {
   paths: ResolvedPaths;
   effectivePort: number;
@@ -68,6 +74,9 @@ export type AppContext = PanelRuntime & {
   refresh: () => Promise<PanelConfig>;
   runRefresh: (win: PanelWindow, automatic: boolean) => Promise<{ ok: true; envelope: AddressedStateEnvelope } | { ok: false; code: string }>;
   releaseUnreferenced: () => void;
+  pendingPayloadForWindow: (win: PanelWindow) => PendingWire;
+  writePendingSse: (win: PanelWindow, send: (chunk: string) => void) => void;
+  broadcastPendingSamples: () => void;
 };
 
 export async function createAppContext(
@@ -129,9 +138,75 @@ export async function createAppContext(
       }
     }
   };
+  let pollCtx: SqliteContext | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let latestPollMax: number | null = null;
+  let pollSampled = false;
+
+  const pendingPayloadForWindow = (win: PanelWindow): PendingWire => {
+    if (!pollSampled || latestPollMax === null) {
+      return { windowId: win.windowId, maxSeq: null, pendingRecords: null };
+    }
+    const maxSeq = latestPollMax;
+    const shown = win.adoptedSnapshot.shownSeq;
+    if (shown === null) {
+      return { windowId: win.windowId, maxSeq, pendingRecords: null };
+    }
+    return {
+      windowId: win.windowId,
+      maxSeq,
+      pendingRecords: Math.max(0, maxSeq - shown),
+    };
+  };
+
+  const writePendingSse = (win: PanelWindow, send: (chunk: string) => void) => {
+    const payload = pendingPayloadForWindow(win);
+    send(`event: pending\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  const broadcastPendingSamples = () => {
+    for (const win of windowRegistry.all()) {
+      const clients = windowSseClients.get(win.windowId);
+      if (!clients || clients.size === 0) continue;
+      const payload = pendingPayloadForWindow(win);
+      const msg = `event: pending\ndata: ${JSON.stringify(payload)}\n\n`;
+      for (const send of clients) send(msg);
+    }
+  };
+
+  const samplePollMax = () => {
+    if (toreDown) return;
+    if (!pollCtx) {
+      const opened = sqlitePrecheck(paths.effectiveDbPath, paths.tenant);
+      if (!opened.ok) {
+        latestPollMax = null;
+        pollSampled = true;
+        broadcastPendingSamples();
+        return;
+      }
+      pollCtx = opened.ctx;
+    }
+    try {
+      latestPollMax = readTenantMaxSeq(pollCtx);
+      pollSampled = true;
+    } catch {
+      closeSqlite(pollCtx);
+      pollCtx = null;
+      latestPollMax = null;
+      pollSampled = true;
+    }
+    broadcastPendingSamples();
+  };
+
   const shutdown = () => {
     if (toreDown) return;
     toreDown = true;
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    closeSqlite(pollCtx);
+    pollCtx = null;
     for (const snapshot of retained) {
       if (snapshot.retainedCopy) cleanupCopy(snapshot.retainedCopy.tmpDir, snapshot.retainedCopy.copyPath);
     }
@@ -254,7 +329,13 @@ export async function createAppContext(
       }
     },
     releaseUnreferenced: cleanupUnreferenced,
+    pendingPayloadForWindow,
+    writePendingSse,
+    broadcastPendingSamples,
   };
+
+  pollTimer = setInterval(samplePollMax, 2000);
+  samplePollMax();
 
   function failRefresh(win: PanelWindow, code: string) {
     const runNumber = lastRun && !lastRun.ok ? completedRuns : completedRuns + 1;

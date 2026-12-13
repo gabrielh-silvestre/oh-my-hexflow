@@ -420,7 +420,7 @@ export type EventStream = {
   received: SseEvent[];
   next: (timeoutMs?: number) => Promise<SseEvent>;
   nextNamed: (event: string) => Promise<SseEvent>;
-  idle: (ms: number) => Promise<SseEvent | undefined>;
+  idle: (ms: number, ignoreEvents?: string[]) => Promise<SseEvent | undefined>;
   close: () => void;
 };
 
@@ -486,7 +486,20 @@ export function openEvents(
         if (next.event === event) return next;
       }
     },
-    idle: (ms) => take(ms),
+    idle: (ms, ignoreEvents = []) => {
+      if (ignoreEvents.length === 0) return take(ms);
+      const ignored = new Set(ignoreEvents);
+      const deadline = Date.now() + ms;
+      return (async () => {
+        for (;;) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return undefined;
+          const event = await take(remaining);
+          if (!event) return undefined;
+          if (!ignored.has(event.event ?? "")) return event;
+        }
+      })();
+    },
     close: () => req.destroy(),
   };
 }

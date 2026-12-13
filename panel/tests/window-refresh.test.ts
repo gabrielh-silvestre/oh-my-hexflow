@@ -355,8 +355,8 @@ describe("Window refresh, live mode, serialization, and failure state", () => {
       expect(liveChanged.liveMode).toBe(true);
       expect(liveChanged.state.version).toBe(3);
       expect(liveChanged.state.lastActor).toBe("ui");
-      expect(await requesterEvents.idle(100)).toBeUndefined();
-      expect(await observerEvents.idle(100)).toBeUndefined();
+      expect(await requesterEvents.idle(100, ["pending"])).toBeUndefined();
+      expect(await observerEvents.idle(100, ["pending"])).toBeUndefined();
       expect(await legacyEvents.idle(100)).toBeUndefined();
       expect(wrapper.calls().length).toBe(callsBeforeRead);
 
@@ -384,7 +384,7 @@ describe("Window refresh, live mode, serialization, and failure state", () => {
       expect(liveChanged1.state.filter.search).toBe("aligned");
       expect(liveChanged1.config.items.find((i) => i.id === "checks.aligned-check")?.fileValue?.data?.how).toBe("Aligned check file edit");
 
-      expect(await observerEvents.idle(150)).toBeUndefined();
+      expect(await observerEvents.idle(150, ["pending"])).toBeUndefined();
       expect(await legacyEvents.idle(150)).toBeUndefined();
 
       const observerAfterRefresh1 = (await getState(port, { windowId: observer.windowId })).json() as RefreshEnvelope;
@@ -600,9 +600,9 @@ describe("Window refresh, live mode, serialization, and failure state", () => {
         refreshFailure: { code: "cli-invalid-output" },
       });
 
-      expect(await requesterEvents.idle(150)).toBeUndefined();
-      expect(await waiterEvents.idle(150)).toBeUndefined();
-      expect(await observerEvents.idle(150)).toBeUndefined();
+      expect(await requesterEvents.idle(150, ["pending"])).toBeUndefined();
+      expect(await waiterEvents.idle(150, ["pending"])).toBeUndefined();
+      expect(await observerEvents.idle(150, ["pending"])).toBeUndefined();
       expect(await legacyEvents.idle(150)).toBeUndefined();
 
       const postReqState = (await getState(port, { windowId: requester.windowId })).json() as RefreshEnvelope;

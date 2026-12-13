@@ -160,12 +160,15 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
         { version: agentSnapshotOf(agentRun).state.version, effect: { lastActor: "embedded-agent", highlightedIds: ["checks.dirty-timeout"], highlightReason: "fifo" } },
       ].toSorted((left, right) => left.version - right.version);
 
-      const states = await Promise.all([0, 1, 2, 3].map(async () => envelopeOf(await events.nextNamed("state_changed")).state));
+      const states: Array<Envelope["state"]> = [];
+      for (let i = 0; i < 4; i += 1) {
+        states.push(envelopeOf(await events.nextNamed("state_changed")).state);
+      }
 
       expect(traces.map((trace) => trace.version)).toEqual([base + 1, base + 2, base + 3, base + 4]);
       expect(states.map((state) => [state.version, state.lastActor])).toEqual(traces.map(({ version, effect }) => [version, effect.lastActor]));
       for (const [index, trace] of traces.entries()) expect(states[index]).toMatchObject(trace.effect);
-      expect(await events.idle(500)).toBeUndefined();
+      expect(await events.idle(500, ["pending"])).toBeUndefined();
       expect(events.received.filter((event) => event.event === "state_changed")).toHaveLength(4);
       expect(((await getState(port, { windowId: win })).json() as Envelope).state).toMatchObject({ version: base + 4 });
     } finally {
@@ -276,7 +279,7 @@ describe("Shared action state, FIFO execution, and failed actions", () => {
           type: "RUN_ERROR",
           code: "invalid-llm-script",
         });
-        expect(await events.idle(300)).toBeUndefined();
+        expect(await events.idle(300, ["pending"])).toBeUndefined();
         expect(((await getState(aguiServer.port(), { windowId: win })).json() as Envelope).state).toMatchObject({ version: 1 });
       } finally {
         events.close();
