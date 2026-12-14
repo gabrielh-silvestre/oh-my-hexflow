@@ -52,13 +52,19 @@ describe("browser flow registration", () => {
     expect(currentServer).toBeUndefined();
   });
 
-  it("should keep the theme flows stub minimal and empty", () => {
-    const stubPath = path.join(PANEL_DIR, "src", "validation", "flows-theme.ts");
-    const content = fs.readFileSync(stubPath, "utf8").trim();
+  it("should export flowsTheme as an array of flow definitions registered before Part1", () => {
+    expect(Array.isArray(flowsTheme)).toBe(true);
+    for (const flow of flowsTheme) {
+      expect(typeof flow.name).toBe("string");
+      expect(flow.name.length).toBeGreaterThan(0);
+      expect(typeof flow.run).toBe("function");
+    }
 
-    expect(flowsTheme).toEqual([]);
-    expect(content).toBe(
-      ['import type { FlowDef } from "./run-browser.ts";', "", "export const flowsTheme: FlowDef[] = [];"].join("\n"),
+    const registeredNames = getRegisteredFlows().map((flow) => flow.name);
+    const themeNames = flowsTheme.map((flow) => flow.name);
+    expect(registeredNames.slice(0, themeNames.length)).toEqual(themeNames);
+    expect(registeredNames.slice(themeNames.length, themeNames.length + flowsPart1.length)).toEqual(
+      flowsPart1.map((flow) => flow.name),
     );
   });
 
