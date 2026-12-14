@@ -78,6 +78,24 @@ const COLOR_PROPERTY_NAMES = new Set([
   "borderBottomColor",
   "border-left-color",
   "borderLeftColor",
+  "border-inline",
+  "borderInline",
+  "border-inline-color",
+  "borderInlineColor",
+  "border-inline-start-color",
+  "borderInlineStartColor",
+  "border-inline-end-color",
+  "borderInlineEndColor",
+  "border-block",
+  "borderBlock",
+  "border-block-color",
+  "borderBlockColor",
+  "border-block-start-color",
+  "borderBlockStartColor",
+  "border-block-end-color",
+  "borderBlockEndColor",
+  "background-image",
+  "backgroundImage",
   "outline",
   "outline-color",
   "outlineColor",
@@ -114,6 +132,8 @@ const TRANSITION_PROPERTY_NAMES = new Set([
   "transition",
   "transition-duration",
   "transitionDuration",
+  "transition-delay",
+  "transitionDelay",
 ]);
 
 const REACT_FLOW_VIEWPORT_HELPERS = new Set([
@@ -170,7 +190,26 @@ function stripCssCommentsAndUrls(css: string): string {
       i += 2;
       while (i < chars.length && !(chars[i] === "*" && chars[i + 1] === "/")) {
         if (chars[i] !== "\n") chars[i] = " ";
+        if (chars[i] === '"' || chars[i] === "'") {
+      const quote = chars[i];
+      i++;
+      while (i < chars.length && chars[i] !== quote) {
+        if (chars[i] === "\\" && i + 1 < chars.length) {
+          if (chars[i] !== "\n") chars[i] = " ";
+          i++;
+          if (chars[i] !== "\n") chars[i] = " ";
+          i++;
+          continue;
+        }
+        if (chars[i] !== "\n") chars[i] = " ";
         i++;
+      }
+      if (i < chars.length && chars[i] === quote) {
+        i++;
+      }
+      continue;
+    }
+    i++;
       }
       if (i < chars.length) {
         chars[i] = " ";
@@ -186,6 +225,44 @@ function stripCssCommentsAndUrls(css: string): string {
       i += 4;
       while (i < chars.length && chars[i] !== ")") {
         if (chars[i] !== "\n") chars[i] = " ";
+        if (chars[i] === '"' || chars[i] === "'") {
+      const quote = chars[i];
+      i++;
+      while (i < chars.length && chars[i] !== quote) {
+        if (chars[i] === "\\" && i + 1 < chars.length) {
+          if (chars[i] !== "\n") chars[i] = " ";
+          i++;
+          if (chars[i] !== "\n") chars[i] = " ";
+          i++;
+          continue;
+        }
+        if (chars[i] !== "\n") chars[i] = " ";
+        i++;
+      }
+      if (i < chars.length && chars[i] === quote) {
+        i++;
+      }
+      continue;
+    }
+    i++;
+      }
+      continue;
+    }
+    if (chars[i] === '"' || chars[i] === "'") {
+      const quote = chars[i];
+      i++;
+      while (i < chars.length && chars[i] !== quote) {
+        if (chars[i] === "\\" && i + 1 < chars.length) {
+          if (chars[i] !== "\n") chars[i] = " ";
+          i++;
+          if (chars[i] !== "\n") chars[i] = " ";
+          i++;
+          continue;
+        }
+        if (chars[i] !== "\n") chars[i] = " ";
+        i++;
+      }
+      if (i < chars.length && chars[i] === quote) {
         i++;
       }
       continue;
@@ -196,8 +273,9 @@ function stripCssCommentsAndUrls(css: string): string {
 }
 
 function maskVarCalls(value: string): string {
-  // Mask var(--...) so custom property names are not mistaken for named colors.
-  return value.replace(/var\([^)]*\)/g, (m) => " ".repeat(m.length));
+  // Mask var(--...) custom property names so they are not mistaken for named colors,
+  // while preserving fallback values after a comma.
+  return value.replace(/(var\(\s*)(--[a-zA-Z0-9_-]+)/g, (_m, prefix, prop) => prefix + " ".repeat(prop.length));
 }
 
 function scanColorValue(
@@ -282,9 +360,7 @@ function checkCssFile(absPath: string, relFile: string, violations: Violation[])
   while ((match = declRe.exec(cleaned)) !== null) {
     const prop = match[1].toLowerCase();
     const val = match[2];
-    const colonIdx = match[0].indexOf(":");
-    const valStartInMatch = colonIdx + 1 + (match[2].length - match[2].trimStart().length);
-    const valOffset = match.index + colonIdx + 1;
+    const valOffset = match.index + match[0].length - match[2].length;
 
     // Skip @keyframes selectors or pseudo-classes that look like colons before '{'.
     const afterMatch = cleaned[match.index + match[0].length];
@@ -301,7 +377,7 @@ function checkCssFile(absPath: string, relFile: string, violations: Violation[])
     const isColorProp = COLOR_PROPERTY_NAMES.has(prop) || prop.startsWith("--");
     if (isColorProp) {
       scanColorValue(val, valOffset, starts, relFile, violations, true);
-    } else if (valStartInMatch >= 0) {
+    } else {
       // Even in non-color properties (e.g. background-image gradients), hex/rgb/hsl are raw colors.
       scanColorValue(val, valOffset, starts, relFile, violations, false);
     }
@@ -335,13 +411,17 @@ function checkTsFile(absPath: string, relFile: string, violations: Violation[]):
   const scriptKind = absPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sourceFile = ts.createSourceFile(absPath, raw, ts.ScriptTarget.Latest, true, scriptKind);
 
-  // Track local variables/defaults initialized to nonzero numbers for duration tracking.
+  // Track local variables/defaults initialized to nonzero numbers for duration tracking,
+  // and object literals for React Flow options variables.
   const nonZeroNumVars = new Set<string>();
+  const objectVars = new Map<string, ts.ObjectLiteralExpression>();
 
   function collectVars(node: ts.Node): void {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       if (isNonZeroNumericLiteral(node.initializer)) {
         nonZeroNumVars.add(node.name.text);
+      } else if (ts.isObjectLiteralExpression(node.initializer)) {
+        objectVars.set(node.name.text, node.initializer);
       }
     } else if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.initializer) {
       if (isNonZeroNumericLiteral(node.initializer)) {
@@ -429,18 +509,33 @@ function checkTsFile(absPath: string, relFile: string, violations: Violation[]):
       }
     }
 
-    // 2. JSX attributes like color="#fff" or stroke="red"
+    // 2. JSX attributes like color="#fff", stroke="red", or fill={"#f00"}
     if (ts.isJsxAttribute(node) && node.initializer) {
       const attrName = node.name.getText(sourceFile);
-      if (COLOR_PROPERTY_NAMES.has(attrName) && ts.isStringLiteral(node.initializer)) {
-        scanColorValue(
-          node.initializer.text,
-          node.initializer.getStart(sourceFile) + 1,
-          starts,
-          relFile,
-          violations,
-          true
-        );
+      if (COLOR_PROPERTY_NAMES.has(attrName)) {
+        if (ts.isStringLiteral(node.initializer)) {
+          scanColorValue(
+            node.initializer.text,
+            node.initializer.getStart(sourceFile) + 1,
+            starts,
+            relFile,
+            violations,
+            true
+          );
+        } else if (
+          ts.isJsxExpression(node.initializer) &&
+          node.initializer.expression &&
+          ts.isStringLiteralLike(node.initializer.expression)
+        ) {
+          scanColorValue(
+            node.initializer.expression.text,
+            node.initializer.expression.getStart(sourceFile) + 1,
+            starts,
+            relFile,
+            violations,
+            true
+          );
+        }
       }
     }
 
@@ -457,6 +552,11 @@ function checkTsFile(absPath: string, relFile: string, violations: Violation[]):
         for (const arg of node.arguments) {
           if (ts.isObjectLiteralExpression(arg)) {
             checkOptionsObjectForDuration(arg);
+          } else if (ts.isIdentifier(arg)) {
+            const obj = objectVars.get(arg.text);
+            if (obj) {
+              checkOptionsObjectForDuration(obj);
+            }
           }
         }
       } else if (calleeName === "animate" && node.arguments.length >= 2) {
