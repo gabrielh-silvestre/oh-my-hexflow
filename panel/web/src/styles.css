@@ -457,6 +457,10 @@ button.kpi:hover {
   flex: 1;
 }
 
+.body.body-graph {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .col {
   min-height: 0;
   overflow: auto;
@@ -1960,6 +1964,3 @@ button.kpi:hover {
     box-sizing: border-box;
   }
 }
-
-@import "./styles/graph.css";
-@import "./styles/requests.css";

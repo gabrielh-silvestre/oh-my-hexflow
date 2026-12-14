@@ -232,6 +232,7 @@ async function buildTrail(
   }
 
   let chronological: TrailData["chronological"] = [];
+  const counts: Partial<Record<RecordType, number>> = {};
   const historyCtx = snapshotSqlite(runtime);
   if (historyCtx) {
     try {
@@ -255,6 +256,15 @@ async function buildTrail(
       const latestByKey = new Map<string, Row>();
       for (const row of rows) {
         latestByKey.set(row.lineage_key, row);
+      }
+      for (const row of latestByKey.values()) {
+        const data =
+          (parseBody(row.body).data as Record<string, unknown> | undefined) ??
+          {};
+        if (data.work_item === wi) {
+          const t = row.type as RecordType;
+          counts[t] = (counts[t] ?? 0) + 1;
+        }
       }
       const related: Row[] = [];
       for (const row of rows) {
@@ -299,7 +309,7 @@ async function buildTrail(
   return {
     workItem: workItemNode,
     span: { from: wi, to: wi },
-    counts: {},
+    counts,
     retro: {
       divergences:
         (retro.divergences as TrailData["retro"]["divergences"]) ?? [],
@@ -590,6 +600,19 @@ export function handleGraphHttp(
   return false;
 }
 
+function pickDefaultTrailId(full: GraphProjection | undefined): string | null {
+  if (!full) return null;
+  const workItems = full.nodes.filter((n) => n.type === "work-item");
+  const open = workItems
+    .filter((n) => n.liveness === "live")
+    .sort((a, b) => (b.lastActivitySeq ?? 0) - (a.lastActivitySeq ?? 0));
+  if (open.length > 0) return open[0]!.id;
+  const closed = workItems
+    .filter((n) => n.liveness === "closed")
+    .sort((a, b) => (b.lastActivitySeq ?? 0) - (a.lastActivitySeq ?? 0));
+  return closed[0]?.id ?? null;
+}
+
 async function serveGraphGet(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -603,12 +626,18 @@ async function serveGraphGet(
   const { win } = addressed;
   const filter = filterForWindow(win.navigation, win.adoptedSnapshot);
   const projection = projectionForNavigation(win.adoptedSnapshot, win.navigation);
+  const defaultTrailId = pickDefaultTrailId(
+    (win.adoptedSnapshot as { graphProjection?: GraphProjection })
+      .graphProjection,
+  );
   sendJson(res, 200, {
     windowId: win.windowId,
     shownSeq: win.adoptedSnapshot.shownSeq,
     filter,
     selectedId: win.navigation.selectedId,
     projection,
+    canZoomBack: win.navigation.zoomStack.length > 0,
+    defaultTrailId,
   });
 }
 

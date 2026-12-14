@@ -26,6 +26,8 @@ export type GraphNode = {
   lastVerification?: VerificationMark[];
   dimmed?: boolean;
   colorState: ColorState;
+  title?: string;
+  lastActivitySeq?: number;
 };
 
 export type EdgeKind = "field" | "relation" | "citation";

@@ -1425,7 +1425,10 @@ export function App() {
       </div>
 
       <div className="shell">
-      <div className="body" data-sheet={mobileSheet ?? ""}>
+      <div
+        className={`body${graphViewActive ? " body-graph" : ""}`}
+        data-sheet={mobileSheet ?? ""}
+      >
         <main className="col main">
           {graphViewActive ? (
             <GraphView
@@ -1545,7 +1548,7 @@ export function App() {
             retroIntent={retroIntent}
             onClearIntent={() => setRetroIntent(null)}
           />
-        ) : (
+        ) : !graphViewActive ? (
           <section
             className="detail col detail-empty-state"
             data-testid="detail-empty"
@@ -1553,7 +1556,7 @@ export function App() {
             Selecione um item da lista para ver arquivo × banco, resumo e
             linha do tempo.
           </section>
-        )}
+        ) : null}
       </div>
 
         <aside

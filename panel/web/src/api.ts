@@ -362,6 +362,8 @@ export type GraphSnapshot = {
   filter: GraphFilter;
   selectedId: string | null;
   projection: GraphProjection;
+  canZoomBack?: boolean;
+  defaultTrailId?: string | null;
 };
 
 export async function fetchGraphSnapshot(): Promise<GraphSnapshot | null> {

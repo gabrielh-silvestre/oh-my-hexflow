@@ -165,6 +165,7 @@ export function buildGraphProjection(
   );
 
   const revisionsByKey = new Map<string, NodeRow[]>();
+  const maxActivitySeqByWorkItem = new Map<string, number>();
   for (const row of nodeRows) {
     if (isAttestation(row.type, row.lineage_kind)) continue;
     let list = revisionsByKey.get(row.lineage_key);
@@ -173,6 +174,17 @@ export function buildGraphProjection(
       revisionsByKey.set(row.lineage_key, list);
     }
     list.push(row);
+    if (row.type === "work-item") {
+      const prev = maxActivitySeqByWorkItem.get(row.lineage_key) ?? 0;
+      if (row.seq > prev) maxActivitySeqByWorkItem.set(row.lineage_key, row.seq);
+    } else {
+      const data = (parseBody(row.body).data as Record<string, unknown> | undefined) ?? {};
+      const wi = data.work_item;
+      if (typeof wi === "string" && wi) {
+        const prev = maxActivitySeqByWorkItem.get(wi) ?? 0;
+        if (row.seq > prev) maxActivitySeqByWorkItem.set(wi, row.seq);
+      }
+    }
   }
 
   const latestRow = new Map<string, NodeRow>();
@@ -215,6 +227,10 @@ export function buildGraphProjection(
     const revs = revisionsByKey.get(id) ?? [];
     const createdAt = revs[0]?.at ?? row.at;
     const recordType = type as RecordType;
+    const title =
+      typeof data.title === "string" && data.title.trim()
+        ? data.title.trim()
+        : undefined;
     nodes.push({
       id,
       type: recordType,
@@ -224,6 +240,10 @@ export function buildGraphProjection(
       createdAt,
       updatedAt: row.at,
       colorState: "info",
+      ...(title ? { title } : {}),
+      ...(recordType === "work-item"
+        ? { lastActivitySeq: maxActivitySeqByWorkItem.get(id) ?? row.seq }
+        : {}),
     });
     nodeIds.add(id);
   }
