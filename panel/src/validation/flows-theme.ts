@@ -10,7 +10,6 @@ type ThemeName = "dark" | "light";
 
 type ThemeMutation = {
   oldValue: string | null;
-  newValue: string | null;
 };
 
 type FontManifestEntry = {
@@ -50,17 +49,50 @@ const POC_COLOR_TOKENS = [
   "--hl-soft",
 ] as const;
 
-const BOARD_TOKENS = [
-  "--bg-recessed",
-  "--bg-canvas",
-  "--surf-panel",
-  "--surf-card",
-  "--surf-hover",
-  "--surf-active",
-  "--focus-ring",
-] as const;
+const BOARD_TOKEN_VALUES: Record<string, { dark: string; light: string }> = {
+  "--bg-recessed": { dark: "#121F26", light: "#EFEAE1" },
+  "--bg-canvas": { dark: "#1A2A33", light: "#F7F4EF" },
+  "--surf-panel": { dark: "#1D303B", light: "#FCFAF6" },
+  "--surf-card": { dark: "#223845", light: "#FFFFFF" },
+  "--surf-hover": { dark: "#254354", light: "#F2EAE0" },
+  "--surf-active": { dark: "#19465E", light: "#EFE3D3" },
+  "--focus-ring": { dark: "#5FB8E6", light: "#01679D" },
+};
 
 const TYPOGRAPHY_TOKENS = ["--display", "--sans", "--mono"] as const;
+
+function normalizeFontStack(value: string): string {
+  return value
+    .replaceAll('"', "")
+    .replaceAll("'", "")
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+    .join(", ");
+}
+
+function assertTypographyStacks(tokens: Record<string, string>, label: string): void {
+  const mono = normalizeFontStack(tokens["--mono"] ?? "");
+  assert.equal(
+    mono,
+    "jetbrains mono, ui-monospace, sf mono, menlo, consolas, monospace",
+    `${label} --mono fallback stack`,
+  );
+
+  const sans = normalizeFontStack(tokens["--sans"] ?? "");
+  assert.equal(
+    sans,
+    "inter, ui-sans-serif, system-ui, -apple-system, segoe ui, roboto, sans-serif",
+    `${label} --sans fallback stack`,
+  );
+
+  const display = normalizeFontStack(tokens["--display"] ?? "");
+  assert.ok(
+    display === "space grotesk, var(--sans)" ||
+      display === `space grotesk, ${sans}`,
+    `${label} --display fallback stack: got "${tokens["--display"]}"`,
+  );
+}
 
 const MOTION_TOKENS_MS: Record<string, number> = {
   "--motion-press": 80,
@@ -70,6 +102,15 @@ const MOTION_TOKENS_MS: Record<string, number> = {
   "--motion-panel-out": 160,
   "--motion-zoom": 260,
 };
+
+function normalizeHexColor(value: string): string {
+  const upper = value.trim().toUpperCase();
+  const shortMatch = /^#([0-9A-F])([0-9A-F])([0-9A-F])$/.exec(upper);
+  if (shortMatch) {
+    return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`;
+  }
+  return upper;
+}
 
 function parseCssTimeMs(value: string): number {
   const trimmed = value.trim();
@@ -145,7 +186,7 @@ async function bundleThemeModule(): Promise<string> {
 async function instrumentFirstPaint(ctx: BrowserContext): Promise<void> {
   await ctx.addInitScript(() => {
     const win = window as unknown as {
-      __themeMutations: Array<{ oldValue: string | null; newValue: string | null }>;
+      __themeMutations: Array<{ oldValue: string | null }>;
       __firstPaintTheme: string | null;
     };
     win.__themeMutations = [];
@@ -156,7 +197,6 @@ async function instrumentFirstPaint(ctx: BrowserContext): Promise<void> {
         if (record.target === document.documentElement && record.attributeName === "data-theme") {
           win.__themeMutations.push({
             oldValue: record.oldValue,
-            newValue: document.documentElement.getAttribute("data-theme"),
           });
         }
       }
@@ -256,11 +296,18 @@ async function verifyBootstrapWithDelayedModule(options: {
     });
 
     assert.equal(finalTheme, options.expectedTheme);
-    for (const m of mutations) {
+    if (mutations.length > 0) {
+      assert.ok(
+        mutations[0].oldValue === null || mutations[0].oldValue === options.expectedTheme,
+        `unexpected initial data-theme before first mutation: ${JSON.stringify(mutations)}`,
+      );
+    }
+    const sequence = [...mutations.slice(1).map((m) => m.oldValue), finalTheme];
+    for (const value of sequence) {
       assert.equal(
-        m.newValue,
+        value,
         options.expectedTheme,
-        `unexpected intermediate theme mutation: ${JSON.stringify(m)}`,
+        `unexpected intermediate data-theme in sequence ${JSON.stringify(sequence)} (mutations=${JSON.stringify(mutations)})`,
       );
     }
   } finally {
@@ -271,7 +318,7 @@ async function verifyBootstrapWithDelayedModule(options: {
 async function readDeclaredTokens(page: Page): Promise<Record<string, string>> {
   const tokenNames = [
     ...POC_COLOR_TOKENS,
-    ...BOARD_TOKENS,
+    ...Object.keys(BOARD_TOKEN_VALUES),
     ...TYPOGRAPHY_TOKENS,
     ...Object.keys(MOTION_TOKENS_MS),
     ...Object.keys(GRAPH_TOKENS),
@@ -284,6 +331,115 @@ async function readDeclaredTokens(page: Page): Promise<Record<string, string>> {
       out[name] = style.getPropertyValue(name).trim();
     }
     return out;
+  }, tokenNames);
+}
+
+type ThemeSheetDeclarations = {
+  dark: Record<string, string>;
+  light: Record<string, string>;
+  reducedMotionDark: Record<string, string>;
+  reducedMotionLight: Record<string, string>;
+};
+
+async function readThemeCssomDeclarations(page: Page): Promise<ThemeSheetDeclarations> {
+  const tokenNames = [
+    ...POC_COLOR_TOKENS,
+    ...Object.keys(BOARD_TOKEN_VALUES),
+    ...TYPOGRAPHY_TOKENS,
+    ...Object.keys(MOTION_TOKENS_MS),
+    ...Object.keys(GRAPH_TOKENS),
+  ];
+
+  return page.evaluate((names) => {
+    const prevTheme = document.documentElement.getAttribute("data-theme");
+    const themeRuleList: Array<{ selectorText: string; mediaText: string | null; props: Record<string, string> }> = [];
+
+    const queue: Array<{ rules: CSSRuleList; mediaText: string | null; isDedicatedThemeSheet: boolean }> = [];
+    for (const sheet of Array.from(document.styleSheets)) {
+      const href = sheet.href || "";
+      queue.push({
+        rules: sheet.cssRules,
+        mediaText: null,
+        isDedicatedThemeSheet: href.includes("theme.css"),
+      });
+    }
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const rule of Array.from(current.rules)) {
+        if (rule instanceof CSSImportRule && rule.styleSheet) {
+          const href = rule.href || "";
+          queue.push({
+            rules: rule.styleSheet.cssRules,
+            mediaText: current.mediaText,
+            isDedicatedThemeSheet: current.isDedicatedThemeSheet || href.includes("theme.css"),
+          });
+          continue;
+        }
+        if (rule instanceof CSSMediaRule) {
+          queue.push({
+            rules: rule.cssRules,
+            mediaText: rule.conditionText || rule.media.mediaText,
+            isDedicatedThemeSheet: current.isDedicatedThemeSheet,
+          });
+          continue;
+        }
+        if (rule instanceof CSSStyleRule) {
+          if (!current.isDedicatedThemeSheet) {
+            const sel = rule.selectorText.trim();
+            const hasLegacyMarker =
+              rule.style.getPropertyValue("--r").trim() !== "" ||
+              rule.style.getPropertyValue("--shadow").trim() !== "";
+            const hasThemeOnlyMarker =
+              rule.style.getPropertyValue("--bg-recessed").trim() !== "" ||
+              rule.style.getPropertyValue("--motion-press").trim() !== "" ||
+              rule.style.getPropertyValue("--graph-node-work-item").trim() !== "";
+            if (sel === "*" || (hasLegacyMarker && !hasThemeOnlyMarker)) {
+              break;
+            }
+          }
+          const props: Record<string, string> = {};
+          for (const name of names) {
+            const val = rule.style.getPropertyValue(name).trim();
+            if (val) {
+              props[name] = val;
+            }
+          }
+          if (Object.keys(props).length > 0) {
+            themeRuleList.push({
+              selectorText: rule.selectorText,
+              mediaText: current.mediaText,
+              props,
+            });
+          }
+        }
+      }
+    }
+
+    const dark: Record<string, string> = {};
+    const light: Record<string, string> = {};
+    const reducedMotionDark: Record<string, string> = {};
+    const reducedMotionLight: Record<string, string> = {};
+
+    for (const [theme, normalOut, reducedOut] of [
+      ["dark", dark, reducedMotionDark],
+      ["light", light, reducedMotionLight],
+    ] as const) {
+      document.documentElement.setAttribute("data-theme", theme);
+      for (const entry of themeRuleList) {
+        if (!document.documentElement.matches(entry.selectorText)) continue;
+        const isReduced = Boolean(entry.mediaText && entry.mediaText.includes("prefers-reduced-motion"));
+        Object.assign(isReduced ? reducedOut : normalOut, entry.props);
+      }
+    }
+
+    if (prevTheme === null) {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", prevTheme);
+    }
+
+    return { dark, light, reducedMotionDark, reducedMotionLight };
   }, tokenNames);
 }
 
@@ -396,48 +552,118 @@ export const flowsTheme: FlowDef[] = [
         const p = await ctx.newPage();
         await p.goto(baseUrl, { waitUntil: "domcontentloaded" });
 
-        await p.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-        const darkTokens = await readDeclaredTokens(p);
+        const cssom = await readThemeCssomDeclarations(p);
 
-        await p.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-        const lightTokens = await readDeclaredTokens(p);
-
-        for (const [name, value] of Object.entries(darkTokens)) {
-          assert.ok(value.length > 0, `dark theme token ${name} is empty`);
-        }
-        for (const [name, value] of Object.entries(lightTokens)) {
-          assert.ok(value.length > 0, `light theme token ${name} is empty`);
+        for (const token of POC_COLOR_TOKENS) {
+          assert.ok(cssom.dark[token] && cssom.dark[token].length > 0, `theme.css missing dark ${token}`);
+          assert.ok(cssom.light[token] && cssom.light[token].length > 0, `theme.css missing light ${token}`);
         }
 
-        assert.notEqual(darkTokens["--bg"], lightTokens["--bg"], "expected --bg to differ between themes");
+        assert.notEqual(cssom.dark["--bg"], cssom.light["--bg"], "expected theme.css --bg to differ between themes");
         assert.notEqual(
-          darkTokens["--surface"],
-          lightTokens["--surface"],
-          "expected --surface to differ between themes",
+          cssom.dark["--surface"],
+          cssom.light["--surface"],
+          "expected theme.css --surface to differ between themes",
         );
-        assert.notEqual(darkTokens["--text"], lightTokens["--text"], "expected --text to differ between themes");
+        assert.notEqual(cssom.dark["--text"], cssom.light["--text"], "expected theme.css --text to differ between themes");
+
+        for (const [token, expected] of Object.entries(BOARD_TOKEN_VALUES)) {
+          assert.equal(
+            normalizeHexColor(cssom.dark[token] ?? ""),
+            normalizeHexColor(expected.dark),
+            `theme.css dark ${token}`,
+          );
+          assert.equal(
+            normalizeHexColor(cssom.light[token] ?? ""),
+            normalizeHexColor(expected.light),
+            `theme.css light ${token}`,
+          );
+        }
 
         for (const [token, expected] of Object.entries(GRAPH_TOKENS)) {
-          assert.equal(darkTokens[token].toUpperCase(), expected.dark.toUpperCase(), `dark ${token}`);
-          assert.equal(lightTokens[token].toUpperCase(), expected.light.toUpperCase(), `light ${token}`);
+          assert.equal(
+            normalizeHexColor(cssom.dark[token] ?? ""),
+            normalizeHexColor(expected.dark),
+            `theme.css dark ${token}`,
+          );
+          assert.equal(
+            normalizeHexColor(cssom.light[token] ?? ""),
+            normalizeHexColor(expected.light),
+            `theme.css light ${token}`,
+          );
         }
 
-        assert.match(darkTokens["--display"], /Space Grotesk/i);
-        assert.match(darkTokens["--display"], /sans-serif|system-ui/i);
-        assert.match(darkTokens["--sans"], /Inter/i);
-        assert.match(darkTokens["--sans"], /sans-serif|system-ui/i);
-        assert.match(darkTokens["--mono"], /JetBrains Mono/i);
-        assert.match(darkTokens["--mono"], /monospace/i);
+        assertTypographyStacks(cssom.dark, "theme.css dark");
+        assertTypographyStacks(cssom.light, "theme.css light");
 
         for (const [token, expectedMs] of Object.entries(MOTION_TOKENS_MS)) {
-          assert.equal(parseCssTimeMs(darkTokens[token]), expectedMs, `dark ${token} (${darkTokens[token]})`);
-          assert.equal(parseCssTimeMs(lightTokens[token]), expectedMs, `light ${token} (${lightTokens[token]})`);
+          assert.equal(parseCssTimeMs(cssom.dark[token] ?? ""), expectedMs, `theme.css dark ${token}`);
+          assert.equal(parseCssTimeMs(cssom.light[token] ?? ""), expectedMs, `theme.css light ${token}`);
+          assert.equal(
+            parseCssTimeMs(cssom.reducedMotionDark[token] ?? ""),
+            0,
+            `theme.css reduced-motion dark ${token}`,
+          );
+          assert.equal(
+            parseCssTimeMs(cssom.reducedMotionLight[token] ?? ""),
+            0,
+            `theme.css reduced-motion light ${token}`,
+          );
+        }
+
+        await p.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+        const darkComputed = await readDeclaredTokens(p);
+        assertTypographyStacks(darkComputed, "computed dark");
+        for (const [token, expected] of Object.entries(BOARD_TOKEN_VALUES)) {
+          assert.equal(
+            normalizeHexColor(darkComputed[token]),
+            normalizeHexColor(expected.dark),
+            `computed dark ${token}`,
+          );
+        }
+        for (const [token, expected] of Object.entries(GRAPH_TOKENS)) {
+          assert.equal(
+            normalizeHexColor(darkComputed[token]),
+            normalizeHexColor(expected.dark),
+            `computed dark ${token}`,
+          );
+        }
+        for (const [token, expectedMs] of Object.entries(MOTION_TOKENS_MS)) {
+          assert.equal(parseCssTimeMs(darkComputed[token]), expectedMs, `computed dark ${token}`);
+        }
+
+        await p.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+        const lightComputed = await readDeclaredTokens(p);
+        assertTypographyStacks(lightComputed, "computed light");
+        for (const [token, expected] of Object.entries(BOARD_TOKEN_VALUES)) {
+          assert.equal(
+            normalizeHexColor(lightComputed[token]),
+            normalizeHexColor(expected.light),
+            `computed light ${token}`,
+          );
+        }
+        for (const [token, expected] of Object.entries(GRAPH_TOKENS)) {
+          assert.equal(
+            normalizeHexColor(lightComputed[token]),
+            normalizeHexColor(expected.light),
+            `computed light ${token}`,
+          );
+        }
+        for (const [token, expectedMs] of Object.entries(MOTION_TOKENS_MS)) {
+          assert.equal(parseCssTimeMs(lightComputed[token]), expectedMs, `computed light ${token}`);
         }
 
         await p.emulateMedia({ reducedMotion: "reduce" });
-        const reducedTokens = await readDeclaredTokens(p);
-        for (const token of Object.keys(MOTION_TOKENS_MS)) {
-          assert.equal(parseCssTimeMs(reducedTokens[token]), 0, `reduced motion ${token} (${reducedTokens[token]})`);
+        for (const theme of ["dark", "light"] as const) {
+          await p.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+          const reducedTokens = await readDeclaredTokens(p);
+          for (const token of Object.keys(MOTION_TOKENS_MS)) {
+            assert.equal(
+              parseCssTimeMs(reducedTokens[token]),
+              0,
+              `computed reduced motion ${theme} ${token} (${reducedTokens[token]})`,
+            );
+          }
         }
       } finally {
         await ctx.close();
@@ -468,24 +694,34 @@ export const flowsTheme: FlowDef[] = [
         : [];
       assert.ok(woff2Files.length > 0, "expected bundled .woff2 files in dist/assets");
 
+      const matchedWoff2Files = new Set<string>();
       for (const entry of EXPECTED_FONT_MANIFEST) {
         const slug = entry.family.toLowerCase().replaceAll(" ", "-");
         for (const subset of entry.subsets) {
-          const match = woff2Files.find(
-            (file) =>
-              file.toLowerCase().includes(slug) &&
-              file.includes(String(entry.weight)) &&
-              file.toLowerCase().includes(subset),
+          const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const escapedSubset = subset.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const pattern = new RegExp(`^${escapedSlug}-${escapedSubset}-${entry.weight}-normal-.*\\.woff2$`, "i");
+          const matches = woff2Files.filter((file) => pattern.test(file));
+          assert.equal(
+            matches.length,
+            1,
+            `expected exactly 1 WOFF2 asset for ${entry.family} ${entry.weight} ${subset}, got ${JSON.stringify(matches)}`,
           );
-          assert.ok(match, `missing WOFF2 asset for ${entry.family} ${entry.weight} ${subset}`);
+          matchedWoff2Files.add(matches[0]);
         }
       }
+      assert.equal(
+        woff2Files.length,
+        matchedWoff2Files.size,
+        `expected only approved WOFF2 assets (${matchedWoff2Files.size}), found ${woff2Files.length}: ${JSON.stringify(woff2Files)}`,
+      );
 
       const browser = getBrowser(page);
       const ctx = await browser.newContext();
       const baseOrigin = new URL(baseUrl).origin;
       const loggedRequests: string[] = [];
       const offOriginRequests: string[] = [];
+      const pendingSizeReads: Array<Promise<void>> = [];
       let fontTransferBytes = 0;
       let jsTransferBytes = 0;
 
@@ -502,18 +738,30 @@ export const flowsTheme: FlowDef[] = [
         });
 
         const p = await ctx.newPage();
-        p.on("response", async (response) => {
+        p.on("response", (response) => {
           const url = response.url();
-          if (url.endsWith(".woff2")) {
-            const body = await response.body().catch(() => Buffer.alloc(0));
-            fontTransferBytes += body.byteLength;
-          } else if (url.includes("/assets/") && url.endsWith(".js")) {
-            const body = await response.body().catch(() => Buffer.alloc(0));
-            jsTransferBytes += body.byteLength;
-          }
+          const isWoff2 = url.endsWith(".woff2");
+          const isJs = url.includes("/assets/") && url.endsWith(".js");
+          if (!isWoff2 && !isJs) return;
+
+          pendingSizeReads.push(
+            (async () => {
+              assert.ok(response.ok(), `expected HTTP 2xx for ${url}, got ${response.status()}`);
+              await response.finished();
+              const sizes = await response.request().sizes();
+              const encodedBytes = sizes.responseBodySize;
+              assert.ok(encodedBytes > 0, `expected positive encoded transfer bytes for ${url}, got ${encodedBytes}`);
+              if (isWoff2) {
+                fontTransferBytes += encodedBytes;
+              } else {
+                jsTransferBytes += encodedBytes;
+              }
+            })(),
+          );
         });
 
         await p.goto(baseUrl, { waitUntil: "networkidle" });
+        await Promise.all(pendingSizeReads);
 
         for (const file of LICENSE_FILES) {
           const res = await p.request.get(`${baseUrl}/licenses/${file}`);
@@ -522,10 +770,54 @@ export const flowsTheme: FlowDef[] = [
 
         const fontAudit = await p.evaluate(
           async ({ manifest, glyphs }) => {
-            await Promise.all(
-              manifest.map((entry) => document.fonts.load(`${entry.weight} 16px "${entry.family}"`, glyphs)),
-            );
+            const loadResults: Array<{
+              family: string;
+              weight: number;
+              latinCount: number;
+              latinExtCount: number;
+              glyphsCount: number;
+            }> = [];
+
+            for (const entry of manifest) {
+              const spec = `${entry.weight} 16px "${entry.family}"`;
+              const latinFaces = await document.fonts.load(spec, "Abc123");
+              const latinExtFaces = await document.fonts.load(spec, "ĀāĒēŁł");
+              const glyphFaces = await document.fonts.load(spec, glyphs);
+              const allFaces = [...latinFaces, ...latinExtFaces, ...glyphFaces];
+              for (const face of allFaces) {
+                if (face.status !== "loaded") {
+                  throw new Error(`FontFace failed to load for ${entry.family} ${entry.weight}: ${face.status}`);
+                }
+              }
+              loadResults.push({
+                family: entry.family,
+                weight: entry.weight,
+                latinCount: latinFaces.length,
+                latinExtCount: latinExtFaces.length,
+                glyphsCount: glyphFaces.length,
+              });
+            }
             await document.fonts.ready;
+
+            const container = document.createElement("div");
+            container.setAttribute("data-testid", "theme-font-probe");
+            container.style.position = "fixed";
+            container.style.left = "0";
+            container.style.top = "0";
+            container.style.opacity = "0.01";
+            container.style.pointerEvents = "none";
+
+            const families = Array.from(new Set(manifest.map((m) => m.family)));
+            for (const family of families) {
+              const span = document.createElement("span");
+              span.setAttribute("data-probe-family", family);
+              span.style.fontFamily = `"${family}"`;
+              span.style.fontWeight = String(manifest.find((m) => m.family === family)?.weight ?? 400);
+              span.style.fontSize = "16px";
+              span.textContent = glyphs;
+              container.appendChild(span);
+            }
+            document.body.appendChild(container);
 
             const loadedFaces = Array.from(document.fonts)
               .filter((face) => face.status === "loaded")
@@ -544,10 +836,45 @@ export const flowsTheme: FlowDef[] = [
               }
             }
 
-            return { loadedFaces, missingChecks };
+            return { loadResults, loadedFaces, missingChecks, families };
           },
           { manifest: EXPECTED_FONT_MANIFEST, glyphs: PORTUGUESE_GLYPHS },
         );
+
+        for (const item of fontAudit.loadResults) {
+          assert.ok(item.latinCount > 0, `FontFaceSet.load returned no latin face for ${item.family} ${item.weight}`);
+          assert.ok(
+            item.latinExtCount > 0,
+            `FontFaceSet.load returned no latin-ext face for ${item.family} ${item.weight}`,
+          );
+          assert.ok(
+            item.glyphsCount > 0,
+            `FontFaceSet.load returned no Portuguese glyph face for ${item.family} ${item.weight}`,
+          );
+        }
+
+        const cdp = await ctx.newCDPSession(p);
+        await cdp.send("DOM.enable");
+        await cdp.send("CSS.enable");
+        const { root } = await cdp.send("DOM.getDocument");
+        for (const family of fontAudit.families) {
+          const { nodeId } = await cdp.send("DOM.querySelector", {
+            nodeId: root.nodeId,
+            selector: `[data-probe-family="${family}"]`,
+          });
+          assert.ok(nodeId > 0, `expected DOM probe node for font family ${family}`);
+          const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+          const matchedPlatformFont = fonts.find(
+            (f) =>
+              f.isCustomFont &&
+              f.familyName.toLowerCase().includes(family.toLowerCase()) &&
+              f.glyphCount >= PORTUGUESE_GLYPHS.length,
+          );
+          assert.ok(
+            matchedPlatformFont,
+            `expected platform custom font ${family} to render >=${PORTUGUESE_GLYPHS.length} glyphs of ${PORTUGUESE_GLYPHS}, got ${JSON.stringify(fonts)}`,
+          );
+        }
 
         assert.deepEqual(offOriginRequests, [], `off-origin requests attempted: ${offOriginRequests.join(", ")}`);
         assert.deepEqual(
