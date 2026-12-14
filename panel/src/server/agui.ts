@@ -14,75 +14,11 @@ import { runAnthropicAgent, runOpenaiAgent } from "./llm-providers.ts";
 import type { ValidScript } from "./llm-script.ts";
 import { flushActionBroadcast } from "./dispatcher.ts";
 import { resolveLlmProviderModel } from "./resolve.ts";
-import { CATALOG_TOOLS } from "./mcp-tools.ts";
 import { validateActionParams } from "./action-validate.ts";
 import { isGraphAction } from "./routes-graph.ts";
+import { embeddedAgentToolNames } from "./embedded-agent-tools.ts";
 
-/** Graph verbs for the embedded agent only; MCP catalog stays unchanged. */
-export const EMBEDDED_AGENT_GRAPH_TOOLS = [
-  {
-    name: "select_node",
-    description: "Select a graph node and focus the projection",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" } },
-      required: ["id"],
-    },
-  },
-  {
-    name: "open_trail",
-    description: "Open the work-item trail lens in the graph",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" } },
-      required: ["id"],
-    },
-  },
-  {
-    name: "open_revisions",
-    description: "Open revision history for a graph node",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" } },
-      required: ["id"],
-    },
-  },
-  {
-    name: "zoom_back",
-    description: "Pop one graph zoom frame",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "filter_graph",
-    description: "Patch graph liveness/type/edge filters",
-    inputSchema: {
-      type: "object",
-      properties: {
-        liveness: { type: "array", items: { type: "string" } },
-        types: { type: "array", items: { type: "string" } },
-        edgeKinds: { type: "array", items: { type: "string" } },
-        includeRetiredRelations: { type: "boolean" },
-      },
-    },
-  },
-  {
-    name: "highlight_nodes",
-    description: "Highlight nodes in the graph",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ids: { type: "array", items: { type: "string" } },
-        reason: { type: "string" },
-      },
-      required: ["ids"],
-    },
-  },
-] as const;
-
-const embeddedToolNames = new Set<string>([
-  ...CATALOG_TOOLS.map((t) => t.name),
-  ...EMBEDDED_AGENT_GRAPH_TOOLS.map((t) => t.name),
-]);
+export { embeddedAgentToolCatalog } from "./embedded-agent-tools.ts";
 
 function validateEmbeddedAgentScript(
   raw: unknown,
@@ -103,7 +39,7 @@ function validateEmbeddedAgentScript(
       return { ok: false, message: "Each toolCalls entry must be an object" };
     }
     const row = entry as Record<string, unknown>;
-    if (typeof row.name !== "string" || !embeddedToolNames.has(row.name)) {
+    if (typeof row.name !== "string" || !embeddedAgentToolNames.has(row.name)) {
       return {
         ok: false,
         message: `Unknown or missing tool name: ${String(row.name)}`,
@@ -126,10 +62,6 @@ function validateEmbeddedAgentScript(
     toolCalls.push({ name: row.name, args });
   }
   return { ok: true, script: { toolCalls, text: doc.text } };
-}
-
-export function embeddedAgentToolCatalog() {
-  return [...CATALOG_TOOLS, ...EMBEDDED_AGENT_GRAPH_TOOLS];
 }
 
 type AguiRequest = {

@@ -7,7 +7,7 @@ import {
   windowRuntime,
 } from "./app-context.ts";
 import { flushActionBroadcast } from "./dispatcher.ts";
-import { CATALOG_TOOLS } from "./mcp-tools.ts";
+import { embeddedAgentToolCatalog } from "./embedded-agent-tools.ts";
 import type { PanelWindow } from "./window-registry.ts";
 import { buildEmbeddedAgentSystemPrompt } from "./embedded-agent-prompt.ts";
 import fs from "node:fs";
@@ -48,7 +48,9 @@ export function toAnthropicMessages(
   return merged;
 }
 
-const catalogNames = new Set<string>(CATALOG_TOOLS.map((t) => t.name));
+const catalogNames = new Set<string>(
+  embeddedAgentToolCatalog().map((t) => t.name),
+);
 const MAX_TOOL_ROUNDS = 8;
 
 type AguiRequest = {
@@ -58,7 +60,7 @@ type AguiRequest = {
 };
 
 function anthropicTools(): Anthropic.Messages.Tool[] {
-  return CATALOG_TOOLS.map((t) => ({
+  return embeddedAgentToolCatalog().map((t) => ({
     name: t.name,
     description: t.description,
     input_schema: {
@@ -69,7 +71,7 @@ function anthropicTools(): Anthropic.Messages.Tool[] {
 }
 
 function openaiTools(): OpenAI.Chat.Completions.ChatCompletionTool[] {
-  return CATALOG_TOOLS.map((t) => ({
+  return embeddedAgentToolCatalog().map((t) => ({
     type: "function" as const,
     function: {
       name: t.name,
