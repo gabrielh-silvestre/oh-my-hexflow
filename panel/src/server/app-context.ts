@@ -437,8 +437,13 @@ export function windowRuntime(ctx: AppContext, win: PanelWindow): PanelRuntime {
       citationIndex: win.adoptedSnapshot.citationIndex,
     },
     paths: ctx.paths,
+    windowId: win.windowId,
     [GRAPH_NAV]: nav,
-  } as PanelRuntime & { paths: ResolvedPaths; [GRAPH_NAV]: WindowNavigation };
+  } as PanelRuntime & {
+    paths: ResolvedPaths;
+    windowId: string;
+    [GRAPH_NAV]: WindowNavigation;
+  };
 }
 
 export async function dispatchWindowAction(

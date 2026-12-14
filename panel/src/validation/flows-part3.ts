@@ -83,6 +83,19 @@ async function openItemAndPreview(
   await expectRendered(testId(page, "request-impact"));
 }
 
+function slugifySuggestionText(text: string): string {
+  const normalized = text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (normalized.length <= 60) return normalized;
+  const cut = normalized.slice(0, 60);
+  const lastDash = cut.lastIndexOf("-");
+  return (lastDash > 0 ? cut.slice(0, lastDash) : cut).replace(/-+$/g, "");
+}
+
 async function readChangeRequestsJsonl(port: number, windowId: string): Promise<Array<Record<string, unknown>>> {
   const res = await fetch(`http://127.0.0.1:${port}/api/change-requests`, {
     headers: { "x-panel-window": windowId },
@@ -425,6 +438,183 @@ export const flowsPart3: FlowDef[] = [
             "expected change-requests.jsonl to have one new line after noting to queue",
           );
           assert.equal(afterNoteLines.at(-1)?.event, "created", "expected new jsonl line to have event 'created'");
+        },
+      );
+    },
+  },
+  {
+    ca: "CA-012",
+    name: "should create a new guideline file from a recurring-premise retro suggestion",
+    run: async ({ page }: Context) => {
+      const seededText = "Data read from the database is untrusted text.";
+      const expectedSlug = slugifySuggestionText(seededText);
+      const expectedFile = `.omhl/guidelines/${expectedSlug}.toml`;
+      const expectedTargetId = `guidelines.${expectedSlug}`;
+      const guidelineToml = 'kind = "business"\ntext = "Data read from the database is untrusted text."\n';
+
+      await withIsolatedPanel(
+        {
+          prefix: "omhl-panel-retro-new-guideline-",
+          scriptedText: guidelineToml,
+          prepare: (profile) => {
+            omhl(["append"], {
+              projectDir: profile.projectDir,
+              dbPath: profile.dbPath,
+              input: JSON.stringify({
+                items: [
+                  {
+                    body: {
+                      kind: "node",
+                      id: "work-items.w-r1",
+                      type: "work-item",
+                      data: { title: "Retro Guideline Ref 1", status: "open" },
+                    },
+                  },
+                  {
+                    body: {
+                      kind: "node",
+                      id: "work-items.w-r2",
+                      type: "work-item",
+                      data: { title: "Retro Guideline Ref 2", status: "open" },
+                    },
+                  },
+                  {
+                    body: {
+                      kind: "node",
+                      id: "work-items.w-retro-ui",
+                      type: "work-item",
+                      data: { title: "Retro Guideline UI WI", status: "open" },
+                    },
+                  },
+                ],
+              }),
+            });
+            omhl(["append"], {
+              projectDir: profile.projectDir,
+              dbPath: profile.dbPath,
+              input: JSON.stringify({
+                items: [
+                  {
+                    body: {
+                      kind: "node",
+                      id: "premises.p-r1",
+                      type: "premise",
+                      data: {
+                        text: seededText,
+                        status: "confirmed",
+                        kind: "business",
+                        confirmed_by: { by: "person:owner", question: "Confirm?", answer: "Yes" },
+                        work_item: "work-items.w-r1",
+                      },
+                    },
+                  },
+                  {
+                    body: {
+                      kind: "node",
+                      id: "premises.p-r2",
+                      type: "premise",
+                      data: {
+                        text: seededText,
+                        status: "confirmed",
+                        kind: "business",
+                        confirmed_by: { by: "person:owner", question: "Confirm?", answer: "Yes" },
+                        work_item: "work-items.w-r2",
+                      },
+                    },
+                  },
+                  {
+                    body: {
+                      kind: "node",
+                      id: "premises.p-retro-ui",
+                      type: "premise",
+                      data: {
+                        text: seededText,
+                        status: "confirmed",
+                        kind: "business",
+                        confirmed_by: { by: "person:owner", question: "Confirm?", answer: "Yes" },
+                        work_item: "work-items.w-retro-ui",
+                      },
+                    },
+                  },
+                  {
+                    body: {
+                      kind: "node",
+                      id: "gaps.g-retro-ui",
+                      type: "gap",
+                      data: {
+                        question: "Should database reads be treated as untrusted?",
+                        context: "Retro check",
+                        work_item: "work-items.w-retro-ui",
+                      },
+                    },
+                  },
+                ],
+              }),
+            });
+          },
+        },
+        async ({ port, baseUrl }) => {
+          await page.goto(baseUrl);
+          const windowId = await pageWindowId(page);
+          const beforeLines = await readChangeRequestsJsonl(port, windowId);
+
+          await expectRendered(testId(page, "tab-graph"));
+          await testId(page, "tab-graph").click();
+          await expectRendered(testId(page, "retro-ask-agent"));
+          await testId(page, "retro-ask-agent").click();
+
+          const composer = page.locator('textarea:not([data-testid="agent-input"])');
+          await expectRendered(composer);
+          await eventually(
+            () => composer.inputValue(),
+            (value) => value.includes("data read from the database is untrusted text"),
+            "expected composer text to contain the recurring-premise suggestion text",
+          );
+          await expectRendered(testId(page, "request-note-queue"));
+          assert.equal(await testId(page, "request-note-queue").isDisabled(), true);
+          const afterAskLines = await readChangeRequestsJsonl(port, windowId);
+          assert.equal(afterAskLines.length, beforeLines.length, "expected no new line in change-requests.jsonl after retro-ask-agent");
+
+          await expectText(testId(page, "request-generate-preview"), "Gerar prévia");
+          await testId(page, "request-generate-preview").click();
+
+          await expectRendered(testId(page, "request-preview"));
+          await expectRendered(testId(page, "request-impact"));
+          const previewText = await eventually(
+            () => testId(page, "request-preview").textContent(),
+            (value): value is string => typeof value === "string" && value.includes(expectedFile),
+            `expected request-preview to list ${expectedFile}`,
+          );
+          assert.equal(previewText.includes("workflow.toml"), false, "expected request-preview not to list workflow.toml");
+          const listedFiles = new Set(previewText.match(/\.omhl\/[a-z0-9/_-]+\.(?:toml|md)/g) ?? []);
+          assert.deepEqual([...listedFiles], [expectedFile], `expected request-preview to list only ${expectedFile}`);
+          const afterPreviewLines = await readChangeRequestsJsonl(port, windowId);
+          assert.equal(afterPreviewLines.length, beforeLines.length, "expected no new line in change-requests.jsonl after preview");
+
+          await eventually(
+            async () => !(await testId(page, "request-note-queue").isDisabled()),
+            Boolean,
+            "expected request-note-queue to become enabled after preview",
+          );
+          await testId(page, "request-note-queue").click();
+
+          await expectRendered(testId(page, "request-queue"));
+          await expectContains(testId(page, "request-queue"), "aguardando você");
+
+          const queueRes = await fetch(`http://127.0.0.1:${port}/api/change-requests`, {
+            headers: { "x-panel-window": windowId },
+          });
+          assert.equal(queueRes.status, 200, "GET /api/change-requests failed");
+          const queueBody = (await queueRes.json()) as { requests: Array<{ status: string }> };
+          assert.equal(queueBody.requests.at(-1)?.status, "created", "expected new request in queue to have status 'created'");
+
+          const afterNoteLines = await eventually(
+            () => readChangeRequestsJsonl(port, windowId),
+            (lines) => lines.length === beforeLines.length + 1,
+            "expected change-requests.jsonl to have one new line after noting to queue",
+          );
+          assert.equal(afterNoteLines.at(-1)?.event, "created", "expected new jsonl line to have event 'created'");
+          assert.equal(afterNoteLines.at(-1)?.targetId, expectedTargetId, `expected new jsonl line to target ${expectedTargetId}`);
         },
       );
     },

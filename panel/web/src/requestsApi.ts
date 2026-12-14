@@ -44,36 +44,18 @@ export function configRelPathForId(id: string): string | null {
   return null;
 }
 
-function applyPromptHeuristic(
-  baseContent: string,
-  prompt: string,
-  targetId: string,
-): string {
-  const lower = prompt.toLowerCase();
-  let next = baseContent;
-  if (
-    targetId.startsWith("checks.") &&
-    (lower.includes("bloqueio") ||
-      lower.includes("blocking") ||
-      lower.includes("afroux"))
-  ) {
-    next = next.replace(/blocking\s*=\s*true/g, "blocking = false");
-  }
-  if (
-    targetId === "workflow.toml" &&
-    (lower.includes("hook") || lower.includes("git"))
-  ) {
-    next = next.replace(/hooks\s*=\s*true/g, "hooks = false");
-  }
-  if (lower.includes("creation_gate") || lower.includes("creation gate")) {
-    next = next.replace(/enabled\s*=\s*true/g, "enabled = false");
-  }
-  return next;
-}
+export type WindowPreview = {
+  requestId: string;
+  targetId: string;
+  files: ChangeRequestFilePreview[];
+  impact: PredictedImpact;
+  loosening: LooseningClassification;
+};
 
 export async function fetchChangeRequestQueue(): Promise<{
   queuePath: string;
   requests: ChangeRequestQueueRow[];
+  previews?: WindowPreview[];
 } | null> {
   const res = await fetch("/api/change-requests", {
     headers: panelHeaders(),
@@ -82,6 +64,7 @@ export async function fetchChangeRequestQueue(): Promise<{
   return (await res.json()) as {
     queuePath: string;
     requests: ChangeRequestQueueRow[];
+    previews?: WindowPreview[];
   };
 }
 
@@ -103,26 +86,11 @@ export async function previewChangeRequest(input: {
   return body as PreviewChangeRequestResult;
 }
 
-/** Until the server drafts files from the prompt, read baseline via preview then apply a narrow heuristic. */
 export async function preparePreviewFromPrompt(
   id: string,
   prompt: string,
 ): Promise<PreviewChangeRequestResult | { error: { code: string; message: string } }> {
-  const rel = configRelPathForId(id);
-  if (!rel) {
-    return previewChangeRequest({ id, prompt });
-  }
-  const baseline = await previewChangeRequest({ id, prompt });
-  if ("error" in baseline) return baseline;
-  const file = baseline.files[0];
-  if (!file) return baseline;
-  const drafted = applyPromptHeuristic(file.newContent, prompt, id);
-  if (drafted === file.newContent) return baseline;
-  return previewChangeRequest({
-    id,
-    prompt,
-    proposedFiles: { [file.file]: drafted },
-  });
+  return previewChangeRequest({ id, prompt });
 }
 
 export async function noteChangeRequest(
@@ -162,16 +130,19 @@ export async function markStalledFailed(
 const QUEUE_POLL_MS = 2000;
 const queueListeners = new Set<() => void>();
 let queueCache: ChangeRequestQueueRow[] = [];
+let previewsCache: WindowPreview[] = [];
 let queueJson = "";
 let queuePollTimer: ReturnType<typeof setInterval> | undefined;
 
 async function pollQueue(): Promise<void> {
   const data = await fetchChangeRequestQueue();
   if (!data) return;
-  const nextJson = JSON.stringify(data.requests);
+  const previews = data.previews ?? [];
+  const nextJson = JSON.stringify([data.requests, previews]);
   if (nextJson === queueJson) return;
   queueJson = nextJson;
   queueCache = data.requests;
+  previewsCache = previews;
   queueListeners.forEach((listener) => listener());
 }
 
@@ -195,6 +166,10 @@ export function subscribeChangeRequestQueue(listener: () => void): () => void {
 
 export function getChangeRequestQueueSnapshot(): ChangeRequestQueueRow[] {
   return queueCache;
+}
+
+export function getWindowPreviewsSnapshot(): WindowPreview[] {
+  return previewsCache;
 }
 
 export async function refreshChangeRequestQueue(): Promise<ChangeRequestQueueRow[]> {

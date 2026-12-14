@@ -19,6 +19,7 @@ import type {
   GraphProjection,
   Liveness,
   RecordType,
+  RetroSuggestion,
   TrailData,
   ZoomFrame,
 } from "../state/types-graph.ts";
@@ -35,7 +36,7 @@ export type GraphViewProps = {
   focusId: string | null;
   onFocusApplied: () => void;
   onOpenInConfig: (id: string) => void;
-  onAskAgent: (prompt: string) => void;
+  onAskAgent: (suggestion: RetroSuggestion) => void;
   onExitGraph: () => void;
 };
 
@@ -1070,7 +1071,7 @@ function TrailPanel({
   trail: TrailData;
   lens: "retro" | "chrono";
   setLens: (l: "retro" | "chrono") => void;
-  onAskAgent: (prompt: string) => void;
+  onAskAgent: (suggestion: RetroSuggestion) => void;
 }) {
   const divCount = trail.counts.divergence ?? trail.retro.divergences.length;
   const amendmentCount =
@@ -1115,7 +1116,7 @@ function TrailPanel({
                 type="button"
                 className="btn graph-ask-btn"
                 data-testid="retro-ask-agent"
-                onClick={() => onAskAgent(s.text)}
+                onClick={() => onAskAgent(s)}
               >
                 Pedir ao agente
               </button>
@@ -1241,7 +1242,7 @@ function MobileTrailGroups({
   openGroupType: RecordType | null;
   onOpenGroup: (type: RecordType) => void;
   onSelectRecord: (id: string) => void;
-  onAskAgent: (prompt: string) => void;
+  onAskAgent: (suggestion: RetroSuggestion) => void;
 }) {
   const divCount = trail.counts.divergence ?? trail.retro.divergences.length;
   const noCritCount = trail.retro.noCriterion.length;
@@ -1359,7 +1360,7 @@ function MobileTrailGroups({
                 type="button"
                 className="btn graph-ask-btn"
                 data-testid="retro-ask-agent"
-                onClick={() => onAskAgent(s.text)}
+                onClick={() => onAskAgent(s)}
               >
                 Pedir ao agente
               </button>

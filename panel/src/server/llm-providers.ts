@@ -278,6 +278,111 @@ export async function generateItemSummaryText(
   return block && block.type === "text" ? block.text.trim() : "";
 }
 
+function stripCodeFence(text: string): string {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n```$/);
+  return match ? match[1]!.trimEnd() : trimmed;
+}
+
+function parseDraftedFilesResponse(
+  raw: string,
+  targets: Array<{ file: string; currentContent: string }>,
+): Record<string, string> {
+  const cleaned = stripCodeFence(raw);
+  try {
+    const parsed = JSON.parse(cleaned) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      const filesObj =
+        obj.files && typeof obj.files === "object" && !Array.isArray(obj.files)
+          ? (obj.files as Record<string, unknown>)
+          : obj;
+      const out: Record<string, string> = {};
+      let matched = 0;
+      for (const t of targets) {
+        if (typeof filesObj[t.file] === "string") {
+          out[t.file] = filesObj[t.file] as string;
+          matched++;
+        }
+      }
+      if (matched > 0) {
+        for (const t of targets) {
+          if (!(t.file in out)) out[t.file] = cleaned;
+        }
+        return out;
+      }
+    }
+  } catch {
+    /* Not JSON; treat as single-file or shared content */
+  }
+  const out: Record<string, string> = {};
+  for (const t of targets) {
+    out[t.file] = cleaned;
+  }
+  return out;
+}
+
+export async function draftChangeRequestFiles(input: {
+  targetId: string;
+  prompt: string;
+  targets: Array<{ file: string; currentContent: string }>;
+}): Promise<Record<string, string>> {
+  const model = summaryLlmModel();
+  const provider = process.env.PANEL_LLM_PROVIDER ?? "anthropic";
+
+  if (provider === "scripted") {
+    const scriptPath = process.env.PANEL_LLM_SCRIPT;
+    if (!scriptPath || !fs.existsSync(scriptPath)) {
+      throw new Error("Invalid or missing PANEL_LLM_SCRIPT");
+    }
+    const parsed = JSON.parse(fs.readFileSync(scriptPath, "utf8")) as unknown;
+    const validated = validateLlmScript(parsed);
+    if (!validated.ok) {
+      throw new Error(validated.message);
+    }
+    return parseDraftedFilesResponse(validated.script.text, input.targets);
+  }
+
+  const targetSection = input.targets
+    .map((t) =>
+      t.currentContent
+        ? `File: ${t.file}\nCurrent content:\n${t.currentContent}`
+        : `File: ${t.file}\n(New file, currently absent)`,
+    )
+    .join("\n\n");
+
+  const llmPrompt = [
+    "Draft the full new content of each target configuration file below.",
+    input.targets.length > 1
+      ? "Return a JSON object mapping each file path to its full string content."
+      : "Return the full file content (or a JSON object mapping the file path to its content).",
+    `Target id: ${input.targetId}`,
+    `Owner request: ${input.prompt}`,
+    "",
+    targetSection,
+  ].join("\n");
+
+  if (provider === "openai") {
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    const completion = await client.chat.completions.create({
+      model,
+      messages: [{ role: "user", content: llmPrompt }],
+    });
+    const raw = completion.choices[0]?.message?.content?.trim() ?? "";
+    return parseDraftedFilesResponse(raw, input.targets);
+  }
+
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const response = await client.messages.create({
+    model,
+    max_tokens: 2048,
+    messages: [{ role: "user", content: llmPrompt }],
+  });
+  const block = response.content.find((b) => b.type === "text");
+  const raw = block && block.type === "text" ? block.text.trim() : "";
+  return parseDraftedFilesResponse(raw, input.targets);
+}
+
 export async function runOpenaiAgent(
   ctx: AppContext,
   win: PanelWindow,

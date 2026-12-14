@@ -74,6 +74,7 @@ import {
   ChangeRequestPanel,
   type RetroIntent,
 } from "./components/ChangeRequestPanel.tsx";
+import type { RetroSuggestion } from "./state/types-graph.ts";
 import { refreshChangeRequestQueue } from "./requestsApi.ts";
 
 const initialStore: ClientStoreState = {
@@ -1157,6 +1158,7 @@ export function App() {
   };
 
   const onOpenItem = (id: string) => {
+    setRetroIntent(null);
     setGraphUiOpen(false);
     setUiTimelineOpen(false);
     setDetailTab("summary");
@@ -1177,8 +1179,8 @@ export function App() {
     setGraphFocusId(null);
   };
 
-  const askAgentFromRetro = (prompt: string) => {
-    setRetroIntent({ text: prompt });
+  const askAgentFromRetro = (suggestion: RetroSuggestion) => {
+    setRetroIntent({ text: suggestion.text, kind: suggestion.kind });
     setGraphUiOpen(false);
     setGraphFocusId(null);
   };
@@ -1548,7 +1550,8 @@ export function App() {
         {state.selectedId || retroIntent ? (
           <ChangeRequestPanel
             windowId={panelWindowId}
-            selectedItem={selectedInList}
+            selectedItem={retroIntent ? null : selectedInList}
+            existingIds={config.items.map((i) => i.id)}
             retroIntent={retroIntent}
             onClearIntent={() => setRetroIntent(null)}
           />

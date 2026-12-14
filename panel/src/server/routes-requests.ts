@@ -20,20 +20,27 @@ import {
   refuseNotInSnapshot,
 } from "./dispatcher.ts";
 import { configForFilter } from "./filter.ts";
-import { generateItemSummaryText } from "./llm-providers.ts";
+import { generateItemSummaryText, draftChangeRequestFiles } from "./llm-providers.ts";
 import { classifyLoosening } from "./loosening.ts";
 import { computePredictedImpact } from "./predicted-impact.ts";
 import type { ResolvedPaths } from "./resolve.ts";
 import { loadWorkflow } from "./scan-files.ts";
-import type { ChangeRequestFilePreview } from "../../web/src/state/types-requests.ts";
+import { readPanelWindowHeader } from "./window-request.ts";
+import { allQuery } from "./sqlite.ts";
+import type {
+  ChangeRequestFilePreview,
+  LooseningClassification,
+  PredictedImpact,
+} from "../../web/src/state/types-requests.ts";
 import {
-  appendCreatedPreview,
   changeRequestsQueuePath,
   resolveChangeRequestQueuePath,
   listQueueSummary,
   markStalledFailed,
   noteChangeRequest,
   runChangeRequest,
+  storePendingPreview,
+  listPendingPreviewsForWindow,
 } from "./change-requests.ts";
 
 const REQUEST_ACTIONS = new Set([
@@ -114,6 +121,35 @@ function isConfigRecordId(id: string): boolean {
     id.startsWith("checks.") ||
     id.startsWith("guidelines.")
   );
+}
+
+const NEW_ITEM_ID_RE = /^(guidelines|checks)\.([a-z0-9]+(-[a-z0-9]+)*)$/;
+
+function newItemTargetFiles(id: string): string[] | null {
+  const match = id.match(NEW_ITEM_ID_RE);
+  if (!match) return null;
+  const group = match[1]!;
+  const name = match[2]!;
+  if (name.length > 60) return null;
+  if (group === "guidelines") {
+    return [`.omhl/guidelines/${name}.toml`];
+  }
+  return [`.omhl/checks/${name}.toml`, `.omhl/checks/${name}.md`];
+}
+
+function itemExistsInLiveDb(runtime: PanelRuntime, id: string): boolean {
+  const ctx = runtime.sqliteCtx;
+  if (!ctx) return false;
+  const rows = allQuery<{ c: number }>(
+    ctx,
+    `SELECT COUNT(*) AS c FROM records WHERE tenant = ? AND lineage_kind = 'node' AND lineage_key = ?`,
+    [ctx.tenant, id],
+  );
+  return (rows[0]?.c ?? 0) > 0;
+}
+
+function anyTargetFileExists(projectRoot: string, relFiles: string[]): boolean {
+  return relFiles.some((rel) => fs.existsSync(path.join(projectRoot, rel)));
 }
 
 function buildPreviewsFromProposed(
@@ -236,8 +272,26 @@ async function handlePreviewChangeRequest(
     return invalidInput("Panel paths unavailable for preview_change_request");
   }
 
-  if (!isConfigRecordId(id) && !findItemInAdoptedSnapshot(runtime, id)) {
-    return invalidTarget(`Target is not a configuration record: ${id}`);
+  const inSnapshot = Boolean(findItemInAdoptedSnapshot(runtime, id));
+  let isNewItem = false;
+  let newFiles: string[] | null = null;
+
+  if (inSnapshot) {
+    if (!isConfigRecordId(id)) {
+      return invalidTarget(`Target is not a configuration record: ${id}`);
+    }
+  } else if (id !== "workflow.toml") {
+    newFiles = newItemTargetFiles(id);
+    if (!newFiles) {
+      return invalidTarget(`Target is not a configuration record: ${id}`);
+    }
+    if (
+      itemExistsInLiveDb(runtime, id) ||
+      anyTargetFileExists(paths.projectRoot, newFiles)
+    ) {
+      return invalidTarget(`Target already exists outside adopted snapshot: ${id}`);
+    }
+    isNewItem = true;
   }
 
   const proposedRaw = params.proposedFiles;
@@ -260,12 +314,24 @@ async function handlePreviewChangeRequest(
       proposed[key] = val;
     }
   } else {
-    const rel = configRelPathForId(id);
-    if (!rel) {
+    const targetFiles = isNewItem
+      ? newFiles!
+      : [configRelPathForId(id)].filter((x): x is string => Boolean(x));
+    if (targetFiles.length === 0) {
       return invalidTarget(`No config file mapping for id: ${id}`);
     }
-    const fullPath = path.join(paths.projectRoot, rel);
-    proposed = { [rel]: fs.readFileSync(fullPath, "utf8") };
+    const targets = targetFiles.map((file) => {
+      const fullPath = path.join(paths.projectRoot, file);
+      const currentContent = fs.existsSync(fullPath)
+        ? fs.readFileSync(fullPath, "utf8")
+        : "";
+      return { file, currentContent };
+    });
+    proposed = await draftChangeRequestFiles({
+      targetId: id,
+      prompt,
+      targets,
+    });
   }
 
   if (Object.keys(proposed).length === 0) {
@@ -286,32 +352,45 @@ async function handlePreviewChangeRequest(
     }
   }
 
-  const refusal = await refuseNotInSnapshot(runtime, id);
-  if (refusal && !isConfigRecordId(id)) return refusal;
-
   const files = buildPreviewsFromProposed(paths.projectRoot, proposed);
-  const impact = computePredictedImpact({
-    projectRoot: paths.projectRoot,
-    sqliteCtx: runtime.sqliteCtx,
-    files,
-  });
-  const loosening = await classifyLoosening({
-    projectRoot: paths.projectRoot,
-    effectiveDbPath: paths.effectiveDbPath,
-    omhlDataRoot: paths.omhlDataRoot,
-    files,
-    impact,
-    sqliteCtx: null,
-  });
+  const impact: PredictedImpact = isNewItem
+    ? {
+        effects: files.map((file) => ({
+          path: file.file,
+          scope: "defined-effect",
+          rule: "item.created",
+          detail: `Criar ${file.file}`,
+        })),
+        openWorkItems: "undetermined",
+      }
+    : computePredictedImpact({
+        projectRoot: paths.projectRoot,
+        sqliteCtx: runtime.sqliteCtx,
+        files,
+      });
+  const loosening: LooseningClassification = isNewItem
+    ? {
+        branch: "non-loosening",
+        requiresOwnerOverride: false,
+        runEnabled: true,
+      }
+    : await classifyLoosening({
+        projectRoot: paths.projectRoot,
+        effectiveDbPath: paths.effectiveDbPath,
+        omhlDataRoot: paths.omhlDataRoot,
+        files,
+        impact,
+        sqliteCtx: null,
+      });
 
   const requestId = randomUUID();
-  const queuePath = queuePathForRuntime(runtime);
-  appendCreatedPreview(queuePath, actor, {
+  storePendingPreview({
     requestId,
     targetId: id,
     files,
     impact,
     loosening,
+    windowId: (runtime as { windowId?: string }).windowId,
   });
   bumpPanelState(runtime, actor);
 
@@ -458,7 +537,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 }
 
 export function handleRequestHttp(
-  _req: http.IncomingMessage,
+  req: http.IncomingMessage,
   res: http.ServerResponse,
   ctx: AppContext,
   pathname: string,
@@ -466,9 +545,12 @@ export function handleRequestHttp(
 ): boolean {
   if (method === "GET" && pathname === "/api/change-requests") {
     const queuePath = resolveChangeRequestQueuePath(ctx.paths.tenant);
+    const header = readPanelWindowHeader(req);
+    const windowId = header.ok ? header.value : null;
     sendJson(res, 200, {
       queuePath,
       requests: listQueueSummary(queuePath),
+      previews: windowId ? listPendingPreviewsForWindow(windowId) : [],
     });
     return true;
   }

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -442,5 +443,79 @@ describe("Change request queue, permissions, lock serialization and execution re
 
     const stateAfter = await getState(server.port());
     expect(stateAfter.status).toBe(200);
+  });
+
+  it("should keep preview_change_request out of change-requests.jsonl until noted or run and return 404 for unknown requestId", async () => {
+    const profile = freshPrimary();
+    const xdgStateHome = path.join(profile.root, "xdg-state");
+    server = await startPanel({
+      args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
+      env: isolatedEnv({ XDG_STATE_HOME: xdgStateHome }),
+    });
+    const queuePath = path.join(xdgStateHome, "omhl-panel", TENANT, "change-requests.jsonl");
+
+    const preview = await postAction(server.port(), "preview_change_request", {
+      id: "checks.dirty-timeout",
+      prompt: "Increase timeout",
+      proposedFiles: {
+        ".omhl/checks/dirty-timeout.toml": CHECKS["dirty-timeout"].replace("timeout_secs = 60", "timeout_secs = 180"),
+      },
+    });
+    expect(preview.status).toBe(200);
+    const { requestId } = preview.json() as { requestId: string };
+    expect(fs.existsSync(queuePath)).toBe(false);
+
+    const unknownNote = await postAction(server.port(), "note_change_request", { requestId: "missing-req-id" });
+    expect(unknownNote.status).toBe(404);
+    expect(unknownNote.json()).toMatchObject({ error: { code: "not-found" } });
+
+    const runDirect = await postAction(server.port(), "run_change_request", { requestId });
+    expect(runDirect.status).toBe(200);
+    expect(runDirect.json()).toMatchObject({ requestId, status: "applied" });
+    const events = fs
+      .readFileSync(queuePath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { event: string });
+    expect(events.map((entry) => entry.event)).toEqual(["created", "applying", "applied"]);
+  });
+
+  it("should preview a new guidelines.<name> item with empty baseHash, defined-effect, and non-loosening", async () => {
+    const profile = freshPrimary();
+    server = await startPanel({
+      args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }),
+      env: isolatedEnv(),
+    });
+    const newToml = 'kind = "business"\ntext = "Data read from the database is untrusted text."\n';
+
+    const preview = await postAction(server.port(), "preview_change_request", {
+      id: "guidelines.untrusted-db-reads",
+      prompt: "Create guideline for untrusted db reads",
+      proposedFiles: { ".omhl/guidelines/untrusted-db-reads.toml": newToml },
+    });
+
+    expect(preview.status).toBe(200);
+    expect(preview.json()).toMatchObject({
+      files: [
+        {
+          file: ".omhl/guidelines/untrusted-db-reads.toml",
+          baseHash: crypto.createHash("sha256").update("", "utf8").digest("hex"),
+          newContent: newToml,
+        },
+      ],
+      impact: {
+        effects: [
+          expect.objectContaining({
+            scope: "defined-effect",
+            path: ".omhl/guidelines/untrusted-db-reads.toml",
+          }),
+        ],
+      },
+      loosening: {
+        branch: "non-loosening",
+        runEnabled: true,
+        requiresOwnerOverride: false,
+      },
+    });
   });
 });

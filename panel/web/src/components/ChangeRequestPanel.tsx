@@ -13,7 +13,10 @@ import type {
   PredictedImpact,
 } from "../state/types-requests.ts";
 import {
+  configRelPathForId,
   getChangeRequestQueueSnapshot,
+  getWindowPreviewsSnapshot,
+  type WindowPreview,
   markStalledFailed,
   refreshChangeRequestQueue,
   subscribeChangeRequestQueue,
@@ -30,6 +33,7 @@ export type RetroIntent = Record<string, unknown> | null;
 export type ChangeRequestPanelProps = {
   windowId: string | null;
   selectedItem: Item | null;
+  existingIds?: string[];
   retroIntent: RetroIntent;
   onClearIntent: () => void;
 };
@@ -39,6 +43,52 @@ type PreviewState = PreviewChangeRequestResult & { targetId: string };
 function retroPromptText(intent: RetroIntent): string {
   if (!intent || typeof intent.text !== "string") return "";
   return intent.text;
+}
+
+function truncateSlug(slug: string, maxLen: number): string {
+  if (slug.length <= maxLen) return slug;
+  const slice = slug.slice(0, maxLen);
+  const lastDash = slice.lastIndexOf("-");
+  const cut = lastDash > 0 ? slice.slice(0, lastDash) : slice;
+  return cut.replace(/-+$/g, "") || slice;
+}
+
+function slugifyRetroName(text: string): string {
+  const raw = text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return truncateSlug(raw, 60) || "item";
+}
+
+function retroTargetId(
+  intent: RetroIntent,
+  existingIds: string[],
+): string | null {
+  if (!intent || typeof intent.text !== "string" || !intent.text.trim()) {
+    return null;
+  }
+  const kind = typeof intent.kind === "string" ? intent.kind : "";
+  const prefix =
+    kind === "guideline" || kind === "recurring-premise"
+      ? "guidelines."
+      : kind === "check"
+        ? "checks."
+        : null;
+  if (!prefix) return "workflow.toml";
+
+  const base = slugifyRetroName(intent.text);
+  const taken = new Set(existingIds);
+  let candidate = base;
+  let suffix = 2;
+  while (taken.has(`${prefix}${candidate}`)) {
+    const tag = `-${suffix}`;
+    candidate = `${truncateSlug(base, 60 - tag.length)}${tag}`;
+    suffix++;
+  }
+  return `${prefix}${candidate}`;
 }
 
 function configTarget(item: Item | null): string | null {
@@ -147,6 +197,25 @@ function previewFromQueue(
   return null;
 }
 
+function previewFromWindow(
+  previews: WindowPreview[],
+  targetId: string,
+): PreviewState | null {
+  for (let i = previews.length - 1; i >= 0; i--) {
+    const p = previews[i];
+    if (p.targetId !== targetId) continue;
+    return {
+      requestId: p.requestId,
+      files: p.files,
+      impact: p.impact,
+      loosening: p.loosening,
+      targetId,
+      stateVersion: 0,
+    };
+  }
+  return null;
+}
+
 function queueStatusLabel(row: ChangeRequestQueueRow): string {
   if (row.stalled) return "aplicando (travado)";
   switch (row.status) {
@@ -167,7 +236,9 @@ function queueStatusLabel(row: ChangeRequestQueueRow): string {
 
 export function ChangeRequestPanel(props: ChangeRequestPanelProps) {
   const retroSeed = retroPromptText(props.retroIntent);
-  const targetId = configTarget(props.selectedItem) ?? (retroSeed ? "workflow.toml" : null);
+  const targetId =
+    configTarget(props.selectedItem) ??
+    retroTargetId(props.retroIntent, props.existingIds ?? []);
   return (
     <>
       {!targetId ? (
@@ -215,9 +286,16 @@ function ChangeRequestPanelBody({
   const [confirmDraft, setConfirmDraft] = useState("");
   const [runBusy, setRunBusy] = useState(false);
 
+  const windowPreviews = useSyncExternalStore(
+    subscribeChangeRequestQueue,
+    getWindowPreviewsSnapshot,
+    getWindowPreviewsSnapshot,
+  );
   const queuedPreview = useMemo(
-    () => previewFromQueue(queue, targetId),
-    [queue, targetId],
+    () =>
+      previewFromWindow(windowPreviews, targetId) ??
+      previewFromQueue(queue, targetId),
+    [windowPreviews, queue, targetId],
   );
   const preview = localPreview ?? queuedPreview;
 
@@ -242,6 +320,7 @@ function ChangeRequestPanelBody({
     !loosening?.expectedConfirmation ||
     confirmDraft.trim() === loosening.expectedConfirmation;
 
+  const targetFilePath = configRelPathForId(targetId);
   const primaryFile = preview?.files[0];
   const diffLines = diffPreviewLines(primaryFile);
   const impactLines = preview ? formatImpactLines(preview.impact) : [];
@@ -366,7 +445,12 @@ function ChangeRequestPanelBody({
       <div className="requests-layout">
         <div className="requests-main">
           <div className="requests-card">
-            <span className="requests-kicker">Seu pedido</span>
+            <div className="requests-card-head">
+              <span className="requests-kicker">Seu pedido</span>
+              {targetFilePath && (
+                <span className="requests-file">{targetFilePath}</span>
+              )}
+            </div>
             <label className="requests-prompt-label">
               <span className="visually-hidden">Descreva o pedido ao agente</span>
               <textarea

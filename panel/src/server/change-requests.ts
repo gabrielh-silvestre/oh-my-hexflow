@@ -19,9 +19,40 @@ export type PendingChangePreview = {
   files: ChangeRequestFilePreview[];
   impact: PredictedImpact;
   loosening: LooseningClassification;
+  windowId?: string;
 };
 
 let installedPath: string | null = null;
+const pendingPreviews = new Map<string, PendingChangePreview>();
+
+export function storePendingPreview(preview: PendingChangePreview): void {
+  pendingPreviews.set(preview.requestId, preview);
+}
+
+export function getPendingPreview(requestId: string): PendingChangePreview | undefined {
+  return pendingPreviews.get(requestId);
+}
+
+export function listPendingPreviewsForWindow(
+  windowId: string,
+): Omit<PendingChangePreview, "windowId">[] {
+  const out: Omit<PendingChangePreview, "windowId">[] = [];
+  for (const p of pendingPreviews.values()) {
+    if (p.windowId !== windowId) continue;
+    out.push({
+      requestId: p.requestId,
+      targetId: p.targetId,
+      files: p.files,
+      impact: p.impact,
+      loosening: p.loosening,
+    });
+  }
+  return out;
+}
+
+export function deletePendingPreview(requestId: string): void {
+  pendingPreviews.delete(requestId);
+}
 
 export function assertChangeRequestStateHome(): void {
   const xdg = process.env.XDG_STATE_HOME;
@@ -412,17 +443,30 @@ export type RunChangeRequestInput = {
 
 export async function noteChangeRequest(
   queuePath: string,
-  _actor: string,
+  actor: string,
   requestId: string,
 ): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
   const latest = latestByRequestId(readAllEvents(queuePath)).get(requestId);
-  if (!latest || latest.event !== "created") {
+  if (latest) {
+    if (latest.event !== "created") {
+      return {
+        ok: false,
+        code: "invalid-input",
+        message: "No created preview to note",
+      };
+    }
+    return { ok: true };
+  }
+  const pending = pendingPreviews.get(requestId);
+  if (!pending) {
     return {
       ok: false,
-      code: "invalid-input",
-      message: "No created preview to note",
+      code: "not-found",
+      message: `Change request preview not found: ${requestId}`,
     };
   }
+  appendCreatedPreview(queuePath, actor, pending);
+  pendingPreviews.delete(requestId);
   return { ok: true };
 }
 
@@ -434,7 +478,22 @@ export async function runChangeRequest(
 > {
   const lockFd = await acquireGlobalLock(input.queuePath);
   let events = readAllEvents(input.queuePath);
-  const latest = latestByRequestId(events).get(input.requestId);
+  let latest = latestByRequestId(events).get(input.requestId);
+  if (!latest) {
+    const pending = pendingPreviews.get(input.requestId);
+    if (!pending) {
+      releaseGlobalLock(input.queuePath, lockFd);
+      return {
+        ok: false,
+        code: "not-found",
+        message: `Change request not found: ${input.requestId}`,
+      };
+    }
+    appendCreatedPreview(input.queuePath, input.actor, pending);
+    pendingPreviews.delete(input.requestId);
+    events = readAllEvents(input.queuePath);
+    latest = latestByRequestId(events).get(input.requestId);
+  }
   if (!latest || latest.event !== "created") {
     releaseGlobalLock(input.queuePath, lockFd);
     return {

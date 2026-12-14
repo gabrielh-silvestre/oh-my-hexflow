@@ -121,7 +121,9 @@ function sendActionResult(
     const status =
       code === "invalid-input"
         ? 400
-        : code === "item-not-found" || code === "not-in-snapshot"
+        : code === "item-not-found" ||
+            code === "not-in-snapshot" ||
+            code === "not-found"
           ? 404
           : code === "history-unavailable"
             ? 400
