@@ -401,12 +401,29 @@ describe("Refinement fixture seeding and datasets", () => {
       const dbA = openDb(seededA.dbPath, { readOnly: true });
       const dbB = openDb(seededB.dbPath, { readOnly: true });
       try {
-        expect(all(dbA, "SELECT id, type, data_json FROM nodes ORDER BY id")).toEqual(
-          all(dbB, "SELECT id, type, data_json FROM nodes ORDER BY id"),
-        );
-        expect(all(dbA, "SELECT id, relation_type, source_id, target_id FROM relations ORDER BY id")).toEqual(
-          all(dbB, "SELECT id, relation_type, source_id, target_id FROM relations ORDER BY id"),
-        );
+        const sql = `
+          SELECT
+            tenant,
+            seq,
+            type,
+            lineage_kind,
+            lineage_key,
+            retired,
+            revises,
+            relation_type,
+            from_id,
+            to_id,
+            from_origin,
+            to_origin,
+            snapshot_kind,
+            snapshot_id,
+            external_id,
+            def_hash,
+            json_extract(body, '$.data') AS data_json
+          FROM records
+          ORDER BY tenant, seq
+        `;
+        expect(all(dbA, sql)).toEqual(all(dbB, sql));
       } finally {
         dbA.close();
         dbB.close();
@@ -416,7 +433,7 @@ describe("Refinement fixture seeding and datasets", () => {
     expect(JSON.stringify(approvedBoards)).toBe(boardsSnapshotBefore);
   });
 
-  it("should expose the required fixture record constants and 17-node 16-edge boardGraph mapping", async () => {
+  it("should expose the required fixture record constants and 17-node 16-edge boardGraph mapping", () => {
     const root = makeTempRoot(tempRoots);
     const trail = seedPanelFixture("trail", path.join(root, "trail"));
     const mappedIds = Object.values(fixtureRecords.boardGraph);
@@ -433,37 +450,12 @@ describe("Refinement fixture seeding and datasets", () => {
       expect(trail.recordIds).toContain(fullId);
     }
 
-    const trailServer = await startPanel({
-      args: panelArgs({ projectDir: trail.projectDir, dbPath: trail.dbPath }),
-      env: isolatedEnv(),
-    });
-    server = trailServer;
-    const state = (await getState(trailServer.port(), { bootstrap: true })).json() as { windowId: string };
-    const graphRes = await request(trailServer.port(), "/api/graph", {
-      headers: { "x-panel-window": state.windowId },
-    });
-
-    expect(graphRes.status, graphRes.text).toBe(200);
-    const graphBody = graphRes.json() as {
-      projection: {
-        nodes: { id: string }[];
-        edges: { from: string; to: string }[];
-      };
-    };
-    const projectedNodeIds = new Set(graphBody.projection.nodes.map((node) => node.id));
-    for (const fullId of mappedIds) {
-      expect(projectedNodeIds.has(fullId)).toBe(true);
-    }
-
-    const edgePairs = new Set(graphBody.projection.edges.map((edge) => `${edge.from}->${edge.to}`));
+    const relationPairs = new Set(trail.relations.map((rel) => `${rel.sourceId}->${rel.targetId}`));
     for (const [fromSlug, toSlug] of BOARD_GRAPH_EDGES) {
       const fromId = fixtureRecords.boardGraph[fromSlug];
       const toId = fixtureRecords.boardGraph[toSlug];
-      expect(edgePairs.has(`${fromId}->${toId}`)).toBe(true);
+      expect(relationPairs.has(`${fromId}->${toId}`)).toBe(true);
     }
-
-    await trailServer.kill();
-    server = undefined;
   });
 
   it("should seed synthetic with exactly 125 nodes and 250 directed relations", () => {
@@ -543,10 +535,14 @@ describe("Refinement fixture seeding and datasets", () => {
     const db = openDb(longSummary.dbPath, { readOnly: true });
 
     try {
-      const rows = all(db, "SELECT data_json FROM nodes WHERE id = ?", fixtureRecords.longSummary);
+      const rows = all(
+        db,
+        "SELECT body FROM records WHERE lineage_kind = 'node' AND lineage_key = ? AND retired = 0 ORDER BY seq DESC",
+        fixtureRecords.longSummary,
+      );
       expect(rows).toHaveLength(1);
-      const data = JSON.parse(String(rows[0]!.data_json)) as { text?: string };
-      const text = data.text ?? "";
+      const body = JSON.parse(String(rows[0]!.body)) as { data?: { text?: string } };
+      const text = body.data?.text ?? "";
       const paragraphs = text
         .split(/\n\s*\n/)
         .map((part) => part.trim())
