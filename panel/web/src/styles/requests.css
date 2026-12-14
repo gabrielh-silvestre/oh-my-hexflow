@@ -359,6 +359,21 @@
   }
 }
 
+.requests-modal-actions .btn {
+  min-height: 32px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.requests-modal-actions .btn.accent {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
 @media (max-width: 760px) {
   .change-request-panel {
     display: none !important;

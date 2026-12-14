@@ -688,7 +688,9 @@ export function markStalledFailed(
       message: "Request is not stalled in applying",
     };
   }
-  const files = latest.files ?? [];
+  // The applying event may omit files; the created event always carries the approved targets.
+  const created = events.find((e) => e.id === requestId && e.event === "created");
+  const files = latest.files?.length ? latest.files : (created?.files ?? []);
   const recoveryHashes = recoveryHashesForFiles(projectRoot, files);
   appendEvent(queuePath, {
     id: requestId,
