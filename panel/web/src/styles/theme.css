@@ -1,0 +1,152 @@
+@import "@fontsource/inter/latin-400.css";
+@import "@fontsource/inter/latin-ext-400.css";
+@import "@fontsource/inter/latin-500.css";
+@import "@fontsource/inter/latin-ext-500.css";
+@import "@fontsource/inter/latin-600.css";
+@import "@fontsource/inter/latin-ext-600.css";
+@import "@fontsource/space-grotesk/latin-600.css";
+@import "@fontsource/space-grotesk/latin-ext-600.css";
+@import "@fontsource/jetbrains-mono/latin-400.css";
+@import "@fontsource/jetbrains-mono/latin-ext-400.css";
+@import "@fontsource/jetbrains-mono/latin-500.css";
+@import "@fontsource/jetbrains-mono/latin-ext-500.css";
+@import "@fontsource/jetbrains-mono/latin-600.css";
+@import "@fontsource/jetbrains-mono/latin-ext-600.css";
+
+:root,
+:root[data-theme="dark"] {
+  --bg: #1a2a33;
+  --surface: #1d303b;
+  --surface-2: #223845;
+  --surface-3: #254354;
+  --line: rgba(232, 239, 243, 0.08);
+  --line-strong: #3e5d6e;
+  --text: #e8eff3;
+  --text-2: #a9bcc6;
+  --text-3: #8ea5b2;
+  --accent: #01679d;
+  --accent-soft: #12364b;
+  --accent-text: #7fc3e8;
+  --ok: #4ccb8d;
+  --ok-soft: #10301f;
+  --warn: #e0a54a;
+  --warn-soft: #3a2912;
+  --bad: #e57a6b;
+  --bad-soft: #3a1717;
+  --info: #a9bcc6;
+  --info-soft: #192932;
+  --violet: #9b8ce6;
+  --violet-soft: #272245;
+  --muted-soft: #192932;
+  --hl: #f5c542;
+  --hl-soft: #33290c;
+
+  --bg-recessed: #121f26;
+  --bg-canvas: #1a2a33;
+  --surf-panel: #1d303b;
+  --surf-card: #223845;
+  --surf-hover: #254354;
+  --surf-active: #19465e;
+  --focus-ring: #5fb8e6;
+
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    sans-serif;
+  --display: "Space Grotesk", var(--sans);
+
+  --motion-press: 80ms;
+  --motion-hover: 120ms;
+  --motion-tab: 180ms;
+  --motion-panel-in: 180ms;
+  --motion-panel-out: 160ms;
+  --motion-zoom: 260ms;
+
+  --graph-node-work-item: #3b9bd4;
+  --graph-node-premise: #5cc7a8;
+  --graph-node-decision: #9b8ce6;
+  --graph-node-gap: #e0a54a;
+  --graph-node-divergence: #e57a6b;
+  --graph-node-pull-request: #7fcb6a;
+  --graph-node-harness-adjustment: #d98acb;
+  --graph-node-guideline: #5fc0d6;
+  --graph-node-check: #c9b458;
+  --graph-node-native: #a7b3bd;
+  --graph-node-workflow: #e39a5c;
+  --graph-edge: #6f8794;
+  --graph-grid: #2c4552;
+}
+
+:root[data-theme="light"] {
+  --bg: #f7f4ef;
+  --surface: #fcfaf6;
+  --surface-2: #ffffff;
+  --surface-3: #f2eae0;
+  --line: rgba(73, 52, 25, 0.12);
+  --line-strong: #b5a48e;
+  --text: #1a2a33;
+  --text-2: #5e5140;
+  --text-3: #6e604d;
+  --accent: #01679d;
+  --accent-soft: #dcecf5;
+  --accent-text: #014e78;
+  --ok: #16774d;
+  --ok-soft: #e6f4ec;
+  --warn: #9e5a02;
+  --warn-soft: #f4e3cc;
+  --bad: #cc3824;
+  --bad-soft: #fdecea;
+  --info: #5e5140;
+  --info-soft: #efeae1;
+  --violet: #6f5adb;
+  --violet-soft: #ede9fc;
+  --muted-soft: #efeae1;
+  --hl: #f5b301;
+  --hl-soft: #fff6d6;
+
+  --bg-recessed: #efeae1;
+  --bg-canvas: #f7f4ef;
+  --surf-panel: #fcfaf6;
+  --surf-card: #ffffff;
+  --surf-hover: #f2eae0;
+  --surf-active: #efe3d3;
+  --focus-ring: #01679d;
+
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    sans-serif;
+  --display: "Space Grotesk", var(--sans);
+
+  --motion-press: 80ms;
+  --motion-hover: 120ms;
+  --motion-tab: 180ms;
+  --motion-panel-in: 180ms;
+  --motion-panel-out: 160ms;
+  --motion-zoom: 260ms;
+
+  --graph-node-work-item: #2475a5;
+  --graph-node-premise: #2a7c64;
+  --graph-node-decision: #6f5adb;
+  --graph-node-gap: #95651a;
+  --graph-node-divergence: #cc3824;
+  --graph-node-pull-request: #3d7c2b;
+  --graph-node-harness-adjustment: #b73ba1;
+  --graph-node-guideline: #24788c;
+  --graph-node-check: #7e6e29;
+  --graph-node-native: #5f717f;
+  --graph-node-workflow: #a65b1c;
+  --graph-edge: #4e6370;
+  --graph-grid: #d8cebf;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    --motion-press: 0ms;
+    --motion-hover: 0ms;
+    --motion-tab: 0ms;
+    --motion-panel-in: 0ms;
+    --motion-panel-out: 0ms;
+    --motion-zoom: 0ms;
+  }
+}
