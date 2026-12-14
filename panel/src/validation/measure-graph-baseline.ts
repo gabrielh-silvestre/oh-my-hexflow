@@ -312,12 +312,99 @@ async function collectGraphCase(
   try {
     await page.goto(origin, { waitUntil: "networkidle" });
 
+    const tabGraph = page.getByTestId("tab-graph");
+    await tabGraph.click();
+
+    const toggle = page.getByTestId("graph-vision-toggle");
+    const buttonName = vision === "trail" ? "Rastro" : "Panorama";
+    try {
+      await toggle.waitFor({ state: "visible", timeout: 10000 });
+      const visionBtn = toggle.getByRole("button", { name: buttonName });
+      await visionBtn.waitFor({ state: "visible", timeout: 10000 });
+      await visionBtn.click();
+      await page.waitForFunction(
+        (name) => {
+          const btns = Array.from(
+            document.querySelectorAll('[data-testid="graph-vision-toggle"] button'),
+          );
+          const target = btns.find((b) => b.textContent?.trim() === name);
+          return Boolean(target && target.classList.contains("on"));
+        },
+        buttonName,
+        { timeout: 10000 },
+      );
+
+      if (vision === "trail") {
+        const graphApi = await page.evaluate(async () => {
+          const res = await fetch("/api/graph");
+          return (await res.json()) as {
+            defaultTrailId?: string | null;
+            nodes?: { type?: string }[];
+          };
+        });
+        const workItemCount = Array.isArray(graphApi.nodes)
+          ? graphApi.nodes.filter((n) => n.type === "work-item").length
+          : 0;
+        const defaultTrailId = graphApi.defaultTrailId ?? null;
+        if (workItemCount === 0 || !defaultTrailId) {
+          const unavailable = {
+            status: "unavailable" as const,
+            reason: "stock projection of the trail fixture has no work-item node; defaultTrailId null",
+            evidence: `GET /api/graph: defaultTrailId=${String(defaultTrailId)}, workItemNodes=${workItemCount}`,
+          };
+          return {
+            fixtureId,
+            viewport,
+            vision,
+            filter: "all",
+            boundingBoxes: unavailable,
+            overlap: unavailable,
+            firstLayoutMs: unavailable,
+            panFrameMs: unavailable,
+            zoomFrameMs: unavailable,
+            dragFrameMs: unavailable,
+          };
+        }
+
+        await page.getByTestId("graph-canvas").waitFor({ state: "visible", timeout: 10000 });
+        const workItemNode = page.locator(".graph-node-btn.graph-shape-work-item").first();
+        await workItemNode.waitFor({ state: "visible", timeout: 10000 });
+        await workItemNode.click();
+        await page.waitForFunction(
+          () => Boolean(document.querySelector(".graph-canvas-title")?.textContent?.includes("Rastro ·")),
+          null,
+          { timeout: 10000 },
+        );
+      } else {
+        await page.waitForFunction(
+          () => !document.querySelector(".graph-canvas-title")?.textContent?.includes("Rastro ·"),
+          null,
+          { timeout: 10000 },
+        );
+      }
+    } catch (err) {
+      const unavailable = {
+        status: "unavailable" as const,
+        reason: `Failed to select or confirm ${vision} vision`,
+        evidence: String(err).replace(/\s+/g, " ").trim(),
+      };
+      return {
+        fixtureId,
+        viewport,
+        vision,
+        filter: "all",
+        boundingBoxes: unavailable,
+        overlap: unavailable,
+        firstLayoutMs: unavailable,
+        panFrameMs: unavailable,
+        zoomFrameMs: unavailable,
+        dragFrameMs: unavailable,
+      };
+    }
+
     await page.evaluate(() => {
       performance.mark("graph-entry-start");
     });
-
-    const tabGraph = page.getByTestId("tab-graph");
-    await tabGraph.click();
 
     await page.getByTestId("graph-canvas").waitFor({ state: "visible", timeout: 10000 });
     await page.locator(".graph-node-btn").first().waitFor({ state: "visible", timeout: 10000 });
@@ -599,6 +686,81 @@ function getNpmVersion(): string {
   }
 }
 
+function validateCompareReport(raw: unknown): BaselineReport {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("root must be a JSON object");
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.sha !== "string" || obj.sha.length === 0) {
+    throw new Error("missing or invalid sha");
+  }
+  if (obj.variant !== "stock") {
+    throw new Error(`variant must be "stock", got ${String(obj.variant)}`);
+  }
+  if (!obj.environment || typeof obj.environment !== "object" || Array.isArray(obj.environment)) {
+    throw new Error("missing or invalid environment");
+  }
+  const env = obj.environment as Record<string, unknown>;
+  const envFields = [
+    "nodeVersion",
+    "npmVersion",
+    "chromiumVersion",
+    "playwrightVersion",
+    "viteVersion",
+    "os",
+    "arch",
+    "cachePolicy",
+    "origin",
+    "lockfileSha256",
+  ] as const;
+  for (const field of envFields) {
+    if (typeof env[field] !== "string" || (env[field] as string).length === 0) {
+      throw new Error(`missing or invalid environment.${field}`);
+    }
+  }
+  if (env.cachePolicy !== "fresh-context-per-load") {
+    throw new Error(`environment.cachePolicy mismatch: expected fresh-context-per-load, got ${String(env.cachePolicy)}`);
+  }
+  if (!Array.isArray(obj.cases) || obj.cases.length === 0) {
+    throw new Error("missing or empty cases array");
+  }
+  for (const { fixtureId, vision } of CASE_FIXTURES) {
+    for (const vp of DESKTOP_VIEWPORTS) {
+      const found = obj.cases.some(
+        (c: unknown) =>
+          c &&
+          typeof c === "object" &&
+          (c as Record<string, unknown>).fixtureId === fixtureId &&
+          (c as Record<string, unknown>).vision === vision &&
+          typeof (c as Record<string, unknown>).viewport === "object" &&
+          (c as Record<string, unknown>).viewport !== null &&
+          ((c as Record<string, unknown>).viewport as Record<string, unknown>).width === vp.width &&
+          ((c as Record<string, unknown>).viewport as Record<string, unknown>).height === vp.height,
+      );
+      if (!found) {
+        throw new Error(`cases missing required entry for ${fixtureId}/${vision}/${vp.width}x${vp.height}`);
+      }
+    }
+  }
+  if (!obj.assets || typeof obj.assets !== "object" || Array.isArray(obj.assets)) {
+    throw new Error("missing or invalid assets");
+  }
+  const assets = obj.assets as Record<string, unknown>;
+  if (!Array.isArray(assets.chunks)) {
+    throw new Error("missing or invalid assets.chunks");
+  }
+  if (!assets.initialGzipBytes || typeof assets.initialGzipBytes !== "object") {
+    throw new Error("missing or invalid assets.initialGzipBytes");
+  }
+  if (!assets.graphGzipBytes || typeof assets.graphGzipBytes !== "object") {
+    throw new Error("missing or invalid assets.graphGzipBytes");
+  }
+  if (!Array.isArray(assets.loads)) {
+    throw new Error("missing or invalid assets.loads");
+  }
+  return raw as BaselineReport;
+}
+
 async function main(): Promise<void> {
   let args: CliArgs;
   try {
@@ -619,18 +781,24 @@ async function main(): Promise<void> {
   let stockReport: BaselineReport | null = null;
   if (args.compare) {
     try {
-      stockReport = JSON.parse(fs.readFileSync(args.compare, "utf8")) as BaselineReport;
-      if (stockReport.variant !== "stock") {
-        throw new Error(`--compare file must have variant === "stock", got ${stockReport.variant}`);
-      }
+      const parsed: unknown = JSON.parse(fs.readFileSync(args.compare, "utf8"));
+      stockReport = validateCompareReport(parsed);
     } catch (err) {
-      console.error(`Invalid --compare file: ${String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`Invalid --compare file: ${msg.replace(/\s+/g, " ").trim()}`);
       process.exit(2);
     }
   }
 
   const variant: "stock" | "revised" = stockReport ? "revised" : "stock";
   const browser = await chromium.launch({ headless: true });
+  if (stockReport && stockReport.environment.chromiumVersion !== browser.version()) {
+    await browser.close();
+    console.error(
+      `Invalid --compare file: environment.chromiumVersion mismatch (stock=${stockReport.environment.chromiumVersion}, current=${browser.version()})`,
+    );
+    process.exit(2);
+  }
   const tempRoots: string[] = [];
   const cases: CaseReport[] = [];
   let firstOrigin = "";
