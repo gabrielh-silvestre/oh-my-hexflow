@@ -19,30 +19,21 @@ import {
   findItemInAdoptedSnapshot,
   refuseNotInSnapshot,
 } from "./dispatcher.ts";
-
-async function refuseMissingConfigItem(
-  runtime: PanelRuntime,
-  id: string,
-): Promise<{ error: { code: string; message: string; details?: unknown } } | null> {
-  if (findItemInAdoptedSnapshot(runtime, id)) return null;
-  const scoped = await refuseNotInSnapshot(runtime, id);
-  if (scoped && "error" in scoped) {
-    return scoped as { error: { code: string; message: string; details?: unknown } };
-  }
-  return {
-    error: {
-      code: "not-in-snapshot",
-      message: `Item not in snapshot: ${id}`,
-      details: { id, pendingRecords: null },
-    },
-  };
-}
 import { generateItemSummaryText } from "./llm-providers.ts";
 import { classifyLoosening } from "./loosening.ts";
 import { computePredictedImpact } from "./predicted-impact.ts";
 import type { ResolvedPaths } from "./resolve.ts";
 import { loadWorkflow } from "./scan-files.ts";
 import type { ChangeRequestFilePreview } from "../../web/src/state/types-requests.ts";
+import {
+  appendCreatedPreview,
+  changeRequestsQueuePath,
+  resolveChangeRequestQueuePath,
+  listQueueSummary,
+  markStalledFailed,
+  noteChangeRequest,
+  runChangeRequest,
+} from "./change-requests.ts";
 
 const REQUEST_ACTIONS = new Set([
   "summarize_item",
@@ -54,17 +45,6 @@ const REQUEST_ACTIONS = new Set([
 
 export function isRequestAction(name: string): boolean {
   return REQUEST_ACTIONS.has(name);
-}
-
-function requestsNotReady(
-  detail: string,
-): { error: { code: string; message: string } } {
-  return {
-    error: {
-      code: "not-implemented",
-      message: `Change-request routes are not implemented yet (${detail})`,
-    },
-  };
 }
 
 function pathsFromRuntime(runtime: PanelRuntime): ResolvedPaths | null {
@@ -83,6 +63,33 @@ function invalidInput(message: string, details?: unknown) {
 function invalidTarget(message: string) {
   return {
     error: { code: "invalid-target", message },
+  };
+}
+
+function bumpPanelState(runtime: PanelRuntime, actor: Actor): void {
+  runtime.state = {
+    ...runtime.state,
+    version: runtime.state.version + 1,
+    lastActor: actor,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function refuseMissingConfigItem(
+  runtime: PanelRuntime,
+  id: string,
+): Promise<{ error: { code: string; message: string; details?: unknown } } | null> {
+  if (findItemInAdoptedSnapshot(runtime, id)) return null;
+  const scoped = await refuseNotInSnapshot(runtime, id);
+  if (scoped && "error" in scoped) {
+    return scoped as { error: { code: string; message: string; details?: unknown } };
+  }
+  return {
+    error: {
+      code: "not-in-snapshot",
+      message: `Item not in snapshot: ${id}`,
+      details: { id, pendingRecords: null },
+    },
   };
 }
 
@@ -121,6 +128,18 @@ function buildPreviewsFromProposed(
     });
   }
   return previews;
+}
+
+function queuePathForRuntime(runtime: PanelRuntime): string {
+  const paths = pathsFromRuntime(runtime);
+  if (!paths) {
+    throw new Error("Panel paths unavailable");
+  }
+  try {
+    return changeRequestsQueuePath();
+  } catch {
+    return resolveChangeRequestQueuePath(paths.tenant);
+  }
 }
 
 async function handleSummarizeItem(
@@ -193,6 +212,7 @@ async function handleSummarizeItem(
 
 async function handlePreviewChangeRequest(
   runtime: PanelRuntime,
+  actor: Actor,
   params: Record<string, unknown>,
 ): Promise<Record<string, unknown> | { error: { code: string; message: string; details?: unknown } }> {
   const id = params.id;
@@ -274,22 +294,127 @@ async function handlePreviewChangeRequest(
     omhlDataRoot: paths.omhlDataRoot,
     files,
     impact,
-    sqliteCtx: runtime.sqliteCtx,
+    sqliteCtx: null,
   });
+
+  const requestId = randomUUID();
+  const queuePath = queuePathForRuntime(runtime);
+  appendCreatedPreview(queuePath, actor, {
+    requestId,
+    targetId: id,
+    files,
+    impact,
+    loosening,
+  });
+  bumpPanelState(runtime, actor);
 
   return {
     stateVersion: runtime.state.version,
-    requestId: randomUUID(),
+    requestId,
     files,
     impact,
     loosening,
   };
 }
 
+async function handleNoteChangeRequest(
+  runtime: PanelRuntime,
+  actor: Actor,
+  params: Record<string, unknown>,
+): Promise<Record<string, unknown> | { error: { code: string; message: string } }> {
+  const requestId = params.requestId;
+  if (typeof requestId !== "string" || requestId.trim() === "") {
+    return invalidInput("note_change_request requires requestId");
+  }
+  const queuePath = queuePathForRuntime(runtime);
+  const noted = await noteChangeRequest(queuePath, actor, requestId);
+  if (!noted.ok) {
+    return { error: { code: noted.code, message: noted.message } };
+  }
+  bumpPanelState(runtime, actor);
+  return {
+    stateVersion: runtime.state.version,
+    requestId,
+    status: "created",
+  };
+}
+
+async function handleRunChangeRequest(
+  runtime: PanelRuntime,
+  actor: Actor,
+  params: Record<string, unknown>,
+): Promise<Record<string, unknown> | { error: { code: string; message: string } }> {
+  const requestId = params.requestId;
+  if (typeof requestId !== "string" || requestId.trim() === "") {
+    return invalidInput("run_change_request requires requestId");
+  }
+  const confirmText =
+    params.confirmText === undefined
+      ? undefined
+      : String(params.confirmText);
+  const paths = pathsFromRuntime(runtime);
+  if (!paths) {
+    return invalidInput("Panel paths unavailable for run_change_request");
+  }
+  const queuePath = queuePathForRuntime(runtime);
+  const ran = await runChangeRequest({
+    queuePath,
+    projectRoot: paths.projectRoot,
+    effectiveDbPath: paths.effectiveDbPath,
+    omhlDataRoot: paths.omhlDataRoot,
+    sqliteCtx: runtime.sqliteCtx,
+    requestId,
+    actor,
+    confirmText,
+  });
+  if (!ran.ok) {
+    return { error: { code: ran.code, message: ran.message } };
+  }
+  bumpPanelState(runtime, actor);
+  return {
+    stateVersion: runtime.state.version,
+    requestId,
+    status: "applied",
+    loadOutput: ran.loadOutput,
+  };
+}
+
+async function handleMarkStalledFailed(
+  runtime: PanelRuntime,
+  actor: Actor,
+  params: Record<string, unknown>,
+): Promise<Record<string, unknown> | { error: { code: string; message: string } }> {
+  const requestId = params.requestId;
+  if (typeof requestId !== "string" || requestId.trim() === "") {
+    return invalidInput("mark_stalled_failed requires requestId");
+  }
+  const paths = pathsFromRuntime(runtime);
+  if (!paths) {
+    return invalidInput("Panel paths unavailable for mark_stalled_failed");
+  }
+  const queuePath = queuePathForRuntime(runtime);
+  const marked = markStalledFailed(
+    queuePath,
+    paths.projectRoot,
+    actor,
+    requestId,
+  );
+  if (!marked.ok) {
+    return { error: { code: marked.code, message: marked.message } };
+  }
+  bumpPanelState(runtime, actor);
+  return {
+    stateVersion: runtime.state.version,
+    requestId,
+    status: "failed",
+    recoveryHashes: marked.recoveryHashes,
+  };
+}
+
 export async function dispatchRequestAction(
   runtime: PanelRuntime,
   name: string,
-  _actor: Actor,
+  actor: Actor,
   params: Record<string, unknown>,
 ): Promise<DispatchResult> {
   if (!isRequestAction(name)) {
@@ -304,9 +429,19 @@ export async function dispatchRequestAction(
     case "summarize_item":
       return { result: await handleSummarizeItem(runtime, params) };
     case "preview_change_request":
-      return { result: await handlePreviewChangeRequest(runtime, params) };
+      return { result: await handlePreviewChangeRequest(runtime, actor, params) };
+    case "note_change_request":
+      return { result: await handleNoteChangeRequest(runtime, actor, params) };
+    case "run_change_request":
+      return { result: await handleRunChangeRequest(runtime, actor, params) };
+    case "mark_stalled_failed":
+      return { result: await handleMarkStalledFailed(runtime, actor, params) };
     default:
-      return { result: requestsNotReady(name) };
+      return {
+        result: {
+          error: { code: "unknown-action", message: `Unknown action: ${name}` },
+        },
+      };
   }
 }
 
@@ -318,13 +453,21 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 export function handleRequestHttp(
   _req: http.IncomingMessage,
   res: http.ServerResponse,
-  _ctx: AppContext,
+  ctx: AppContext,
   pathname: string,
   method: string,
 ): boolean {
-  if (method === "GET" && pathname.startsWith("/api/change-requests")) {
-    sendJson(res, 501, requestsNotReady(pathname));
+  if (method === "GET" && pathname === "/api/change-requests") {
+    const queuePath = resolveChangeRequestQueuePath(ctx.paths.tenant);
+    sendJson(res, 200, {
+      queuePath,
+      requests: listQueueSummary(queuePath),
+    });
     return true;
   }
   return false;
+}
+
+export function installRequestInfrastructure(tenant: string): string {
+  return resolveChangeRequestQueuePath(tenant);
 }

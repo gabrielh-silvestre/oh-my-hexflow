@@ -70,4 +70,26 @@ export type ChangeRequestFilePreview = {
   newContent: string;
 };
 
-export type ChangeRequestEvent = Record<string, never>;
+export type ChangeRequestEventKind =
+  | "created"
+  | "applying"
+  | "applied"
+  | "discarded"
+  | "failed";
+
+export type ChangeRequestRecoveryMatch = "base" | "new" | "neither";
+
+export type ChangeRequestEvent = {
+  id: string;
+  seq: number;
+  at: string;
+  event: ChangeRequestEventKind;
+  actor: string;
+  targetId?: string;
+  files?: ChangeRequestFilePreview[];
+  impact?: PredictedImpact;
+  loosening?: LooseningClassification;
+  errorCode?: string;
+  loadOutput?: string;
+  recoveryHashes?: Array<{ file: string; match: ChangeRequestRecoveryMatch }>;
+};

@@ -465,7 +465,7 @@ export async function dispatchAddressedAction(
   ctx: AppContext,
   win: PanelWindow,
   name: string,
-  actor: "ui" | "test",
+  actor: Actor,
   params: unknown,
 ): Promise<DispatchResult> {
   const dispatched = await dispatchAction(

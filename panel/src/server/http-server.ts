@@ -241,11 +241,16 @@ export function createHttpServer(ctx: AppContext): http.Server {
         }
         const body = (await readJsonBody(req)) as Record<string, unknown>;
         const actor = body.actor;
-        if (actor !== "ui" && actor !== "test") {
+        if (
+          actor !== "ui" &&
+          actor !== "test" &&
+          actor !== "embedded-agent" &&
+          actor !== "mcp"
+        ) {
           sendJson(res, 400, {
             error: {
               code: "invalid-input",
-              message: "actor must be ui or test",
+              message: "actor must be ui, test, embedded-agent, or mcp",
               details: { actor },
             },
           });

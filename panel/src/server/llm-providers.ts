@@ -226,6 +226,10 @@ export function summaryLlmModel(): string {
   );
 }
 
+export function runLlmModel(): string {
+  return process.env.PANEL_RUN_MODEL?.trim() || "claude-sonnet-4-5";
+}
+
 export async function generateItemSummaryText(
   sourceText: string,
   itemLabel: string,

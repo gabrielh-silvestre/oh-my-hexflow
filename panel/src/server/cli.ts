@@ -2,6 +2,7 @@ import { resolvePaths, validateLlmStartup } from "./resolve.ts";
 import { createAppContext } from "./app-context.ts";
 import { createHttpServer } from "./http-server.ts";
 import { logEvent } from "./log.ts";
+import { installRequestInfrastructure } from "./routes-requests.ts";
 
 async function main(): Promise<void> {
   const paths = resolvePaths();
@@ -31,11 +32,13 @@ async function main(): Promise<void> {
     typeof addr === "object" && addr ? addr.port : paths.port;
   ctx.effectivePort = effectivePort;
 
+  const changeRequestsPath = installRequestInfrastructure(paths.tenant);
   logEvent({
     event: "server_started",
     tenant: paths.tenant,
     port: effectivePort,
     dbPath: paths.effectiveDbPath,
+    changeRequestsPath,
   });
   console.log(
     `claude mcp add --transport http omhl-panel-${paths.tenant} http://127.0.0.1:${effectivePort}/mcp`,
