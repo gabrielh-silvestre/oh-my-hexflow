@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
-import { copyProfile, cachedProfiles, removeProfile } from "../../fixtures/builder.ts";
+import { copyProfile, cachedProfiles, removeProfile, type Profile } from "../../fixtures/builder.ts";
 import {
   freePort,
   isolatedEnv,
@@ -251,14 +251,22 @@ export async function executeBrowserRun(deps: {
   return allPassed ? 0 : 1;
 }
 
-async function main(): Promise<number> {
-  const profile = copyProfile(cachedProfiles().primary, "omhl-panel-browser-");
+export async function main(
+  deps: {
+    reportsDir?: string;
+    initProfile?: () => Profile;
+  } = {},
+): Promise<number> {
+  let profile: Profile | undefined;
   let browser: Browser | undefined;
+  const initProfile = deps.initProfile ?? (() => copyProfile(cachedProfiles().primary, "omhl-panel-browser-"));
 
   return executeBrowserRun({
     registeredFlows: getRegisteredFlows(),
-    reportsDir: REPORTS_DIR,
+    reportsDir: deps.reportsDir ?? REPORTS_DIR,
     setupDefault: async () => {
+      profile = initProfile();
+
       const build = spawnSync("npm", ["run", "build"], { cwd: PANEL_DIR, stdio: "inherit" });
       if (build.status !== 0) throw new Error("npm run build failed");
       const spa = path.join(PANEL_DIR, "dist", "index.html");
@@ -281,6 +289,7 @@ async function main(): Promise<number> {
       return { page, port, baseUrl };
     },
     switchToScripted: async () => {
+      if (!profile) throw new Error("profile was not initialized");
       const script = path.join(profile.root, "agent-script.json");
       fs.writeFileSync(
         script,
@@ -299,7 +308,7 @@ async function main(): Promise<number> {
     cleanup: async () => {
       await browser?.close();
       await currentServer?.kill();
-      removeProfile(profile);
+      if (profile) removeProfile(profile);
     },
   });
 }

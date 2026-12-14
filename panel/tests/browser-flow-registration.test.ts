@@ -10,6 +10,7 @@ import {
   currentServer,
   executeBrowserRun,
   getRegisteredFlows,
+  main,
   partitionBrowserFlows,
   resolveBrowserPhase,
   type Context,
@@ -196,5 +197,23 @@ describe("browser flow registration", () => {
     expect(exitCode).toBe(1);
     expect(cleanedUp).toBe(true);
     expect(fs.existsSync(reportPath)).toBe(false);
+  });
+
+  it("should exit 1 and remove any previous passing report when fixture initialization fails through main", async () => {
+    const reportsDir = makeTempDir();
+    const reportPath = path.join(reportsDir, "browser-report.json");
+    fs.writeFileSync(reportPath, JSON.stringify([{ name: "stale", status: "PASS" }]));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const exitCode = await main({
+      reportsDir,
+      initProfile: () => {
+        throw new Error("corrupted fixture manifest");
+      },
+    });
+
+    expect(exitCode).toBe(1);
+    expect(fs.existsSync(reportPath)).toBe(false);
+    expect(errorSpy).toHaveBeenCalledWith("corrupted fixture manifest");
   });
 });
