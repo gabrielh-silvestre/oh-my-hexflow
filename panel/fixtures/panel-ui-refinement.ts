@@ -104,6 +104,7 @@ function buildApprovedListData(): { nodes: NodeSpec[]; relations: RelationSpec[]
       data: {
         kind: "architecture",
         text: "Keep one decision per turn in the design log.",
+        confirmed_by: { by: "person:fixture", question: "Confirm?", answer: "Yes" },
       },
     },
     {
@@ -138,7 +139,7 @@ function buildBoardGraphData(includeOtherRoot: boolean): {
       data: {
         title: "panel-record-graph",
         summary: "Panel record graph refinement",
-        confirmed_by: [{ question: "Confirm?", answer: "Yes" }],
+        confirmed_by: { by: "person:fixture", question: "Confirm?", answer: "Yes" },
       },
     },
     {
@@ -194,7 +195,11 @@ function buildBoardGraphData(includeOtherRoot: boolean): {
     {
       id: bg["one-decision-per-turn"],
       type: "guideline",
-      data: { kind: "architecture", text: "One decision per turn." },
+      data: {
+        kind: "architecture",
+        text: "One decision per turn.",
+        confirmed_by: { by: "person:fixture", question: "Confirm?", answer: "Yes" },
+      },
     },
     {
       id: bg["test-suite"],
@@ -234,7 +239,7 @@ function buildBoardGraphData(includeOtherRoot: boolean): {
       data: {
         title: "panel-ui-fixture-other",
         summary: "Secondary trail root",
-        confirmed_by: [{ question: "Confirm?", answer: "Yes" }],
+        confirmed_by: { by: "person:fixture", question: "Confirm?", answer: "Yes" },
       },
     });
   }
@@ -363,6 +368,7 @@ function buildLongSummaryData(): { nodes: NodeSpec[]; relations: RelationSpec[] 
         data: {
           kind: "architecture",
           text,
+          confirmed_by: { by: "person:fixture", question: "Confirm?", answer: "Yes" },
         },
       },
     ],
@@ -391,10 +397,10 @@ export function seedPanelFixture(fixtureId: FixtureId, root: string): SeededFixt
             : buildLongSummaryData();
 
   const nodesToAppend = data.nodes.filter(
-    (n) => n.type === "check" || (fixtureId === "long-summary" && n.type === "guideline"),
+    (n) => n.type === "check" || n.type === "guideline",
   );
   const workItemNodes = data.nodes.filter(
-    (n) => n.type !== "check" && !(fixtureId === "long-summary" && n.type === "guideline"),
+    (n) => n.type !== "check" && n.type !== "guideline",
   );
 
   appendBatch(
@@ -411,14 +417,33 @@ export function seedPanelFixture(fixtureId: FixtureId, root: string): SeededFixt
     })),
   );
 
-  if (workItemNodes.length > 0) {
+  const relationsToAppend =
+    fixtureId === "synthetic"
+      ? data.relations.filter((r) => r.id !== "rel.syn.002" && r.id !== "rel.syn.003")
+      : data.relations;
+
+  if (workItemNodes.length === 0) {
+    appendBatch(
+      projectDir,
+      dbPath,
+      `fixture-${fixtureId}-relations`,
+      relationsToAppend.map((r) => ({
+        body: {
+          kind: "relation",
+          relation_type: r.relationType,
+          from: r.sourceId,
+          to: r.targetId,
+        },
+      })),
+    );
+  } else {
     const dbInit = new DatabaseSync(dbPath);
     const tpl = dbInit
       .prepare("SELECT * FROM records ORDER BY seq DESC LIMIT 1")
       .get() as Record<string, unknown>;
     let seq = Number(tpl.seq);
     let prevHash = String(tpl.hash);
-    const insertNode = dbInit.prepare(
+    const insertRecord = dbInit.prepare(
       `INSERT INTO records (tenant, seq, id, prev_hash, hash, body, at, type, lineage_kind, lineage_key, retired, revises, relation_type, from_id, to_id, from_origin, to_origin, snapshot_kind, snapshot_id, external_id, def_hash)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
@@ -426,7 +451,7 @@ export function seedPanelFixture(fixtureId: FixtureId, root: string): SeededFixt
       seq += 1;
       const hash = `hash-${wi.id}`;
       const body = JSON.stringify({ kind: "node", id: wi.id, type: wi.type, data: wi.data });
-      insertNode.run(
+      insertRecord.run(
         tpl.tenant,
         seq,
         wi.id,
@@ -447,32 +472,47 @@ export function seedPanelFixture(fixtureId: FixtureId, root: string): SeededFixt
         null,
         null,
         null,
+        tpl.def_hash ?? "",
+      );
+      prevHash = hash;
+    }
+    for (const r of relationsToAppend) {
+      seq += 1;
+      const hash = `hash-${r.id}`;
+      const body = JSON.stringify({
+        kind: "relation",
+        relation_type: r.relationType,
+        from: r.sourceId,
+        to: r.targetId,
+      });
+      insertRecord.run(
+        tpl.tenant,
+        seq,
+        r.id,
+        prevHash,
+        hash,
+        body,
+        tpl.at,
+        r.relationType,
+        "relation",
+        r.id,
+        0,
         null,
+        r.relationType,
+        r.sourceId,
+        r.targetId,
+        r.fromOrigin ?? "local",
+        r.toOrigin ?? "local",
+        null,
+        null,
+        null,
+        tpl.def_hash ?? "",
       );
       prevHash = hash;
     }
     dbInit.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     dbInit.close();
   }
-
-  const relationsToAppend =
-    fixtureId === "synthetic"
-      ? data.relations.filter((r) => r.id !== "rel.syn.002" && r.id !== "rel.syn.003")
-      : data.relations;
-
-  appendBatch(
-    projectDir,
-    dbPath,
-    `fixture-${fixtureId}-relations`,
-    relationsToAppend.map((r) => ({
-      body: {
-        kind: "relation",
-        relation_type: r.relationType,
-        from: r.sourceId,
-        to: r.targetId,
-      },
-    })),
-  );
 
   const db = new DatabaseSync(dbPath);
   if (fixtureId === "synthetic") {
