@@ -31,9 +31,12 @@ export type GraphViewProps = {
   windowId: string | null;
   stateVersion: number;
   lastActor: string | null;
-  wideLayout: boolean;
+  layout: "desktop" | "phone";
   highlightedIds: string[];
   focusId: string | null;
+  detailHost: HTMLElement | null;
+  onRequestDetail: (opener: HTMLElement | null) => void;
+  onDismissDetail: () => void;
   onFocusApplied: () => void;
   onOpenInConfig: (id: string) => void;
   onAskAgent: (suggestion: RetroSuggestion) => void;
@@ -255,14 +258,18 @@ export function GraphView({
   windowId,
   stateVersion,
   lastActor,
-  wideLayout,
+  layout,
   highlightedIds,
   focusId,
+  detailHost: _detailHost,
+  onRequestDetail: _onRequestDetail,
+  onDismissDetail: _onDismissDetail,
   onFocusApplied,
   onOpenInConfig,
   onAskAgent,
   onExitGraph,
 }: GraphViewProps) {
+  const wideLayout = layout === "desktop";
   const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
   const [vision, setVision] = useState<"trail" | "panorama">("trail");
   const [trailLens, setTrailLens] = useState<"retro" | "chrono">("retro");

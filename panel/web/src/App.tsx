@@ -1442,9 +1442,12 @@ export function App() {
               windowId={panelWindowId}
               stateVersion={state.version}
               lastActor={state.lastActor}
-              wideLayout={wideDetailLayout}
+              layout={wideDetailLayout ? "desktop" : "phone"}
               highlightedIds={state.highlightedIds}
               focusId={graphFocusId}
+              detailHost={null}
+              onRequestDetail={() => {}}
+              onDismissDetail={() => {}}
               onFocusApplied={() => setGraphFocusId(null)}
               onOpenInConfig={onOpenItem}
               onAskAgent={askAgentFromRetro}
