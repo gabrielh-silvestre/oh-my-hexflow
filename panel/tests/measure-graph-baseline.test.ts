@@ -480,6 +480,38 @@ describe("Graph baseline measurement CLI and schema", () => {
       expect(fs.existsSync(outputPath)).toBe(false);
       expect(`${result.stderr}\n${result.stdout}`).toContain("cases");
     });
+
+    it("should exit with code 2 and write no output when --compare cases[0].firstLayoutMs is null", async () => {
+      const { panelRoot, sha } = initGitBuildRoot();
+      const dir = makeTempDir();
+      const comparePath = path.join(dir, "null-first-layout.json");
+      const outputPath = path.join(dir, "out.json");
+      const baseline = makeValidStockBaseline();
+      baseline.cases[0].firstLayoutMs = null as unknown as Measurement<number>;
+      fs.writeFileSync(comparePath, JSON.stringify(baseline));
+
+      const result = await runCli(["--build-root", panelRoot, "--sha", sha, "--output", outputPath, "--compare", comparePath]);
+
+      expect(result.exitCode).toBe(2);
+      expect(fs.existsSync(outputPath)).toBe(false);
+      expect(`${result.stderr}\n${result.stdout}`).toContain("cases[0].firstLayoutMs");
+    });
+
+    it("should exit with code 2 and write no output when --compare assets.initialGzipBytes is measured without value", async () => {
+      const { panelRoot, sha } = initGitBuildRoot();
+      const dir = makeTempDir();
+      const comparePath = path.join(dir, "missing-value-initial-gzip.json");
+      const outputPath = path.join(dir, "out.json");
+      const baseline = makeValidStockBaseline();
+      baseline.assets.initialGzipBytes = { status: "measured" } as unknown as Measurement<number>;
+      fs.writeFileSync(comparePath, JSON.stringify(baseline));
+
+      const result = await runCli(["--build-root", panelRoot, "--sha", sha, "--output", outputPath, "--compare", comparePath]);
+
+      expect(result.exitCode).toBe(2);
+      expect(fs.existsSync(outputPath)).toBe(false);
+      expect(`${result.stderr}\n${result.stdout}`).toContain("assets.initialGzipBytes");
+    });
   });
 
   describe("overlap math and measurement envelope invariants", () => {
