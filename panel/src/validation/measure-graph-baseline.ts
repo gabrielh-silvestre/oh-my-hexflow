@@ -336,21 +336,71 @@ async function collectGraphCase(
 
       if (vision === "trail") {
         const graphApi = await page.evaluate(async () => {
-          const res = await fetch("/api/graph");
-          return (await res.json()) as {
+          const windowId = sessionStorage.getItem("omhl.panel.windowId");
+          const headers: Record<string, string> = windowId ? { "x-panel-window": windowId } : {};
+          const res = await fetch("/api/graph", { headers });
+          if (!res.ok) {
+            return {
+              ok: false as const,
+              status: res.status,
+              errorText: (await res.text()).slice(0, 200),
+            };
+          }
+          const data = (await res.json()) as {
             defaultTrailId?: string | null;
-            nodes?: { type?: string }[];
+            projection?: { nodes?: { type?: string }[] };
+          };
+          const nodes = Array.isArray(data.projection?.nodes) ? data.projection.nodes : [];
+          const workItemCount = nodes.filter((n) => n.type === "work-item").length;
+          const defaultTrailId = data.defaultTrailId ?? null;
+          let trailStatus: number | null = null;
+          let trailError: string | null = null;
+          if (defaultTrailId) {
+            const params = new URLSearchParams({ id: defaultTrailId });
+            const trailRes = await fetch(`/api/window/trail?${params}`, {
+              headers,
+            });
+            trailStatus = trailRes.status;
+            if (!trailRes.ok) {
+              trailError = (await trailRes.text()).slice(0, 200);
+            }
+          }
+          return {
+            ok: true as const,
+            status: res.status,
+            defaultTrailId,
+            workItemCount,
+            trailStatus,
+            trailError,
           };
         });
-        const workItemCount = Array.isArray(graphApi.nodes)
-          ? graphApi.nodes.filter((n) => n.type === "work-item").length
-          : 0;
-        const defaultTrailId = graphApi.defaultTrailId ?? null;
-        if (workItemCount === 0 || !defaultTrailId) {
+        if (!graphApi.ok) {
           const unavailable = {
             status: "unavailable" as const,
-            reason: "stock projection of the trail fixture has no work-item node; defaultTrailId null",
-            evidence: `GET /api/graph: defaultTrailId=${String(defaultTrailId)}, workItemNodes=${workItemCount}`,
+            reason: `GET /api/graph failed with HTTP ${graphApi.status}`,
+            evidence: `GET /api/graph: HTTP ${graphApi.status} ${graphApi.errorText}`,
+          };
+          return {
+            fixtureId,
+            viewport,
+            vision,
+            filter: "all",
+            boundingBoxes: unavailable,
+            overlap: unavailable,
+            firstLayoutMs: unavailable,
+            panFrameMs: unavailable,
+            zoomFrameMs: unavailable,
+            dragFrameMs: unavailable,
+          };
+        }
+        if (graphApi.workItemCount === 0 || !graphApi.defaultTrailId || (graphApi.trailStatus !== null && graphApi.trailStatus >= 400)) {
+          const trailPart = graphApi.defaultTrailId
+            ? `; GET /api/window/trail?id=${encodeURIComponent(graphApi.defaultTrailId)}: HTTP ${String(graphApi.trailStatus)} ${graphApi.trailError ?? ""}`.trim()
+            : "";
+          const unavailable = {
+            status: "unavailable" as const,
+            reason: `stock trail unavailable: GET /api/graph returned HTTP ${graphApi.status} with workItemNodes=${graphApi.workItemCount}, defaultTrailId=${String(graphApi.defaultTrailId)}${trailPart}`,
+            evidence: `GET /api/graph: HTTP ${graphApi.status}, workItemNodes=${graphApi.workItemCount}, defaultTrailId=${String(graphApi.defaultTrailId)}${trailPart}`,
           };
           return {
             fixtureId,
@@ -686,6 +736,39 @@ function getNpmVersion(): string {
   }
 }
 
+function validateEnvelope(
+  raw: unknown,
+  fieldPath: string,
+  checkValue: (v: unknown) => boolean,
+  expectedDesc: string,
+): void {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`invalid ${fieldPath}: expected measurement envelope object`);
+  }
+  const env = raw as Record<string, unknown>;
+  if (env.status === "measured") {
+    if (!checkValue(env.value)) {
+      throw new Error(`invalid ${fieldPath}.value: expected ${expectedDesc}`);
+    }
+    return;
+  }
+  if (env.status === "unavailable") {
+    if (typeof env.reason !== "string" || env.reason.length === 0 || typeof env.evidence !== "string" || env.evidence.length === 0) {
+      throw new Error(`invalid ${fieldPath}: unavailable envelope requires non-empty reason and evidence`);
+    }
+    return;
+  }
+  throw new Error(`invalid ${fieldPath}.status: expected "measured" or "unavailable", got ${String(env.status)}`);
+}
+
+function isFiniteNumber(v: unknown): boolean {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+function isFiniteNumberArray(v: unknown): boolean {
+  return Array.isArray(v) && v.every(isFiniteNumber);
+}
+
 function validateCompareReport(raw: unknown): BaselineReport {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("root must be a JSON object");
@@ -742,6 +825,31 @@ function validateCompareReport(raw: unknown): BaselineReport {
       }
     }
   }
+  for (let i = 0; i < obj.cases.length; i += 1) {
+    const c = obj.cases[i];
+    if (!c || typeof c !== "object" || Array.isArray(c)) {
+      throw new Error(`invalid cases[${i}]: expected object`);
+    }
+    const caseObj = c as Record<string, unknown>;
+    validateEnvelope(caseObj.boundingBoxes, `cases[${i}].boundingBoxes`, Array.isArray, "array");
+    validateEnvelope(
+      caseObj.overlap,
+      `cases[${i}].overlap`,
+      (v) =>
+        Boolean(
+          v &&
+            typeof v === "object" &&
+            !Array.isArray(v) &&
+            typeof (v as Record<string, unknown>).passed === "boolean" &&
+            Array.isArray((v as Record<string, unknown>).pairs),
+        ),
+      "{passed: boolean, pairs: array}",
+    );
+    validateEnvelope(caseObj.firstLayoutMs, `cases[${i}].firstLayoutMs`, isFiniteNumber, "finite number");
+    validateEnvelope(caseObj.panFrameMs, `cases[${i}].panFrameMs`, isFiniteNumberArray, "number[]");
+    validateEnvelope(caseObj.zoomFrameMs, `cases[${i}].zoomFrameMs`, isFiniteNumberArray, "number[]");
+    validateEnvelope(caseObj.dragFrameMs, `cases[${i}].dragFrameMs`, isFiniteNumberArray, "number[]");
+  }
   if (!obj.assets || typeof obj.assets !== "object" || Array.isArray(obj.assets)) {
     throw new Error("missing or invalid assets");
   }
@@ -749,12 +857,8 @@ function validateCompareReport(raw: unknown): BaselineReport {
   if (!Array.isArray(assets.chunks)) {
     throw new Error("missing or invalid assets.chunks");
   }
-  if (!assets.initialGzipBytes || typeof assets.initialGzipBytes !== "object") {
-    throw new Error("missing or invalid assets.initialGzipBytes");
-  }
-  if (!assets.graphGzipBytes || typeof assets.graphGzipBytes !== "object") {
-    throw new Error("missing or invalid assets.graphGzipBytes");
-  }
+  validateEnvelope(assets.initialGzipBytes, "assets.initialGzipBytes", isFiniteNumber, "finite number");
+  validateEnvelope(assets.graphGzipBytes, "assets.graphGzipBytes", isFiniteNumber, "finite number");
   if (!Array.isArray(assets.loads)) {
     throw new Error("missing or invalid assets.loads");
   }
