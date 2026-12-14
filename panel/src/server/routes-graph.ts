@@ -219,15 +219,31 @@ async function buildTrail(
   const retro =
     (retroPayload.retro as Record<string, unknown> | undefined) ?? retroPayload;
   const suggestions: RetroSuggestion[] = [];
-  if (recRes.ok && Array.isArray((recRes.data as Record<string, unknown>).groups)) {
-    for (const g of (recRes.data as { groups: Array<Record<string, unknown>> })
-      .groups) {
-      suggestions.push({
-        group: String(g.group ?? ""),
-        kind: "recurring-premise",
-        text: String(g.text ?? g.premise ?? ""),
-        source: "report-recurrences",
-      });
+  if (recRes.ok) {
+    const recData = recRes.data as Record<string, unknown>;
+    if (Array.isArray(recData.recurrences)) {
+      for (const r of recData.recurrences as Array<Record<string, unknown>>) {
+        const workItems = Array.isArray(r.work_items)
+          ? r.work_items.map((w) => String(w))
+          : [];
+        if (workItems.includes(wi) || workItems.includes(`work-items.${wi}`)) {
+          suggestions.push({
+            group: String(r.kind ?? ""),
+            kind: "recurring-premise",
+            text: String(r.text ?? ""),
+            source: "report-recurrences",
+          });
+        }
+      }
+    } else if (Array.isArray(recData.groups)) {
+      for (const g of recData.groups as Array<Record<string, unknown>>) {
+        suggestions.push({
+          group: String(g.group ?? ""),
+          kind: "recurring-premise",
+          text: String(g.text ?? g.premise ?? ""),
+          source: "report-recurrences",
+        });
+      }
     }
   }
 

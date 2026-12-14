@@ -19,6 +19,7 @@ import {
   findItemInAdoptedSnapshot,
   refuseNotInSnapshot,
 } from "./dispatcher.ts";
+import { configForFilter } from "./filter.ts";
 import { generateItemSummaryText } from "./llm-providers.ts";
 import { classifyLoosening } from "./loosening.ts";
 import { computePredictedImpact } from "./predicted-impact.ts";
@@ -73,6 +74,12 @@ function bumpPanelState(runtime: PanelRuntime, actor: Actor): void {
     lastActor: actor,
     updatedAt: new Date().toISOString(),
   };
+  if (typeof runtime.broadcast === "function") {
+    runtime.broadcast(
+      runtime.state,
+      configForFilter(runtime.fullConfig, runtime.state.filter),
+    );
+  }
 }
 
 async function refuseMissingConfigItem(

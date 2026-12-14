@@ -74,6 +74,7 @@ import {
   ChangeRequestPanel,
   type RetroIntent,
 } from "./components/ChangeRequestPanel.tsx";
+import { refreshChangeRequestQueue } from "./requestsApi.ts";
 
 const initialStore: ClientStoreState = {
   lastSeenVersion: 0,
@@ -463,6 +464,7 @@ export function App() {
   const apply = useCallback(
     (envelope: { state: PanelState; config: PanelConfig }) => {
       setStore((s) => applyEnvelope(s, envelope));
+      void refreshChangeRequestQueue();
     },
     [],
   );
@@ -1177,8 +1179,8 @@ export function App() {
 
   const askAgentFromRetro = (prompt: string) => {
     setRetroIntent({ text: prompt });
-    setAgentCollapsed(false);
-    enqueueAgentSend(prompt);
+    setGraphUiOpen(false);
+    setGraphFocusId(null);
   };
 
   const onMisaligned = () => {
@@ -1543,7 +1545,7 @@ export function App() {
             onResetFilters={() => onFilterChange({ ...DEFAULT_FILTER })}
           />
         ) : null}
-        {state.selectedId ? (
+        {state.selectedId || retroIntent ? (
           <ChangeRequestPanel
             windowId={panelWindowId}
             selectedItem={selectedInList}
