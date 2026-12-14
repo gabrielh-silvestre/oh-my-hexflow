@@ -415,39 +415,15 @@ export async function dispatchGraphAction(
           },
         };
       }
-      const inConfig = runtime.snapshot?.adoptedConfig.items.some(
-        (i) => i.id === id,
-      );
-      const historyCtx = snapshotSqlite(runtime);
-      const inDb = historyCtx ? nodeExistsInDb(historyCtx, id) : false;
-      if (historyCtx) closeSqlite(historyCtx);
-      if (!inConfig && !inDb) {
-        const pending = await pendingRecords(runtime);
-        return { result: notInSnapshot(id, pending) };
-      }
-      const ctx = snapshotSqlite(runtime);
-      if (!ctx) {
-        return {
-          result: {
-            error: { code: "history-unavailable", message: "No snapshot copy" },
-          },
-        };
-      }
-      let history;
-      try {
-        history = openRevisionHistory(
-          ctx,
-          id,
-          runtime.snapshot?.shownSeq ?? null,
-        );
-      } finally {
-        closeSqlite(ctx);
+      const rev = await readWindowRevisions(runtime, id);
+      if ("error" in rev) {
+        return { result: rev };
       }
       nav.zoomStack = [...nav.zoomStack, { kind: "revisions", id }];
       bumpNav(nav, actor);
       runtime.state = { ...runtime.state };
       return {
-        result: { ...history, stateVersion: nav.version },
+        result: { ...rev.history, stateVersion: nav.version },
         emitBroadcast: emit,
       };
     }
@@ -591,6 +567,10 @@ export function handleGraphHttp(
     void serveTrailGet(req, res, ctx);
     return true;
   }
+  if (method === "GET" && pathname === "/api/window/revisions") {
+    void serveRevisionsGet(req, res, ctx);
+    return true;
+  }
   if (pathname.startsWith("/api/graph")) {
     sendJson(res, 404, {
       error: { code: "not-found", message: "Unknown graph path" },
@@ -637,6 +617,7 @@ async function serveGraphGet(
     selectedId: win.navigation.selectedId,
     projection,
     canZoomBack: win.navigation.zoomStack.length > 0,
+    zoomStack: win.navigation.zoomStack,
     defaultTrailId,
   });
 }
@@ -688,6 +669,74 @@ async function serveTrailGet(
     return;
   }
   sendJson(res, 200, { trail });
+}
+
+async function readWindowRevisions(
+  runtime: PanelRuntime,
+  id: string,
+): Promise<
+  | { history: ReturnType<typeof openRevisionHistory> }
+  | { error: { code: string; message: string; details?: unknown } }
+> {
+  const inConfig = runtime.snapshot?.adoptedConfig.items.some(
+    (i) => i.id === id,
+  );
+  const historyCtx = snapshotSqlite(runtime);
+  const inDb = historyCtx ? nodeExistsInDb(historyCtx, id) : false;
+  if (historyCtx) closeSqlite(historyCtx);
+  if (!inConfig && !inDb) {
+    const pending = await pendingRecords(runtime);
+    return notInSnapshot(id, pending);
+  }
+  const ctx = snapshotSqlite(runtime);
+  if (!ctx) {
+    return {
+      error: { code: "history-unavailable", message: "No snapshot copy" },
+    };
+  }
+  try {
+    return {
+      history: openRevisionHistory(
+        ctx,
+        id,
+        runtime.snapshot?.shownSeq ?? null,
+      ),
+    };
+  } finally {
+    closeSqlite(ctx);
+  }
+}
+
+async function serveRevisionsGet(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  ctx: AppContext,
+): Promise<void> {
+  const addressed = addressedWindow(ctx, req);
+  if (!addressed.ok) {
+    sendJson(res, addressed.status, addressed.body);
+    return;
+  }
+  const { win } = addressed;
+  const url = new URL(req.url ?? "", "http://localhost");
+  const id = url.searchParams.get("id");
+  if (!id) {
+    sendJson(res, 400, {
+      error: { code: "invalid-input", message: "revisions requires id query" },
+    });
+    return;
+  }
+  const runtime = runtimeForWindow(ctx, win);
+  const rev = await readWindowRevisions(runtime, id);
+  if ("error" in rev) {
+    const status =
+      rev.error.code === "history-unavailable"
+        ? graphHttpStatus("history-unavailable", { trail: true })
+        : graphHttpStatus(rev.error.code);
+    sendJson(res, status, rev);
+    return;
+  }
+  sendJson(res, 200, rev.history);
 }
 
 function runtimeForWindow(

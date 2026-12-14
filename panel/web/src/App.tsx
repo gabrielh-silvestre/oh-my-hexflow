@@ -1434,6 +1434,8 @@ export function App() {
             <GraphView
               active
               windowId={panelWindowId}
+              stateVersion={state.version}
+              lastActor={state.lastActor}
               wideLayout={wideDetailLayout}
               highlightedIds={state.highlightedIds}
               focusId={graphFocusId}

@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   fetchGraphSnapshot,
+  fetchRevisionsForItem,
   fetchTrailForWorkItem,
   postGraphAction,
   type GraphSnapshot,
@@ -19,6 +20,7 @@ import type {
   Liveness,
   RecordType,
   TrailData,
+  ZoomFrame,
 } from "../state/types-graph.ts";
 import type { TimelineEntry } from "../state/types.ts";
 import { timelineDiffOpLabel, timelineEnumLabel } from "../labels.ts";
@@ -26,6 +28,8 @@ import { timelineDiffOpLabel, timelineEnumLabel } from "../labels.ts";
 export type GraphViewProps = {
   active: boolean;
   windowId: string | null;
+  stateVersion: number;
+  lastActor: string | null;
   wideLayout: boolean;
   highlightedIds: string[];
   focusId: string | null;
@@ -248,6 +252,8 @@ type RevisionPayload = {
 export function GraphView({
   active,
   windowId,
+  stateVersion,
+  lastActor,
   wideLayout,
   highlightedIds,
   focusId,
@@ -266,6 +272,35 @@ export function GraphView({
   const [loading, setLoading] = useState(false);
   const hasInitializedRef = useRef(false);
   const appliedFocusRef = useRef<string | null>(null);
+  const syncSeqRef = useRef(0);
+  const lastSyncedVersionRef = useRef<number | null>(null);
+  const prevZoomTopRef = useRef<ZoomFrame | null>(null);
+  const prevStackLenRef = useRef(0);
+  const suppressRevisionsRef = useRef(false);
+  const trailIdRef = useRef<string | null>(null);
+  const desiredTrailIdRef = useRef<string | null>(null);
+  const trailInFlightRef = useRef<string | null>(null);
+  const revisionsIdRef = useRef<string | null>(null);
+  trailIdRef.current = trail?.workItem.id ?? null;
+  revisionsIdRef.current = revisions?.id ?? null;
+
+  const ensureTrailLoaded = useCallback(async (targetId: string) => {
+    desiredTrailIdRef.current = targetId;
+    if (trailIdRef.current === targetId || trailInFlightRef.current === targetId) {
+      return;
+    }
+    trailInFlightRef.current = targetId;
+    try {
+      const res = await fetchTrailForWorkItem(targetId);
+      if (desiredTrailIdRef.current === targetId && "trail" in res) {
+        setTrail(res.trail);
+      }
+    } finally {
+      if (trailInFlightRef.current === targetId) {
+        trailInFlightRef.current = null;
+      }
+    }
+  }, []);
 
   const reload = useCallback(async (): Promise<GraphSnapshot | null> => {
     if (!windowId) return null;
@@ -276,18 +311,82 @@ export function GraphView({
     return data;
   }, [windowId]);
 
-  const loadInitialTrail = useCallback(async (wi: string) => {
-    const res = await fetchTrailForWorkItem(wi);
-    if ("trail" in res) {
-      setTrail(res.trail);
-      setRevisions(null);
-      setOpenGroupType(null);
-      setVision("trail");
-    }
-  }, []);
+  const syncFromServer = useCallback(
+    async (initial = false) => {
+      const seq = ++syncSeqRef.current;
+      const snap = await reload();
+      if (seq !== syncSeqRef.current || !snap) return;
+
+      const stack = snap.zoomStack ?? [];
+      const topFrame = stack.length > 0 ? stack[stack.length - 1]! : null;
+      const prevTop = prevZoomTopRef.current;
+      const popped = !initial && stack.length < prevStackLenRef.current;
+      const topChanged =
+        initial ||
+        prevTop?.kind !== topFrame?.kind ||
+        prevTop?.id !== topFrame?.id;
+
+      if (topFrame?.kind === "trail") {
+        suppressRevisionsRef.current = false;
+        await ensureTrailLoaded(topFrame.id);
+        if (seq !== syncSeqRef.current) return;
+        setRevisions(null);
+        if (prevTop?.kind !== "revisions" || trailIdRef.current !== topFrame.id) {
+          setOpenGroupType(null);
+        }
+        setVision("trail");
+      } else if (topFrame?.kind === "revisions") {
+        const bgTrail =
+          [...stack].reverse().find((f) => f.kind === "trail")?.id ??
+          snap.defaultTrailId ??
+          null;
+        if (bgTrail) {
+          void ensureTrailLoaded(bgTrail);
+        } else if (!trailIdRef.current) {
+          setVision("panorama");
+        }
+        if (lastActor === "embedded-agent") {
+          suppressRevisionsRef.current = false;
+        }
+        if (suppressRevisionsRef.current || (popped && prevTop?.kind === "revisions")) {
+          setRevisions(null);
+          if (bgTrail) setVision("trail");
+        } else if (topChanged || revisionsIdRef.current !== topFrame.id) {
+          const revRes = (await fetchRevisionsForItem(
+            topFrame.id,
+          )) as RevisionPayload & { error?: unknown };
+          if (seq !== syncSeqRef.current) return;
+          if (!revRes.error && revRes.entries) {
+            setRevisions(revRes);
+          }
+        }
+      } else if (initial || prevTop !== null) {
+        suppressRevisionsRef.current = false;
+        setRevisions(null);
+        if (prevTop?.kind !== "revisions") {
+          setOpenGroupType(null);
+        }
+        const defaultId = snap.defaultTrailId ?? null;
+        if (defaultId) {
+          await ensureTrailLoaded(defaultId);
+          if (seq !== syncSeqRef.current) return;
+          setVision("trail");
+        } else {
+          desiredTrailIdRef.current = null;
+          setTrail(null);
+          setVision("panorama");
+        }
+      }
+
+      prevZoomTopRef.current = topFrame;
+      prevStackLenRef.current = stack.length;
+    },
+    [reload, ensureTrailLoaded, lastActor],
+  );
 
   const selectNode = useCallback(
     async (id: string) => {
+      suppressRevisionsRef.current = false;
       const res = (await postGraphAction("select_node", { id })) as {
         error?: unknown;
         projection?: GraphProjection;
@@ -333,6 +432,7 @@ export function GraphView({
         if (appliedFocusRef.current === focusId) return;
         appliedFocusRef.current = focusId;
         hasInitializedRef.current = true;
+        lastSyncedVersionRef.current = stateVersion;
         void (async () => {
           await reload();
           await selectNode(focusId);
@@ -340,25 +440,25 @@ export function GraphView({
         })();
         return;
       }
-      if (hasInitializedRef.current) return;
-      hasInitializedRef.current = true;
-      void (async () => {
-        const snap = await reload();
-        const defaultId = snap?.defaultTrailId ?? null;
-        if (defaultId) {
-          await loadInitialTrail(defaultId);
-        } else {
-          setVision("panorama");
+      if (hasInitializedRef.current) {
+        if (lastSyncedVersionRef.current !== stateVersion) {
+          lastSyncedVersionRef.current = stateVersion;
+          void syncFromServer(false);
         }
-      })();
+        return;
+      }
+      hasInitializedRef.current = true;
+      lastSyncedVersionRef.current = stateVersion;
+      void syncFromServer(true);
     },
     [
       active,
       windowId,
+      stateVersion,
       focusId,
       reload,
       selectNode,
-      loadInitialTrail,
+      syncFromServer,
       onFocusApplied,
     ],
   );
@@ -382,8 +482,12 @@ export function GraphView({
   };
 
   const zoomBack = async () => {
-    await postGraphAction("zoom_back", {});
+    suppressRevisionsRef.current = true;
     setRevisions(null);
+    if (trailIdRef.current) {
+      setVision("trail");
+    }
+    await postGraphAction("zoom_back", {});
     await reload();
   };
 
@@ -508,24 +612,36 @@ export function GraphView({
       ? projection.nodes.find((n) => n.id === selectedId) ?? null
       : null;
 
-  const detailNode =
-    selectedNode ??
-    (revisions
-      ? (() => {
-          const row = trail?.chronological.find((c) => c.id === revisions.id);
-          if (!row) return null;
-          return {
-            id: revisions.id,
-            type: row.type,
-            workItem: trail?.workItem.id ?? null,
-            liveness: trail?.workItem.liveness ?? "live",
-            revisionCount: revisions.entries.length,
-            createdAt: row.at,
-            updatedAt: row.at,
-            colorState: "info" as ColorState,
-          };
-        })()
-      : null);
+  const detailNode = useMemo(() => {
+    if (revisions) {
+      const fromProj = projection?.nodes.find((n) => n.id === revisions.id);
+      if (fromProj) return fromProj;
+      const row = trail?.chronological.find((c) => c.id === revisions.id);
+      if (row) {
+        return {
+          id: revisions.id,
+          type: row.type,
+          workItem: trail?.workItem.id ?? null,
+          liveness: trail?.workItem.liveness ?? "live",
+          revisionCount: revisions.entries.length,
+          createdAt: row.at,
+          updatedAt: row.at,
+          colorState: "info" as ColorState,
+        };
+      }
+      return {
+        id: revisions.id,
+        type: "decision" as RecordType,
+        workItem: null,
+        liveness: "live" as Liveness,
+        revisionCount: revisions.entries.length,
+        createdAt: null,
+        updatedAt: null,
+        colorState: "info" as ColorState,
+      };
+    }
+    return selectedNode;
+  }, [revisions, projection, trail, selectedNode]);
 
   const mobileGroupTypes = LEGEND_TYPES.filter(
     (t) => (typeCounts.get(t) ?? 0) > 0,

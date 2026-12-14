@@ -3,6 +3,7 @@ import type {
   GraphFilter,
   GraphProjection,
   TrailData,
+  ZoomFrame,
 } from "./state/types-graph.ts";
 
 const WINDOW_STORAGE_KEY = "omhl.panel.windowId";
@@ -363,6 +364,7 @@ export type GraphSnapshot = {
   selectedId: string | null;
   projection: GraphProjection;
   canZoomBack?: boolean;
+  zoomStack?: ZoomFrame[];
   defaultTrailId?: string | null;
 };
 
@@ -384,6 +386,18 @@ export async function fetchTrailForWorkItem(
   const body = await res.json();
   await handleStaleWindowResponse(res, body);
   return body as { trail: TrailData } | { error: { code: string; message: string } };
+}
+
+export async function fetchRevisionsForItem(
+  id: string,
+): Promise<Record<string, unknown>> {
+  const params = new URLSearchParams({ id });
+  const res = await fetch(`/api/window/revisions?${params}`, {
+    headers: panelHeaders(),
+  });
+  const body = await res.json();
+  await handleStaleWindowResponse(res, body);
+  return body as Record<string, unknown>;
 }
 
 export async function postGraphAction(
