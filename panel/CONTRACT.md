@@ -74,17 +74,24 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
   - `PANEL_LLM_MODEL` (`CMP-011`, `part-02.md:67-68`): optional for `"anthropic"` (default `"claude-haiku-5-5"`), required non-empty for `"openai"`.
   - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` (`CMP-011`, `part-02.md:67-68`).
   - `PANEL_LLM_SCRIPT` (`CMP-011`, `part-02.md:69`): path to JSON script file when `PANEL_LLM_PROVIDER=scripted`.
-  - `SQLITE_BUSY` testing (`CA-004`, `part-01.md:92`): tests hold `PRAGMA locking_mode = EXCLUSIVE` with an active write on a second SQLite connection; no test-only env hook exists; the trigger is `GET /api/state` (see Refresh trigger).
+  - `SQLITE_BUSY` testing (`CA-004`, `part-01.md:92`): tests hold `PRAGMA locking_mode = EXCLUSIVE` with an active write on a second SQLite connection; no test-only env hook exists; busy handling runs during the startup SQLite pre-check before publication.
 - **Readiness signal & effective port reporting** (`CMP-013`, `part-03.md:34`; `CMP-010`, `part-02.md:61`):
   - Once listening on `127.0.0.1:<effectivePort>`, the server writes a single-line JSON log to `stderr`:
     `{"event":"server_started","tenant":"<tenant>","port":<effectivePort>,"dbPath":"<effectiveDbPath>"}`
     Other `stderr` lines: `{"event":"action_executed","action","actor","version","durationMs","ok","errorCode"?}` (`version` after the action; unchanged on failure), `{"event":"sqlite_read_error","code"}`, `{"event":"agui_run","provider","model","toolCalls":<number>,"ok"}` (`toolCalls`: count of dispatched calls `[choice]`).
   - It also writes, on `stdout` (never `stderr`), the plain-text line `claude mcp add --transport http omhl-panel-<tenant> http://127.0.0.1:<effectivePort>/mcp` `[choice]`. Every `stderr` line is one JSON object.
   - Tests read `port` from the `server_started` JSON line on `stderr` and may poll `GET http://127.0.0.1:<port>/health` until HTTP `200` `[choice]`.
-  - Tests wait up to 60000ms for `server_started` (a startup refresh may run up to three 10000ms `omhl` timeouts). The `CA-009` `cli-timeout` case spawns the server in `beforeAll` and sets its own test timeout to `120000`; its stub is a Node script (`#!/usr/bin/env node`, `setTimeout` 15000) so killing it closes its stdout at once.
-- **Refresh trigger** `[choice]` (`CMP-002`/`CMP-003`, `part-01.md:37-55`): a complete refresh read (SQLite pre-check, disposable copy, `omhl list` pages, `omhl load --dry-run`, copy cleanup) runs (1) once at startup, completed before `server_started` is written, and (2) synchronously at the start of every `GET /api/state` request, before it responds. Actions (`POST /api/actions/:name`, MCP `tools/call`, AG-UI tool calls) and SSE use the config of the last refresh and never start one.
-  - The `finally` cleanup of a refresh (copy, `-wal`/`-shm`, temp dir) completes before `server_started` (startup) or before the `GET /api/state` response is sent.
-  - `GET /health.dbStatus` reports the pre-check result of the last completed refresh; `/health` itself never reads SQLite.
+  - Tests wait up to 60000ms for `server_started` (startup publication may run up to three 10000ms `omhl` timeouts). The `CA-009` `cli-timeout` case spawns the server in `beforeAll` and sets its own test timeout to `120000`; its stub is a Node script (`#!/usr/bin/env node`, `setTimeout` 15000) so killing it closes its stdout at once.
+- **Startup publication & passive reads** (`CMP-001` / CA-001, `part-01.md:27`, `part-01.md:47`) `[t01]`: before `server_started`, the server builds one immutable startup snapshot (SQLite pre-check, disposable copy when pre-check succeeds, database-derived configuration from that copy with `COALESCE(max(seq), 0)` for the tenant sequence, `omhl list` pages and `omhl load --dry-run` against the same copy). It publishes that snapshot and keeps the SQLite copy on disk for the process lifetime when publication retained one. `GET /api/state`, `GET /api/events`, `GET /health`, `POST /api/actions/:name`, MCP `tools/call` and AG-UI tool calls read the publication only: zero `omhl` children and zero new SQLite copies on those reads. Ordinary reads do not rescan live project files or the live `--db` path.
+  - When pre-check fails or the copy cannot be made, publication carries the established diagnostic configuration and has no retained copy or sequence. When the copy exists and an `omhl` child fails, publication carries the refusal configuration and still retains the copy. Startup diagnostics never delete a retained copy.
+  - `GET /health.dbStatus` reports the startup SQLite pre-check result (`"ok"` when pre-check succeeds, including `db-copy-failed` surfaced only in config); `/health` itself never reads SQLite and ordinary state reads do not change `dbStatus` or emit `db_status` SSE.
+  - On `SIGINT` or `SIGTERM` the server deletes every retained copy (database file, `-wal`, `-shm`, temporary directory) with an idempotent handler, then exits. `SIGKILL` and crashes may leave copies behind.
+- **Tenant poll & pending SSE** (`CMP-001` / CA-001; `CMP-002`; `t06`) `[t06]`: a dedicated read-only SQLite connection to the effective `--db` samples `SELECT COALESCE(max(seq), 0) AS m FROM records WHERE tenant = ?` every 2000 ms. An empty tenant yields `0`. A failed sample yields `unknown` for that tick only. Shutdown clears the interval and closes the poll connection. Polling never copies SQLite, spawns `omhl`, publishes, adopts, or records owner use. Addressed `GET /api/state` stays passive.
+  - Addressed `GET /api/events?window=<id>` sends `event: snapshot` with the addressed envelope, then `event: pending` from the latest sample (`maxSeq`/`pendingRecords` both `null` before the first sample).
+  - Each poll tick rebroadcasts `event: pending\ndata: {"windowId":"<id>","maxSeq":number|null,"pendingRecords":number|null}\n\n` to every connected addressed subscriber. `pendingRecords = max(0, maxSeq - adoptedShownSeq)` when both are known; measured `maxSeq` with unknown adoption leaves `pendingRecords:null`; unavailable measurement sets both `null`. Legacy subscribers never receive `pending`.
+- **Refresh actions & addressed envelope fields** (`EMD-001` / `EMD-002`; `t05`; `t06`) `[t05,t06]`: `POST /api/actions/refresh` and `POST /api/actions/set_live_mode` require `X-Panel-Window`. Refresh accepts `{"actor":"ui","params":{}}` (explicit) or `{"actor":"ui","params":{"automatic":true}}` (live). Success returns the addressed envelope (`shownSeq`, `liveMode` only when `true`, `refreshFailure` only when outstanding). Failure returns HTTP `503` `{"error":{"code":"<failure-code>","message":"Refresh failed"}}` and addressed `event: refresh_failed\ndata: {"windowId":"<id>","refreshFailure":{"code":"<failure-code>"}}\n\n` for that window only. Automatic refresh does not record owner use; explicit refresh and `Tentar de novo` do.
+  - **Browser controls** (`t06`): manual mode shows `N registros novos no banco` when pending count is known and positive; live mode hides the notice. `Atualizar` always available except while `Tentar de novo` is shown. `role="switch"` accessible name `Modo satisfatório` posts `set_live_mode`; enabling with known positive pending may trigger one automatic refresh. Live auto-refresh uses a per-window session-storage watermark of the last attempted `maxSeq` (page memory when storage is unavailable); retries after failure require a strictly greater `maxSeq` or an owner action.
+- **Window navigation** (`CMP-001` / CA-001; `CMP-002` / CA-002; `t02`) `[t02]`: the process keeps an in-memory window registry (`panel/src/server/window-registry.ts`). Each window holds mutable navigation, an adopted `ServerSnapshot` from the startup publication, and owner-recency metadata (24h TTL from last bootstrap or addressed `actor:"ui"` action). Bootstrap and reload adopt `ctx.publication` without new `omhl` children or SQLite copies. Restart clears the registry. Passive addressed `GET /api/state`, addressed SSE connect/reconnect, and synthetic `actor:"test"` actions do not renew expiry.
 - **Startup error exit behavior** (`CMP-001`, `part-01.md:33-34`; `CMP-011`, `part-02.md:66,68`):
   - Exits with code `1`.
   - Writes a single-line JSON error to `stderr` `[choice]`:
@@ -148,8 +155,20 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
   }
   ```
 
-### 4.3 `GET /api/state` (`CMP-010`, `part-02.md:57`)
-- Returns `200` `application/json`: `{ state: PanelState, config: PanelConfig }`.
+### 4.3 `GET /api/state` (`CMP-010`, `part-02.md:57`; window routing `CMP-002` / CA-002, `t02`)
+- **Legacy (POC)** — no `bootstrap` query flag and no `X-Panel-Window` header: returns `200` `application/json` `{ state: PanelState, config: PanelConfig }` from the process-wide legacy navigation and startup publication. Allocates no window.
+- **Bootstrap** — `?bootstrap=1` without header: allocates a fresh window, adopts the startup publication, records owner use, returns the addressed envelope below.
+- **Reload** — `?bootstrap=1` with `X-Panel-Window: <id>`: reuses a known non-expired window (navigation and `state.version` preserved) or allocates a fresh window when the ID is unknown or expired; adopts the startup publication, records owner use; returns the addressed envelope.
+- **Clone** — `?bootstrap=1&clone=1` with `X-Panel-Window: <source-id>`: new window ID with navigation copied from the source (metadata reset to `version:1`, `lastActor:null`, new `updatedAt`); source unchanged; adopts publication and records owner use for the clone; `404` `{ error: { code: "window-not-found", message: "Window not found" } }` when the source is unavailable.
+- **Ordinary addressed read** — `X-Panel-Window: <id>` without `bootstrap`: returns the addressed envelope for that window (`404` when unknown or expired); does not adopt, refresh, or record owner use.
+- **Addressed envelope** — `200` `application/json`:
+  - With tenant sequence on the adopted publication (including `0` on an empty tenant): `{ state: PanelState, config: PanelConfig, windowId: string, shownSeq: number }`.
+  - On a diagnostic publication without sequence: `{ state: PanelState, config: PanelConfig, windowId: string }` (no `shownSeq` key).
+  - `config` is `configForFilter` applied to the adopted publication using the window filter. `state` serializes exactly the ten `PanelState` keys (server-only navigation fields such as `zoomStack`, `graphFilter`, `trailLens`, `liveMode`, and `lastUsedSeq` are omitted).
+- **Window request errors** (`t02`): `400` `{ error: { code: "invalid-input", message: "Invalid window request" } }` for empty/repeated `X-Panel-Window`, invalid `bootstrap`/`clone` query values, repeated keys, or `clone` without both `bootstrap=1` and a source header; `404` `{ error: { code: "window-not-found", message: "Window not found" } }` on ordinary addressed read (not on non-clone bootstrap reload, which recovers with a fresh ID).
+- **Browser bootstrap (`t03`)** — the SPA persists the issued `windowId` in `sessionStorage["omhl.panel.windowId"]` only after a successful `GET /api/state?bootstrap=1` response; addressed `GET /api/state`, `POST /api/actions/:name`, `POST /api/agui`, and `GET /api/events?window=<id>` send `X-Panel-Window` / `window` for the current ID. A fresh tab without an active peer reloads with `X-Panel-Window`; a duplicate tab uses `?bootstrap=1&clone=1` after a same-origin `BroadcastChannel` (`omhl.panel.window`) `probe` / `in-use` handshake (250 ms wait). When `sessionStorage` or `BroadcastChannel` is unavailable and a stored ID exists, the page bootstraps as a clone instead of reusing the ID. On `window-not-found`, the browser runs one non-clone bootstrap without the rejected ID, replaces storage, resets stale client view state, and reconnects SSE; it never replays the rejected mutation or falls back to windowless actions. Ordinary SSE reconnect uses passive `GET /api/state` with the same ID when the stream errors; legacy `STATE_SNAPSHOT` from `POST /api/agui` does not replace addressed browser navigation while the SPA holds a window ID.
+- **Addressed wire `activeTimeline` (`t03`)** — on the addressed envelope, `state.activeTimeline` is `string | null` (timeline item id only). Full timeline payloads are not embedded in state; use `GET /api/timeline` for passive restoration.
+- Legacy POC shape (unaddressed):
 - `PanelState` (`CMP-009`, `part-02.md:47`):
   ```ts
   {
@@ -213,8 +232,10 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
   }
   ```
 
-### 4.4 `POST /api/actions/:name` (`CMP-008`, `part-02.md:36-43`; `CMP-010`, `part-02.md:58`)
+### 4.4 `POST /api/actions/:name` (`CMP-008`, `part-02.md:36-43`; `CMP-010`, `part-02.md:58`; window routing `CMP-002` / CA-002, `t02`)
 - `:name` in `["list_items", "filter_items", "open_item", "list_misaligned", "open_timeline", "highlight_items"]`. Unknown action name returns `404` `{ error: { code: "unknown-action", message } }` `[choice]`.
+- **Legacy** — no `X-Panel-Window` header: mutates the process-wide legacy navigation and broadcasts on the legacy SSE subscriber set only.
+- **Addressed** — `X-Panel-Window: <id>`: window validation (`400`/`404` per §4.3) runs after request guards and the `415` content-type check and before the JSON body is parsed. Success mutates only that window's navigation and increments its `state.version`. Addressed SSE subscribers for that `windowId` alone receive `state_changed`. Every `actor:"ui"` action that resolves a usable window records owner use before dispatch, including when the action later fails validation; `actor:"test"` does not.
 - Request body: `{ actor: "ui" | "test", params?: Record<string, unknown> }` (`params` defaults to `{}` `[choice]`; `actor` missing or not `"ui"`/`"test"` -> `400` `invalid-input`).
 - Success (`200` `application/json`):
   - `list_items`: `{ items: Item[], counts: Counts, stateVersion: number }`
@@ -226,6 +247,7 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
 - Error responses (`CMP-008`, `part-02.md:39,41,43`; `CMP-009`, `part-02.md:50`):
   - `invalid-input` -> HTTP `400` `[choice]`: `{ error: { code: "invalid-input", message: string, details: unknown } }` (for example the list of rejected fields).
   - `item-not-found` -> HTTP `404` `[choice]`: `{ error: { code: "item-not-found", message: string } }`
+  - `not-in-snapshot` -> HTTP `404` `[choice]`: `{ error: { code: "not-in-snapshot", message: "Item not in snapshot: <id>", details: { id: string, pendingRecords: number | null } } }` on addressed `open_item`, `open_timeline`, or `highlight_items` when an id is absent from the adopted item set (`pendingRecords` is live tenant `max(seq)` minus adopted `shownSeq`, floored at `0`, or `null` when sequence or tenant read is unavailable). Does not change navigation and emits no `state_changed`.
   - `history-unavailable` -> HTTP `400` `[choice]`: `{ error: { code: "history-unavailable", message: string } }`
   - On any error, `state.version` and `PanelState` remain unchanged and no `state_changed` SSE event is emitted.
 
@@ -253,11 +275,21 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
   }
   ```
 
-### 4.6 `GET /api/events` (SSE, `CMP-009`, `part-02.md:51`; `CMP-010`, `part-02.md:59`)
-- `200 text/event-stream`
-- Events:
-  - On connect/reconnect: `event: snapshot\ndata: {"state":...,"config":...}\n\n`
-  - On every successful action: `event: state_changed\ndata: {"state":...,"config":...}\n\n`
+### 4.5a `GET /api/timeline` (passive read, `CMP-001` / CA-001; `CMP-002` / CA-002, `t03`)
+- **Addressed only** — requires exactly one non-empty `X-Panel-Window: <id>` header. No legacy mode. Request guard runs first.
+- **Success** — `200` `application/json`:
+  - `{ windowId: string, stateVersion: number, timeline: { id: string, data: TimelinePayload } }` when the window retains an `open_timeline` result (`data` is the successful `open_timeline` payload without the transport `stateVersion` field).
+  - `{ windowId: string, stateVersion: number, timeline: null }` when no timeline result is retained for that window.
+- **Errors** — same `400` / `404` window errors as §4.3 (`invalid-input`, `window-not-found`). Does not mutate navigation, increment `state.version`, read SQLite, dispatch actions, or emit SSE.
+
+### 4.6 `GET /api/events` (SSE, `CMP-009`, `part-02.md:51`; `CMP-010`, `part-02.md:59`; window routing `CMP-002` / CA-002, `t02`)
+- **Legacy** — no `window` query parameter: `200 text/event-stream`; first event `event: snapshot` with the legacy `{ state, config }` JSON; `state_changed` after successful legacy actions only.
+- **Addressed** — `?window=<id>` (`404` JSON before the stream opens when unknown or expired): `200 text/event-stream`; first event `event: snapshot` with the addressed envelope (§4.3); immediately followed by `event: pending` (`t06`); `state_changed` with the same envelope shape after successful addressed actions on that window only; `refresh_failed` on operational refresh failure (`t06`). Connect and reconnect do not adopt, refresh, or record owner use. Legacy and addressed subscriber sets never cross-deliver.
+- Events (shape per path above):
+  - On connect/reconnect: `event: snapshot\ndata: <JSON envelope>\n\n` then `event: pending\ndata: {"windowId","maxSeq","pendingRecords"}\n\n`
+  - Every 2000 ms poll: `event: pending\ndata: <same shape>\n\n` per addressed subscriber
+  - On every successful action on the same path: `event: state_changed\ndata: <JSON envelope>\n\n`
+  - On refresh failure for that window: `event: refresh_failed\ndata: {"windowId":"<id>","refreshFailure":{"code":"..."}}\n\n`
 
 ### 4.7 `/mcp` (Stateless Streamable HTTP MCP 2025-11-25, `CMP-010`, `part-02.md:60`)
 - **Pre-dispatch Guard** (all `POST`, `GET`, `DELETE` on `/mcp`):
@@ -278,14 +310,15 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
     4. `list_misaligned`: `{}`
     5. `open_timeline`: `{ id: string }` (required: `["id"]`)
     6. `highlight_items`: `{ ids: string[], reason?: string }` (required: `["ids"]`)
-  - `tools/call`: executes action with `actor: "mcp"`; returns `200` JSON-RPC result `{ content: [{ type: "text", text }], isError }`. For a known tool whose arguments reach the dispatcher, `text === JSON.stringify(actionResult)` and `isError === true` iff `actionResult` has `error` (`invalid-input`, `item-not-found`, `history-unavailable`). An unknown tool name, or arguments rejected by the SDK input schema, yields `isError: true` with a non-empty `text` that tests do not parse (SDK `McpServer` behavior) `[choice]`. Tests never assert a JSON-RPC `error` member on `tools/call`.
+  - `tools/call`: routes to the most recently owner-used eligible window (disconnected windows remain eligible); does not record owner use and ignores any `X-Panel-Window` header on the request. Executes the action with `actor: "mcp"` on that window's adopted snapshot only. When no eligible window exists and the tool name is one of the six catalog actions, returns `200` JSON-RPC result `{ content: [{ type: "text", text: "{\"error\":{\"code\":\"no-window\",\"message\":\"No active panel window\"}}" }], isError: true }` without mutating legacy navigation or emitting SSE. Otherwise returns `200` JSON-RPC result `{ content: [{ type: "text", text }], isError }`. For a known tool whose arguments reach the dispatcher, `text === JSON.stringify(actionResult)` and `isError === true` iff `actionResult` has `error` (`invalid-input`, `item-not-found`, `not-in-snapshot`, `history-unavailable`, `no-window`). An unknown tool name, or arguments rejected by the SDK input schema, yields `isError: true` with a non-empty `text` that tests do not parse (SDK `McpServer` behavior) `[choice]`. Tests never assert a JSON-RPC `error` member on `tools/call`.
 
 ### 4.8 `POST /api/agui` (`CMP-011`, `part-02.md:64-70`)
+- Requires exactly one non-empty `X-Panel-Window: <id>` header after the request guard and `415` content-type check and before the JSON body is read. Missing, empty, or repeated header -> `400` `{ error: { code: "invalid-input", message: "Invalid window request" } }` with no stream. Unknown or expired ID -> `404` `{ error: { code: "window-not-found", message: "Window not found" } }` with no stream. A usable ID records owner use once before the stream opens; tool calls and navigation mutations target only that window for the whole run.
 - Request body `[choice]`:
   `{ threadId?: string, runId?: string, messages: Array<{ id?: string, role: "user" | "assistant" | "system", content: string }>, state?: unknown }`
 - Response: `200 text/event-stream` emitting `data: <JSON>\n\n` events with `type` in:
-  `RUN_STARTED`, `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END`, `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END`, `STATE_SNAPSHOT` (with `snapshot: { state, config }`), `RUN_FINISHED`, `RUN_ERROR` (with `message`, `code`).
-  Every `POST /api/agui` answers `200 text/event-stream`; the first event is `RUN_STARTED` and the last is `RUN_FINISHED` or `RUN_ERROR` (`{ type, message, code }`). Tests spawn the server with an explicit env that omits `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` unless the case sets them.
+  `RUN_STARTED`, `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END`, `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END`, `TOOL_CALL_RESULT` (after `TOOL_CALL_END` when a tool returns `error`, with `content` the JSON string of the action result), `STATE_SNAPSHOT` (with `snapshot` the addressed envelope from §4.3), `RUN_FINISHED`, `RUN_ERROR` (with `message`, `code`).
+  Every accepted `POST /api/agui` answers `200 text/event-stream`; the first event is `RUN_STARTED` and the last is `RUN_FINISHED` or `RUN_ERROR` (`{ type, message, code }`). Tests spawn the server with an explicit env that omits `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` unless the case sets them.
 - `PANEL_LLM_SCRIPT` JSON file shape (`CMP-011`, `part-02.md:69`):
   `{ toolCalls: Array<{ name: string, args: Record<string, unknown> }>, text: string }`.
   `[choice]` A script `toolCalls[i].name` outside the 6 catalog actions makes the script invalid: the run emits `RUN_ERROR` with `code: "invalid-llm-script"` before dispatching any tool call (no `state_changed`). The `CA-017` assertion "only 6 catalog tools" is: a script calling `shell` (or `omhl`) yields that `RUN_ERROR` and `state.version` unchanged.
@@ -309,7 +342,9 @@ Every rule cites the `CMP-###` or `CA-###` and `part-NN.md:line` it comes from. 
 | `extensions-invalid` | `Item.provenanceUnavailable` | `omhl load --dry-run` global refusal for invalid TOML/MD | `CMP-003` (`part-01.md:59`) |
 | `check-loosening-refused` | `Item.provenanceUnavailable` | `omhl load --dry-run` global refusal for check loosening | `CMP-003` (`part-01.md:59`) |
 | `invalid-input` | `ActionDispatcher` | Action input fails schema/type validation | `CMP-008` (`part-02.md:43`) |
-| `item-not-found` | `open_item` / `open_timeline` | `open_item`: `id` absent from the current `config.items`. `open_timeline`: `id` absent from `config.items` AND no row in `records WHERE tenant = ? AND lineage_kind = 'node' AND lineage_key = ?` (retired lineages included, so `checks.retired-check` resolves). `history-unavailable` when the item is in `config.items` with `historyAvailable === false`. | `CMP-008` (`part-02.md:39,41`) |
+| `item-not-found` | `open_item` / `open_timeline` | Legacy path only: `open_item`: `id` absent from `config.items`. `open_timeline`: `id` absent from `config.items` AND no matching node row. `history-unavailable` when the item is in `config.items` with `historyAvailable === false`. | `CMP-008` (`part-02.md:39,41`) |
+| `not-in-snapshot` | addressed `open_item` / `open_timeline` / `highlight_items` | Id absent from the window adopted item set (REST `404`, MCP `isError`, AG-UI `TOOL_CALL_RESULT`). | addressed snapshot reads |
+| `no-window` | MCP `tools/call` | No eligible panel window for a catalog tool call. | window routing |
 | `history-unavailable` | `open_timeline` | `historyAvailable === false` (`file-only` items) | `CMP-008` (`part-02.md:41`) |
 | `missing-llm-credentials` | `POST /api/agui` `RUN_ERROR` | Missing `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` | `CMP-011` (`part-02.md:67-68`) |
 | `invalid-llm-script` | `POST /api/agui` `RUN_ERROR` | `PANEL_LLM_SCRIPT` missing, invalid JSON, or a `toolCalls[i].name` outside the 6 catalog actions `[choice]` (emitted before any tool call is dispatched) | `CMP-011` (`part-02.md:69`) |

@@ -120,13 +120,13 @@ describe("Invalid TOML, loosening refusal and CLI failures", () => {
       await server.started;
     });
 
-    it("should mark extensions cli-timeout and delete the copy directory", async () => {
+    it("should mark extensions cli-timeout and retain the copy directory while running", async () => {
       const state = await getState(server!.port());
 
       const calls = startedCalls(spy);
       expect(calls.length).toBeGreaterThan(0);
       for (const call of calls) {
-        expect(fs.existsSync(path.dirname(call.db!))).toBe(false);
+        expect(fs.existsSync(path.dirname(call.db!))).toBe(true);
       }
       const refusals = refusalOf(extensionItems((state.json() as Envelope).config.items));
       for (const refusal of refusals) {

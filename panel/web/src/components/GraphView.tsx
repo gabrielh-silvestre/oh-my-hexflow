@@ -1,0 +1,1429 @@
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import {
+  fetchGraphSnapshot,
+  fetchRevisionsForItem,
+  fetchTrailForWorkItem,
+  postGraphAction,
+  type GraphSnapshot,
+} from "../api.ts";
+import type {
+  ColorState,
+  GraphEdge,
+  GraphNode,
+  GraphProjection,
+  Liveness,
+  RecordType,
+  RetroSuggestion,
+  TrailData,
+  ZoomFrame,
+} from "../state/types-graph.ts";
+import type { TimelineEntry } from "../state/types.ts";
+import { timelineDiffOpLabel, timelineEnumLabel } from "../labels.ts";
+
+export type GraphViewProps = {
+  active: boolean;
+  windowId: string | null;
+  stateVersion: number;
+  lastActor: string | null;
+  wideLayout: boolean;
+  highlightedIds: string[];
+  focusId: string | null;
+  onFocusApplied: () => void;
+  onOpenInConfig: (id: string) => void;
+  onAskAgent: (suggestion: RetroSuggestion) => void;
+  onExitGraph: () => void;
+};
+
+const TYPE_SINGULAR_LABELS: Record<RecordType, string> = {
+  "work-item": "Work item",
+  premise: "Premissa",
+  decision: "Decisão",
+  gap: "Lacuna",
+  divergence: "Divergência",
+  "pull-request": "Pull request",
+  "harness-adjustment": "Ajuste no harness",
+  guideline: "Diretriz",
+  check: "Check",
+  native: "Nativo",
+  workflow: "Workflow",
+};
+
+const TYPE_PLURAL_LABELS: Record<RecordType, string> = {
+  "work-item": "work items",
+  premise: "premissas",
+  decision: "decisões",
+  gap: "lacunas",
+  divergence: "divergências",
+  "pull-request": "pull requests",
+  "harness-adjustment": "ajustes no harness",
+  guideline: "diretrizes",
+  check: "checks",
+  native: "nativos",
+  workflow: "workflow",
+};
+
+const LIVENESS_OPTS: Array<{ value: Liveness; label: string }> = [
+  { value: "live", label: "Ativos" },
+  { value: "closed", label: "Fechados" },
+  { value: "abandoned", label: "Abandonados" },
+  { value: "retired", label: "Aposentados" },
+];
+
+const LEGEND_TYPES: RecordType[] = [
+  "work-item",
+  "premise",
+  "decision",
+  "divergence",
+  "gap",
+  "guideline",
+  "check",
+  "native",
+  "workflow",
+];
+
+const TRAIL_CLUSTER_ANCHORS: Partial<Record<RecordType, { x: number; y: number }>> = {
+  premise: { x: 205, y: 145 },
+  divergence: { x: 555, y: 145 },
+  decision: { x: 205, y: 415 },
+  gap: { x: 555, y: 415 },
+  guideline: { x: 645, y: 280 },
+  check: { x: 115, y: 280 },
+  native: { x: 380, y: 90 },
+  workflow: { x: 380, y: 470 },
+  "pull-request": { x: 115, y: 145 },
+  "harness-adjustment": { x: 645, y: 145 },
+};
+
+const CANVAS_W = 760;
+const CANVAS_H = 560;
+const TRAIL_CENTER = { x: 380, y: 280 };
+
+function colorForState(state: ColorState): string {
+  if (state === "warn") return "var(--graph-warn)";
+  if (state === "bad") return "var(--graph-bad)";
+  return "var(--graph-info)";
+}
+
+function shapeClass(type: RecordType): string {
+  return `graph-shape graph-shape-${type.replace(/[^a-z0-9]+/g, "-")}`;
+}
+
+function livenessStateLabel(liveness: Liveness): string {
+  if (liveness === "live") return "ABERTO";
+  if (liveness === "closed") return "FECHADO";
+  if (liveness === "abandoned") return "ABANDONADO";
+  return "APOSENTADO";
+}
+
+function countPhrase(count: number, type: RecordType): string {
+  if (count === 1) {
+    return `1 ${TYPE_SINGULAR_LABELS[type].toLowerCase()}`;
+  }
+  return `${count} ${TYPE_PLURAL_LABELS[type]}`;
+}
+
+function nodeBox(type: RecordType, isTrailCenter = false): { w: number; h: number } {
+  if (isTrailCenter && type === "work-item") return { w: 54, h: 50 };
+  if (type === "work-item") return { w: 30, h: 28 };
+  return { w: 14, h: 14 };
+}
+
+function layoutPanorama(
+  nodes: GraphNode[],
+  width: number,
+  height: number,
+): Map<string, { x: number; y: number }> {
+  const padX = 36;
+  const padY = 36;
+  const innerW = Math.max(1, width - padX * 2);
+  const innerH = Math.max(1, height - padY * 2);
+  const cols = Math.max(1, Math.ceil(Math.sqrt((nodes.length * innerW) / innerH)));
+  const rows = Math.max(1, Math.ceil(nodes.length / cols));
+  const cellW = innerW / cols;
+  const cellH = innerH / rows;
+  const out = new Map<string, { x: number; y: number }>();
+  nodes.forEach((n, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    out.set(n.id, {
+      x: padX + cellW * col + cellW / 2,
+      y: padY + cellH * row + cellH / 2,
+    });
+  });
+  return out;
+}
+
+type TrailCluster = {
+  type: RecordType;
+  label: string;
+  labelPos: { x: number; y: number };
+  nodes: GraphNode[];
+};
+
+function layoutTrail(
+  centerId: string,
+  nodes: GraphNode[],
+): {
+  positions: Map<string, { x: number; y: number }>;
+  clusters: TrailCluster[];
+} {
+  const positions = new Map<string, { x: number; y: number }>();
+  positions.set(centerId, TRAIL_CENTER);
+
+  const byType = new Map<RecordType, GraphNode[]>();
+  for (const n of nodes) {
+    if (n.id === centerId) continue;
+    const list = byType.get(n.type) ?? [];
+    list.push(n);
+    byType.set(n.type, list);
+  }
+
+  const clusters: TrailCluster[] = [];
+  let fallbackIdx = 0;
+
+  for (const [type, group] of byType) {
+    const anchor = TRAIL_CLUSTER_ANCHORS[type] ?? {
+      x: TRAIL_CENTER.x + Math.cos(fallbackIdx * 1.1) * 220,
+      y: TRAIL_CENTER.y + Math.sin(fallbackIdx++ * 1.1) * 160,
+    };
+
+    const count = group.length;
+    let minY = anchor.y;
+    let maxY = anchor.y;
+
+    if (count === 1) {
+      positions.set(group[0]!.id, { x: anchor.x, y: anchor.y });
+    } else {
+      // Distribute across concentric rings so nodes do not overlap even for 60+ items.
+      const rings: GraphNode[][] = [];
+      let remaining = [...group];
+      let ringIdx = 0;
+      while (remaining.length > 0) {
+        const radius = 28 + ringIdx * 20;
+        const capacity = Math.max(6, Math.floor((2 * Math.PI * radius) / 20));
+        rings.push(remaining.slice(0, capacity));
+        remaining = remaining.slice(capacity);
+        ringIdx += 1;
+      }
+      rings.forEach((ringNodes, rIdx) => {
+        const radius = 28 + rIdx * 20;
+        ringNodes.forEach((n, idx) => {
+          const angle = (idx / ringNodes.length) * Math.PI * 2 - Math.PI / 2;
+          const x = Math.max(20, Math.min(CANVAS_W - 20, anchor.x + Math.cos(angle) * radius));
+          const y = Math.max(36, Math.min(CANVAS_H - 32, anchor.y + Math.sin(angle) * radius));
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          positions.set(n.id, { x, y });
+        });
+      });
+    }
+
+    const isBottom = anchor.y > TRAIL_CENTER.y;
+    clusters.push({
+      type,
+      label: countPhrase(count, type),
+      labelPos: {
+        x: anchor.x,
+        y: isBottom
+          ? Math.min(CANVAS_H - 10, maxY + 22)
+          : Math.max(18, minY - 18),
+      },
+      nodes: group,
+    });
+  }
+
+  return { positions, clusters };
+}
+
+type RevisionPayload = {
+  id: string;
+  entries: TimelineEntry[];
+  occurredImpact: Array<{
+    afterSeq: number;
+    items: Array<{ id: string; type: RecordType; via: string }>;
+  }>;
+};
+
+export function GraphView({
+  active,
+  windowId,
+  stateVersion,
+  lastActor,
+  wideLayout,
+  highlightedIds,
+  focusId,
+  onFocusApplied,
+  onOpenInConfig,
+  onAskAgent,
+  onExitGraph,
+}: GraphViewProps) {
+  const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+  const [vision, setVision] = useState<"trail" | "panorama">("trail");
+  const [trailLens, setTrailLens] = useState<"retro" | "chrono">("retro");
+  const [trail, setTrail] = useState<TrailData | null>(null);
+  const [revisions, setRevisions] = useState<RevisionPayload | null>(null);
+  const [openGroupType, setOpenGroupType] = useState<RecordType | null>(null);
+  const [hiddenTypes, setHiddenTypes] = useState<Set<RecordType>>(new Set());
+  const [loading, setLoading] = useState(false);
+  const hasInitializedRef = useRef(false);
+  const appliedFocusRef = useRef<string | null>(null);
+  const syncSeqRef = useRef(0);
+  const lastSyncedVersionRef = useRef<number | null>(null);
+  const prevZoomTopRef = useRef<ZoomFrame | null>(null);
+  const prevStackLenRef = useRef(0);
+  const suppressRevisionsRef = useRef(false);
+  const trailIdRef = useRef<string | null>(null);
+  const desiredTrailIdRef = useRef<string | null>(null);
+  const trailInFlightRef = useRef<string | null>(null);
+  const revisionsIdRef = useRef<string | null>(null);
+  trailIdRef.current = trail?.workItem.id ?? null;
+  revisionsIdRef.current = revisions?.id ?? null;
+
+  const ensureTrailLoaded = useCallback(async (targetId: string) => {
+    desiredTrailIdRef.current = targetId;
+    if (trailIdRef.current === targetId || trailInFlightRef.current === targetId) {
+      return;
+    }
+    trailInFlightRef.current = targetId;
+    try {
+      const res = await fetchTrailForWorkItem(targetId);
+      if (desiredTrailIdRef.current === targetId && "trail" in res) {
+        setTrail(res.trail);
+      }
+    } finally {
+      if (trailInFlightRef.current === targetId) {
+        trailInFlightRef.current = null;
+      }
+    }
+  }, []);
+
+  const reload = useCallback(async (): Promise<GraphSnapshot | null> => {
+    if (!windowId) return null;
+    setLoading(true);
+    const data = await fetchGraphSnapshot();
+    setLoading(false);
+    if (data) setSnapshot(data);
+    return data;
+  }, [windowId]);
+
+  const syncFromServer = useCallback(
+    async (initial = false) => {
+      const seq = ++syncSeqRef.current;
+      const snap = await reload();
+      if (seq !== syncSeqRef.current || !snap) return;
+
+      const stack = snap.zoomStack ?? [];
+      const topFrame = stack.length > 0 ? stack[stack.length - 1]! : null;
+      const prevTop = prevZoomTopRef.current;
+      const popped = !initial && stack.length < prevStackLenRef.current;
+      const topChanged =
+        initial ||
+        prevTop?.kind !== topFrame?.kind ||
+        prevTop?.id !== topFrame?.id;
+
+      if (topFrame?.kind === "trail") {
+        suppressRevisionsRef.current = false;
+        await ensureTrailLoaded(topFrame.id);
+        if (seq !== syncSeqRef.current) return;
+        setRevisions(null);
+        if (prevTop?.kind !== "revisions" || trailIdRef.current !== topFrame.id) {
+          setOpenGroupType(null);
+        }
+        setVision("trail");
+      } else if (topFrame?.kind === "revisions") {
+        const bgTrail =
+          [...stack].reverse().find((f) => f.kind === "trail")?.id ??
+          snap.defaultTrailId ??
+          null;
+        if (bgTrail) {
+          void ensureTrailLoaded(bgTrail);
+        } else if (!trailIdRef.current) {
+          setVision("panorama");
+        }
+        if (lastActor === "embedded-agent") {
+          suppressRevisionsRef.current = false;
+        }
+        if (suppressRevisionsRef.current || (popped && prevTop?.kind === "revisions")) {
+          setRevisions(null);
+          if (bgTrail) setVision("trail");
+        } else if (topChanged || revisionsIdRef.current !== topFrame.id) {
+          const revRes = (await fetchRevisionsForItem(
+            topFrame.id,
+          )) as RevisionPayload & { error?: unknown };
+          if (seq !== syncSeqRef.current) return;
+          if (!revRes.error && revRes.entries) {
+            setRevisions(revRes);
+          }
+        }
+      } else if (initial || prevTop !== null) {
+        suppressRevisionsRef.current = false;
+        setRevisions(null);
+        if (prevTop?.kind !== "revisions") {
+          setOpenGroupType(null);
+        }
+        const defaultId = snap.defaultTrailId ?? null;
+        if (defaultId) {
+          await ensureTrailLoaded(defaultId);
+          if (seq !== syncSeqRef.current) return;
+          setVision("trail");
+        } else {
+          desiredTrailIdRef.current = null;
+          setTrail(null);
+          setVision("panorama");
+        }
+      }
+
+      prevZoomTopRef.current = topFrame;
+      prevStackLenRef.current = stack.length;
+    },
+    [reload, ensureTrailLoaded, lastActor],
+  );
+
+  const selectNode = useCallback(
+    async (id: string) => {
+      suppressRevisionsRef.current = false;
+      const res = (await postGraphAction("select_node", { id })) as {
+        error?: unknown;
+        projection?: GraphProjection;
+      };
+      const latest = !res.error ? await reload() : snapshot;
+      const node =
+        res.projection?.nodes.find((n) => n.id === id) ??
+        latest?.projection.nodes.find((n) => n.id === id) ??
+        snapshot?.projection.nodes.find((n) => n.id === id);
+
+      if (node?.type === "work-item") {
+        setVision("trail");
+        const trailRes = await postGraphAction("open_trail", { id });
+        if (
+          trailRes &&
+          typeof trailRes === "object" &&
+          "trail" in (trailRes as object)
+        ) {
+          setTrail((trailRes as { trail: TrailData }).trail);
+        }
+        setRevisions(null);
+        setOpenGroupType(null);
+      } else {
+        if (!trail) {
+          setVision("panorama");
+        }
+        const revRes = (await postGraphAction("open_revisions", {
+          id,
+        })) as RevisionPayload & { error?: unknown };
+        if (!revRes.error && revRes.entries) {
+          setRevisions(revRes);
+        }
+      }
+      await reload();
+    },
+    [reload, snapshot, trail],
+  );
+
+  const bindGraphShell = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el || !active || !windowId) return;
+      if (focusId) {
+        if (appliedFocusRef.current === focusId) return;
+        appliedFocusRef.current = focusId;
+        hasInitializedRef.current = true;
+        lastSyncedVersionRef.current = stateVersion;
+        void (async () => {
+          await reload();
+          await selectNode(focusId);
+          onFocusApplied();
+        })();
+        return;
+      }
+      if (hasInitializedRef.current) {
+        if (lastSyncedVersionRef.current !== stateVersion) {
+          lastSyncedVersionRef.current = stateVersion;
+          void syncFromServer(false);
+        }
+        return;
+      }
+      hasInitializedRef.current = true;
+      lastSyncedVersionRef.current = stateVersion;
+      void syncFromServer(true);
+    },
+    [
+      active,
+      windowId,
+      stateVersion,
+      focusId,
+      reload,
+      selectNode,
+      syncFromServer,
+      onFocusApplied,
+    ],
+  );
+
+  const onFilterLiveness = async (liveness: Liveness, on: boolean) => {
+    if (!snapshot) return;
+    const current = new Set(snapshot.filter.liveness);
+    if (on) current.add(liveness);
+    else current.delete(liveness);
+    await postGraphAction("filter_graph", { liveness: [...current] });
+    await reload();
+  };
+
+  const onToggleType = (type: RecordType, checked: boolean) => {
+    setHiddenTypes((prev) => {
+      const next = new Set(prev);
+      if (checked) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  };
+
+  const zoomBack = async () => {
+    suppressRevisionsRef.current = true;
+    setRevisions(null);
+    if (trailIdRef.current) {
+      setVision("trail");
+    }
+    await postGraphAction("zoom_back", {});
+    await reload();
+  };
+
+  const projection = snapshot?.projection ?? null;
+  const selectedId = snapshot?.selectedId ?? null;
+
+  const typeCounts = useMemo(() => {
+    const counts = new Map<RecordType, number>();
+    for (const n of projection?.nodes ?? []) {
+      counts.set(n.type, (counts.get(n.type) ?? 0) + 1);
+    }
+    return counts;
+  }, [projection?.nodes]);
+
+  const trailSubgraph = useMemo(() => {
+    if (vision !== "trail" || !trail) return null;
+    const wiId = trail.workItem.id;
+    const projNodes = projection?.nodes ?? [];
+    const projEdges = projection?.edges ?? [];
+    const nodeById = new Map<string, GraphNode>();
+
+    nodeById.set(wiId, trail.workItem);
+    for (const n of projNodes) {
+      if (n.workItem === wiId || n.id === wiId) {
+        nodeById.set(n.id, n);
+      }
+    }
+    for (const e of projEdges) {
+      if (nodeById.has(e.from) || nodeById.has(e.to)) {
+        const otherId = nodeById.has(e.from) ? e.to : e.from;
+        if (!nodeById.has(otherId)) {
+          const found = projNodes.find((n) => n.id === otherId);
+          if (found && (found.type === "guideline" || found.type === "check" || found.type === "native")) {
+            nodeById.set(found.id, found);
+          }
+        }
+      }
+    }
+    if (nodeById.size <= 1) {
+      for (const row of trail.chronological) {
+        if (!nodeById.has(row.id)) {
+          nodeById.set(row.id, {
+            id: row.id,
+            type: row.type,
+            workItem: wiId,
+            liveness: trail.workItem.liveness,
+            revisionCount: 1,
+            createdAt: row.at,
+            updatedAt: row.at,
+            colorState: "info",
+          });
+        }
+      }
+    }
+
+    const visibleNodes = [...nodeById.values()].filter(
+      (n) => !hiddenTypes.has(n.type),
+    );
+    const visibleIds = new Set(visibleNodes.map((n) => n.id));
+    const edges: GraphEdge[] = [];
+    const edgeKeys = new Set<string>();
+
+    for (const e of projEdges) {
+      if (visibleIds.has(e.from) && visibleIds.has(e.to)) {
+        edges.push(e);
+        edgeKeys.add(`${e.from}\0${e.to}`);
+        edgeKeys.add(`${e.to}\0${e.from}`);
+      }
+    }
+    for (const n of visibleNodes) {
+      if (n.id === wiId) continue;
+      if (visibleIds.has(wiId) && !edgeKeys.has(`${n.id}\0${wiId}`)) {
+        edges.push({
+          from: n.id,
+          to: wiId,
+          kind: "field",
+          label: "work_item",
+          retired: false,
+        });
+      }
+    }
+
+    const { positions, clusters } = layoutTrail(wiId, visibleNodes);
+    return { nodes: visibleNodes, edges, positions, clusters };
+  }, [vision, trail, projection, hiddenTypes]);
+
+  const panoramaSubgraph = useMemo(() => {
+    const visibleNodes = (projection?.nodes ?? []).filter(
+      (n) => !hiddenTypes.has(n.type),
+    );
+    const visibleIds = new Set(visibleNodes.map((n) => n.id));
+    const edges = (projection?.edges ?? []).filter(
+      (e) => visibleIds.has(e.from) && visibleIds.has(e.to),
+    );
+    const positions = layoutPanorama(visibleNodes, CANVAS_W, CANVAS_H);
+    return { nodes: visibleNodes, edges, positions };
+  }, [projection, hiddenTypes]);
+
+  const activeCanvas =
+    vision === "trail" && trailSubgraph
+      ? {
+          nodes: trailSubgraph.nodes,
+          edges: trailSubgraph.edges,
+          positions: trailSubgraph.positions,
+          clusters: trailSubgraph.clusters,
+          centerId: trail?.workItem.id ?? null,
+        }
+      : {
+          nodes: panoramaSubgraph.nodes,
+          edges: panoramaSubgraph.edges,
+          positions: panoramaSubgraph.positions,
+          clusters: [] as TrailCluster[],
+          centerId: null,
+        };
+
+  const canZoomBack = snapshot?.canZoomBack ?? false;
+
+  if (!active) return null;
+
+  const selectedNode =
+    selectedId && projection
+      ? projection.nodes.find((n) => n.id === selectedId) ?? null
+      : null;
+
+  const detailNode = useMemo(() => {
+    if (revisions) {
+      const fromProj = projection?.nodes.find((n) => n.id === revisions.id);
+      if (fromProj) return fromProj;
+      const row = trail?.chronological.find((c) => c.id === revisions.id);
+      if (row) {
+        return {
+          id: revisions.id,
+          type: row.type,
+          workItem: trail?.workItem.id ?? null,
+          liveness: trail?.workItem.liveness ?? "live",
+          revisionCount: revisions.entries.length,
+          createdAt: row.at,
+          updatedAt: row.at,
+          colorState: "info" as ColorState,
+        };
+      }
+      return {
+        id: revisions.id,
+        type: "decision" as RecordType,
+        workItem: null,
+        liveness: "live" as Liveness,
+        revisionCount: revisions.entries.length,
+        createdAt: null,
+        updatedAt: null,
+        colorState: "info" as ColorState,
+      };
+    }
+    return selectedNode;
+  }, [revisions, projection, trail, selectedNode]);
+
+  const mobileGroupTypes = LEGEND_TYPES.filter(
+    (t) => (typeCounts.get(t) ?? 0) > 0,
+  );
+
+  const workItemTitle = trail?.workItem.title ?? trail?.workItem.id ?? "";
+
+  return (
+    <section
+      className="graph-view"
+      data-testid="graph-view-active"
+      ref={bindGraphShell}
+    >
+      {wideLayout && canZoomBack && (
+        <button
+          type="button"
+          className="graph-back-btn"
+          data-testid="graph-back"
+          onClick={() => void zoomBack()}
+        >
+          ← Voltar
+        </button>
+      )}
+      {!wideLayout && (
+        <button
+          type="button"
+          className="graph-back-btn"
+          data-testid="graph-back"
+          onClick={() => {
+            if (revisions) {
+              void zoomBack();
+            } else if (openGroupType) {
+              setOpenGroupType(null);
+            } else {
+              onExitGraph();
+            }
+          }}
+        >
+          ← Voltar
+        </button>
+      )}
+
+      <div className="graph-view-inner">
+        {wideLayout && (
+          <GraphToolsSidebar
+            vision={vision}
+            setVision={setVision}
+            typeCounts={typeCounts}
+            hiddenTypes={hiddenTypes}
+            onToggleType={onToggleType}
+            snapshot={snapshot}
+            onFilterLiveness={onFilterLiveness}
+          />
+        )}
+
+        {wideLayout ? (
+          <div className="graph-canvas-wrap">
+            {vision === "trail" && trail && (
+              <div className="graph-canvas-title">
+                Rastro · {workItemTitle}
+              </div>
+            )}
+            <svg
+              className="graph-canvas"
+              data-testid="graph-canvas"
+              viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
+              role="img"
+              aria-label="Grafo de registros"
+            >
+              <GraphEdges
+                edges={activeCanvas.edges}
+                positions={activeCanvas.positions}
+              />
+              {activeCanvas.clusters.map((c) => (
+                <text
+                  key={`cluster-${c.type}`}
+                  x={c.labelPos.x}
+                  y={c.labelPos.y}
+                  textAnchor="middle"
+                  className="graph-cluster-label"
+                >
+                  {c.label}
+                </text>
+              ))}
+              {activeCanvas.nodes.map((node) => {
+                const pos = activeCanvas.positions.get(node.id);
+                if (!pos) return null;
+                const hl = highlightedIds.includes(node.id);
+                const isCenter = activeCanvas.centerId === node.id;
+                const box = nodeBox(node.type, isCenter);
+                return (
+                  <g
+                    key={node.id}
+                    transform={`translate(${pos.x}, ${pos.y})`}
+                    className={node.dimmed ? "dimmed" : undefined}
+                  >
+                    <title>{node.title ?? node.id}</title>
+                    <foreignObject
+                      x={-box.w / 2}
+                      y={-box.h / 2}
+                      width={box.w}
+                      height={box.h}
+                    >
+                      <div
+                        xmlns="http://www.w3.org/1999/xhtml"
+                        className="graph-node-fo"
+                      >
+                        <button
+                          type="button"
+                          className={`graph-node-btn ${shapeClass(node.type)} ${
+                            selectedId === node.id ? "selected" : ""
+                          } ${hl ? "highlighted" : ""}`}
+                          style={
+                            {
+                              "--node-color": colorForState(node.colorState),
+                              width: `${box.w}px`,
+                              height: `${box.h}px`,
+                            } as CSSProperties
+                          }
+                          onClick={() => void selectNode(node.id)}
+                          aria-label={node.title ?? node.id}
+                        />
+                      </div>
+                    </foreignObject>
+                    {isCenter && (
+                      <text
+                        x={0}
+                        y={box.h / 2 + 16}
+                        textAnchor="middle"
+                        className="graph-center-label"
+                      >
+                        {workItemTitle.length > 34
+                          ? `${workItemTitle.slice(0, 33)}…`
+                          : workItemTitle}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+            {loading && <div className="graph-loading">Atualizando…</div>}
+          </div>
+        ) : (
+          <div
+            className="graph-mobile-groups"
+            data-testid="graph-mobile-groups"
+          >
+            {trail ? (
+              <MobileTrailGroups
+                trail={trail}
+                projectionNodes={projection?.nodes ?? []}
+                lens={trailLens}
+                setLens={setTrailLens}
+                openGroupType={openGroupType}
+                onOpenGroup={setOpenGroupType}
+                onSelectRecord={(id) => void selectNode(id)}
+                onAskAgent={onAskAgent}
+              />
+            ) : (
+              mobileGroupTypes.map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  className="graph-mobile-card"
+                  onClick={() => {
+                    const first = projection?.nodes.find((n) => n.type === type);
+                    if (first) void selectNode(first.id);
+                  }}
+                >
+                  <span className={shapeClass(type)} aria-hidden="true" />
+                  <span className="graph-mobile-card-text">
+                    <strong>
+                      {typeCounts.get(type)} {TYPE_PLURAL_LABELS[type]}
+                    </strong>
+                    <span>Toque para abrir o primeiro</span>
+                  </span>
+                  <span className="graph-mobile-chevron">›</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+
+        {(wideLayout || revisions) && (
+          <aside className="graph-detail" data-testid="graph-detail">
+            {revisions && detailNode ? (
+              <>
+                <div className="graph-detail-head">
+                  <span className="graph-section-label">
+                    {TYPE_SINGULAR_LABELS[detailNode.type]} ·{" "}
+                    {livenessStateLabel(detailNode.liveness)}
+                  </span>
+                  <h2>{detailNode.title ?? detailNode.id}</h2>
+                  {(detailNode.type === "guideline" ||
+                    detailNode.type === "check") && (
+                    <button
+                      type="button"
+                      className="btn graph-link-btn"
+                      data-testid="open-in-config"
+                      onClick={() => onOpenInConfig(detailNode.id)}
+                    >
+                      Abrir na configuração
+                    </button>
+                  )}
+                </div>
+                <RevisionPanel
+                  revisions={revisions}
+                  onOpenInConfig={onOpenInConfig}
+                />
+              </>
+            ) : trail ? (
+              <>
+                <div className="graph-detail-head">
+                  <span className="graph-section-label">
+                    WORK ITEM · {livenessStateLabel(trail.workItem.liveness)}
+                  </span>
+                  <h2>{workItemTitle}</h2>
+                  <p className="graph-detail-counts">
+                    {formatTrailCounts(trail)}
+                  </p>
+                </div>
+                <TrailPanel
+                  trail={trail}
+                  lens={trailLens}
+                  setLens={setTrailLens}
+                  onAskAgent={onAskAgent}
+                />
+                <p className="graph-detail-hint">
+                  Clique num ponto para abrir o histórico dele.
+                </p>
+              </>
+            ) : (
+              <p className="graph-detail-hint">
+                Escolha um nó no grafo ou use &quot;Ver no grafo&quot; na lista.
+              </p>
+            )}
+          </aside>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function formatTrailCounts(trail: TrailData): string {
+  const order: RecordType[] = [
+    "premise",
+    "decision",
+    "divergence",
+    "gap",
+    "guideline",
+    "check",
+    "native",
+    "pull-request",
+    "harness-adjustment",
+  ];
+  const parts: string[] = [];
+  for (const t of order) {
+    const n = trail.counts[t] ?? 0;
+    if (n > 0) parts.push(countPhrase(n, t));
+  }
+  return parts.join(" · ");
+}
+
+function divergenceResolutionSummary(trail: TrailData): string {
+  const counts = { open: 0, fixed: 0, accepted: 0, other: 0 };
+  for (const d of trail.retro.divergences) {
+    if (d.resolution === "open") counts.open += 1;
+    else if (d.resolution === "fixed-in-code" || d.resolution === "fixed") counts.fixed += 1;
+    else if (d.resolution === "accepted") counts.accepted += 1;
+    else counts.other += 1;
+  }
+  const parts: string[] = [];
+  if (counts.open > 0) parts.push(`⚠ ${counts.open} aberta${counts.open > 1 ? "s" : ""}`);
+  if (counts.fixed > 0) parts.push(`${counts.fixed} corrigida${counts.fixed > 1 ? "s" : ""}`);
+  if (counts.accepted > 0) parts.push(`${counts.accepted} aceita${counts.accepted > 1 ? "s" : ""}`);
+  if (parts.length === 0) return "Nenhuma divergência registrada";
+  return parts.join(" · ");
+}
+
+function GraphToolsSidebar({
+  vision,
+  setVision,
+  typeCounts,
+  hiddenTypes,
+  onToggleType,
+  snapshot,
+  onFilterLiveness,
+}: {
+  vision: "trail" | "panorama";
+  setVision: (v: "trail" | "panorama") => void;
+  typeCounts: Map<RecordType, number>;
+  hiddenTypes: Set<RecordType>;
+  onToggleType: (type: RecordType, checked: boolean) => void;
+  snapshot: GraphSnapshot | null;
+  onFilterLiveness: (lv: Liveness, on: boolean) => void;
+}) {
+  return (
+    <aside className="graph-sidebar" aria-label="Filtros e legenda">
+      <div className="graph-vision-toggle" data-testid="graph-vision-toggle">
+        <span className="graph-section-label">VISÃO</span>
+        <div className="graph-segment" role="group">
+          <button
+            type="button"
+            className={vision === "trail" ? "on" : ""}
+            onClick={() => setVision("trail")}
+          >
+            Rastro
+          </button>
+          <button
+            type="button"
+            className={vision === "panorama" ? "on" : ""}
+            onClick={() => setVision("panorama")}
+          >
+            Panorama
+          </button>
+        </div>
+      </div>
+
+      <div data-testid="graph-legend" className="graph-legend">
+        <span className="graph-section-label">TIPO É A FORMA</span>
+        <ul className="graph-legend-types">
+          {LEGEND_TYPES.map((type) => (
+            <li key={type}>
+              <input
+                type="checkbox"
+                checked={!hiddenTypes.has(type)}
+                onChange={(e) => onToggleType(type, e.target.checked)}
+                aria-label={TYPE_SINGULAR_LABELS[type]}
+              />
+              <span className={shapeClass(type)} aria-hidden="true" />
+              <span>{TYPE_SINGULAR_LABELS[type]}</span>
+              <span className="graph-legend-count">
+                {typeCounts.get(type) ?? 0}
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        <span className="graph-section-label">COR É A SITUAÇÃO</span>
+        <ul className="graph-legend-states">
+          <li className="state-warn">
+            <span className="graph-state-dot warn" aria-hidden="true" />
+            <span>⚠ pede ação (aberta)</span>
+          </li>
+          <li className="state-bad">
+            <span className="graph-state-dot bad" aria-hidden="true" />
+            <span>✘ erro (check falhou)</span>
+          </li>
+          <li className="state-info">
+            <span className="graph-state-dot info" aria-hidden="true" />
+            <span>○ informação</span>
+          </li>
+        </ul>
+
+        <span className="graph-section-label">LIGAÇÕES</span>
+        <ul className="graph-legend-edges">
+          <li>
+            <span className="graph-edge-sample solid" aria-hidden="true" />
+            <span>relação ou campo</span>
+          </li>
+          <li>
+            <span className="graph-edge-sample citation" aria-hidden="true" />
+            <span>citação no texto</span>
+          </li>
+        </ul>
+      </div>
+
+      <div
+        className="graph-filter-liveness"
+        data-testid="graph-filter-liveness"
+      >
+        <span className="graph-section-label">MOSTRAR</span>
+        {LIVENESS_OPTS.map(({ value, label }) => (
+          <label key={value} className="graph-check">
+            <input
+              type="checkbox"
+              checked={snapshot?.filter.liveness.includes(value) ?? false}
+              onChange={(e) => void onFilterLiveness(value, e.target.checked)}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+function GraphEdges({
+  edges,
+  positions,
+}: {
+  edges: GraphEdge[];
+  positions: Map<string, { x: number; y: number }>;
+}) {
+  return (
+    <g className="graph-edges">
+      {edges.map((edge, i) => {
+        const from = positions.get(edge.from);
+        const to = positions.get(edge.to);
+        if (!from || !to) return null;
+        return (
+          <line
+            key={`${edge.from}-${edge.to}-${i}`}
+            x1={from.x}
+            y1={from.y}
+            x2={to.x}
+            y2={to.y}
+            className={
+              edge.kind === "citation"
+                ? "graph-edge citation"
+                : "graph-edge solid"
+            }
+          />
+        );
+      })}
+    </g>
+  );
+}
+
+function TrailPanel({
+  trail,
+  lens,
+  setLens,
+  onAskAgent,
+}: {
+  trail: TrailData;
+  lens: "retro" | "chrono";
+  setLens: (l: "retro" | "chrono") => void;
+  onAskAgent: (suggestion: RetroSuggestion) => void;
+}) {
+  const divCount = trail.counts.divergence ?? trail.retro.divergences.length;
+  const amendmentCount =
+    trail.retro.amendments.approved.length + trail.retro.amendments.pending.length;
+  const noCritCount = trail.retro.noCriterion.length;
+  const openGapsCount = trail.retro.openGaps.length;
+
+  return (
+    <div className="graph-trail">
+      <CardTrailLens lens={lens} setLens={setLens} />
+      {lens === "retro" ? (
+        <div className="graph-retro">
+          {divCount > 0 && (
+            <div className="graph-retro-card">
+              <strong>
+                {countPhrase(divCount, "divergence")} ·{" "}
+                {amendmentCount === 1 ? "1 emenda" : `${amendmentCount} emendas`}
+              </strong>
+              <p>{divergenceResolutionSummary(trail)}</p>
+            </div>
+          )}
+          {(noCritCount > 0 || openGapsCount > 0) && (
+            <div className="graph-retro-card warn">
+              <strong>
+                ⚠{" "}
+                {noCritCount > 0
+                  ? `${countPhrase(noCritCount, "gap")} sem critério`
+                  : `${countPhrase(openGapsCount, "gap")} ${openGapsCount === 1 ? "aberta" : "abertas"}`}
+              </strong>
+              <p>
+                {noCritCount > 0
+                  ? "Respondidas sem uma diretriz que as apoie."
+                  : "Aguardando resposta."}
+              </p>
+            </div>
+          )}
+          {trail.suggestions.map((s, i) => (
+            <div key={i} className="graph-suggestion">
+              <strong>Sugestão: {s.group || s.kind}</strong>
+              <p>{s.text}</p>
+              <button
+                type="button"
+                className="btn graph-ask-btn"
+                data-testid="retro-ask-agent"
+                onClick={() => onAskAgent(s)}
+              >
+                Pedir ao agente
+              </button>
+            </div>
+          ))}
+          {divCount === 0 &&
+            noCritCount === 0 &&
+            openGapsCount === 0 &&
+            trail.suggestions.length === 0 && (
+              <p className="graph-detail-hint">Nenhuma sugestão do retro.</p>
+            )}
+        </div>
+      ) : (
+        <ol className="graph-chrono">
+          {trail.chronological.map((row) => (
+            <li key={`${row.seq}-${row.id}`}>
+              {row.at} · {TYPE_SINGULAR_LABELS[row.type]} · {row.event} · {row.id}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function CardTrailLens({
+  lens,
+  setLens,
+}: {
+  lens: "retro" | "chrono";
+  setLens: (l: "retro" | "chrono") => void;
+}) {
+  return (
+    <div className="graph-lens-tabs" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={lens === "retro"}
+        data-testid="trail-lens-retro"
+        className={lens === "retro" ? "on" : ""}
+        onClick={() => setLens("retro")}
+      >
+        Lente do retro
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={lens === "chrono"}
+        data-testid="trail-lens-chrono"
+        className={lens === "chrono" ? "on" : ""}
+        onClick={() => setLens("chrono")}
+      >
+        Cronológico
+      </button>
+    </div>
+  );
+}
+
+function buildGroupRecords(
+  trail: TrailData,
+  projectionNodes: GraphNode[],
+  groupType: RecordType,
+): Array<{ id: string; type: RecordType; title: string; colorState: ColorState }> {
+  const nodeMap = new Map(projectionNodes.map((n) => [n.id, n]));
+  const noCritIds =
+    groupType === "gap" && trail.retro.noCriterion.length > 0
+      ? new Set(trail.retro.noCriterion.map((item) => item.gap))
+      : null;
+
+  const seen = new Set<string>();
+  const records: Array<{
+    id: string;
+    type: RecordType;
+    title: string;
+    colorState: ColorState;
+  }> = [];
+
+  for (const row of trail.chronological) {
+    if (row.type !== groupType) continue;
+    if (noCritIds && !noCritIds.has(row.id)) continue;
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    const node = nodeMap.get(row.id);
+    records.push({
+      id: row.id,
+      type: groupType,
+      title: node?.title ?? row.id,
+      colorState: node?.colorState ?? "info",
+    });
+  }
+
+  if (noCritIds) {
+    for (const id of noCritIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const node = nodeMap.get(id);
+      records.push({
+        id,
+        type: "gap",
+        title: node?.title ?? id,
+        colorState: node?.colorState ?? "info",
+      });
+    }
+  }
+
+  return records;
+}
+
+function MobileTrailGroups({
+  trail,
+  projectionNodes,
+  lens,
+  setLens,
+  openGroupType,
+  onOpenGroup,
+  onSelectRecord,
+  onAskAgent,
+}: {
+  trail: TrailData;
+  projectionNodes: GraphNode[];
+  lens: "retro" | "chrono";
+  setLens: (l: "retro" | "chrono") => void;
+  openGroupType: RecordType | null;
+  onOpenGroup: (type: RecordType) => void;
+  onSelectRecord: (id: string) => void;
+  onAskAgent: (suggestion: RetroSuggestion) => void;
+}) {
+  const divCount = trail.counts.divergence ?? trail.retro.divergences.length;
+  const noCritCount = trail.retro.noCriterion.length;
+  const gapCount = trail.counts.gap ?? trail.retro.openGaps.length;
+  const premiseCount =
+    trail.counts.premise ??
+    new Set(trail.chronological.filter((c) => c.type === "premise").map((c) => c.id)).size;
+  const decisionCount =
+    trail.counts.decision ??
+    new Set(trail.chronological.filter((c) => c.type === "decision").map((c) => c.id)).size;
+
+  const groups: Array<{
+    title: string;
+    detail: string | null;
+    type: RecordType;
+  }> = [
+    {
+      title: countPhrase(divCount, "divergence"),
+      detail: divergenceResolutionSummary(trail),
+      type: "divergence",
+    },
+    {
+      title:
+        noCritCount > 0
+          ? `${countPhrase(noCritCount, "gap")} sem critério`
+          : countPhrase(gapCount, "gap"),
+      detail:
+        noCritCount > 0
+          ? "respondidas sem diretriz que as apoie"
+          : `${trail.retro.openGaps.length} ${trail.retro.openGaps.length === 1 ? "aberta" : "abertas"}`,
+      type: "gap",
+    },
+    {
+      title: countPhrase(premiseCount, "premise"),
+      detail: null,
+      type: "premise",
+    },
+    {
+      title: countPhrase(decisionCount, "decision"),
+      detail: null,
+      type: "decision",
+    },
+  ];
+
+  const activeGroup = openGroupType
+    ? groups.find((g) => g.type === openGroupType) ?? null
+    : null;
+
+  if (activeGroup) {
+    const records = buildGroupRecords(trail, projectionNodes, activeGroup.type);
+    return (
+      <>
+        <h2 className="graph-mobile-group-heading">{activeGroup.title}</h2>
+        <div className="graph-mobile-records">
+          {records.length === 0 ? (
+            <p className="graph-detail-hint">Nenhum registro neste grupo.</p>
+          ) : (
+            records.map((rec) => (
+              <button
+                key={rec.id}
+                type="button"
+                className="graph-mobile-record"
+                onClick={() => onSelectRecord(rec.id)}
+              >
+                <span
+                  className={shapeClass(rec.type)}
+                  style={{ background: colorForState(rec.colorState) }}
+                  aria-hidden="true"
+                />
+                <span className="graph-mobile-record-title">{rec.title}</span>
+                <span className="graph-mobile-chevron" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      </>
+    );
+  }
+
+  const workItemTitle = trail.workItem.title ?? trail.workItem.id;
+
+  return (
+    <>
+      <div className="graph-mobile-header">
+        <span className="graph-section-label">RASTRO DO WORK ITEM</span>
+        <h2>{workItemTitle}</h2>
+      </div>
+      <CardTrailLens lens={lens} setLens={setLens} />
+      {lens === "retro" ? (
+        <>
+          {groups.map((g) => (
+            <button
+              key={g.type}
+              type="button"
+              className="graph-mobile-card"
+              onClick={() => onOpenGroup(g.type)}
+            >
+              <span className={shapeClass(g.type)} aria-hidden="true" />
+              <span className="graph-mobile-card-text">
+                <strong>{g.title}</strong>
+                {g.detail && <span>{g.detail}</span>}
+              </span>
+              <span className="graph-mobile-chevron" aria-hidden="true">
+                ›
+              </span>
+            </button>
+          ))}
+          {trail.suggestions.map((s, idx) => (
+            <div key={idx} className="graph-suggestion">
+              <strong>Sugestão do retro</strong>
+              <p>{s.text}</p>
+              <button
+                type="button"
+                className="btn graph-ask-btn"
+                data-testid="retro-ask-agent"
+                onClick={() => onAskAgent(s)}
+              >
+                Pedir ao agente
+              </button>
+            </div>
+          ))}
+        </>
+      ) : (
+        <ol className="graph-chrono">
+          {trail.chronological.map((row) => (
+            <li key={`${row.seq}-${row.id}`}>
+              {row.at} · {TYPE_SINGULAR_LABELS[row.type]} · {row.event} · {row.id}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
+function RevisionPanel({
+  revisions,
+  onOpenInConfig,
+}: {
+  revisions: RevisionPayload;
+  onOpenInConfig: (id: string) => void;
+}) {
+  return (
+    <div className="graph-revisions">
+      <h3>Histórico de revisões</h3>
+      <ol>
+        {revisions.entries.map((entry, i) => (
+          <li key={`${entry.seq}-${i}`}>
+            {entry.at} · {timelineEnumLabel(entry.kind)} · seq {entry.seq}
+            {entry.diff.map((d, j) => (
+              <span key={j} className="graph-diff">
+                {" "}
+                {timelineDiffOpLabel(d.op)} {d.path}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ol>
+      {revisions.occurredImpact.length > 0 && (
+        <div className="graph-impact">
+          <h4>Impacto nos itens</h4>
+          <ul>
+            {revisions.occurredImpact.flatMap((block) =>
+              block.items.map((item) => (
+                <li key={`${block.afterSeq}-${item.id}`}>
+                  <button
+                    type="button"
+                    className="linkish"
+                    onClick={() => onOpenInConfig(item.id)}
+                  >
+                    {item.id}
+                  </button>{" "}
+                  via {item.via}
+                </li>
+              )),
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

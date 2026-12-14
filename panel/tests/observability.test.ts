@@ -1,3 +1,4 @@
+import path from "node:path";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
 import { getHealth, isolatedEnv, panelArgs, postAction, request, startPanel, type PanelProcess } from "./helpers/panel.ts";
@@ -7,11 +8,13 @@ describe("Observability and health", () => {
   let server: PanelProcess;
   let port: number;
   let dbPath: string;
+  let env: NodeJS.ProcessEnv;
 
   beforeAll(async () => {
     const profile = fresh();
     dbPath = profile.dbPath;
-    server = await startPanel({ args: panelArgs({ projectDir: profile.projectDir, dbPath: dbPath }), env: isolatedEnv() });
+    env = isolatedEnv();
+    server = await startPanel({ args: panelArgs({ projectDir: profile.projectDir, dbPath: dbPath }), env });
     port = server.port();
   });
 
@@ -86,7 +89,11 @@ describe("Observability and health", () => {
   });
 
   it("should log the server start with the tenant, the effective port and the database path", async () => {
-    expect(server.logs("server_started")).toEqual([{ event: "server_started", tenant: "panel-fixture", port, dbPath }]);
+    const stateHome = env.XDG_STATE_HOME || path.join(env.HOME!, ".local", "state");
+    const changeRequestsPath = path.join(stateHome, "omhl-panel", "panel-fixture", "change-requests.jsonl");
+    expect(server.logs("server_started")).toEqual([
+      { event: "server_started", tenant: "panel-fixture", port, dbPath, changeRequestsPath },
+    ]);
   });
 
   it("should serve the built SPA or refuse with spa-not-built", async () => {

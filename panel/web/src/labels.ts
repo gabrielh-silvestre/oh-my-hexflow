@@ -6,6 +6,19 @@ export function originLabel(origin: Item["origin"]): string {
   return "só arquivo";
 }
 
+/** Origin phrasing in the detail panel (file × database view). */
+export function originDetailLabel(origin: Item["origin"]): string {
+  if (origin === "file") return "no arquivo";
+  if (origin === "db-only") return "só no banco";
+  return "só no arquivo";
+}
+
+export function blockingLabel(blocking: unknown): string {
+  if (blocking === true) return "sim";
+  if (blocking === false) return "não";
+  return "—";
+}
+
 export function alignmentLabel(alignment: Item["alignment"]): string | null {
   const map: Partial<Record<Item["alignment"], string>> = {
     aligned: "alinhado",

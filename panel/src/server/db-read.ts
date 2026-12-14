@@ -106,6 +106,16 @@ export function attachAfterToDbValues(
   }
 }
 
+export function readTenantMaxSeq(ctx: SqliteContext): number {
+  type Row = { m: number };
+  const row = allQuery<Row>(
+    ctx,
+    "SELECT COALESCE(max(seq), 0) AS m FROM records WHERE tenant = ?",
+    [ctx.tenant],
+  )[0];
+  return row?.m ?? 0;
+}
+
 export function nodeExistsInDb(ctx: SqliteContext, id: string): boolean {
   type C = { c: number };
   const row = allQuery<C>(

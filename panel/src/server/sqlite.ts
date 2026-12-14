@@ -173,6 +173,14 @@ export function allQuery<T>(
   );
 }
 
+export function openReadOnlyCopy(
+  copyPath: string,
+  tenant: string,
+): SqliteContext {
+  const db = new DatabaseSync(copyPath, { readOnly: true });
+  return { db, tenant };
+}
+
 export function closeSqlite(ctx: SqliteContext | null): void {
   if (ctx) {
     try {

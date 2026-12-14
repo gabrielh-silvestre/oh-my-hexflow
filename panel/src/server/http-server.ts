@@ -3,12 +3,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppContext } from "./app-context.ts";
-import { snapshotEnvelope } from "./app-context.ts";
+import {
+  addressedSnapshotEnvelope,
+  dispatchAddressedAction,
+  ensureWindowSseSet,
+  legacySnapshotEnvelope,
+  passiveTimelineEnvelope,
+} from "./app-context.ts";
 import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
 import { handleMcpPostSdk } from "./mcp-server.ts";
 import { handleAgui } from "./agui.ts";
+import { handleGraphHttp } from "./routes-graph.ts";
+import { handleRequestHttp } from "./routes-requests.ts";
 import { canonicalPath } from "./path-canonical.ts";
 import { readJsonBody, requestGuard, requiresJsonBody } from "./http-guard.ts";
+import {
+  cloneWithoutSource,
+  readBootstrapFlags,
+  readPanelWindowHeader,
+  readSseWindowQuery,
+  WINDOW_INVALID,
+  WINDOW_NOT_FOUND,
+} from "./window-request.ts";
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const panelDir = path.resolve(serverDir, "../..");
 const distDir = path.join(panelDir, "dist");
@@ -95,6 +111,34 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.end(JSON.stringify(body));
 }
 
+function sendActionResult(
+  res: http.ServerResponse,
+  dispatched: Awaited<ReturnType<typeof dispatchAction>>,
+): void {
+  const result = dispatched.result;
+  if ("error" in result) {
+    const code = (result.error as { code: string }).code;
+    const status =
+      code === "invalid-input"
+        ? 400
+        : code === "item-not-found" ||
+            code === "not-in-snapshot" ||
+            code === "not-found"
+          ? 404
+          : code === "history-unavailable"
+            ? 400
+            : code === "draft-incomplete"
+            ? 422
+            : code === "unknown-action"
+              ? 404
+              : 400;
+    sendJson(res, status, result);
+    return;
+  }
+  sendJson(res, 200, result);
+  flushActionBroadcast(dispatched.emitBroadcast);
+}
+
 export function createHttpServer(ctx: AppContext): http.Server {
   return http.createServer(async (req, res) => {
     try {
@@ -108,7 +152,10 @@ export function createHttpServer(ctx: AppContext): http.Server {
 
       if (req.method === "POST" && !requiresJsonBody(req)) {
         sendJson(res, 415, {
-          error: { code: "unsupported-media-type", message: "Content-Type must be application/json" },
+          error: {
+            code: "unsupported-media-type",
+            message: "Content-Type must be application/json",
+          },
         });
         return;
       }
@@ -125,82 +172,275 @@ export function createHttpServer(ctx: AppContext): http.Server {
       }
 
       if (pathname === "/api/state" && req.method === "GET") {
-        const prevDbStatus = ctx.dbStatus;
-        await ctx.refresh();
-        if (prevDbStatus !== ctx.dbStatus) {
-          const dbMsg = `event: db_status\ndata: ${JSON.stringify({ dbStatus: ctx.dbStatus })}\n\n`;
-          for (const send of ctx.sseClients) {
-            send(dbMsg);
-          }
+        const flags = readBootstrapFlags(url);
+        if (!flags.ok) {
+          sendJson(res, 400, flags.body);
+          return;
         }
-        sendJson(res, 200, snapshotEnvelope(ctx));
+        const header = readPanelWindowHeader(req);
+        if (!header.ok) {
+          sendJson(res, 400, header.body);
+          return;
+        }
+        const { bootstrap, clone } = flags;
+        const windowHeader = header.value;
+        if (cloneWithoutSource(bootstrap, clone, windowHeader)) {
+          sendJson(res, 400, WINDOW_INVALID);
+          return;
+        }
+        if (!bootstrap && !windowHeader) {
+          sendJson(res, 200, legacySnapshotEnvelope(ctx));
+          return;
+        }
+        if (bootstrap) {
+          if (clone && windowHeader) {
+            const cloned = ctx.windowRegistry.bootstrap(ctx.publication, {
+              tenant: ctx.paths.tenant,
+              windowId: windowHeader,
+              clone: true,
+            });
+            ctx.releaseUnreferenced();
+            if (!cloned) {
+              sendJson(res, 404, WINDOW_NOT_FOUND);
+              return;
+            }
+            sendJson(res, 200, addressedSnapshotEnvelope(cloned));
+            return;
+          }
+          const win = ctx.windowRegistry.bootstrap(ctx.publication, {
+            tenant: ctx.paths.tenant,
+            windowId: windowHeader ?? undefined,
+            clone: false,
+          });
+          ctx.releaseUnreferenced();
+          sendJson(res, 200, addressedSnapshotEnvelope(win!));
+          return;
+        }
+        const win = ctx.windowRegistry.get(windowHeader!);
+        ctx.releaseUnreferenced();
+        if (!win) {
+          sendJson(res, 404, WINDOW_NOT_FOUND);
+          return;
+        }
+        sendJson(res, 200, addressedSnapshotEnvelope(win));
         return;
       }
 
       if (pathname.startsWith("/api/actions/") && req.method === "POST") {
         const name = pathname.slice("/api/actions/".length);
+        const header = readPanelWindowHeader(req);
+        if (!header.ok) {
+          sendJson(res, 400, header.body);
+          return;
+        }
+        let addressedWin = null;
+        if (header.value !== null) {
+          const win = ctx.windowRegistry.get(header.value);
+          ctx.releaseUnreferenced();
+          if (!win) {
+            sendJson(res, 404, WINDOW_NOT_FOUND);
+            return;
+          }
+          addressedWin = win;
+        }
         const body = (await readJsonBody(req)) as Record<string, unknown>;
         const actor = body.actor;
-        if (actor !== "ui" && actor !== "test") {
+        if (
+          actor !== "ui" &&
+          actor !== "test" &&
+          actor !== "embedded-agent" &&
+          actor !== "mcp"
+        ) {
           sendJson(res, 400, {
             error: {
               code: "invalid-input",
-              message: "actor must be ui or test",
+              message: "actor must be ui, test, embedded-agent, or mcp",
               details: { actor },
             },
           });
           return;
         }
-        const dispatched = await dispatchAction(
-          ctx,
-          name,
-          actor,
-          body.params === undefined ? {} : body.params,
-        );
-        const result = dispatched.result;
-        if ("error" in result) {
-          const code = (result.error as { code: string }).code;
-          const status =
-            code === "invalid-input"
-              ? 400
-              : code === "item-not-found"
-                ? 404
-                : code === "history-unavailable"
-                  ? 400
-                  : code === "unknown-action"
-                    ? 404
-                    : 400;
-          sendJson(res, status, result);
+        if (addressedWin && actor === "ui" && name !== "refresh") {
+          ctx.windowRegistry.markOwnerUse(addressedWin.windowId);
+        }
+        if (name === "refresh" || name === "set_live_mode") {
+          if (!addressedWin) {
+            sendJson(res, 400, { error: { code: "invalid-input", message: "Invalid window request" } });
+            return;
+          }
+          const params = body.params === undefined ? {} : body.params;
+          if (!params || typeof params !== "object" || Array.isArray(params)) {
+            sendJson(res, 400, { error: { code: "invalid-input", message: `Invalid ${name} params` } });
+            return;
+          }
+          const values = params as Record<string, unknown>;
+          if (name === "set_live_mode") {
+            if (Object.keys(values).length !== 1 || typeof values.liveMode !== "boolean") {
+              sendJson(res, 400, { error: { code: "invalid-input", message: "Invalid set_live_mode params" } });
+              return;
+            }
+            addressedWin.navigation.liveMode = values.liveMode;
+            addressedWin.navigation.version += 1;
+            addressedWin.navigation.lastActor = actor;
+            addressedWin.navigation.updatedAt = new Date().toISOString();
+            const envelope = addressedSnapshotEnvelope(addressedWin);
+            const clients = ensureWindowSseSet(ctx, addressedWin.windowId);
+            const message = `event: state_changed\ndata: ${JSON.stringify(envelope)}\n\n`;
+            for (const send of clients) send(message);
+            sendJson(res, 200, { liveMode: values.liveMode, stateVersion: addressedWin.navigation.version });
+            return;
+          }
+          if (Object.keys(values).some((key) => key !== "automatic") || (values.automatic !== undefined && typeof values.automatic !== "boolean")) {
+            sendJson(res, 400, { error: { code: "invalid-input", message: "Invalid refresh params" } });
+            return;
+          }
+          const automatic = values.automatic === true;
+          if (automatic && !addressedWin.navigation.liveMode) {
+            sendJson(res, 400, { error: { code: "invalid-input", message: "Automatic refresh requires live mode" } });
+            return;
+          }
+          if (!automatic && actor === "ui") ctx.windowRegistry.markOwnerUse(addressedWin.windowId);
+          const result = await ctx.runRefresh(addressedWin, automatic);
+          if (!result.ok) {
+            sendJson(res, 503, { error: { code: result.code, message: "Refresh failed" } });
+            return;
+          }
+          sendJson(res, 200, result.envelope);
           return;
         }
-        sendJson(res, 200, result);
-        flushActionBroadcast(dispatched.emitBroadcast);
+        const dispatched = addressedWin
+          ? await dispatchAddressedAction(
+              ctx,
+              addressedWin,
+              name,
+              actor,
+              body.params === undefined ? {} : body.params,
+            )
+          : await dispatchAction(
+              ctx,
+              name,
+              actor,
+              body.params === undefined ? {} : body.params,
+            );
+        sendActionResult(res, dispatched);
+        return;
+      }
+
+      if (pathname === "/api/timeline" && req.method === "GET") {
+        const header = readPanelWindowHeader(req);
+        if (!header.ok) {
+          sendJson(res, 400, header.body);
+          return;
+        }
+        if (header.value === null) {
+          sendJson(res, 400, WINDOW_INVALID);
+          return;
+        }
+        const win = ctx.windowRegistry.get(header.value);
+        ctx.releaseUnreferenced();
+        if (!win) {
+          sendJson(res, 404, WINDOW_NOT_FOUND);
+          return;
+        }
+        sendJson(res, 200, passiveTimelineEnvelope(win));
         return;
       }
 
       if (pathname === "/api/events" && req.method === "GET") {
+        const windowQuery = readSseWindowQuery(url);
+        if (!windowQuery.ok) {
+          sendJson(res, 400, windowQuery.body);
+          return;
+        }
+        if (windowQuery.value === null) {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          });
+          const snap = legacySnapshotEnvelope(ctx);
+          res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
+          const send = (chunk: string) => {
+            try {
+              res.write(chunk);
+            } catch {
+              ctx.sseClients.delete(send);
+            }
+          };
+          ctx.sseClients.add(send);
+          req.on("close", () => ctx.sseClients.delete(send));
+          return;
+        }
+        const win = ctx.windowRegistry.get(windowQuery.value);
+        ctx.releaseUnreferenced();
+        if (!win) {
+          sendJson(res, 404, WINDOW_NOT_FOUND);
+          return;
+        }
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
         });
-        const snap = snapshotEnvelope(ctx);
+        const snap = addressedSnapshotEnvelope(win);
         res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
+        const clients = ensureWindowSseSet(ctx, win.windowId);
         const send = (chunk: string) => {
           try {
             res.write(chunk);
           } catch {
-            ctx.sseClients.delete(send);
+            clients.delete(send);
           }
         };
-        ctx.sseClients.add(send);
-        req.on("close", () => ctx.sseClients.delete(send));
+        clients.add(send);
+        ctx.writePendingSse(win, send);
+        req.on("close", () => clients.delete(send));
         return;
       }
 
       if (pathname === "/api/agui" && req.method === "POST") {
+        const header = readPanelWindowHeader(req);
+        if (!header.ok) {
+          sendJson(res, 400, header.body);
+          return;
+        }
+        if (header.value === null) {
+          sendJson(res, 400, WINDOW_INVALID);
+          return;
+        }
+        const aguiWin = ctx.windowRegistry.get(header.value);
+        ctx.releaseUnreferenced();
+        if (!aguiWin) {
+          sendJson(res, 404, WINDOW_NOT_FOUND);
+          return;
+        }
+        ctx.windowRegistry.markOwnerUse(header.value);
         const body = await readJsonBody(req);
-        await handleAgui(ctx, req, res, body);
+        await handleAgui(ctx, aguiWin, req, res, body);
+        return;
+      }
+
+      if (
+        handleGraphHttp(
+          req,
+          res,
+          ctx,
+          pathname,
+          req.method ?? "GET",
+        )
+      ) {
+        return;
+      }
+
+      if (
+        handleRequestHttp(
+          req,
+          res,
+          ctx,
+          pathname,
+          req.method ?? "GET",
+        )
+      ) {
         return;
       }
 

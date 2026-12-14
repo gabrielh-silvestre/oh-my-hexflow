@@ -1,10 +1,17 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import type { AppContext } from "./app-context.ts";
-import { dispatchAction, flushActionBroadcast } from "./dispatcher.ts";
-import { CATALOG_TOOLS } from "./mcp-tools.ts";
-import { snapshotEnvelope } from "./app-context.ts";
+import {
+  addressedSnapshotEnvelope,
+  dispatchWindowAction,
+  windowRuntime,
+} from "./app-context.ts";
+import { flushActionBroadcast } from "./dispatcher.ts";
+import { embeddedAgentToolCatalog } from "./embedded-agent-tools.ts";
+import type { PanelWindow } from "./window-registry.ts";
 import { buildEmbeddedAgentSystemPrompt } from "./embedded-agent-prompt.ts";
+import fs from "node:fs";
+import { validateLlmScript } from "./llm-script.ts";
 
 export type AguiEmit = (event: Record<string, unknown>) => void;
 
@@ -41,7 +48,9 @@ export function toAnthropicMessages(
   return merged;
 }
 
-const catalogNames = new Set<string>(CATALOG_TOOLS.map((t) => t.name));
+const catalogNames = new Set<string>(
+  embeddedAgentToolCatalog().map((t) => t.name),
+);
 const MAX_TOOL_ROUNDS = 8;
 
 type AguiRequest = {
@@ -51,7 +60,7 @@ type AguiRequest = {
 };
 
 function anthropicTools(): Anthropic.Messages.Tool[] {
-  return CATALOG_TOOLS.map((t) => ({
+  return embeddedAgentToolCatalog().map((t) => ({
     name: t.name,
     description: t.description,
     input_schema: {
@@ -62,7 +71,7 @@ function anthropicTools(): Anthropic.Messages.Tool[] {
 }
 
 function openaiTools(): OpenAI.Chat.Completions.ChatCompletionTool[] {
-  return CATALOG_TOOLS.map((t) => ({
+  return embeddedAgentToolCatalog().map((t) => ({
     type: "function" as const,
     function: {
       name: t.name,
@@ -81,6 +90,7 @@ function emitTextMessage(emit: AguiEmit, round: number, text: string): void {
 
 async function executeToolCall(
   ctx: AppContext,
+  win: PanelWindow,
   emit: AguiEmit,
   toolCallId: string,
   name: string,
@@ -96,20 +106,35 @@ async function executeToolCall(
     toolCallId,
     delta: JSON.stringify(args),
   });
-  const actionResult = await dispatchTool(ctx, name, args);
+  const actionResult = await dispatchTool(ctx, win, name, args);
   emit({ type: "TOOL_CALL_END", toolCallId });
+  if ("error" in actionResult) {
+    emit({
+      type: "TOOL_CALL_RESULT",
+      toolCallId,
+      messageId: `tool-result-${toolCallId}`,
+      content: JSON.stringify(actionResult),
+    });
+  }
   return actionResult;
 }
 
 async function dispatchTool(
   ctx: AppContext,
+  win: PanelWindow,
   name: string,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   if (!catalogNames.has(name)) {
     throw new Error(`Tool outside catalog: ${name}`);
   }
-  const dispatched = await dispatchAction(ctx, name, "embedded-agent", args);
+  const dispatched = await dispatchWindowAction(
+    ctx,
+    win,
+    name,
+    "embedded-agent",
+    args,
+  );
   const result = dispatched.result as Record<string, unknown>;
   if (!("error" in result)) {
     flushActionBroadcast(dispatched.emitBroadcast);
@@ -119,12 +144,13 @@ async function dispatchTool(
 
 export async function runAnthropicAgent(
   ctx: AppContext,
+  win: PanelWindow,
   body: AguiRequest,
   model: string,
   emit: AguiEmit,
 ): Promise<number> {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const system = buildEmbeddedAgentSystemPrompt(ctx);
+  const system = buildEmbeddedAgentSystemPrompt(windowRuntime(ctx, win));
   const converted = toAnthropicMessages(body.messages ?? []);
   if (converted.length === 0) {
     emit({
@@ -171,6 +197,7 @@ export async function runAnthropicAgent(
       const args = (block.input as Record<string, unknown>) ?? {};
       const actionResult = await executeToolCall(
         ctx,
+        win,
         emit,
         block.id,
         block.name,
@@ -186,18 +213,178 @@ export async function runAnthropicAgent(
     messages.push({ role: "user", content: toolResults });
   }
 
-  emit({ type: "STATE_SNAPSHOT", snapshot: snapshotEnvelope(ctx) });
+  emit({
+    type: "STATE_SNAPSHOT",
+    snapshot: addressedSnapshotEnvelope(win),
+  });
   return toolCount;
+}
+
+export function summaryLlmModel(): string {
+  return (
+    process.env.PANEL_SUMMARY_MODEL?.trim() ||
+    process.env.PANEL_LLM_MODEL?.trim() ||
+    "claude-haiku-5-5"
+  );
+}
+
+export function runLlmModel(): string {
+  return process.env.PANEL_RUN_MODEL?.trim() || "claude-sonnet-4-5";
+}
+
+export async function generateItemSummaryText(
+  sourceText: string,
+  itemLabel: string,
+): Promise<string> {
+  const model = summaryLlmModel();
+  const provider = process.env.PANEL_LLM_PROVIDER ?? "anthropic";
+  const prompt = [
+    "Resuma e traduza para pt-BR o texto de configuração abaixo.",
+    "Use linguagem clara para o dono do projeto; não invente regras novas.",
+    `Item: ${itemLabel}`,
+    "",
+    sourceText,
+  ].join("\n");
+
+  if (provider === "scripted") {
+    const scriptPath = process.env.PANEL_LLM_SCRIPT;
+    if (!scriptPath || !fs.existsSync(scriptPath)) {
+      throw new Error("Invalid or missing PANEL_LLM_SCRIPT");
+    }
+    const parsed = JSON.parse(fs.readFileSync(scriptPath, "utf8")) as unknown;
+    const validated = validateLlmScript(parsed);
+    if (!validated.ok) {
+      throw new Error(validated.message);
+    }
+    return validated.script.text.trim();
+  }
+
+  if (provider === "openai") {
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    const completion = await client.chat.completions.create({
+      model,
+      messages: [{ role: "user", content: prompt }],
+    });
+    return completion.choices[0]?.message?.content?.trim() ?? "";
+  }
+
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const response = await client.messages.create({
+    model,
+    max_tokens: 1024,
+    messages: [{ role: "user", content: prompt }],
+  });
+  const block = response.content.find((b) => b.type === "text");
+  return block && block.type === "text" ? block.text.trim() : "";
+}
+
+function stripCodeFence(text: string): string {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n```$/);
+  return match ? match[1]!.trimEnd() : trimmed;
+}
+
+// Returns only the files the draft names; plain text belongs to the first target alone.
+function parseDraftedFilesResponse(
+  raw: string,
+  targets: Array<{ file: string; currentContent: string }>,
+): Record<string, string> {
+  const cleaned = stripCodeFence(raw);
+  try {
+    const parsed = JSON.parse(cleaned) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      const filesObj =
+        obj.files && typeof obj.files === "object" && !Array.isArray(obj.files)
+          ? (obj.files as Record<string, unknown>)
+          : obj;
+      const out: Record<string, string> = {};
+      for (const t of targets) {
+        if (typeof filesObj[t.file] === "string") {
+          out[t.file] = filesObj[t.file] as string;
+        }
+      }
+      if (Object.keys(out).length > 0) return out;
+    }
+  } catch {
+    /* Not JSON; the text is the first target's content */
+  }
+  const first = targets[0];
+  // Without a code fence the text is kept byte for byte, trailing newline included.
+  const content = cleaned === raw.trim() && !raw.trim().startsWith("```") ? raw : cleaned;
+  return first ? { [first.file]: content } : {};
+}
+
+export async function draftChangeRequestFiles(input: {
+  targetId: string;
+  prompt: string;
+  targets: Array<{ file: string; currentContent: string }>;
+}): Promise<Record<string, string>> {
+  const model = summaryLlmModel();
+  const provider = process.env.PANEL_LLM_PROVIDER ?? "anthropic";
+
+  if (provider === "scripted") {
+    const scriptPath = process.env.PANEL_LLM_SCRIPT;
+    if (!scriptPath || !fs.existsSync(scriptPath)) {
+      throw new Error("Invalid or missing PANEL_LLM_SCRIPT");
+    }
+    const parsed = JSON.parse(fs.readFileSync(scriptPath, "utf8")) as unknown;
+    const validated = validateLlmScript(parsed);
+    if (!validated.ok) {
+      throw new Error(validated.message);
+    }
+    return parseDraftedFilesResponse(validated.script.text, input.targets);
+  }
+
+  const targetSection = input.targets
+    .map((t) =>
+      t.currentContent
+        ? `File: ${t.file}\nCurrent content:\n${t.currentContent}`
+        : `File: ${t.file}\n(New file, currently absent)`,
+    )
+    .join("\n\n");
+
+  const llmPrompt = [
+    "Draft the full new content of each target configuration file below.",
+    input.targets.length > 1
+      ? "Return a JSON object mapping each file path to its full string content."
+      : "Return the full file content (or a JSON object mapping the file path to its content).",
+    `Target id: ${input.targetId}`,
+    `Owner request: ${input.prompt}`,
+    "",
+    targetSection,
+  ].join("\n");
+
+  if (provider === "openai") {
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    const completion = await client.chat.completions.create({
+      model,
+      messages: [{ role: "user", content: llmPrompt }],
+    });
+    const raw = completion.choices[0]?.message?.content?.trim() ?? "";
+    return parseDraftedFilesResponse(raw, input.targets);
+  }
+
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const response = await client.messages.create({
+    model,
+    max_tokens: 2048,
+    messages: [{ role: "user", content: llmPrompt }],
+  });
+  const block = response.content.find((b) => b.type === "text");
+  const raw = block && block.type === "text" ? block.text.trim() : "";
+  return parseDraftedFilesResponse(raw, input.targets);
 }
 
 export async function runOpenaiAgent(
   ctx: AppContext,
+  win: PanelWindow,
   body: AguiRequest,
   model: string,
   emit: AguiEmit,
 ): Promise<number> {
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  const system = buildEmbeddedAgentSystemPrompt(ctx);
+  const system = buildEmbeddedAgentSystemPrompt(windowRuntime(ctx, win));
   const history = (body.messages ?? []).filter((m) => m.role !== "system");
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: system },
@@ -238,6 +425,7 @@ export async function runOpenaiAgent(
       >;
       const actionResult = await executeToolCall(
         ctx,
+        win,
         emit,
         tc.id,
         tc.function.name,
@@ -252,6 +440,9 @@ export async function runOpenaiAgent(
     }
   }
 
-  emit({ type: "STATE_SNAPSHOT", snapshot: snapshotEnvelope(ctx) });
+  emit({
+    type: "STATE_SNAPSHOT",
+    snapshot: addressedSnapshotEnvelope(win),
+  });
   return toolCount;
 }

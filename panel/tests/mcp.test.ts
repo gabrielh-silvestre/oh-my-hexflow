@@ -1,14 +1,16 @@
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, afterEach, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
 import type { Envelope } from "./helpers/actions.ts";
 import {
   MCP_PROTOCOL_VERSION,
   callTool,
   getHealth,
+  getState,
   isolatedEnv,
   mcpCall,
   openEvents,
   panelArgs,
+  postAction,
   request,
   startPanel,
   toolResult,
@@ -99,7 +101,8 @@ describe("MCP Streamable HTTP and Origin/Host guard", () => {
   });
 
   it("should broadcast state_changed over SSE when a tool is called", async () => {
-    const events = openEvents(port);
+    const boot = (await getState(port, { bootstrap: true })).json() as { windowId: string };
+    const events = openEvents(port, undefined, { windowId: boot.windowId });
     try {
       const before = (JSON.parse((await events.nextNamed("snapshot")).data) as Envelope).state;
 
@@ -221,5 +224,95 @@ describe("MCP Streamable HTTP and Origin/Host guard", () => {
       expect([missing.status, other.status]).toEqual([415, 415]);
       expect(await versionOf(port)).toBe(before);
     });
+  });
+});
+
+describe("MCP window routing and no-window refusal", () => {
+  const fresh = useProfile("primary");
+  let server: PanelProcess | undefined;
+
+  afterEach(async () => {
+    await server?.kill();
+    server = undefined;
+  });
+
+  it("should return no-window before bootstrap, route to the most recent owner-used window, and leave legacy state unchanged", async () => {
+    const profile = fresh();
+    server = await startPanel({ args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), env: isolatedEnv() });
+    const port = server.port();
+
+    const legacyBefore = ((await getState(port)).json() as Envelope).state;
+
+    const init = await mcpCall(port, INITIALIZE);
+    const list = await mcpCall(port, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+    expect(init.status).toBe(200);
+    expect(list.status).toBe(200);
+
+    const noWindow = await callTool(port, "filter_items", { guidelineKind: "business" });
+    expect(noWindow.status).toBe(200);
+    expect(String(noWindow.headers["content-type"])).toMatch(/^application\/json/);
+    expect(noWindow.json()).toMatchObject({
+      jsonrpc: "2.0",
+      id: 2,
+      result: {
+        isError: true,
+        content: [{ type: "text", text: expect.any(String) }],
+      },
+    });
+    expect(JSON.parse(String(toolResult(noWindow).text))).toEqual({
+      error: { code: "no-window", message: "No active panel window" },
+    });
+    expect(((await getState(port)).json() as Envelope).state).toEqual(legacyBefore);
+
+    const first = (await getState(port, { bootstrap: true })).json() as { windowId: string };
+    const second = (await getState(port, { bootstrap: true })).json() as { windowId: string };
+    expect((await postAction(port, "open_item", { id: "checks.aligned-check" }, "ui", second.windowId)).status).toBe(200);
+    expect((await postAction(port, "open_item", { id: "checks.dirty-timeout" }, "ui", first.windowId)).status).toBe(200);
+
+    const secondStream = openEvents(port, undefined, { windowId: second.windowId });
+    try {
+      const secondBefore = (JSON.parse((await secondStream.nextNamed("snapshot")).data) as Envelope).state;
+
+      expect((await getState(port, { windowId: second.windowId })).status).toBe(200);
+      expect((await postAction(port, "filter_items", { search: "aligned" }, "test", second.windowId)).status).toBe(200);
+      const afterSynthetic = (JSON.parse((await secondStream.nextNamed("state_changed")).data) as Envelope).state;
+
+      const filtered = await callTool(port, "filter_items", { guidelineKind: "business" });
+      expect(filtered.status).toBe(200);
+      expect(toolResult(filtered).isError).toBe(false);
+      expect(await secondStream.idle(200)).toBeUndefined();
+
+      const overridden = await callTool(port, "open_item", { id: "guidelines.arch-rule" }, { "x-panel-window": second.windowId });
+      expect(overridden.status).toBe(200);
+      expect(toolResult(overridden).isError).toBe(false);
+      expect(await secondStream.idle(200)).toBeUndefined();
+      expect(((await getState(port, { windowId: second.windowId })).json() as Envelope).state).toEqual(afterSynthetic);
+      expect(secondBefore.selectedId).toBe("checks.aligned-check");
+
+      const firstStream = openEvents(port, undefined, { windowId: first.windowId });
+      try {
+        const reconnected = (JSON.parse((await firstStream.nextNamed("snapshot")).data) as Envelope).state;
+        expect(reconnected).toMatchObject({
+          lastActor: "mcp",
+          selectedId: "guidelines.arch-rule",
+          filter: { guidelineKind: "business" },
+        });
+      } finally {
+        firstStream.close();
+      }
+
+      const legacyAfter = ((await getState(port)).json() as Envelope).state;
+      expect({
+        version: legacyAfter.version,
+        filter: legacyAfter.filter,
+        selectedId: legacyAfter.selectedId,
+      }).toEqual({
+        version: legacyBefore.version,
+        filter: legacyBefore.filter,
+        selectedId: legacyBefore.selectedId,
+      });
+    } finally {
+      secondStream.close();
+    }
   });
 });

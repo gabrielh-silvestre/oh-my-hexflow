@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { toAnthropicMessages } from "../src/server/llm-providers.ts";
 import {
+  getState,
   isolatedEnv,
   panelArgs,
   postAgui,
@@ -96,11 +97,16 @@ describe("Empty-message refusal for Anthropic requests", () => {
       }),
     });
 
+    const win = ((await getState(server.port(), { bootstrap: true })).json() as { windowId: string }).windowId;
     const events = typed(
-      await postAgui(server.port(), [
-        { role: "user", content: "   " },
-        { role: "assistant", content: "" },
-      ]),
+      await postAgui(
+        server.port(),
+        [
+          { role: "user", content: "   " },
+          { role: "assistant", content: "" },
+        ],
+        win,
+      ),
     );
 
     expect(events[0]).toMatchObject({ type: "RUN_STARTED" });

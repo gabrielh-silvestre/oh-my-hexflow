@@ -260,6 +260,36 @@ export async function listAllPages(
   return { ok: true, data: nodes };
 }
 
+export async function renderJson(
+  projectRoot: string,
+  copyPath: string,
+): Promise<OmhlSuccess | OmhlFailure> {
+  const rendered = await runOmhlJson([
+    "render",
+    "--format",
+    "json",
+    "--project-dir",
+    projectRoot,
+    "--db",
+    copyPath,
+  ]);
+  if (!rendered.ok) return rendered;
+  if (!validateRenderJson(rendered.data)) {
+    return {
+      ok: false,
+      refusalCode: "cli-invalid-output",
+      message: "Malformed omhl render report",
+    };
+  }
+  return rendered;
+}
+
+function validateRenderJson(data: unknown): data is { text: string; omitted?: number } {
+  if (!data || typeof data !== "object") return false;
+  const row = data as Record<string, unknown>;
+  return typeof row.text === "string";
+}
+
 export async function loadDryRun(
   projectRoot: string,
   copyPath: string,

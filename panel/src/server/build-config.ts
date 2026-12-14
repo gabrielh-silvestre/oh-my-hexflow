@@ -7,10 +7,15 @@ import {
 import {
   readActiveDbNodes,
   attachAfterToDbValues,
+  readTenantMaxSeq,
 } from "./db-read.ts";
 import type { SqliteContext } from "./sqlite.ts";
+import { closeSqlite, openReadOnlyCopy } from "./sqlite.ts";
 import { loadDryRun, listAllPages } from "./omhl-cli.ts";
 import { createDisposableCopy, cleanupCopy } from "./db-copy.ts";
+import type { ServerSnapshot } from "./snapshot.ts";
+import { buildGraphProjection, emptyGraphProjection } from "./graph.ts";
+import { buildCitationIndex } from "./citations.ts";
 import {
   classifyExtension,
   invalidPathsFromIssues,
@@ -21,10 +26,41 @@ import type { OmhlFailure } from "./omhl-cli.ts";
 import { guidelineDataWithDefaults } from "./guideline-defaults.ts";
 import { computeCounts } from "./filter.ts";
 
-export type RefreshResult = {
-  config: PanelConfig;
-  dbStatus: DbStatus;
-};
+function diagnosticExtensionItems(
+  fileChecks: ReturnType<typeof scanChecks>,
+  fileGuidelines: ReturnType<typeof scanGuidelines>,
+  refusalCode: string,
+  message: string,
+): Item[] {
+  const items: Item[] = [];
+  for (const [id, f] of fileChecks) {
+    items.push({
+      id,
+      type: "check",
+      origin: "file",
+      alignment: "provenance-unavailable",
+      historyAvailable: true,
+      fileValue: f.fileValue,
+      dbValue: null,
+      fileError: f.fileError,
+      provenanceUnavailable: { refusalCode, message, issues: [] },
+    });
+  }
+  for (const [id, f] of fileGuidelines) {
+    items.push({
+      id,
+      type: "guideline",
+      origin: "file",
+      alignment: "provenance-unavailable",
+      historyAvailable: true,
+      fileValue: guidelineFileValueWithDefaults(f.fileValue),
+      dbValue: null,
+      fileError: f.fileError,
+      provenanceUnavailable: { refusalCode, message, issues: [] },
+    });
+  }
+  return items;
+}
 
 function provenanceFromFailure(f: OmhlFailure): ProvenanceBlock {
   if (f.ok === false && "global" in f && f.global) {
@@ -80,14 +116,14 @@ function mergeGuidelineDbAxes(
   return { ...fileValue, data };
 }
 
-export async function refreshConfig(
+export async function buildStartupSnapshot(
   projectRoot: string,
   effectiveDbPath: string,
   omhlDataRoot: string,
   tenant: string,
   sqliteCtx: SqliteContext | null,
   precheckStatus: DbStatus,
-): Promise<RefreshResult> {
+): Promise<ServerSnapshot> {
   const fileChecks = scanChecks(projectRoot);
   const fileGuidelines = scanGuidelines(projectRoot);
   const { workflowStatus, nativeIds, workflowFileValue } = loadWorkflow(projectRoot);
@@ -118,40 +154,14 @@ export async function refreshConfig(
   }
 
   if (precheckStatus !== "ok" || !sqliteCtx) {
-    for (const [id, f] of fileChecks) {
-      items.push({
-        id,
-        type: "check",
-        origin: "file",
-        alignment: "provenance-unavailable",
-        historyAvailable: true,
-        fileValue: f.fileValue,
-        dbValue: null,
-        fileError: f.fileError,
-        provenanceUnavailable: {
-          refusalCode: precheckStatus,
-          message: precheckStatus,
-          issues: [],
-        },
-      });
-    }
-    for (const [id, f] of fileGuidelines) {
-      items.push({
-        id,
-        type: "guideline",
-        origin: "file",
-        alignment: "provenance-unavailable",
-        historyAvailable: true,
-        fileValue: guidelineFileValueWithDefaults(f.fileValue),
-        dbValue: null,
-        fileError: f.fileError,
-        provenanceUnavailable: {
-          refusalCode: precheckStatus,
-          message: precheckStatus,
-          issues: [],
-        },
-      });
-    }
+    items.push(
+      ...diagnosticExtensionItems(
+        fileChecks,
+        fileGuidelines,
+        precheckStatus,
+        precheckStatus,
+      ),
+    );
     const refusalMessage =
       precheckStatus === "ok" ? "" : String(precheckStatus);
     return {
@@ -167,18 +177,12 @@ export async function refreshConfig(
                 issues: [],
               },
       },
-      dbStatus: precheckStatus,
+      shownSeq: null,
+      retainedCopy: null,
+      graphProjection: emptyGraphProjection(),
+      citationIndex: { edges: [], cacheKey: null },
     };
   }
-
-  const dbNodes = readActiveDbNodes(sqliteCtx);
-  attachAfterToDbValues(sqliteCtx, dbNodes);
-
-  let dry: DryRun | null = null;
-  let prov: ProvenanceBlock | null = null;
-  let invalidPaths = new Set<string>();
-  let listChecks: unknown[] = [];
-  let listGuidelines: unknown[] = [];
 
   const copy = createDisposableCopy(
     sqliteCtx,
@@ -187,35 +191,88 @@ export async function refreshConfig(
     omhlDataRoot,
   );
 
-  try {
-    if (!copy.ok) {
-      prov = {
-        refusalCode: "db-copy-failed",
-        message: copy.message,
-        issues: [],
-      };
-    } else {
-      const lc = await listAllPages("check", projectRoot, copy.copyPath);
-      const lg = await listAllPages("guideline", projectRoot, copy.copyPath);
-      const dr = await loadDryRun(projectRoot, copy.copyPath);
+  let dry: DryRun | null = null;
+  let prov: ProvenanceBlock | null = null;
+  let invalidPaths = new Set<string>();
+  let listChecks: unknown[] = [];
+  let listGuidelines: unknown[] = [];
+  let copyCtx: SqliteContext | null = null;
+  let shownSeq: number | null = null;
+  let retainedCopy: ServerSnapshot["retainedCopy"] = null;
 
-      if (!lc.ok) {
-        prov = provenanceFromFailure(lc);
-      } else if (!lg.ok) {
-        prov = provenanceFromFailure(lg);
-      } else if (!dr.ok) {
-        prov = provenanceFromFailure(dr);
-        invalidPaths = invalidPathsFromIssues(prov.issues);
-      } else {
-        listChecks = lc.data as unknown[];
-        listGuidelines = lg.data as unknown[];
-        dry = dr.data as DryRun;
-      }
-    }
-  } finally {
-    if (copy.ok) {
-      cleanupCopy(copy.tmpDir, copy.copyPath);
-    }
+  if (!copy.ok) {
+    prov = {
+      refusalCode: "db-copy-failed",
+      message: copy.message,
+      issues: [],
+    };
+    items.push(
+      ...diagnosticExtensionItems(
+        fileChecks,
+        fileGuidelines,
+        "db-copy-failed",
+        copy.message,
+      ),
+    );
+    return {
+      config: {
+        items,
+        counts: computeCounts(items),
+        globalRefusal: {
+          refusalCode: "db-copy-failed",
+          message: copy.message,
+          issues: [],
+        },
+      },
+      shownSeq: null,
+      retainedCopy: null,
+      graphProjection: emptyGraphProjection(),
+      citationIndex: { edges: [], cacheKey: null },
+    };
+  }
+
+  retainedCopy = { tmpDir: copy.tmpDir, copyPath: copy.copyPath };
+  try {
+    copyCtx = openReadOnlyCopy(copy.copyPath, tenant);
+  } catch (error) {
+    cleanupCopy(copy.tmpDir, copy.copyPath);
+    retainedCopy = null;
+    return {
+      config: {
+        items,
+        counts: computeCounts(items),
+        globalRefusal: {
+          refusalCode: "db-copy-failed",
+          message: String(error),
+          issues: [],
+        },
+      },
+      shownSeq: null,
+      retainedCopy: null,
+      graphProjection: emptyGraphProjection(),
+      citationIndex: { edges: [], cacheKey: null },
+    };
+  }
+  shownSeq = readTenantMaxSeq(copyCtx);
+
+  const dbNodes = readActiveDbNodes(copyCtx);
+  attachAfterToDbValues(copyCtx, dbNodes);
+
+  const lc = await listAllPages("check", projectRoot, copy.copyPath);
+  const lg = await listAllPages("guideline", projectRoot, copy.copyPath);
+  const dr = await loadDryRun(projectRoot, copy.copyPath);
+
+  if (!lc.ok) {
+    prov = provenanceFromFailure(lc);
+  } else if (!lg.ok) {
+    prov = provenanceFromFailure(lg);
+  } else if (!dr.ok) {
+    prov = provenanceFromFailure(dr);
+    invalidPaths = invalidPathsFromIssues(prov.issues);
+  } else {
+    listChecks = lc.data as unknown[];
+    listGuidelines = lg.data as unknown[];
+    dry = dr.data as DryRun;
   }
 
   const listCheckMap = new Map<string, unknown>();
@@ -283,6 +340,28 @@ export async function refreshConfig(
   }
 
   items.sort((a, b) => a.id.localeCompare(b.id));
+
+  const graphProjection = buildGraphProjection(copyCtx, items, shownSeq);
+  const structural = new Set<string>();
+  for (const e of graphProjection.edges) {
+    if (e.kind === "field" || (e.kind === "relation" && !e.retired)) {
+      structural.add(`${e.from}\0${e.to}`);
+      structural.add(`${e.to}\0${e.from}`);
+    }
+  }
+  const configIds = items
+    .filter(
+      (i) =>
+        i.type === "guideline" ||
+        i.type === "check" ||
+        i.type === "native",
+    )
+    .map((i) => i.id);
+  const citationIndex = buildCitationIndex(copyCtx, configIds, structural);
+
+  closeSqlite(copyCtx);
+  copyCtx = null;
+
   return {
     config: {
       items,
@@ -295,6 +374,9 @@ export async function refreshConfig(
           }
         : undefined,
     },
-    dbStatus: "ok",
+    shownSeq,
+    retainedCopy,
+    graphProjection,
+    citationIndex,
   };
 }

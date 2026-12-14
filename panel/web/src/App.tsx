@@ -1,8 +1,10 @@
+import type { ConfigItem } from "./state/types-requests.ts";
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -20,19 +22,42 @@ import type {
   TimelineEntry,
 } from "./state/types.ts";
 import { DEFAULT_FILTER } from "./state/types.ts";
-import { connectEvents, fetchHealth, fetchState, postAction } from "./api.ts";
+import {
+  bootstrapBrowserWindow,
+  connectEvents,
+  envelopeFromAddressed,
+  fetchHealth,
+  fetchPassiveTimeline,
+  getPanelWindowId,
+  panelHeaders,
+  postAction,
+  postRefreshRequest,
+  postSetLiveMode,
+  readLiveRefreshWatermark,
+  setPanelWindowRebindHandler,
+  startWindowBroadcastListener,
+  writeLiveRefreshWatermark,
+  type AddressedEnvelope,
+  type PendingEventPayload,
+} from "./api.ts";
 import {
   actorLabel,
   alignmentLabel,
+  blockingLabel,
   dbStatusBanner,
   detailTypeLabel,
   eventLaneTitle,
   eventOptionLabel,
+  filterAlignmentLabel,
   filterAlignmentOptionLabel,
+  filterGuidelineKindLabel,
   filterGuidelineKindOptionLabel,
+  filterOriginLabel,
   filterOriginOptionLabel,
+  filterTypeLabel,
   filterTypeSegmentLabel,
   guidelineKindLabel,
+  originDetailLabel,
   originLabel,
   timelineDiffOpLabel,
   timelineEnumLabel,
@@ -45,6 +70,13 @@ import {
   orderedEvents,
 } from "./eventsLayout.ts";
 import { valueDiffRows } from "./valueDiff.ts";
+import { GraphView } from "./components/GraphView.tsx";
+import {
+  ChangeRequestPanel,
+  type RetroIntent,
+} from "./components/ChangeRequestPanel.tsx";
+import type { RetroSuggestion } from "./state/types-graph.ts";
+import { refreshChangeRequestQueue } from "./requestsApi.ts";
 
 const initialStore: ClientStoreState = {
   lastSeenVersion: 0,
@@ -111,6 +143,18 @@ function agentToolNoteText(toolCallName: string, id?: string): string {
       return id
         ? `Abriu a linha do tempo de ${id}`
         : "Abriu a linha do tempo";
+    case "select_node":
+      return id ? `Selecionou ${id} no grafo` : "Selecionou um nó no grafo";
+    case "open_trail":
+      return id ? `Abriu o rastro de ${id}` : "Abriu um rastro";
+    case "open_revisions":
+      return id ? `Abriu revisões de ${id}` : "Abriu revisões";
+    case "zoom_back":
+      return "Voltou um nível no grafo";
+    case "filter_graph":
+      return "Filtrou o grafo";
+    case "highlight_nodes":
+      return "Destacou nós no grafo";
     default:
       return "Usou uma ferramenta";
   }
@@ -179,29 +223,131 @@ function filtersMatchDefault(filter: PanelFilter): boolean {
   );
 }
 
+function filterOnlyMisalignedView(filter: PanelFilter): boolean {
+  return (
+    filter.alignment === "misaligned" &&
+    filter.type === DEFAULT_FILTER.type &&
+    filter.origin === DEFAULT_FILTER.origin &&
+    filter.search === DEFAULT_FILTER.search &&
+    !filter.blockingOnly &&
+    filter.event === DEFAULT_FILTER.event &&
+    filter.guidelineKind === DEFAULT_FILTER.guidelineKind
+  );
+}
+
+function emptyFilterExplanation(filter: PanelFilter): string {
+  if (filtersMatchDefault(filter)) {
+    return "Nenhum item neste tenant.";
+  }
+  const parts: string[] = [];
+  if (filter.search.trim()) {
+    parts.push(`busca «${filter.search.trim()}»`);
+  }
+  if (filter.type !== DEFAULT_FILTER.type) {
+    parts.push(`tipo ${filterTypeLabel(filter.type)}`);
+  }
+  if (filter.origin !== DEFAULT_FILTER.origin) {
+    parts.push(`origem ${filterOriginLabel(filter.origin)}`);
+  }
+  if (filter.alignment !== DEFAULT_FILTER.alignment) {
+    parts.push(`alinhamento ${filterAlignmentLabel(filter.alignment)}`);
+  }
+  if (filter.blockingOnly) {
+    parts.push("somente bloqueantes");
+  }
+  if (filter.event) {
+    parts.push(`evento ${eventOptionLabel(filter.event)}`);
+  }
+  if (filter.guidelineKind) {
+    parts.push(`diretriz ${filterGuidelineKindLabel(filter.guidelineKind)}`);
+  }
+  return `Nenhum item corresponde a: ${parts.join(", ")}.`;
+}
+
 function isMisaligned(item: Item): boolean {
   return item.alignment !== "aligned";
 }
 
+const ACTION_ALIGNMENTS = new Set<Item["alignment"]>([
+  "not-loaded",
+  "deleted-in-file",
+  "invalid-file",
+  "provenance-unavailable",
+]);
+
+function isDbOnlyGuideline(item: Item): boolean {
+  return (
+    item.type === "guideline" &&
+    (item.origin === "db-only" || item.alignment === "db-only")
+  );
+}
+
+function itemNeedsAction(item: Item): boolean {
+  if (isDbOnlyGuideline(item)) return false;
+  return ACTION_ALIGNMENTS.has(item.alignment);
+}
+
+function rowStatusBadge(item: Item): {
+  className: string;
+  label: string;
+} {
+  if (isDbOnlyGuideline(item)) {
+    return { className: "info", label: "só no banco" };
+  }
+  if (item.alignment === "aligned") {
+    return { className: "ok", label: "alinhado" };
+  }
+  const label = alignmentLabel(item.alignment);
+  if (item.alignment === "provenance-unavailable" || item.alignment === "invalid-file") {
+    return { className: "bad", label: label ?? item.alignment };
+  }
+  if (
+    item.alignment === "file-only" ||
+    item.alignment === "skipped-retired" ||
+    item.alignment === "db-only"
+  ) {
+    return {
+      className: "info",
+      label: label ?? alignmentLabel("db-only") ?? "—",
+    };
+  }
+  return { className: "warn", label: label ?? item.alignment };
+}
+
 function badgeClass(alignment: Item["alignment"]): string {
   if (alignment === "aligned") return "ok";
-  if (alignment === "db-only") return "violet";
-  if (
-    alignment === "file-only" ||
-    alignment === "skipped-retired"
-  )
-    return "plain";
+  if (alignment === "db-only") return "info";
+  if (alignment === "provenance-unavailable" || alignment === "invalid-file") {
+    return "bad";
+  }
+  if (alignment === "file-only" || alignment === "skipped-retired") {
+    return "info";
+  }
   return "warn";
 }
 
-function stripeStyle(alignment: Item["alignment"]): string {
-  const c = badgeClass(alignment);
-  if (c === "plain") return "var(--line-strong)";
-  if (c === "violet") return "var(--violet)";
-  return `var(--${c})`;
+function stripeStyle(selected: boolean): string {
+  return selected ? "var(--accent)" : "var(--line-strong)";
+}
+
+const WIDE_DETAIL_QUERY = "(min-width: 1101px)";
+
+function subscribeWideDetailLayout(onChange: () => void): () => void {
+  const mq = window.matchMedia(WIDE_DETAIL_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+function wideDetailLayoutSnapshot(): boolean {
+  return window.matchMedia(WIDE_DETAIL_QUERY).matches;
 }
 
 export function App() {
+  const wideDetailLayout = useSyncExternalStore(
+    subscribeWideDetailLayout,
+    wideDetailLayoutSnapshot,
+    () => true,
+  );
   const [store, setStore] = useState(initialStore);
   const [dbStatus, setDbStatus] = useState("ok");
   const [timeline, setTimeline] = useState<unknown>(null);
@@ -209,14 +355,24 @@ export function App() {
   const [agentInput, setAgentInput] = useState("");
   const [agentThinking, setAgentThinking] = useState(false);
   const [eventsView, setEventsView] = useState(false);
-  const [detailTab, setDetailTab] = useState<"values" | "summary">("values");
+  const [detailTab, setDetailTab] = useState<"values" | "summary">("summary");
   const [mobileSheet, setMobileSheet] = useState<"detail" | "agent" | null>(
     null,
   );
-  const [agentCollapsed, setAgentCollapsed] = useState(false);
+  const [agentCollapsed, setAgentCollapsed] = useState(true);
+  const [bootstrapping, setBootstrapping] = useState(true);
+  const [serverDown, setServerDown] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [retroIntent, setRetroIntent] = useState<RetroIntent>(null);
+  const [graphUiOpen, setGraphUiOpen] = useState(false);
+  const [graphFocusId, setGraphFocusId] = useState<string | null>(null);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
+  const mobileBootstrapRestoreRef = useRef(false);
+  const passiveTimelineInFlightRef = useRef<string | null>(null);
+  const stopBroadcastRef = useRef<(() => void) | null>(null);
+  const stopEventsRef = useRef<(() => void) | null>(null);
   const timelineShownVersionRef = useRef<{
     id: string;
     stateVersion: number;
@@ -232,6 +388,18 @@ export function App() {
   const streamingAssistantIndexRef = useRef<number | null>(null);
   const flushAgentPostRef = useRef<() => Promise<void>>(async () => {});
   const [uiTimelineOpen, setUiTimelineOpen] = useState(false);
+  const [windowWire, setWindowWire] = useState<{
+    windowId: string;
+    shownSeq: number | undefined;
+    liveMode: boolean;
+    refreshFailureCode: string | null;
+  } | null>(null);
+  const [pendingSample, setPendingSample] =
+    useState<PendingEventPayload | null>(null);
+  const refreshInFlightRef = useRef(false);
+  const liveWatermarkMemoryRef = useRef(new Map<string, number>());
+  const pendingSampleRef = useRef<PendingEventPayload | null>(null);
+  const windowWireRef = useRef(windowWire);
 
   const timelinePayloadFromResult = useCallback((r: unknown): unknown => {
     if (!r || typeof r !== "object" || "error" in (r as object)) return r;
@@ -298,6 +466,7 @@ export function App() {
   const apply = useCallback(
     (envelope: { state: PanelState; config: PanelConfig }) => {
       setStore((s) => applyEnvelope(s, envelope));
+      void refreshChangeRequestQueue();
     },
     [],
   );
@@ -310,43 +479,215 @@ export function App() {
     }
   }, []);
 
+  const syncWindowWire = useCallback((envelope: AddressedEnvelope) => {
+    const bound = getPanelWindowId();
+    if (bound !== envelope.windowId) return;
+    setWindowWire({
+      windowId: envelope.windowId,
+      shownSeq:
+        "shownSeq" in envelope && typeof envelope.shownSeq === "number"
+          ? envelope.shownSeq
+          : undefined,
+      liveMode: envelope.liveMode === true,
+      refreshFailureCode: envelope.refreshFailure?.code ?? null,
+    });
+  }, []);
+
+  const applyAddressed = useCallback(
+    (envelope: AddressedEnvelope) => {
+      syncWindowWire(envelope);
+      apply(envelopeFromAddressed(envelope));
+    },
+    [apply, syncWindowWire],
+  );
+
+  const liveRefreshWatermark = useCallback((windowId: string): number | null => {
+    const stored = readLiveRefreshWatermark(windowId);
+    if (stored !== null) return stored;
+    return liveWatermarkMemoryRef.current.get(windowId) ?? null;
+  }, []);
+
+  const saveLiveRefreshWatermark = useCallback((windowId: string, maxSeq: number) => {
+    writeLiveRefreshWatermark(windowId, maxSeq);
+    liveWatermarkMemoryRef.current.set(windowId, maxSeq);
+  }, []);
+
+  const maybeAutomaticRefresh = useCallback(
+    async (liveMode: boolean, pending: PendingEventPayload | null, windowId: string) => {
+      if (!liveMode || !pending || pending.windowId !== windowId) return;
+      if (pending.pendingRecords === null || pending.pendingRecords <= 0) return;
+      if (pending.maxSeq === null) return;
+      const watermark = liveRefreshWatermark(windowId);
+      if (watermark !== null && pending.maxSeq <= watermark) return;
+      if (refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
+      saveLiveRefreshWatermark(windowId, pending.maxSeq);
+      try {
+        const res = await postRefreshRequest(true);
+        if (
+          res.status === 200 &&
+          res.body &&
+          typeof res.body === "object" &&
+          "state" in (res.body as object)
+        ) {
+          applyAddressed(res.body as AddressedEnvelope);
+        }
+      } finally {
+        refreshInFlightRef.current = false;
+        const latest = pendingSampleRef.current;
+        const wire = windowWireRef.current;
+        if (latest && wire?.liveMode) {
+          void maybeAutomaticRefresh(wire.liveMode, latest, wire.windowId);
+        }
+      }
+    },
+    [applyAddressed, liveRefreshWatermark, saveLiveRefreshWatermark],
+  );
+
+  const handleWindowRebind = useCallback(
+    (envelope: AddressedEnvelope) => {
+      setStore((s) => resetClientVersion(s));
+      setTimeline(null);
+      timelinePairLoadedRef.current = null;
+      timelineShownVersionRef.current = null;
+      passiveTimelineInFlightRef.current = null;
+      setPendingSample(null);
+      pendingSampleRef.current = null;
+      aguiAbort.current?.abort();
+      aguiGeneration.current += 1;
+      applyAddressed(envelope);
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = startWindowBroadcastListener(
+        envelope.windowId,
+      );
+    },
+    [applyAddressed],
+  );
+
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
     let closed = false;
-    let disconnect: (() => void) | null = null;
+
+    setPanelWindowRebindHandler((envelope) => {
+      if (!closed) handleWindowRebind(envelope);
+    });
 
     const boot = async () => {
+      setBootstrapping(true);
+      setServerDown(false);
       setStore((s) => resetClientVersion(s));
+      setTimeline(null);
       aguiAbort.current?.abort();
       aguiGeneration.current += 1;
-      disconnect = connectEvents(
-        (env) => {
+      let envelope: AddressedEnvelope;
+      try {
+        envelope = await bootstrapBrowserWindow();
+      } catch {
+        if (!closed) {
+          setServerDown(true);
+          setBootstrapping(false);
+        }
+        return;
+      }
+      if (closed) return;
+      setBootstrapping(false);
+      applyAddressed(envelope);
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = startWindowBroadcastListener(
+        envelope.windowId,
+      );
+      stopEventsRef.current?.();
+      stopEventsRef.current = connectEvents({
+        onEnvelope: (env) => {
           if (!closed) apply(env);
         },
-        (status) => {
+        onAddressedEnvelope: (env) => {
+          if (!closed) syncWindowWire(env);
+        },
+        onPending: (payload) => {
+          if (closed) return;
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          pendingSampleRef.current = payload;
+          setPendingSample(payload);
+          const wire = windowWireRef.current;
+          if (wire && wire.windowId === bound && wire.liveMode) {
+            void maybeAutomaticRefresh(wire.liveMode, payload, bound);
+          }
+        },
+        onRefreshFailed: (payload) => {
+          if (closed) return;
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          setWindowWire((prev) =>
+            prev && prev.windowId === bound
+              ? { ...prev, refreshFailureCode: payload.refreshFailure.code }
+              : prev,
+          );
+        },
+        onDbStatus: (status) => {
           if (!closed) setDbStatus(status);
         },
-        async () => {
+        onReconnect: () => {
           if (!closed) {
             setStore((s) => resetClientVersion(s));
             aguiAbort.current?.abort();
             aguiGeneration.current += 1;
-            await refreshHealth();
+            void refreshHealth();
           }
         },
-      );
-      await fetchState();
-      if (!closed) await refreshHealth();
+        onWindowRebound: (env) => {
+          if (!closed) handleWindowRebind(env);
+        },
+        onServerUnreachable: () => {
+          if (!closed) setServerDown(true);
+        },
+        onServerReachable: () => {
+          if (!closed) setServerDown(false);
+        },
+      });
+      await refreshHealth();
     };
     void boot();
     return () => {
       closed = true;
-      disconnect?.();
+      setPanelWindowRebindHandler(null);
+      stopEventsRef.current?.();
+      stopEventsRef.current = null;
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = null;
     };
-  }, [apply, refreshHealth]);
+  }, [
+    apply,
+    applyAddressed,
+    handleWindowRebind,
+    maybeAutomaticRefresh,
+    refreshHealth,
+    syncWindowWire,
+  ]);
+
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
+  useEffect(() => {
+    windowWireRef.current = windowWire;
+  }, [windowWire]);
 
   const state = store.state;
   const config = store.config;
+
+  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
+  useEffect(() => {
+    if (!state?.selectedId) {
+      setMobileSheet((sheet) => (sheet === "detail" ? null : sheet));
+      return;
+    }
+    if (mobileBootstrapRestoreRef.current) return;
+    if (!window.matchMedia("(max-width: 760px)").matches) return;
+    mobileBootstrapRestoreRef.current = true;
+    setMobileSheet("detail");
+    if (state.activeView === "timeline") {
+      setUiTimelineOpen(true);
+    }
+  }, [state?.selectedId, state?.activeView]);
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
@@ -362,13 +703,19 @@ export function App() {
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
-    setDetailTab("values");
-  }, [state?.selectedId]);
+    setEventsView(false);
+  }, [state?.version]);
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
-    setEventsView(false);
-  }, [state?.version]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMobileSheet((sheet) => (sheet ? null : sheet));
+      setMobileFiltersOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const timelineViewActive =
     state?.activeView === "timeline" ||
@@ -391,16 +738,17 @@ export function App() {
       return;
     }
     const fetchKey = `timeline:${state.selectedId}@${state.version}`;
-    if (
-      state.activeTimeline &&
-      state.activeTimeline.id === state.selectedId
-    ) {
+    const activeForSelection =
+      state.activeTimeline?.id === state.selectedId
+        ? state.activeTimeline
+        : null;
+    if (activeForSelection?.data != null) {
       if (timelinePairLoadedRef.current !== fetchKey) {
         if (
           tryApplyTimeline(
             state.selectedId,
             state.version,
-            state.activeTimeline.data,
+            activeForSelection.data,
           )
         ) {
           timelinePairLoadedRef.current = fetchKey;
@@ -412,6 +760,25 @@ export function App() {
     if (item && !item.historyAvailable) {
       setTimeline({ historyUnavailable: true });
       timelinePairLoadedRef.current = fetchKey;
+      return;
+    }
+    if (
+      activeForSelection &&
+      activeForSelection.data == null &&
+      passiveTimelineInFlightRef.current !== fetchKey
+    ) {
+      passiveTimelineInFlightRef.current = fetchKey;
+      void fetchPassiveTimeline().then((res) => {
+        passiveTimelineInFlightRef.current = null;
+        if (!res) return;
+        if (selectedIdRef.current !== state.selectedId) return;
+        if (res.windowId !== getPanelWindowId()) return;
+        if (res.stateVersion !== state.version) return;
+        if (!res.timeline || res.timeline.id !== state.selectedId) return;
+        if (tryApplyTimeline(state.selectedId, res.stateVersion, res.timeline.data)) {
+          timelinePairLoadedRef.current = fetchKey;
+        }
+      });
     }
   }, [
     timelineViewActive,
@@ -502,7 +869,19 @@ export function App() {
         ev.type === "STATE_SNAPSHOT" &&
         ev.snapshot
       ) {
-        apply(ev.snapshot as { state: PanelState; config: PanelConfig });
+        const snap = ev.snapshot as AddressedEnvelope | {
+          state: PanelState;
+          config: PanelConfig;
+        };
+        if (
+          "windowId" in snap &&
+          typeof snap.windowId === "string" &&
+          snap.windowId === getPanelWindowId()
+        ) {
+          applyAddressed(snap as AddressedEnvelope);
+        } else if (!getPanelWindowId()) {
+          apply(snap as { state: PanelState; config: PanelConfig });
+        }
       }
       if (ev.type === "TOOL_CALL_START") {
         const toolCallId = String(ev.toolCallId ?? "");
@@ -550,7 +929,7 @@ export function App() {
         commitAgentMessages((m) => [...m, { kind: "error", text: errText }]);
       }
     },
-    [apply, commitAgentMessages, showAgentThinking],
+    [apply, applyAddressed, commitAgentMessages, showAgentThinking],
   );
 
   const flushAgentPost = useCallback(async () => {
@@ -574,7 +953,10 @@ export function App() {
     try {
       const res = await fetch("/api/agui", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...panelHeaders(),
+        },
         body: JSON.stringify({ messages }),
         signal: ac.signal,
       });
@@ -657,11 +1039,114 @@ export function App() {
     });
   }, [clearAgentDebounce, showAgentThinking]);
 
-  if (!state || !config) {
+  const runExplicitRefresh = useCallback(async () => {
+    const res = await postRefreshRequest(false);
+    if (
+      res.status === 200 &&
+      res.body &&
+      typeof res.body === "object" &&
+      "state" in (res.body as object)
+    ) {
+      applyAddressed(res.body as AddressedEnvelope);
+    }
+  }, [applyAddressed]);
+
+  const retryServerConnection = useCallback(async () => {
+    setServerDown(false);
+    setBootstrapping(true);
+    try {
+      const envelope = await bootstrapBrowserWindow();
+      applyAddressed(envelope);
+      stopBroadcastRef.current?.();
+      stopBroadcastRef.current = startWindowBroadcastListener(envelope.windowId);
+      stopEventsRef.current?.();
+      stopEventsRef.current = connectEvents({
+        onEnvelope: (env) => apply(env),
+        onAddressedEnvelope: (env) => syncWindowWire(env),
+        onPending: (payload) => {
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          pendingSampleRef.current = payload;
+          setPendingSample(payload);
+          const wire = windowWireRef.current;
+          if (wire && wire.windowId === bound && wire.liveMode) {
+            void maybeAutomaticRefresh(wire.liveMode, payload, bound);
+          }
+        },
+        onRefreshFailed: (payload) => {
+          const bound = getPanelWindowId();
+          if (!bound || payload.windowId !== bound) return;
+          setWindowWire((prev) =>
+            prev && prev.windowId === bound
+              ? { ...prev, refreshFailureCode: payload.refreshFailure.code }
+              : prev,
+          );
+        },
+        onDbStatus: (status) => setDbStatus(status),
+        onReconnect: () => {
+          setStore((s) => resetClientVersion(s));
+          aguiAbort.current?.abort();
+          aguiGeneration.current += 1;
+          void refreshHealth();
+        },
+        onWindowRebound: (env) => handleWindowRebind(env),
+        onServerUnreachable: () => setServerDown(true),
+        onServerReachable: () => setServerDown(false),
+      });
+      await refreshHealth();
+    } catch {
+      setServerDown(true);
+    } finally {
+      setBootstrapping(false);
+    }
+  }, [
+    apply,
+    applyAddressed,
+    handleWindowRebind,
+    maybeAutomaticRefresh,
+    refreshHealth,
+    syncWindowWire,
+  ]);
+
+  const onLiveSwitchToggle = useCallback(async () => {
+    const wire = windowWireRef.current;
+    const windowId = getPanelWindowId();
+    if (!wire || !windowId || wire.windowId !== windowId) return;
+    const next = !wire.liveMode;
+    const res = await postSetLiveMode(next);
+    if (res.status !== 200) return;
+    setWindowWire((prev) =>
+      prev && prev.windowId === windowId ? { ...prev, liveMode: next } : prev,
+    );
+    if (next) {
+      const pending = pendingSampleRef.current;
+      if (pending && pending.windowId === windowId) {
+        await maybeAutomaticRefresh(true, pending, windowId);
+      }
+    }
+  }, [maybeAutomaticRefresh]);
+
+  if (serverDown) {
     return (
-      <header data-testid="project-header" className="top">
-        Carregando…
-      </header>
+      <div className="screen-full" data-testid="server-down-screen">
+        <p>O servidor do painel está offline. Verifique se o processo está em execução.</p>
+        <button
+          type="button"
+          className="btn"
+          data-testid="server-retry"
+          onClick={() => void retryServerConnection()}
+        >
+          Tentar reconectar
+        </button>
+      </div>
+    );
+  }
+
+  if (bootstrapping || !state || !config) {
+    return (
+      <div className="screen-full" data-testid="loading-screen">
+        Carregando painel…
+      </div>
     );
   }
 
@@ -674,17 +1159,38 @@ export function App() {
   };
 
   const onOpenItem = (id: string) => {
+    setRetroIntent(null);
+    setGraphUiOpen(false);
     setUiTimelineOpen(false);
-    setDetailTab("values");
+    setDetailTab("summary");
     setMobileSheet("detail");
     void postAction("open_item", { id });
+  };
+
+  const openGraphFocused = (id: string) => {
+    setEventsView(false);
+    setUiTimelineOpen(false);
+    setGraphUiOpen(true);
+    setGraphFocusId(id);
+    setMobileSheet(null);
+  };
+
+  const exitGraphView = () => {
+    setGraphUiOpen(false);
+    setGraphFocusId(null);
+  };
+
+  const askAgentFromRetro = (suggestion: RetroSuggestion) => {
+    setRetroIntent({ text: suggestion.text, kind: suggestion.kind });
+    setMobileSheet("detail");
+    setGraphUiOpen(false);
+    setGraphFocusId(null);
   };
 
   const onMisaligned = () => {
     setEventsView(false);
     setUiTimelineOpen(false);
-    setDetailTab("values");
-    setEventsView(false);
+    setDetailTab("summary");
     void postAction("list_misaligned", {});
   };
 
@@ -693,7 +1199,16 @@ export function App() {
       ? config.items.find((i) => i.id === state.selectedId) ?? null
       : null;
 
+  const hiddenSelectionActive =
+    state.selectedId !== null && selectedInList === null;
+  const hiddenNoticeInDetail =
+    hiddenSelectionActive &&
+    (wideDetailLayout || mobileSheet === "detail");
+  const hiddenNoticeAboveList =
+    hiddenSelectionActive && !hiddenNoticeInDetail;
+
   const sendAgent = () => {
+    setAgentCollapsed(false);
     enqueueAgentSend(agentInput);
   };
 
@@ -703,28 +1218,26 @@ export function App() {
     !agentPostScheduled &&
     agentUserMessageCount(agentMessages) <= lastPostUserCountRef.current;
 
-  const emptyMisaligned =
-    state.filter.alignment === "misaligned" &&
-    config.items.length === 0;
-  const emptyDefault =
-    state.filter.alignment !== "misaligned" && config.items.length === 0;
+  const listEmpty = config.items.length === 0;
+  const emptyMisaligned = listEmpty && filterOnlyMisalignedView(state.filter);
+  const emptyDefault = listEmpty && !emptyMisaligned;
 
-  const navTabSelected = eventsView
-    ? "events"
-    : timelineViewActive
-      ? "timeline"
-      : state.filter.alignment === "misaligned"
-        ? "misaligned"
-        : "config";
+  const panelWindowId = windowWire?.windowId ?? getPanelWindowId();
+  const graphViewActive =
+    graphUiOpen || (state.activeView as string) === "graph";
+  const navTabSelected = graphViewActive
+    ? "graph"
+    : eventsView
+      ? "events"
+      : "list";
 
-  const alignedExpected = config.items.filter((i) =>
-    ["file-only", "db-only", "skipped-retired"].includes(i.alignment),
-  ).length;
-  const alignedExact = config.counts.aligned - alignedExpected;
-
-  const typeCounts = (
-    ["check", "native", "guideline", "workflow"] as const
-  ).map((t) => [t, config.items.filter((i) => i.type === t).length] as const);
+  const actionCount = config.items.filter(itemNeedsAction).length;
+  const typeCounts = {
+    guideline: config.items.filter((i) => i.type === "guideline").length,
+    check: config.items.filter((i) => i.type === "check").length,
+    native: config.items.filter((i) => i.type === "native").length,
+    workflow: config.items.filter((i) => i.type === "workflow").length,
+  };
 
   const syncBase =
     dbStatus === "ok"
@@ -738,6 +1251,29 @@ export function App() {
   const showFilterReset = !filtersMatchDefault(state.filter);
 
   const eventViewItems = eventItemsForView(config.items);
+
+  const liveModeOn = windowWire?.liveMode === true;
+  const refreshFailureCode = windowWire?.refreshFailureCode ?? null;
+  const boundWindowId = windowWire?.windowId ?? getPanelWindowId();
+  let pendingCount: number | null = null;
+  if (
+    windowWire &&
+    !liveModeOn &&
+    pendingSample &&
+    boundWindowId &&
+    pendingSample.windowId === boundWindowId
+  ) {
+    if (
+      pendingSample.maxSeq !== null &&
+      windowWire.shownSeq !== undefined
+    ) {
+      pendingCount = Math.max(0, pendingSample.maxSeq - windowWire.shownSeq);
+    }
+  }
+  const pendingNoticeText =
+    pendingCount !== null && pendingCount > 0
+      ? `${pendingCount} registros novos no banco`
+      : null;
 
   return (
     <div className="app">
@@ -754,34 +1290,28 @@ export function App() {
             type="button"
             className="tab"
             role="tab"
-            aria-selected={navTabSelected === "config"}
-            data-testid="nav-tab-config"
+            aria-selected={navTabSelected === "list"}
+            data-testid="tab-list"
             onClick={() => {
               setEventsView(false);
               setUiTimelineOpen(false);
-              setDetailTab("values");
+              exitGraphView();
               onFilterChange({ alignment: "all" });
             }}
           >
-            Configuração
-          </button>
-          <button
-            type="button"
-            className="tab"
-            role="tab"
-            aria-selected={navTabSelected === "misaligned"}
-            data-testid="nav-tab-misaligned"
-            onClick={() => onMisaligned()}
-          >
-            Desalinhados
+            Lista
           </button>
           <button
             type="button"
             className="tab"
             role="tab"
             aria-selected={navTabSelected === "events"}
-            data-testid="nav-tab-events"
-            onClick={() => setEventsView(true)}
+            data-testid="tab-events"
+            onClick={() => {
+              setEventsView(true);
+              setUiTimelineOpen(false);
+              exitGraphView();
+            }}
           >
             Por evento
           </button>
@@ -789,29 +1319,64 @@ export function App() {
             type="button"
             className="tab"
             role="tab"
-            aria-selected={navTabSelected === "timeline"}
-            data-testid="nav-tab-timeline"
-            onClick={() =>
-              state.selectedId && openTimelineFromUi(state.selectedId)
-            }
-          >
-            Linha do tempo
-          </button>
-          <button
-            type="button"
-            className="tab"
-            role="tab"
-            data-testid="nav-tab-agent"
+            aria-selected={navTabSelected === "graph"}
+            data-testid="tab-graph"
             onClick={() => {
-              setAgentCollapsed(false);
-              setMobileSheet("agent");
-              queueMicrotask(() => agentInputRef.current?.focus());
+              setEventsView(false);
+              setUiTimelineOpen(false);
+              setGraphUiOpen(true);
+              setGraphFocusId(null);
             }}
           >
-            Agente
+            Grafo
           </button>
         </nav>
         <div className="spacer" />
+        <div className="refresh-controls" data-testid="refresh-controls">
+          {pendingNoticeText && (
+            <span className="pending-notice" data-testid="pending-notice">
+              {pendingNoticeText}
+            </span>
+          )}
+          {refreshFailureCode ? (
+            <div
+              className="refresh-failure"
+              role="alert"
+              data-testid="refresh-failure-alert"
+            >
+              {`Não foi possível atualizar. Motivo: ${refreshFailureCode}.`}
+              <button
+                type="button"
+                className="btn"
+                name="Tentar de novo"
+                onClick={() => void runExplicitRefresh()}
+              >
+                Tentar de novo
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              name="Atualizar"
+              data-testid="refresh-explicit"
+              onClick={() => void runExplicitRefresh()}
+            >
+              Atualizar
+            </button>
+          )}
+          <button
+            type="button"
+            className="live-switch"
+            role="switch"
+            aria-checked={liveModeOn}
+            aria-label="Modo satisfatório"
+            data-testid="live-mode-switch"
+            onClick={() => void onLiveSwitchToggle()}
+          >
+            Modo satisfatório
+          </button>
+        </div>
         <SyncStatus text={syncStatus} dbOk={dbStatus === "ok"} />
         <button
           type="button"
@@ -865,25 +1430,46 @@ export function App() {
         )}
       </div>
 
-      <KpiStrip
-        counts={config.counts}
-        alignedExact={alignedExact}
-        alignedExpected={alignedExpected}
-        typeCounts={typeCounts}
-        onMisaligned={onMisaligned}
-      />
-
+      <div className="shell">
       <div
-        className={`body${agentCollapsed ? " agent-closed" : ""}`}
+        className={`body${graphViewActive ? " body-graph" : ""}`}
         data-sheet={mobileSheet ?? ""}
       >
         <main className="col main">
+          {graphViewActive ? (
+            <GraphView
+              active
+              windowId={panelWindowId}
+              stateVersion={state.version}
+              lastActor={state.lastActor}
+              wideLayout={wideDetailLayout}
+              highlightedIds={state.highlightedIds}
+              focusId={graphFocusId}
+              onFocusApplied={() => setGraphFocusId(null)}
+              onOpenInConfig={onOpenItem}
+              onAskAgent={askAgentFromRetro}
+              onExitGraph={exitGraphView}
+            />
+          ) : (
+            <>
+          <TopAnswerBar
+            actionCount={actionCount}
+            typeCounts={typeCounts}
+            onMisaligned={onMisaligned}
+          />
           <Filters
             filter={state.filter}
             showReset={showFilterReset}
+            mobileOpen={mobileFiltersOpen}
+            onMobileToggle={() => setMobileFiltersOpen((o) => !o)}
             onFilterChange={onFilterChange}
           />
           <div className="list-area">
+            {hiddenNoticeAboveList && (
+              <HiddenSelectionNotice
+                onReset={() => onFilterChange({ ...DEFAULT_FILTER })}
+              />
+            )}
             {emptyMisaligned && (
               <div data-testid="empty-state" className="empty">
                 Tudo alinhado: nenhum item deste tenant precisa de ação.
@@ -891,7 +1477,17 @@ export function App() {
             )}
             {emptyDefault && (
               <div data-testid="empty-state" className="empty">
-                Nenhum item encontrado para o filtro atual.
+                <p>{emptyFilterExplanation(state.filter)}</p>
+                {showFilterReset && (
+                  <button
+                    type="button"
+                    className="chip-reset"
+                    data-testid="empty-filter-reset"
+                    onClick={() => onFilterChange({ ...DEFAULT_FILTER })}
+                  >
+                    Limpar filtros
+                  </button>
+                )}
               </div>
             )}
             {eventsView ? (
@@ -932,9 +1528,11 @@ export function App() {
               )
             )}
           </div>
+            </>
+          )}
         </main>
 
-        {state.selectedId ? (
+        {state.selectedId && !graphViewActive ? (
           <ItemDetail
             selectedId={state.selectedId}
             item={selectedInList}
@@ -942,12 +1540,24 @@ export function App() {
             timeline={timeline}
             timelineViewActive={timelineViewActive}
             detailTab={detailTab}
+            showHiddenNotice={hiddenNoticeInDetail}
             onCloseMobile={() => setMobileSheet(null)}
             onLeaveTimeline={leaveTimelineToTab}
             onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
             onOpenItem={onOpenItem}
+            onOpenInGraph={openGraphFocused}
+            onResetFilters={() => onFilterChange({ ...DEFAULT_FILTER })}
           />
-        ) : (
+        ) : null}
+        {state.selectedId || retroIntent ? (
+          <ChangeRequestPanel
+            windowId={panelWindowId}
+            selectedItem={retroIntent ? null : selectedInList}
+            existingIds={config.items.map((i) => i.id)}
+            retroIntent={retroIntent}
+            onClearIntent={() => setRetroIntent(null)}
+          />
+        ) : !graphViewActive ? (
           <section
             className="detail col detail-empty-state"
             data-testid="detail-empty"
@@ -955,112 +1565,94 @@ export function App() {
             Selecione um item da lista para ver arquivo × banco, resumo e
             linha do tempo.
           </section>
-        )}
-
-        <aside
-          className={`agent col${agentCollapsed ? " agent-rail" : ""}`}
-          data-testid="agent-sidebar"
-          onClick={
-            agentCollapsed
-              ? () => {
-                  setAgentCollapsed(false);
-                  queueMicrotask(() => agentInputRef.current?.focus());
-                }
-              : undefined
-          }
-          onKeyDown={
-            agentCollapsed
-              ? (e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    setAgentCollapsed(false);
-                    queueMicrotask(() => agentInputRef.current?.focus());
-                  }
-                }
-              : undefined
-          }
-          role={agentCollapsed ? "button" : undefined}
-          tabIndex={agentCollapsed ? 0 : undefined}
-        >
-          <AgentHeader
-            collapsed={agentCollapsed}
-            onClose={() => setMobileSheet(null)}
-            onToggleCollapse={() => setAgentCollapsed((c) => !c)}
-            onNewChat={resetAgentChat}
-            newChatDisabled={agentNewChatDisabled}
-          />
-          <AgentChannels />
-          <div
-            className="msgs"
-            data-testid="agent-messages"
-            ref={agentMsgsRef}
-          >
-            <AgentWelcome />
-            {agentMessages.map((m, i) => {
-              if (m.kind === "tool") {
-                return (
-                  <div
-                    key={`${m.toolCallId}-${i}`}
-                    className="agent-tool-note"
-                    data-testid="agent-tool-note"
-                  >
-                    {m.text}
-                  </div>
-                );
-              }
-              const isUser = m.kind === "user";
-              const isAssistant =
-                m.kind === "assistant" || m.kind === "error";
-              return (
-                <div
-                  key={i}
-                  className={`msg ${isUser ? "user" : "bot"}`}
-                  data-testid={
-                    isUser
-                      ? "agent-message-user"
-                      : "agent-message-assistant"
-                  }
-                >
-                  {isAssistant ? (
-                    <AgentMarkdown text={m.text} />
-                  ) : (
-                    m.text
-                  )}
-                </div>
-              );
-            })}
-            {agentThinking && (
-              <div
-                className="agent-thinking"
-                data-testid="agent-thinking"
-              >
-                Pensando
-              </div>
-            )}
-          </div>
-          {agentMessages.length === 0 && (
-            <AgentSuggestions onSend={enqueueAgentSend} />
-          )}
-          <AgentCompose
-            agentInput={agentInput}
-            setAgentInput={setAgentInput}
-            agentInputRef={agentInputRef}
-            sendAgent={sendAgent}
-          />
-        </aside>
+        ) : null}
       </div>
 
-      <button
-        type="button"
-        className="fab"
-        data-testid="agent-fab"
-        onClick={() => {
-          setMobileSheet("agent");
-          agentInputRef.current?.focus();
-        }}
-      >
-        <span className="fab-ai">AI</span>
-        Agente
-      </button>
+        <aside
+          className={`agent${agentCollapsed ? " agent-collapsed" : ""}`}
+          data-testid="agent-sidebar"
+        >
+          <div className="agent-drawer">
+            <AgentHeader
+              collapsed={agentCollapsed}
+              onClose={() => setMobileSheet(null)}
+              onNewChat={resetAgentChat}
+              newChatDisabled={agentNewChatDisabled}
+            />
+            <AgentChannels />
+            <div
+              className="msgs"
+              data-testid="agent-messages"
+              ref={agentMsgsRef}
+            >
+              <AgentWelcome />
+              {agentMessages.map((m, i) => {
+                if (m.kind === "tool") {
+                  return (
+                    <div
+                      key={`${m.toolCallId}-${i}`}
+                      className="agent-tool-note"
+                      data-testid="agent-tool-note"
+                    >
+                      {m.text}
+                    </div>
+                  );
+                }
+                const isUser = m.kind === "user";
+                const isAssistant =
+                  m.kind === "assistant" || m.kind === "error";
+                return (
+                  <div
+                    key={i}
+                    className={`msg ${isUser ? "user" : "bot"}`}
+                    data-testid={
+                      isUser
+                        ? "agent-message-user"
+                        : "agent-message-assistant"
+                    }
+                  >
+                    {isAssistant ? (
+                      <AgentMarkdown text={m.text} />
+                    ) : (
+                      m.text
+                    )}
+                  </div>
+                );
+              })}
+              {agentThinking && (
+                <div
+                  className="agent-thinking"
+                  data-testid="agent-thinking"
+                >
+                  Pensando
+                </div>
+              )}
+            </div>
+            {agentMessages.length === 0 && (
+              <AgentSuggestions onSend={enqueueAgentSend} />
+            )}
+          </div>
+          <div className="agent-bottom-bar">
+            <span className="agent-bottom-label">Agente</span>
+            <AgentCompose
+              agentInput={agentInput}
+              setAgentInput={setAgentInput}
+              agentInputRef={agentInputRef}
+              sendAgent={sendAgent}
+            />
+            <button
+              type="button"
+              className="iconbtn agent-collapse"
+              data-testid="agent-collapse"
+              aria-label={agentCollapsed ? "Expandir agente" : "Recolher agente"}
+              title={agentCollapsed ? "Expandir agente" : "Recolher agente"}
+              onClick={() => setAgentCollapsed((c) => !c)}
+            >
+              {agentCollapsed ? "▲" : "▼"}
+            </button>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
@@ -1080,127 +1672,51 @@ function SyncStatus({
   );
 }
 
-function KpiStrip({
-  counts,
-  alignedExact,
-  alignedExpected,
+function TopAnswerBar({
+  actionCount,
   typeCounts,
   onMisaligned,
 }: {
-  counts: PanelConfig["counts"];
-  alignedExact: number;
-  alignedExpected: number;
-  typeCounts: ReadonlyArray<readonly [string, number]>;
+  actionCount: number;
+  typeCounts: {
+    guideline: number;
+    check: number;
+    native: number;
+    workflow: number;
+  };
   onMisaligned: () => void;
 }) {
-  const mixTotal = typeCounts.reduce((s, [, n]) => s + n, 0) || 1;
-  const colors: Record<string, string> = {
-    check: "var(--accent)",
-    native: "#22b5a8",
-    guideline: "var(--violet)",
-    workflow: "var(--text-3)",
-  };
-  const mixLabels: Record<string, string> = {
-    check: "Checks",
-    native: "Nativos",
-    guideline: "Diretrizes",
-    workflow: "Workflow",
-  };
+  const answerClass = actionCount === 0 ? "ok" : "warn";
+  const answerText =
+    actionCount === 0
+      ? "✔ Nada pede ação"
+      : actionCount === 1
+        ? "⚠ 1 item pede ação"
+        : `⚠ ${actionCount} itens pedem ação`;
+  const wfLabel =
+    typeCounts.workflow === 1
+      ? "1 arquivo de fluxo"
+      : `${typeCounts.workflow} arquivo(s) de fluxo`;
   return (
-    <div className="kpis" data-testid="kpi-strip">
-      <KpiCard testId="kpi-total" label="Itens na lista" value={counts.total}>
-        com o filtro atual
-      </KpiCard>
-      <KpiCard
-        testId="kpi-aligned"
-        label="Alinhados"
-        value={counts.aligned}
-        className="ok"
-      >
-        <span data-testid="kpi-aligned-exact">{alignedExact}</span> iguais ·{" "}
-        <span data-testid="kpi-aligned-expected">{alignedExpected}</span>{" "}
-        esperados
-      </KpiCard>
-      <button
-        type="button"
-        className={`kpi ${counts.misaligned > 0 ? "warn" : "ok"}`}
-        data-testid="kpi-misaligned"
-        onClick={onMisaligned}
-      >
-        <span className="lbl">Desalinhados</span>
-        <span className="val" data-testid="kpi-value">
-          {counts.misaligned}
-        </span>
-        <span className="sub">
-          {counts.misaligned > 0
-            ? "pedem ação: omhl load ou correção"
-            : "nada a fazer"}
-        </span>
-      </button>
-      <div
-        className={`kpi ${counts.provenanceUnavailable > 0 ? "bad" : ""}`}
-        data-testid="kpi-provenance"
-      >
-        <span className="lbl">Procedência indisponível</span>
-        <span className="val" data-testid="kpi-value">
-          {counts.provenanceUnavailable}
-        </span>
-        <span className="sub">
-          {counts.provenanceUnavailable > 0
-            ? "o omhl recusou a leitura"
-            : "o omhl leu todos os arquivos"}
-        </span>
-      </div>
-      <div className="kpi mix" data-testid="kpi-mix">
-        <span className="lbl">Composição da lista</span>
-        <div className="bar" data-testid="kpi-value">
-          {typeCounts
-            .filter(([, n]) => n > 0)
-            .map(([t, n]) => (
-              <span
-                key={t}
-                style={{
-                  width: `${(n / mixTotal) * 100}%`,
-                  background: colors[t],
-                }}
-              />
-            ))}
-        </div>
-        <div className="legend">
-          {typeCounts
-            .filter(([, n]) => n > 0)
-            .map(([t, n]) => (
-              <span key={t}>
-                <i style={{ background: colors[t] }} />
-                {mixLabels[t]} {n}
-              </span>
-            ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function KpiCard({
-  testId,
-  label,
-  value,
-  className,
-  children,
-}: {
-  testId: string;
-  label: string;
-  value: number;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`kpi ${className ?? ""}`} data-testid={testId}>
-      <span className="lbl">{label}</span>
-      <span className="val" data-testid="kpi-value">
-        {value}
-      </span>
-      <span className="sub">{children}</span>
+    <div className="top-answer-bar">
+      {actionCount === 0 ? (
+        <p className={`top-answer ${answerClass}`} data-testid="top-answer">
+          {answerText}
+        </p>
+      ) : (
+        <button
+          type="button"
+          className={`top-answer ${answerClass}`}
+          data-testid="top-answer"
+          onClick={onMisaligned}
+        >
+          {answerText}
+        </button>
+      )}
+      <p className="top-counts" data-testid="top-counts">
+        {typeCounts.guideline} diretrizes · {typeCounts.check} checks ·{" "}
+        {typeCounts.native} nativos · {wfLabel}
+      </p>
     </div>
   );
 }
@@ -1208,16 +1724,33 @@ function KpiCard({
 function Filters({
   filter,
   showReset,
+  mobileOpen,
+  onMobileToggle,
   onFilterChange,
 }: {
   filter: PanelFilter;
   showReset: boolean;
+  mobileOpen: boolean;
+  onMobileToggle: () => void;
   onFilterChange: (patch: Record<string, unknown>) => void;
 }) {
   const types = ["all", "check", "guideline", "native", "workflow"] as const;
   return (
-    <div className="toolbar filters">
-      <div className="seg" role="group" aria-label="Tipo">
+    <>
+      <button
+        type="button"
+        className="mobile-filters-toggle"
+        data-testid="mobile-filters-toggle"
+        aria-expanded={mobileOpen}
+        onClick={onMobileToggle}
+      >
+        Filtros
+      </button>
+      <div
+        className={`toolbar filters filters-bar${mobileOpen ? " filters-expanded" : ""}`}
+        data-testid="filters-bar"
+      >
+      <div className="seg" role="group" aria-label="Tipo" data-testid="filter-type">
         {types.map((v) => (
           <button
             key={v}
@@ -1334,6 +1867,7 @@ function Filters({
         </button>
       )}
     </div>
+    </>
   );
 }
 
@@ -1550,7 +2084,6 @@ function ItemRow({
   highlighted: boolean;
   onOpen: () => void;
 }) {
-  const align = alignmentLabel(item.alignment);
   const display = item.fileValue ?? item.dbValue;
   const data = display?.data ?? {};
   const when = (data.when as Record<string, unknown> | undefined)?.event;
@@ -1568,26 +2101,26 @@ function ItemRow({
       : typeof data.text === "string"
         ? data.text
         : null;
-  const originBadgeClass =
-    item.origin === "db-only"
-      ? "violet"
-      : item.origin === "file-only"
-        ? "warn"
-        : "info";
+  const status = rowStatusBadge(item);
 
   return (
     <li
       data-testid={`item-row-${item.id}`}
-      className={`row ${highlighted ? "hl" : ""}`}
+      className={`row ${selected ? "sel" : ""} ${highlighted ? "hl" : ""}`}
       onClick={onOpen}
-      onKeyDown={(e) => e.key === "Enter" && onOpen()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
       role="button"
       tabIndex={0}
       aria-selected={selected}
     >
       <span
         className="stripe"
-        style={{ background: stripeStyle(item.alignment) }}
+        style={{ background: stripeStyle(selected) }}
       />
       <div className="row-main">
         <div className="id">{item.id}</div>
@@ -1599,7 +2132,9 @@ function ItemRow({
                 <span className="kv">
                   <span className="k">evento</span>
                   <span className="field-pill" data-testid="field-event">
-                    {String(when)}
+                    {typeof when === "string"
+                      ? eventOptionLabel(when)
+                      : String(when)}
                   </span>
                 </span>
               )}
@@ -1610,7 +2145,7 @@ function ItemRow({
                     className={`field-pill${blocking === true ? " block-true" : ""}`}
                     data-testid="field-blocking"
                   >
-                    {String(blocking)}
+                    {blockingLabel(blocking)}
                   </span>
                 </span>
               )}
@@ -1657,19 +2192,12 @@ function ItemRow({
         </div>
       </div>
       <div className="badges">
-        <span className={`b ${originBadgeClass}`} data-testid="origin-badge">
-          {originLabel(item.origin)}
+        <span
+          className={`b ${status.className}`}
+          data-testid="row-status-badge"
+        >
+          {status.label}
         </span>
-        {align &&
-          item.alignment !== "file-only" &&
-          item.alignment !== "db-only" && (
-            <span
-              className={`b ${badgeClass(item.alignment)}`}
-              data-testid="alignment-badge"
-            >
-              {align}
-            </span>
-          )}
         {highlighted && (
           <span className="b hl" data-testid="highlight-badge">
             Destacado pelo agente
@@ -1687,10 +2215,13 @@ function ItemDetail({
   timeline,
   timelineViewActive,
   detailTab,
+  showHiddenNotice,
   onCloseMobile,
   onLeaveTimeline,
   onOpenTimeline,
   onOpenItem,
+  onOpenInGraph,
+  onResetFilters,
 }: {
   selectedId: string;
   item: Item | null;
@@ -1698,10 +2229,13 @@ function ItemDetail({
   timeline: unknown;
   timelineViewActive: boolean;
   detailTab: "values" | "summary";
+  showHiddenNotice: boolean;
   onCloseMobile: () => void;
   onLeaveTimeline: (tab: "values" | "summary") => void;
   onOpenTimeline: () => void;
   onOpenItem: (id: string) => void;
+  onOpenInGraph: (id: string) => void;
+  onResetFilters: () => void;
 }) {
   const activeTab = timelineViewActive ? "timeline" : detailTab;
   return (
@@ -1719,33 +2253,28 @@ function ItemDetail({
         <h2>{item?.id ?? selectedId}</h2>
         {item && (
           <div className="badges">
-            {alignmentLabel(item.alignment) &&
-              item.alignment !== "file-only" &&
-              item.alignment !== "db-only" && (
-                <span className={`b ${badgeClass(item.alignment)}`}>
-                  {alignmentLabel(item.alignment)}
-                </span>
-              )}
-            <span
-              className={`b ${item.origin === "db-only" ? "violet" : "info"}`}
-            >
-              {originLabel(item.origin)}
+            <span className={`b ${badgeClass(item.alignment)}`}>
+              {alignmentLabel(item.alignment) ?? originDetailLabel(item.origin)}
+            </span>
+            <span className={`b ${item.origin === "db-only" ? "info" : "plain"}`}>
+              {originDetailLabel(item.origin)}
             </span>
             <span className="b plain">
               {item.historyAvailable ? "com histórico" : "sem histórico"}
             </span>
           </div>
         )}
-        <div className="dtabs" role="tablist">
+        <div className="detail-graph-bridge">
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === "values"}
-            data-testid="detail-tab-values"
-            onClick={() => onLeaveTimeline("values")}
+            className="btn"
+            data-testid="open-in-graph"
+            onClick={() => onOpenInGraph(selectedId)}
           >
-            Arquivo × banco
+            Ver no grafo
           </button>
+        </div>
+        <div className="dtabs" role="tablist">
           <button
             type="button"
             role="tab"
@@ -1754,6 +2283,15 @@ function ItemDetail({
             onClick={() => onLeaveTimeline("summary")}
           >
             Resumo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "values"}
+            data-testid="detail-tab-values"
+            onClick={() => onLeaveTimeline("values")}
+          >
+            Arquivo × banco
           </button>
           <button
             type="button"
@@ -1769,9 +2307,9 @@ function ItemDetail({
       <div className="dbody">
         {timelineViewActive ? (
           <TimelineView data={timeline} onOpenItem={onOpenItem} />
-        ) : !item ? (
-          <p data-testid="detail-not-in-list">Item fora da lista atual.</p>
-        ) : detailTab === "summary" ? (
+        ) : !item && showHiddenNotice ? (
+          <HiddenSelectionNotice onReset={onResetFilters} />
+        ) : !item ? null : detailTab === "summary" ? (
           <ItemSummary item={item} allItems={allItems} onOpenItem={onOpenItem} />
         ) : (
           <ValuesTab item={item} />
@@ -1786,11 +2324,6 @@ function ValuesTab({ item }: { item: Item }) {
     item.alignment !== "aligned"
       ? ALIGNMENT_CALLOUTS[item.alignment]
       : undefined;
-  const both = item.fileValue && item.dbValue;
-  const diffRows =
-    both !== false && item.fileValue && item.dbValue
-      ? valueDiffRows(item.fileValue, item.dbValue)
-      : null;
   return (
     <>
       {callout && (
@@ -1802,53 +2335,7 @@ function ValuesTab({ item }: { item: Item }) {
           {item.fileError.message}
         </div>
       )}
-      {both && (
-        <div data-testid="value-diff">
-          <h5>
-            {diffRows && diffRows.length > 0
-              ? `Diferenças (${diffRows.length})`
-              : "Sem diferenças"}
-          </h5>
-          <table className="cmp">
-            <thead>
-              <tr>
-                <th>Campo</th>
-                <th>Arquivo</th>
-                <th>Banco</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(diffRows ?? []).map((row) => (
-                <tr key={row.path} className="diff" data-testid="value-diff-row">
-                  <td>{row.path}</td>
-                  <td>{row.file}</td>
-                  <td>{row.db}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="val-panels">
-        {item.fileValue && (
-          <div data-testid="file-value-panel">
-            <h3>Valor no arquivo</h3>
-            <p data-testid="file-value-after">
-              depois: {formatAfter(item.fileValue.after)}
-            </p>
-            <pre>{JSON.stringify(item.fileValue.data, null, 2)}</pre>
-          </div>
-        )}
-        {item.dbValue && (
-          <div data-testid="db-value-panel">
-            <h3>Valor no banco</h3>
-            <p data-testid="db-value-after">
-              depois: {formatAfter(item.dbValue.after)}
-            </p>
-            <pre>{JSON.stringify(item.dbValue.data, null, 2)}</pre>
-          </div>
-        )}
-      </div>
+      <ValueDiffBlock item={item} />
     </>
   );
 }
@@ -1868,6 +2355,12 @@ function ChatCallout({
       {text}
     </div>
   );
+}
+
+function nativeReasonLabel(reason: string | undefined): string {
+  if (reason === "undeclared") return "check nativo não declarado em [native].checks";
+  if (reason === "run-overridden") return "comando substituído em [run] do workflow.toml";
+  return "o omhl render recusou ou não trouxe o bloco deste check";
 }
 
 function ItemSummary({
@@ -1902,12 +2395,20 @@ function ItemSummary({
         : eventRaw
       : "—";
 
+  // Natives carry no file text; their reading comes from the rendered block or names why it is absent.
+  const reading = (item as Partial<ConfigItem>).reading;
   const textField =
-    typeof data.how === "string"
-      ? data.how
-      : typeof data.text === "string"
-        ? data.text
-        : null;
+    item.type === "native"
+      ? reading?.description
+        ? reading.description
+        : `Sem texto: ${nativeReasonLabel(reading?.nativeReason)}.`
+      : item.type === "check" && reading?.description
+        ? reading.description
+        : typeof data.how === "string"
+        ? data.how
+        : typeof data.text === "string"
+          ? data.text
+          : null;
 
   return (
     <div data-testid="item-summary">
@@ -2017,7 +2518,83 @@ function ItemSummary({
           </div>
         </div>
       )}
+      <ValueDiffBlock item={item} />
     </div>
+  );
+}
+
+function HiddenSelectionNotice({ onReset }: { onReset: () => void }) {
+  return (
+    <div data-testid="hidden-selection-notice" className="callout warn">
+      <p>O item selecionado não aparece na lista com os filtros atuais.</p>
+      <button
+        type="button"
+        className="chip-reset"
+        data-testid="hidden-selection-reset"
+        onClick={onReset}
+      >
+        Limpar filtros
+      </button>
+    </div>
+  );
+}
+
+function ValueDiffBlock({ item }: { item: Item }) {
+  const both = item.fileValue && item.dbValue;
+  const diffRows =
+    both !== false && item.fileValue && item.dbValue
+      ? valueDiffRows(item.fileValue, item.dbValue)
+      : [];
+  const factRows: Array<{ path: string; file: string; db: string }> = [
+    {
+      path: "origem",
+      file: item.fileValue ? originDetailLabel(item.origin) : "—",
+      db: item.dbValue ? originDetailLabel(item.origin) : "—",
+    },
+    {
+      path: "alinhamento",
+      file: alignmentLabel(item.alignment) ?? item.alignment,
+      db: alignmentLabel(item.alignment) ?? item.alignment,
+    },
+  ];
+  const tableRows = [...factRows, ...diffRows];
+  const rawPayload = {
+    file: item.fileValue,
+    db: item.dbValue,
+  };
+  if (!both && !item.fileValue && !item.dbValue) {
+    return null;
+  }
+  return (
+    <>
+      <table className="cmp" data-testid="value-diff-table">
+        <caption>Arquivo × banco</caption>
+        <thead>
+          <tr>
+            <th>Campo</th>
+            <th>Arquivo</th>
+            <th>Banco</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tableRows.map((row) => (
+            <tr
+              key={row.path}
+              className={diffRows.some((d) => d.path === row.path) ? "diff" : ""}
+              data-testid="value-diff-row"
+            >
+              <td>{row.path}</td>
+              <td>{row.file}</td>
+              <td>{row.db}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <details data-testid="detail-raw-json">
+        <summary>Ver o JSON</summary>
+        <pre className="mono">{JSON.stringify(rawPayload, null, 2)}</pre>
+      </details>
+    </>
   );
 }
 
@@ -2243,24 +2820,18 @@ function TimelineRetirementMeta({
 }
 
 function AgentHeader({
-  collapsed,
+  collapsed: _collapsed,
   onClose,
-  onToggleCollapse,
   onNewChat,
   newChatDisabled,
 }: {
   collapsed: boolean;
   onClose: () => void;
-  onToggleCollapse: () => void;
   onNewChat: () => void;
   newChatDisabled: boolean;
 }) {
   return (
-    <div
-      className="ahead"
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
+    <div className="ahead">
       <div className="av">AI</div>
       <div className="agent-titles">
         <b>Agente</b>
@@ -2277,16 +2848,6 @@ function AgentHeader({
         Nova conversa
       </button>
       <span className="spacer" />
-      <button
-        type="button"
-        className="iconbtn agent-collapse"
-        data-testid="agent-collapse"
-        aria-label={collapsed ? "Expandir agente" : "Recolher agente"}
-        title={collapsed ? "Expandir agente" : "Recolher agente"}
-        onClick={onToggleCollapse}
-      >
-        {collapsed ? "‹" : "›"}
-      </button>
       <button
         type="button"
         className="agent-close"
@@ -2519,7 +3080,7 @@ function AgentCompose({
       <textarea
         ref={bindInputRef}
         data-testid="agent-input"
-        placeholder="Pergunte sobre o projeto…"
+        placeholder="Pergunte ao agente"
         rows={1}
         value={agentInput}
         onChange={(e) => {

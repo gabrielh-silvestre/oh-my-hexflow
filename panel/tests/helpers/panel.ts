@@ -224,7 +224,7 @@ export type RawResponse = { status: number; headers: http.IncomingHttpHeaders; r
 
 export type RequestOptions = {
   method?: string;
-  headers?: Record<string, string | undefined>;
+  headers?: Record<string, string | string[] | undefined>;
   body?: string;
   // Called inside the socket read of the response head, so it records the arrival before any promise settles.
   onHeaders?: (status: number) => void;
@@ -232,7 +232,7 @@ export type RequestOptions = {
 
 // node:http instead of fetch: the MCP guard tests need a literal Host and Origin header.
 export function rawRequest(port: number, requestPath: string, options: RequestOptions = {}): Promise<RawResponse> {
-  const headers: Record<string, string> = {};
+  const headers: http.OutgoingHttpHeaders = {};
   for (const [key, value] of Object.entries(options.headers ?? {})) {
     if (value !== undefined) headers[key] = value;
   }
@@ -263,12 +263,26 @@ export async function request(port: number, requestPath: string, options: Reques
   };
 }
 
-export function jsonHeaders(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+export function jsonHeaders(
+  extra: Record<string, string | string[] | undefined> = {},
+): Record<string, string | string[] | undefined> {
   return { "content-type": "application/json", ...extra };
 }
 
-export async function getState(port: number): Promise<JsonResponse> {
-  return request(port, "/api/state", { headers: jsonHeaders() });
+export type GetStateOptions = {
+  windowId?: string;
+  bootstrap?: boolean;
+  clone?: boolean;
+};
+
+export async function getState(port: number, options: GetStateOptions = {}): Promise<JsonResponse> {
+  const params = new URLSearchParams();
+  if (options.bootstrap) params.set("bootstrap", "1");
+  if (options.clone) params.set("clone", "1");
+  const query = params.toString();
+  const requestPath = query === "" ? "/api/state" : `/api/state?${query}`;
+  const headers = jsonHeaders(options.windowId === undefined ? {} : { "x-panel-window": options.windowId });
+  return request(port, requestPath, { headers });
 }
 
 export async function getHealth(port: number): Promise<JsonResponse> {
@@ -280,10 +294,12 @@ export async function postAction(
   name: string,
   params: Record<string, unknown> = {},
   actor: "ui" | "test" = "test",
+  windowId?: string,
 ): Promise<JsonResponse> {
+  const headers = jsonHeaders(windowId === undefined ? {} : { "x-panel-window": windowId });
   return request(port, `/api/actions/${name}`, {
     method: "POST",
-    headers: jsonHeaders(),
+    headers,
     body: JSON.stringify({ actor, params }),
   });
 }
@@ -339,10 +355,15 @@ export function toolResult(response: JsonResponse): { content: unknown; isError:
   return { content, isError: result.isError, text };
 }
 
-export async function postAgui(port: number, messages: Array<{ role: string; content: string }>): Promise<SseEvent[]> {
+export async function postAgui(
+  port: number,
+  messages: Array<{ role: string; content: string }>,
+  windowId?: string,
+): Promise<SseEvent[]> {
+  const headers = jsonHeaders(windowId === undefined ? {} : { "x-panel-window": windowId });
   const { res } = await rawRequest(port, "/api/agui", {
     method: "POST",
-    headers: jsonHeaders(),
+    headers,
     body: JSON.stringify({ threadId: "panel-tests", messages }),
   });
   return collectEvents(res);
@@ -399,12 +420,20 @@ export type EventStream = {
   received: SseEvent[];
   next: (timeoutMs?: number) => Promise<SseEvent>;
   nextNamed: (event: string) => Promise<SseEvent>;
-  idle: (ms: number) => Promise<SseEvent | undefined>;
+  idle: (ms: number, ignoreEvents?: string[]) => Promise<SseEvent | undefined>;
   close: () => void;
 };
 
+export type OpenEventsOptions = {
+  windowId?: string;
+};
+
 // onArrival runs when the bytes of an event reach this process, before any test code awaits for the event.
-export function openEvents(port: number, onArrival?: (event: SseEvent) => void): EventStream {
+export function openEvents(
+  port: number,
+  onArrival?: (event: SseEvent) => void,
+  options: OpenEventsOptions = {},
+): EventStream {
   const queue: SseEvent[] = [];
   const waiters: Array<(event: SseEvent | undefined) => void> = [];
   const received: SseEvent[] = [];
@@ -417,8 +446,10 @@ export function openEvents(port: number, onArrival?: (event: SseEvent) => void):
     else queue.push(event);
   });
 
+  const requestPath =
+    options.windowId === undefined ? "/api/events" : `/api/events?window=${encodeURIComponent(options.windowId)}`;
   const req = http.request(
-    { host: "127.0.0.1", port, path: "/api/events", headers: { accept: "text/event-stream" } },
+    { host: "127.0.0.1", port, path: requestPath, headers: { accept: "text/event-stream" } },
     (res) => {
       res.on("data", (chunk: Buffer) => parser.push(chunk));
     },
@@ -455,12 +486,25 @@ export function openEvents(port: number, onArrival?: (event: SseEvent) => void):
         if (next.event === event) return next;
       }
     },
-    idle: (ms) => take(ms),
+    idle: (ms, ignoreEvents = []) => {
+      if (ignoreEvents.length === 0) return take(ms);
+      const ignored = new Set(ignoreEvents);
+      const deadline = Date.now() + ms;
+      return (async () => {
+        for (;;) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return undefined;
+          const event = await take(remaining);
+          if (!event) return undefined;
+          if (!ignored.has(event.event ?? "")) return event;
+        }
+      })();
+    },
     close: () => req.destroy(),
   };
 }
 
-export type WireRequest = { method: string; path: string; body?: string };
+export type WireRequest = { method: string; path: string; body?: string; headers?: Record<string, string> };
 
 export type WireResponse = { status: number; text: string; json: () => unknown };
 
@@ -469,6 +513,9 @@ export function sendTogether(port: number, requests: WireRequest[]): Promise<Wir
   const wire = requests
     .map((request) => {
       const headers = [`${request.method} ${request.path} HTTP/1.1`, `host: 127.0.0.1:${port}`, "content-type: application/json", "connection: keep-alive"];
+      for (const [key, value] of Object.entries(request.headers ?? {})) {
+        headers.push(`${key}: ${value}`);
+      }
       if (request.body !== undefined) headers.push(`content-length: ${Buffer.byteLength(request.body)}`);
       return [headers.join("\r\n"), "", request.body ?? ""].join("\r\n");
     })

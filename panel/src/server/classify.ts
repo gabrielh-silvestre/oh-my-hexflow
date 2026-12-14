@@ -41,7 +41,7 @@ export function classifyExtension(
   invalidPaths: Set<string>,
 ): Pick<Item, "origin" | "alignment" | "provenanceUnavailable"> {
   if (prov) {
-    if (invalidPaths.has(pathForId(id))) {
+    if (invalidPaths.has(configRelPathForId(id) ?? "")) {
       return {
         origin: "file",
         alignment: "invalid-file",
@@ -103,14 +103,15 @@ export function classifyExtension(
   return { origin: "db-only", alignment: "db-only" };
 }
 
-function pathForId(id: string): string {
+export function configRelPathForId(id: string): string | null {
+  if (id === "workflow.toml") return ".omhl/workflow.toml";
   const dot = id.indexOf(".");
-  if (dot < 0) return "";
+  if (dot < 0) return null;
   const group = id.slice(0, dot);
   const rest = id.slice(dot + 1);
   if (group === "checks") return `.omhl/checks/${rest}.toml`;
   if (group === "guidelines") return `.omhl/guidelines/${rest}.toml`;
-  return "";
+  return null;
 }
 
 export function invalidPathsFromIssues(

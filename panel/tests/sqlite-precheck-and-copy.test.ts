@@ -7,12 +7,18 @@ import { isInside, runOmhl } from "../fixtures/omhl.ts";
 import { createSpy, startedCalls, type Spy } from "./helpers/spy.ts";
 import { useProfile } from "./helpers/profile.ts";
 import {
+  callTool,
+  createSseParser,
   getState,
   getHealth,
   isolatedEnv,
   openEvents,
   panelArgs,
+  postAction,
+  postAgui,
+  rawRequest,
   spawnPanel,
+  toolResult,
   type JsonResponse,
   type PanelProcess,
 } from "./helpers/panel.ts";
@@ -97,46 +103,128 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
     expect(await getHealth(started.port).then((health) => health.json())).toMatchObject({ dbStatus: "ok" });
   });
 
-  it("should pass omhl a disposable copy instead of the effective database and delete it after the read", async () => {
+  it("should retain one disposable copy for startup provenance and serve passive GET and SSE reads without refreshing", async () => {
     const profile = profileOf();
+    const controlledTmp = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-controlled-tmp-"));
     const spy = createSpy(profile.root, "passthrough");
-    const tmp = path.resolve(os.tmpdir()) + path.sep;
+    const tmpPrefix = path.resolve(controlledTmp) + path.sep;
+    try {
+      const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), {
+        OMHL_BIN: spy.bin,
+        TMPDIR: controlledTmp,
+      }).started;
 
-    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), { OMHL_BIN: spy.bin }).started;
-    const state = await getState(started.port);
+      const calls = startedCalls(spy);
+      expect(calls.length).toBeGreaterThan(0);
+      const commands = calls.map((call) => commandOf(call.argv));
+      expect(commands).toEqual(expect.arrayContaining(REFRESH_COMMANDS));
+      expect(commands.every((command) => REFRESH_COMMANDS.includes(command))).toBe(true);
+      expect(new Set(calls.map((call) => dbArg(call.argv))).size).toBe(1);
+      const copyDb = dbArg(calls[0]!.argv);
+      for (const call of calls) {
+        expect(call.argv).toEqual(expect.arrayContaining(["--project-dir", profile.projectDir]));
+        expect(dbArg(call.argv)).toBe(copyDb);
+      }
+      expect(copyDb).not.toBe(profile.dbPath);
+      expect(copyDb.startsWith(tmpPrefix)).toBe(true);
+      expect(isInside(path.dirname(copyDb), profile.projectDir)).toBe(false);
+      expect(fs.existsSync(path.dirname(copyDb))).toBe(true);
+      expect(fs.existsSync(profile.dbPath)).toBe(true);
 
-    expect(state.status).toBe(200);
-    const calls = startedCalls(spy);
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) {
-      expect(call.argv).toEqual(expect.arrayContaining(["--project-dir", profile.projectDir]));
-      const db = dbArg(call.argv);
-      expect(db).not.toBe(profile.dbPath);
-      expect(db.startsWith(tmp)).toBe(true);
-      expect(isInside(path.dirname(db), profile.projectDir)).toBe(false);
-      expect(fs.existsSync(path.dirname(db))).toBe(false);
+      const callsBefore = calls.length;
+      const tmpEntriesBefore = fs.readdirSync(controlledTmp).filter((name) => !name.startsWith("tsx-"));
+      expect(tmpEntriesBefore.length).toBeGreaterThan(0);
+
+      const stateBefore = await getState(started.port);
+      expect(stateBefore.status).toBe(200);
+      expect(stateBefore.headers["content-type"]).toContain("application/json");
+      const baseline = stateBefore.json();
+
+      const sseBefore = openEvents(started.port);
+      try {
+        const snapshotEvent = await sseBefore.nextNamed("snapshot");
+        expect(JSON.parse(snapshotEvent.data)).toEqual(baseline);
+      } finally {
+        sseBefore.close();
+      }
+      expect(startedCalls(spy).length).toBe(callsBefore);
+
+      // Mutate both live inputs after readiness to prove passive reads keep serving the startup publication.
+      editAlignedCheckFile(profile.projectDir, "Updated on disk", 99);
+      appendDbOnlyCheckRevision(profile.projectDir, profile.dbPath, "Updated DB-only check", 77);
+
+      const stateAfter = await getState(started.port);
+      expect(stateAfter.status).toBe(200);
+      expect(stateAfter.json()).toEqual(baseline);
+
+      const sseAfter = openEvents(started.port);
+      try {
+        const snapshotAfter = await sseAfter.nextNamed("snapshot");
+        expect(JSON.parse(snapshotAfter.data)).toEqual(baseline);
+      } finally {
+        sseAfter.close();
+      }
+
+      expect(startedCalls(spy).length).toBe(callsBefore);
+      expect(fs.existsSync(path.dirname(copyDb))).toBe(true);
+      expect(fs.readdirSync(controlledTmp).filter((name) => !name.startsWith("tsx-"))).toEqual(tmpEntriesBefore);
+    } finally {
+      await server?.kill();
+      server = undefined;
+      fs.rmSync(controlledTmp, { recursive: true, force: true });
     }
-    expect(fs.existsSync(profile.dbPath)).toBe(true);
   });
 
-  it("should give both list types and the dry-run of one refresh the same disposable copy", async () => {
+  it("should serve published configuration to HTTP actions, MCP tool calls and AG-UI runs without triggering a refresh", async () => {
     const profile = profileOf();
     const spy = createSpy(profile.root, "passthrough");
-    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), { OMHL_BIN: spy.bin }).started;
+    const scriptPath = path.join(profile.root, "agui-script.json");
+    fs.writeFileSync(
+      scriptPath,
+      JSON.stringify({
+        toolCalls: [{ name: "open_item", args: { id: "checks.aligned-check" } }],
+        text: "Checked aligned-check.",
+      }),
+    );
+
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), {
+      OMHL_BIN: spy.bin,
+      PANEL_LLM_PROVIDER: "scripted",
+      PANEL_LLM_SCRIPT: scriptPath,
+    }).started;
+
+    const win = ((await getState(started.port, { bootstrap: true })).json() as { windowId: string }).windowId;
     const callsBefore = startedCalls(spy).length;
+    const copyDir = path.dirname(dbArg(startedCalls(spy)[0]!.argv));
 
-    await getState(started.port);
+    editAlignedCheckFile(profile.projectDir, "Updated on disk", 99);
+    appendDbOnlyCheckRevision(profile.projectDir, profile.dbPath, "Updated DB-only check", 77);
 
-    const refresh = startedCalls(spy).slice(callsBefore);
-    const commands = refresh.map((call) => commandOf(call.argv));
-    expect(commands).toEqual(expect.arrayContaining(REFRESH_COMMANDS));
-    expect(commands.every((command) => REFRESH_COMMANDS.includes(command))).toBe(true);
-    expect(new Set(refresh.map((call) => dbArg(call.argv))).size).toBe(1);
-    for (const call of refresh) {
-      expect(isInside(path.dirname(dbArg(call.argv)), profile.projectDir)).toBe(false);
-      expect(fs.existsSync(path.dirname(dbArg(call.argv)))).toBe(false);
-    }
-    expect(refresh.map((call) => dbArg(call.argv))).not.toContain(profile.dbPath);
+    const httpRes = await postAction(started.port, "open_item", { id: "checks.aligned-check" }, "ui", win);
+    expect(httpRes.status).toBe(200);
+    expect((httpRes.json() as { item: unknown }).item).toMatchObject({
+      fileValue: { data: { timeout_secs: 30 } },
+      dbValue: { data: { timeout_secs: 30 } },
+    });
+
+    const mcpRes = await callTool(started.port, "open_item", { id: "checks.db-only-check" });
+    expect(mcpRes.status).toBe(200);
+    const mcpItem = JSON.parse(String(toolResult(mcpRes).text)) as { item: unknown };
+    expect(mcpItem.item).toMatchObject({
+      dbValue: { data: { how: "DB-only check" } },
+    });
+
+    const aguiEvents = await postAgui(started.port, [{ role: "user", content: "open aligned-check" }], win);
+    const snapshotEvent = aguiEvents.find((event) => (JSON.parse(event.data) as { type?: string }).type === "STATE_SNAPSHOT");
+    expect(snapshotEvent).toBeDefined();
+    const aguiItems = (JSON.parse(snapshotEvent!.data) as { snapshot: { config: { items: Array<{ id: string }> } } }).snapshot.config.items;
+    expect(aguiItems.find((item) => item.id === "checks.aligned-check")).toMatchObject({
+      fileValue: { data: { timeout_secs: 30 } },
+      dbValue: { data: { timeout_secs: 30 } },
+    });
+
+    expect(startedCalls(spy).length).toBe(callsBefore);
+    expect(fs.existsSync(copyDir)).toBe(true);
   });
 
   it("should copy normally when the explicit database path goes through a symlink", async () => {
@@ -172,7 +260,7 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
 
     const state = await getState(started.port);
 
-    await expectCopyRefused(state, spy);
+    await expectCopyRefused(started.port, state, spy);
     // tsx keeps its own cache in TMPDIR; the copy directory must not be left next to it.
     expect(fs.readdirSync(inside).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
   });
@@ -185,7 +273,7 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
 
     const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath }), { OMHL_BIN: spy.bin, TMPDIR: tmpInsideRealDbDir }).started;
 
-    await expectCopyRefused(await getState(started.port), spy);
+    await expectCopyRefused(started.port, await getState(started.port), spy);
   });
 
   it("should report db-copy-failed without calling omhl when TMPDIR falls inside the real default data root reached through a symlink", async () => {
@@ -207,7 +295,7 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
     }).started;
     const state = await getState(started.port);
 
-    expectCopyRefused(state, spy);
+    await expectCopyRefused(started.port, state, spy);
     expect(fs.readdirSync(tmpInsideRealDataRoot).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
   });
 
@@ -225,7 +313,7 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
     }).started;
     const state = await getState(started.port);
 
-    expectCopyRefused(state, spy);
+    await expectCopyRefused(started.port, state, spy);
     expect(fs.readdirSync(tmpInsideRealDbDir).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
   });
 
@@ -247,11 +335,11 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
     }).started;
     const state = await getState(started.port);
 
-    expectCopyRefused(state, spy);
+    await expectCopyRefused(started.port, state, spy);
     expect(fs.readdirSync(tmpInsideRealDbDir).filter((name) => !name.startsWith("tsx-"))).toEqual([]);
   });
 
-  it("should emit a db_status SSE event without changing state.version when an external GET /api/state detects a dbStatus change", async () => {
+  it("should keep dbStatus ok and emit no db_status SSE event on GET /api/state after removing the live database", async () => {
     const profile = profileOf();
     const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath })).started;
     const events = openEvents(started.port);
@@ -262,14 +350,13 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
       fs.rmSync(`${profile.dbPath}-shm`, { force: true });
 
       const state = await getState(started.port);
-      const dbStatusEvent = await events.nextNamed("db_status");
 
       expect(state.status).toBe(200);
-      expect(JSON.parse(dbStatusEvent.data)).toEqual({ dbStatus: "db-missing" });
+      expect(state.json()).toEqual(snapshot);
       expect(await events.idle(300)).toBeUndefined();
       expect(await getHealth(started.port).then((health) => health.json())).toMatchObject({
         version: snapshot.state.version,
-        dbStatus: "db-missing",
+        dbStatus: "ok",
       });
     } finally {
       events.close();
@@ -303,7 +390,7 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
     }).started;
     const state = await getState(started.port);
 
-    await expectCopyRefused(state, spy);
+    await expectCopyRefused(started.port, state, spy);
   });
 
   it("should expose an uncheckpointed WAL frame to omhl through the disposable copy", async () => {
@@ -354,11 +441,63 @@ describe("Read-only SQLite pre-check and disposable CLI copy", () => {
     const listCall = spy.calls().find((call) => call.phase === "end" && call.argv.includes("list") && call.argv.includes("check"));
     expect(listCall?.stdout).toContain(`"${NODE}"`);
   });
+
+  it("should report readiness and ok health for a tenant row without records", async () => {
+    const profile = profileOf();
+    const emptyDbPath = path.join(profile.root, "empty-tenant.db");
+    const dryRun = runOmhl(["load", "--dry-run"], { projectDir: profile.projectDir, dbPath: emptyDbPath });
+    expect(dryRun.exitCode, dryRun.stderr).toBe(0);
+    const db = openDb(emptyDbPath, { readOnly: true });
+    try {
+      expect(all(db, "SELECT count(*) AS count FROM records WHERE tenant = ?", TENANT)).toEqual([{ count: 0 }]);
+    } finally {
+      db.close();
+    }
+
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: emptyDbPath })).started;
+
+    expect(await getHealth(started.port).then((health) => health.json())).toMatchObject({
+      ok: true,
+      tenant: TENANT,
+      dbStatus: "ok",
+    });
+    const state = await getState(started.port);
+    expect(state.status).toBe(200);
+    expect((state.json() as { config: { items: unknown[] } }).config.items.length).toBeGreaterThan(0);
+  });
+
+  it("should close open SSE responses and delete the retained copy directory when SIGTERM is sent to the server process group", async () => {
+    const profile = profileOf();
+    const spy = createSpy(profile.root, "passthrough");
+    const started = await start(panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath }), { OMHL_BIN: spy.bin }).started;
+    const copyDir = path.dirname(dbArg(startedCalls(spy)[0]!.argv));
+    expect(fs.existsSync(copyDir)).toBe(true);
+    const bootstrap = await getState(started.port, { bootstrap: true });
+    expect(bootstrap.status).toBe(200);
+    const { windowId } = bootstrap.json() as { windowId: string };
+    const legacy = await openSseStream(started.port);
+    const addressed = await openSseStream(started.port, windowId);
+
+    try {
+      // The panel helper kill() sends SIGKILL; send SIGTERM to the process group directly to exercise graceful cleanup.
+      process.kill(-server!.pid, "SIGTERM");
+      await withTimeout(
+        Promise.all([legacy.terminated, addressed.terminated, server!.exited]),
+        10_000,
+        "Timed out waiting for open SSE responses and server exit after SIGTERM",
+      );
+    } finally {
+      legacy.close();
+      addressed.close();
+    }
+
+    expect(fs.existsSync(copyDir)).toBe(false);
+  });
 });
 
 type Extension = { type: string; alignment: string; provenanceUnavailable?: unknown };
 
-const REFRESH_COMMANDS = ["list check", "list guideline", "load --dry-run"];
+const REFRESH_COMMANDS = ["list check", "list guideline", "load --dry-run", "render"];
 
 function extensionsOf(state: JsonResponse): Extension[] {
   return (state.json() as { config: { items: Extension[] } }).config.items.filter(
@@ -366,7 +505,8 @@ function extensionsOf(state: JsonResponse): Extension[] {
   );
 }
 
-function expectCopyRefused(state: JsonResponse, spy: Spy): void {
+async function expectCopyRefused(port: number, state: JsonResponse, spy: Spy): Promise<void> {
+  expect(await getHealth(port).then((health) => health.json())).toMatchObject({ ok: true, dbStatus: "ok" });
   const extensions = extensionsOf(state);
   expect(extensions.length).toBeGreaterThan(0);
   for (const item of extensions) {
@@ -376,8 +516,40 @@ function expectCopyRefused(state: JsonResponse, spy: Spy): void {
   expect(startedCalls(spy)).toEqual([]);
 }
 
+function editAlignedCheckFile(projectDir: string, how: string, timeoutSecs: number): void {
+  const file = path.join(projectDir, ".omhl", "checks", "aligned-check.toml");
+  const content = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(
+    file,
+    content.replace(/how = "[^"]*"/, `how = "${how}"`).replace(/timeout_secs = \d+/, `timeout_secs = ${timeoutSecs}`),
+  );
+}
+
+function appendDbOnlyCheckRevision(projectDir: string, dbPath: string, how: string, timeoutSecs: number): void {
+  const body = {
+    kind: "node",
+    id: "checks.db-only-check",
+    type: "check",
+    data: {
+      blocking: false,
+      how,
+      timeout_secs: timeoutSecs,
+      when: { vocabulary: "closed", event: "before-commit" },
+    },
+  };
+  const probe = runOmhl(["append"], { projectDir, dbPath, input: JSON.stringify({ items: [{ body }] }) });
+  const parsed = JSON.parse(probe.stderr.trim()) as { error?: { code?: string; details?: Array<{ current?: string }> } };
+  const base = parsed.error?.details?.[0]?.current;
+  expect(parsed.error?.code).toBe("FORK_REJECTED");
+  expect(base).toBeTruthy();
+  const appended = runOmhl(["append"], { projectDir, dbPath, input: JSON.stringify({ items: [{ base, body }] }) });
+  expect(appended.exitCode, appended.stderr).toBe(0);
+}
+
 function commandOf(argv: string[]): string {
-  return argv[0] === "load" ? "load --dry-run" : `list ${argv[argv.indexOf("--type") + 1]}`;
+  if (argv[0] === "load") return "load --dry-run";
+  if (argv[0] === "render") return "render";
+  return `list ${argv[argv.indexOf("--type") + 1]}`;
 }
 
 // A copy of the profile database in a real directory, named through a symlink: the lexical and the real directory differ.
@@ -387,4 +559,74 @@ function databaseBehindSymlink(profile: Profile): { dbPath: string; realDbDir: s
   fs.copyFileSync(profile.dbPath, path.join(realDbDir, "fixture.db"));
   fs.symlinkSync(realDbDir, path.join(profile.root, "data-link"));
   return { dbPath: path.join(profile.root, "data-link", "fixture.db"), realDbDir, spy: createSpy(profile.root, "passthrough") };
+}
+
+type ObservedSseStream = {
+  terminated: Promise<void>;
+  close: () => void;
+};
+
+async function openSseStream(port: number, windowId?: string): Promise<ObservedSseStream> {
+  const requestPath = windowId === undefined ? "/api/events" : `/api/events?window=${encodeURIComponent(windowId)}`;
+  const { status, res } = await rawRequest(port, requestPath, {
+    headers: { accept: "text/event-stream" },
+  });
+  expect(status).toBe(200);
+
+  let settled = false;
+  let resolveTerminated!: () => void;
+  const terminated = new Promise<void>((resolve) => {
+    resolveTerminated = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+  });
+
+  let resolveSnapshot!: () => void;
+  let rejectSnapshot!: (error: Error) => void;
+  const snapshot = new Promise<void>((resolve, reject) => {
+    resolveSnapshot = resolve;
+    rejectSnapshot = reject;
+  });
+
+  const parser = createSseParser((event) => {
+    if (event.event === "snapshot") resolveSnapshot();
+  });
+
+  const onTerminate = () => {
+    resolveTerminated();
+    rejectSnapshot(new Error(`SSE stream ${requestPath} terminated before initial snapshot`));
+  };
+
+  res.on("data", (chunk: Buffer) => parser.push(chunk));
+  res.once("end", onTerminate);
+  res.once("close", onTerminate);
+  res.once("error", onTerminate);
+
+  try {
+    await withTimeout(snapshot, 10_000, `Timed out waiting for initial snapshot from ${requestPath}`);
+  } catch (error) {
+    res.destroy();
+    throw error;
+  }
+
+  return {
+    terminated,
+    close: () => res.destroy(),
+  };
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }

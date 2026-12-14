@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { useProfile } from "./helpers/profile.ts";
-import { callTool, getHealth, isolatedEnv, openEvents, panelArgs, postAction, startPanel, toolResult, type PanelProcess } from "./helpers/panel.ts";
+import { callTool, getHealth, getState, isolatedEnv, openEvents, panelArgs, postAction, startPanel, toolResult, type PanelProcess } from "./helpers/panel.ts";
 import { openTimeline } from "./helpers/actions.ts";
 import { storedAfterRelations, storedNodes, timelineAuthor } from "./helpers/fixture-db.ts";
 
@@ -63,11 +63,12 @@ describe("Check revision diffs and dependency history", () => {
   });
 
   it("should return history-unavailable with HTTP 400 and no version change for open_timeline on a file-only item", async () => {
-    const events = openEvents(server.port());
+    const win = ((await getState(server.port(), { bootstrap: true })).json() as { windowId: string }).windowId;
+    const events = openEvents(server.port(), undefined, { windowId: win });
     try {
       const before = JSON.parse((await events.nextNamed("snapshot")).data) as { state: { version: number } };
 
-      const rest = await postAction(server.port(), "open_timeline", { id: "workflow.toml" });
+      const rest = await postAction(server.port(), "open_timeline", { id: "workflow.toml" }, "ui", win);
       const mcp = await callTool(server.port(), "open_timeline", { id: "workflow.toml" });
 
       expect(rest.status).toBe(400);
@@ -75,9 +76,9 @@ describe("Check revision diffs and dependency history", () => {
       expect(mcp.status).toBe(200);
       expect(toolResult(mcp).isError).toBe(true);
       expect(String(toolResult(mcp).text)).toContain("history-unavailable");
-      expect(await events.idle(300)).toBeUndefined();
-      expect(events.received.map((event) => event.event)).toEqual(["snapshot"]);
-      expect(await getHealth(server.port()).then((health) => health.json())).toMatchObject({ version: before.state.version });
+      expect(await events.idle(300, ["pending"])).toBeUndefined();
+      expect(events.received.map((event) => event.event).filter((name) => name !== "pending")).toEqual(["snapshot"]);
+      expect(((await getState(server.port(), { windowId: win })).json() as { state: { version: number } }).state).toMatchObject({ version: before.state.version });
     } finally {
       events.close();
     }

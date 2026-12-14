@@ -179,4 +179,22 @@ describe("Filter normalization over the REST API", () => {
       },
     });
   });
+
+  it("should reset all filter fields and restore full item count when clearing filters", async () => {
+    await postAction(port, "filter_items", { ...DEFAULT_FILTER });
+    const initialState = (await getState(port)).json() as { config: { items: unknown[] } };
+    const fullCount = initialState.config.items.length;
+    await postAction(port, "filter_items", { type: "guideline", guidelineKind: "business" });
+    const filteredState = (await getState(port)).json() as { config: { items: unknown[] } };
+    expect(filteredState.config.items.length).toBeLessThan(fullCount);
+
+    const resetResponse = await postAction(port, "filter_items", { ...DEFAULT_FILTER });
+
+    const stateResponse = await getState(port);
+    const stateJson = stateResponse.json() as { state: { filter: PanelFilter }; config: { items: unknown[] } };
+    expect(resetResponse.status).toBe(200);
+    expect(stateResponse.status).toBe(200);
+    expect(stateJson.state.filter).toEqual(DEFAULT_FILTER);
+    expect(stateJson.config.items).toHaveLength(fullCount);
+  });
 });
