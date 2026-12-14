@@ -110,11 +110,11 @@ describe("check-ui-tokens CLI scopes, exclusions, and exit codes", () => {
 
     const singleFile = runChecker([dirtyRelCss]);
     expect(singleFile.status).toBe(1);
-    expect(singleFile.lines).toEqual([`${dirtyRelCss}:2:9 raw-color`]);
+    expect(singleFile.lines).toEqual([`${dirtyRelCss}:2:10 raw-color`]);
 
     const multiFile = runChecker([dirtyRelCss, dirtyRelTs, dirtyRelTsx]);
     expect(multiFile.status).toBe(1);
-    expect(multiFile.lines).toContain(`${dirtyRelCss}:2:9 raw-color`);
+    expect(multiFile.lines).toContain(`${dirtyRelCss}:2:10 raw-color`);
     expect(
       multiFile.lines.some((line) => line.startsWith(`${dirtyRelTs}:1:`) && line.endsWith(" raw-color")),
     ).toBe(true);
@@ -141,7 +141,7 @@ describe("check-ui-tokens CLI scopes, exclusions, and exit codes", () => {
 
     const result = runChecker([relDir, relCss, absCss]);
     expect(result.status).toBe(1);
-    expect(result.lines).toEqual([`${relCss}:1:12 raw-color`]);
+    expect(result.lines).toEqual([`${relCss}:1:13 raw-color`]);
   });
 
   it("should check theme.css outside web/src/styles/theme.css so only web/src/styles/theme.css is excluded globally", () => {
@@ -151,7 +151,7 @@ describe("check-ui-tokens CLI scopes, exclusions, and exit codes", () => {
 
     const result = runChecker([relTheme]);
     expect(result.status).toBe(1);
-    expect(result.lines).toEqual([`${relTheme}:1:18 raw-color`]);
+    expect(result.lines).toEqual([`${relTheme}:1:19 raw-color`]);
   });
 
   it("should exit 2 for missing arguments, missing paths, or unsupported explicit file types", () => {
@@ -172,6 +172,7 @@ describe("check-ui-tokens CLI scopes, exclusions, and exit codes", () => {
         ".ok { color: var(--fg); }",
         ".bad-color { border-color: rgba(10, 20, 30, 0.5); }",
         ".bad-time { transition: transform 150ms ease-out; }",
+        ".sample { color: #f00; }",
       ].join("\n") + "\n",
     );
     const relCss = toPanelRelative(cssFile);
@@ -179,17 +180,34 @@ describe("check-ui-tokens CLI scopes, exclusions, and exit codes", () => {
     const result = runChecker([relCss]);
     expect(result.status).toBe(1);
     expect(result.lines).toEqual([
-      `${relCss}:2:27 raw-color`,
-      `${relCss}:3:34 raw-transition-duration`,
+      `${relCss}:2:28 raw-color`,
+      `${relCss}:3:35 raw-transition-duration`,
+      `${relCss}:4:18 raw-color`,
     ]);
   });
 
-  it("should exit 1 on stock web/src and report legacy palette findings in web/src/styles.css", () => {
-    const result = runChecker(["web/src"]);
-    expect(result.status).toBe(1);
-    expect(result.lines.some((line) => line.startsWith("web/src/styles.css:") && line.endsWith(" raw-color"))).toBe(
-      true,
+  it("should exit 1 on a seeded legacy palette stylesheet and report raw-color findings", () => {
+    const dir = createTempDir();
+    const legacyCss = writeTempFile(
+      dir,
+      "styles.css",
+      [
+        ":root {",
+        "  --bg: #0f1115;",
+        "  --text: #e6edf3;",
+        "  --accent: #3b9bd4;",
+        "}",
+      ].join("\n") + "\n",
     );
+    const relLegacyCss = toPanelRelative(legacyCss);
+
+    const result = runChecker([toPanelRelative(dir)]);
+    expect(result.status).toBe(1);
+    expect(result.lines).toEqual([
+      `${relLegacyCss}:2:9 raw-color`,
+      `${relLegacyCss}:3:11 raw-color`,
+      `${relLegacyCss}:4:13 raw-color`,
+    ]);
   });
 });
 
@@ -247,6 +265,40 @@ describe("check-ui-tokens literal families and accepted controls", () => {
     expect(tsxResult.status).toBe(1);
     expect(tsxResult.lines).toHaveLength(2);
     expect(tsxResult.lines.every((line) => line.endsWith(" raw-color"))).toBe(true);
+  });
+
+  it("should flag raw colors in gradients, logical properties, var fallbacks, and TSX expression attributes", () => {
+    const dir = createTempDir();
+    const cssFile = writeTempFile(
+      dir,
+      "color-contexts.css",
+      [
+        ".gradient { background-image: linear-gradient(red, white); }",
+        ".logical { border-inline-color: red; }",
+        ".fallback { color: var(--foreground, #f00); }",
+      ].join("\n") + "\n",
+    );
+    const tsxFile = writeTempFile(
+      dir,
+      "color-contexts.tsx",
+      [
+        "export function Icon() {",
+        '  return <svg><circle fill={"#f00"} /></svg>;',
+        "}",
+      ].join("\n") + "\n",
+    );
+
+    const relCss = toPanelRelative(cssFile);
+    const cssResult = runChecker([relCss]);
+    expect(cssResult.status).toBe(1);
+    expect(cssResult.lines.some((line) => line.startsWith(`${relCss}:1:`) && line.endsWith(" raw-color"))).toBe(true);
+    expect(cssResult.lines.some((line) => line.startsWith(`${relCss}:2:`) && line.endsWith(" raw-color"))).toBe(true);
+    expect(cssResult.lines.some((line) => line.startsWith(`${relCss}:3:`) && line.endsWith(" raw-color"))).toBe(true);
+
+    const relTsx = toPanelRelative(tsxFile);
+    const tsxResult = runChecker([relTsx]);
+    expect(tsxResult.status).toBe(1);
+    expect(tsxResult.lines.some((line) => line.startsWith(`${relTsx}:2:`) && line.endsWith(" raw-color"))).toBe(true);
   });
 
   it("should flag raw CSS transition durations, React Flow viewport helper durations, Element.animate durations, and variables used as transition durations", () => {
@@ -310,6 +362,43 @@ describe("check-ui-tokens literal families and accepted controls", () => {
     expect(tsxResult.lines.every((line) => line.endsWith(" raw-transition-duration"))).toBe(true);
   });
 
+  it("should flag nonzero transition delays and viewport helper calls receiving an options object", () => {
+    const dir = createTempDir();
+    const cssFile = writeTempFile(
+      dir,
+      "delays.css",
+      [
+        ".delay-longhand { transition-delay: 100ms; }",
+        ".delay-shorthand { transition: opacity 0s 100ms; }",
+      ].join("\n") + "\n",
+    );
+    const tsFile = writeTempFile(
+      dir,
+      "viewport-options.ts",
+      [
+        "export function fitWithOptions(flow: any) {",
+        "  const options = { duration: 250 };",
+        "  flow.fitView(options);",
+        "}",
+      ].join("\n") + "\n",
+    );
+
+    const relCss = toPanelRelative(cssFile);
+    const cssResult = runChecker([relCss]);
+    expect(cssResult.status).toBe(1);
+    expect(
+      cssResult.lines.some((line) => line.startsWith(`${relCss}:1:`) && line.endsWith(" raw-transition-duration")),
+    ).toBe(true);
+    expect(
+      cssResult.lines.some((line) => line.startsWith(`${relCss}:2:`) && line.endsWith(" raw-transition-duration")),
+    ).toBe(true);
+
+    const relTs = toPanelRelative(tsFile);
+    const tsResult = runChecker([relTs]);
+    expect(tsResult.status).toBe(1);
+    expect(tsResult.lines.some((line) => line.endsWith(" raw-transition-duration"))).toBe(true);
+  });
+
   it("should accept tokens, accepted color keywords, instant 0 durations, comments, selectors, ordinary prose, unrelated numbers, and infinite animations", () => {
     const dir = createTempDir();
     writeTempFile(
@@ -326,8 +415,11 @@ describe("check-ui-tokens literal families and accepted controls", () => {
         "  stroke: var(--accent-primary);",
         "  transition: opacity 0ms ease, transform var(--motion-fast);",
         "  transition-duration: 0s;",
+        "  transition-delay: 0s;",
         "  animation: agent-thinking 1.4s ease-in-out infinite;",
         "}",
+        ".a::before { content: 'issue #174'; }",
+        '[data-note="content: #abc;"] { color: var(--fg); }',
         "@keyframes agent-thinking {",
         "  0% { opacity: 0.4; }",
         "  100% { opacity: 1; }",
