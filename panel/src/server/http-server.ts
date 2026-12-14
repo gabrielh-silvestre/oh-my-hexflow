@@ -127,6 +127,8 @@ function sendActionResult(
           ? 404
           : code === "history-unavailable"
             ? 400
+            : code === "draft-incomplete"
+            ? 422
             : code === "unknown-action"
               ? 404
               : 400;

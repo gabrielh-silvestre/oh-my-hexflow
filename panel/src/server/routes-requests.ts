@@ -137,6 +137,16 @@ function newItemTargetFiles(id: string): string[] | null {
   return [`.omhl/checks/${name}.toml`, `.omhl/checks/${name}.md`];
 }
 
+function existingItemTargetFiles(id: string): string[] {
+  const main = configRelPathForId(id);
+  if (!main) return [];
+  // A check is defined by its .toml and described by its .md; both are previewed.
+  if (id.startsWith("checks.") && main.endsWith(".toml")) {
+    return [main, main.replace(/\.toml$/, ".md")];
+  }
+  return [main];
+}
+
 function itemExistsInLiveDb(runtime: PanelRuntime, id: string): boolean {
   const ctx = runtime.sqliteCtx;
   if (!ctx) return false;
@@ -165,7 +175,10 @@ function buildPreviewsFromProposed(
     previews.push({
       file,
       baseHash: sha256Hex(before),
-      diff: [{ path: file, op: "replace", before, after: newContent }],
+      diff:
+        before === newContent
+          ? []
+          : [{ path: file, op: "replace", before, after: newContent }],
       newHash: sha256Hex(newContent),
       newContent,
     });
@@ -316,22 +329,38 @@ async function handlePreviewChangeRequest(
   } else {
     const targetFiles = isNewItem
       ? newFiles!
-      : [configRelPathForId(id)].filter((x): x is string => Boolean(x));
+      : existingItemTargetFiles(id);
     if (targetFiles.length === 0) {
       return invalidTarget(`No config file mapping for id: ${id}`);
     }
     const targets = targetFiles.map((file) => {
       const fullPath = path.join(paths.projectRoot, file);
-      const currentContent = fs.existsSync(fullPath)
-        ? fs.readFileSync(fullPath, "utf8")
-        : "";
-      return { file, currentContent };
+      const exists = fs.existsSync(fullPath);
+      const currentContent = exists ? fs.readFileSync(fullPath, "utf8") : "";
+      return { file, currentContent, exists };
     });
-    proposed = await draftChangeRequestFiles({
+    const drafted = await draftChangeRequestFiles({
       targetId: id,
       prompt,
-      targets,
+      targets: targets.map(({ file, currentContent }) => ({ file, currentContent })),
     });
+    for (const t of targets) {
+      if (t.file in drafted) {
+        proposed[t.file] = drafted[t.file]!;
+      } else if (t.exists) {
+        proposed[t.file] = t.currentContent;
+      } else if (!isNewItem) {
+        // An existing check without a description file keeps a one-file preview.
+        continue;
+      } else {
+        return {
+          error: {
+            code: "draft-incomplete",
+            message: `Draft does not cover new file: ${t.file}`,
+          },
+        };
+      }
+    }
   }
 
   if (Object.keys(proposed).length === 0) {

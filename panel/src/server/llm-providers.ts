@@ -284,6 +284,7 @@ function stripCodeFence(text: string): string {
   return match ? match[1]!.trimEnd() : trimmed;
 }
 
+// Returns only the files the draft names; plain text belongs to the first target alone.
 function parseDraftedFilesResponse(
   raw: string,
   targets: Array<{ file: string; currentContent: string }>,
@@ -298,28 +299,20 @@ function parseDraftedFilesResponse(
           ? (obj.files as Record<string, unknown>)
           : obj;
       const out: Record<string, string> = {};
-      let matched = 0;
       for (const t of targets) {
         if (typeof filesObj[t.file] === "string") {
           out[t.file] = filesObj[t.file] as string;
-          matched++;
         }
       }
-      if (matched > 0) {
-        for (const t of targets) {
-          if (!(t.file in out)) out[t.file] = cleaned;
-        }
-        return out;
-      }
+      if (Object.keys(out).length > 0) return out;
     }
   } catch {
-    /* Not JSON; treat as single-file or shared content */
+    /* Not JSON; the text is the first target's content */
   }
-  const out: Record<string, string> = {};
-  for (const t of targets) {
-    out[t.file] = cleaned;
-  }
-  return out;
+  const first = targets[0];
+  // Without a code fence the text is kept byte for byte, trailing newline included.
+  const content = cleaned === raw.trim() && !raw.trim().startsWith("```") ? raw : cleaned;
+  return first ? { [first.file]: content } : {};
 }
 
 export async function draftChangeRequestFiles(input: {

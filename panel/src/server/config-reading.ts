@@ -120,6 +120,20 @@ export function buildConfigReading(
 
   if (item.type === "check" && display) {
     const { data, after } = display;
+    const mechanical = () => {
+      const key = mechanicalLabel(data.concern, data.variant);
+      return {
+        kindLabel,
+        description:
+          (key && MECHANICAL_LABELS[key]) ||
+          "Check mecânico sem descrição cadastrada para este tipo.",
+        facts: readingFactsFromCheck(data, after),
+      };
+    };
+    // A typed mechanical check reads the fixed table text, never its free-form how.
+    if (typeof data.concern === "string" && typeof data.variant === "string") {
+      return mechanical();
+    }
     const fileHow = item.fileValue?.data?.how;
     if (typeof fileHow === "string" && fileHow.trim() !== "") {
       return {
@@ -128,17 +142,7 @@ export function buildConfigReading(
         facts: readingFactsFromCheck(data, after),
       };
     }
-    if (isMechanicalCheck(data)) {
-      const key = mechanicalLabel(data.concern, data.variant);
-      const description =
-        (key && MECHANICAL_LABELS[key]) ||
-        "Check mecânico sem descrição cadastrada para este tipo.";
-      return {
-        kindLabel,
-        description,
-        facts: readingFactsFromCheck(data, after),
-      };
-    }
+    if (isMechanicalCheck(data)) return mechanical();
     const how = data.how;
     return {
       kindLabel,

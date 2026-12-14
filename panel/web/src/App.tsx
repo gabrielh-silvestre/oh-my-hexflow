@@ -1,3 +1,4 @@
+import type { ConfigItem } from "./state/types-requests.ts";
 import {
   useCallback,
   useEffect,
@@ -2355,6 +2356,12 @@ function ChatCallout({
   );
 }
 
+function nativeReasonLabel(reason: string | undefined): string {
+  if (reason === "undeclared") return "check nativo não declarado em [native].checks";
+  if (reason === "run-overridden") return "comando substituído em [run] do workflow.toml";
+  return "o omhl render recusou ou não trouxe o bloco deste check";
+}
+
 function ItemSummary({
   item,
   allItems,
@@ -2387,12 +2394,20 @@ function ItemSummary({
         : eventRaw
       : "—";
 
+  // Natives carry no file text; their reading comes from the rendered block or names why it is absent.
+  const reading = (item as Partial<ConfigItem>).reading;
   const textField =
-    typeof data.how === "string"
-      ? data.how
-      : typeof data.text === "string"
-        ? data.text
-        : null;
+    item.type === "native"
+      ? reading?.description
+        ? reading.description
+        : `Sem texto: ${nativeReasonLabel(reading?.nativeReason)}.`
+      : item.type === "check" && reading?.description
+        ? reading.description
+        : typeof data.how === "string"
+        ? data.how
+        : typeof data.text === "string"
+          ? data.text
+          : null;
 
   return (
     <div data-testid="item-summary">
