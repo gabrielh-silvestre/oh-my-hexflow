@@ -374,8 +374,40 @@
   color: #ffffff;
 }
 
+/* On the phone the detail sheet scrolls as one page so the request screen stacks below the item. */
 @media (max-width: 760px) {
   .change-request-panel {
     display: none !important;
+  }
+  .body[data-sheet="detail"]:not(.body-graph):not(:has(.graph-back-btn)) {
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  .body[data-sheet="detail"]:not(.body-graph):not(:has(.graph-back-btn)) .detail {
+    position: static;
+    flex: none;
+    order: -1;
+    overflow: visible;
+  }
+  .body[data-sheet="detail"]:not(.body-graph):not(:has(.graph-back-btn)) .change-request-panel {
+    display: flex !important;
+    padding: 12px 14px 24px;
+  }
+  .change-request-panel button,
+  .change-request-panel select,
+  .change-request-panel input {
+    min-height: 24px;
+    min-width: 24px;
+  }
+  .requests-aside {
+    min-width: 0;
+  }
+  .requests-modal-backdrop {
+    padding: 12px;
   }
 }

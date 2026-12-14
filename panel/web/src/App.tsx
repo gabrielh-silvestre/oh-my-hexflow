@@ -1182,6 +1182,7 @@ export function App() {
 
   const askAgentFromRetro = (suggestion: RetroSuggestion) => {
     setRetroIntent({ text: suggestion.text, kind: suggestion.kind });
+    setMobileSheet("detail");
     setGraphUiOpen(false);
     setGraphFocusId(null);
   };
