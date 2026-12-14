@@ -80,6 +80,10 @@ const COLOR_PROPERTY_NAMES = new Set([
   "borderLeftColor",
   "border-inline",
   "borderInline",
+  "border-inline-start",
+  "borderInlineStart",
+  "border-inline-end",
+  "borderInlineEnd",
   "border-inline-color",
   "borderInlineColor",
   "border-inline-start-color",
@@ -88,6 +92,10 @@ const COLOR_PROPERTY_NAMES = new Set([
   "borderInlineEndColor",
   "border-block",
   "borderBlock",
+  "border-block-start",
+  "borderBlockStart",
+  "border-block-end",
+  "borderBlockEnd",
   "border-block-color",
   "borderBlockColor",
   "border-block-start-color",
@@ -224,11 +232,27 @@ function stripCssCommentsAndUrls(css: string): string {
     ) {
       i += 4;
       while (i < chars.length && chars[i] !== ")") {
-        if (chars[i] !== "\n") chars[i] = " ";
         if (chars[i] === '"' || chars[i] === "'") {
-      const quote = chars[i];
-      i++;
-      while (i < chars.length && chars[i] !== quote) {
+          const quote = chars[i];
+          chars[i] = " ";
+          i++;
+          while (i < chars.length && chars[i] !== quote) {
+            if (chars[i] === "\\" && i + 1 < chars.length) {
+              if (chars[i] !== "\n") chars[i] = " ";
+              i++;
+              if (chars[i] !== "\n") chars[i] = " ";
+              i++;
+              continue;
+            }
+            if (chars[i] !== "\n") chars[i] = " ";
+            i++;
+          }
+          if (i < chars.length && chars[i] === quote) {
+            chars[i] = " ";
+            i++;
+          }
+          continue;
+        }
         if (chars[i] === "\\" && i + 1 < chars.length) {
           if (chars[i] !== "\n") chars[i] = " ";
           i++;
@@ -238,13 +262,6 @@ function stripCssCommentsAndUrls(css: string): string {
         }
         if (chars[i] !== "\n") chars[i] = " ";
         i++;
-      }
-      if (i < chars.length && chars[i] === quote) {
-        i++;
-      }
-      continue;
-    }
-    i++;
       }
       continue;
     }
@@ -286,7 +303,7 @@ function scanColorValue(
   violations: Violation[],
   checkNamedColors: boolean
 ): void {
-  const masked = maskVarCalls(value);
+  const masked = stripCssCommentsAndUrls(maskVarCalls(value));
   const flaggedOffsets = new Set<number>();
 
   HEX_COLOR_RE.lastIndex = 0;
@@ -332,7 +349,7 @@ function scanTransitionValue(
   relFile: string,
   violations: Violation[]
 ): void {
-  const masked = maskVarCalls(value);
+  const masked = stripCssCommentsAndUrls(maskVarCalls(value));
   TIME_LITERAL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = TIME_LITERAL_RE.exec(masked)) !== null) {
@@ -460,7 +477,11 @@ function checkTsFile(absPath: string, relFile: string, violations: Violation[]):
     }
   }
 
+  const checkedObjects = new Set<ts.ObjectLiteralExpression>();
+
   function checkOptionsObjectForDuration(obj: ts.ObjectLiteralExpression): void {
+    if (checkedObjects.has(obj)) return;
+    checkedObjects.add(obj);
     for (const prop of obj.properties) {
       if (ts.isPropertyAssignment(prop)) {
         const key = getPropertyNameText(prop.name);
@@ -563,6 +584,13 @@ function checkTsFile(absPath: string, relFile: string, violations: Violation[]):
         const secondArg = node.arguments[1];
         if (ts.isObjectLiteralExpression(secondArg)) {
           checkOptionsObjectForDuration(secondArg);
+        } else if (ts.isIdentifier(secondArg)) {
+          const obj = objectVars.get(secondArg.text);
+          if (obj) {
+            checkOptionsObjectForDuration(obj);
+          } else {
+            checkDurationExpr(secondArg);
+          }
         } else {
           checkDurationExpr(secondArg);
         }
