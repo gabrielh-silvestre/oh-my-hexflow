@@ -433,9 +433,54 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   text-align: left;
+  color: var(--text);
+  font: inherit;
   cursor: pointer;
   width: 100%;
   box-sizing: border-box;
+}
+
+.graph-mobile-group-heading {
+  margin: 0 0 4px;
+  font-family: var(--display);
+  font-size: 1.15rem;
+  color: var(--text);
+}
+
+.graph-mobile-records {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.graph-mobile-record {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  min-height: 44px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.graph-mobile-record-title {
+  flex: 1;
+  color: var(--text);
+}
+
+.graph-mobile-card:focus-visible,
+.graph-mobile-record:focus-visible,
+.graph-back-btn:focus-visible,
+.graph-node-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .graph-mobile-card-text {

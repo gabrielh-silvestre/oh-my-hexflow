@@ -261,9 +261,11 @@ export function GraphView({
   const [trailLens, setTrailLens] = useState<"retro" | "chrono">("retro");
   const [trail, setTrail] = useState<TrailData | null>(null);
   const [revisions, setRevisions] = useState<RevisionPayload | null>(null);
+  const [openGroupType, setOpenGroupType] = useState<RecordType | null>(null);
   const [hiddenTypes, setHiddenTypes] = useState<Set<RecordType>>(new Set());
   const [loading, setLoading] = useState(false);
-  const loadTokenRef = useRef<string | null>(null);
+  const hasInitializedRef = useRef(false);
+  const appliedFocusRef = useRef<string | null>(null);
 
   const reload = useCallback(async (): Promise<GraphSnapshot | null> => {
     if (!windowId) return null;
@@ -279,6 +281,7 @@ export function GraphView({
     if ("trail" in res) {
       setTrail(res.trail);
       setRevisions(null);
+      setOpenGroupType(null);
       setVision("trail");
     }
   }, []);
@@ -306,7 +309,11 @@ export function GraphView({
           setTrail((trailRes as { trail: TrailData }).trail);
         }
         setRevisions(null);
+        setOpenGroupType(null);
       } else {
+        if (!trail) {
+          setVision("panorama");
+        }
         const revRes = (await postGraphAction("open_revisions", {
           id,
         })) as RevisionPayload & { error?: unknown };
@@ -316,22 +323,27 @@ export function GraphView({
       }
       await reload();
     },
-    [reload, snapshot],
+    [reload, snapshot, trail],
   );
 
   const bindGraphShell = useCallback(
     (el: HTMLElement | null) => {
       if (!el || !active || !windowId) return;
-      const token = `${windowId}:${focusId ?? ""}:${highlightedIds.join(",")}`;
-      if (loadTokenRef.current === token) return;
-      loadTokenRef.current = token;
-      void (async () => {
-        const snap = await reload();
-        if (focusId) {
+      if (focusId) {
+        if (appliedFocusRef.current === focusId) return;
+        appliedFocusRef.current = focusId;
+        hasInitializedRef.current = true;
+        void (async () => {
+          await reload();
           await selectNode(focusId);
           onFocusApplied();
-          return;
-        }
+        })();
+        return;
+      }
+      if (hasInitializedRef.current) return;
+      hasInitializedRef.current = true;
+      void (async () => {
+        const snap = await reload();
         const defaultId = snap?.defaultTrailId ?? null;
         if (defaultId) {
           await loadInitialTrail(defaultId);
@@ -344,7 +356,6 @@ export function GraphView({
       active,
       windowId,
       focusId,
-      highlightedIds,
       reload,
       selectNode,
       loadInitialTrail,
@@ -497,6 +508,25 @@ export function GraphView({
       ? projection.nodes.find((n) => n.id === selectedId) ?? null
       : null;
 
+  const detailNode =
+    selectedNode ??
+    (revisions
+      ? (() => {
+          const row = trail?.chronological.find((c) => c.id === revisions.id);
+          if (!row) return null;
+          return {
+            id: revisions.id,
+            type: row.type,
+            workItem: trail?.workItem.id ?? null,
+            liveness: trail?.workItem.liveness ?? "live",
+            revisionCount: revisions.entries.length,
+            createdAt: row.at,
+            updatedAt: row.at,
+            colorState: "info" as ColorState,
+          };
+        })()
+      : null);
+
   const mobileGroupTypes = LEGEND_TYPES.filter(
     (t) => (typeCounts.get(t) ?? 0) > 0,
   );
@@ -524,7 +554,15 @@ export function GraphView({
           type="button"
           className="graph-back-btn"
           data-testid="graph-back"
-          onClick={() => onExitGraph()}
+          onClick={() => {
+            if (revisions) {
+              void zoomBack();
+            } else if (openGroupType) {
+              setOpenGroupType(null);
+            } else {
+              onExitGraph();
+            }
+          }}
         >
           ← Voltar
         </button>
@@ -638,8 +676,12 @@ export function GraphView({
             {trail ? (
               <MobileTrailGroups
                 trail={trail}
+                projectionNodes={projection?.nodes ?? []}
                 lens={trailLens}
                 setLens={setTrailLens}
+                openGroupType={openGroupType}
+                onOpenGroup={setOpenGroupType}
+                onSelectRecord={(id) => void selectNode(id)}
                 onAskAgent={onAskAgent}
               />
             ) : (
@@ -669,21 +711,21 @@ export function GraphView({
 
         {(wideLayout || revisions) && (
           <aside className="graph-detail" data-testid="graph-detail">
-            {revisions && selectedNode ? (
+            {revisions && detailNode ? (
               <>
                 <div className="graph-detail-head">
                   <span className="graph-section-label">
-                    {TYPE_SINGULAR_LABELS[selectedNode.type]} ·{" "}
-                    {livenessStateLabel(selectedNode.liveness)}
+                    {TYPE_SINGULAR_LABELS[detailNode.type]} ·{" "}
+                    {livenessStateLabel(detailNode.liveness)}
                   </span>
-                  <h2>{selectedNode.title ?? selectedNode.id}</h2>
-                  {(selectedNode.type === "guideline" ||
-                    selectedNode.type === "check") && (
+                  <h2>{detailNode.title ?? detailNode.id}</h2>
+                  {(detailNode.type === "guideline" ||
+                    detailNode.type === "check") && (
                     <button
                       type="button"
                       className="btn graph-link-btn"
                       data-testid="open-in-config"
-                      onClick={() => onOpenInConfig(selectedNode.id)}
+                      onClick={() => onOpenInConfig(detailNode.id)}
                     >
                       Abrir na configuração
                     </button>
@@ -1016,15 +1058,73 @@ function CardTrailLens({
   );
 }
 
+function buildGroupRecords(
+  trail: TrailData,
+  projectionNodes: GraphNode[],
+  groupType: RecordType,
+): Array<{ id: string; type: RecordType; title: string; colorState: ColorState }> {
+  const nodeMap = new Map(projectionNodes.map((n) => [n.id, n]));
+  const noCritIds =
+    groupType === "gap" && trail.retro.noCriterion.length > 0
+      ? new Set(trail.retro.noCriterion.map((item) => item.gap))
+      : null;
+
+  const seen = new Set<string>();
+  const records: Array<{
+    id: string;
+    type: RecordType;
+    title: string;
+    colorState: ColorState;
+  }> = [];
+
+  for (const row of trail.chronological) {
+    if (row.type !== groupType) continue;
+    if (noCritIds && !noCritIds.has(row.id)) continue;
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    const node = nodeMap.get(row.id);
+    records.push({
+      id: row.id,
+      type: groupType,
+      title: node?.title ?? row.id,
+      colorState: node?.colorState ?? "info",
+    });
+  }
+
+  if (noCritIds) {
+    for (const id of noCritIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const node = nodeMap.get(id);
+      records.push({
+        id,
+        type: "gap",
+        title: node?.title ?? id,
+        colorState: node?.colorState ?? "info",
+      });
+    }
+  }
+
+  return records;
+}
+
 function MobileTrailGroups({
   trail,
+  projectionNodes,
   lens,
   setLens,
+  openGroupType,
+  onOpenGroup,
+  onSelectRecord,
   onAskAgent,
 }: {
   trail: TrailData;
+  projectionNodes: GraphNode[];
   lens: "retro" | "chrono";
   setLens: (l: "retro" | "chrono") => void;
+  openGroupType: RecordType | null;
+  onOpenGroup: (type: RecordType) => void;
+  onSelectRecord: (id: string) => void;
   onAskAgent: (prompt: string) => void;
 }) {
   const divCount = trail.counts.divergence ?? trail.retro.divergences.length;
@@ -1037,11 +1137,15 @@ function MobileTrailGroups({
     trail.counts.decision ??
     new Set(trail.chronological.filter((c) => c.type === "decision").map((c) => c.id)).size;
 
-  const groups = [
+  const groups: Array<{
+    title: string;
+    detail: string | null;
+    type: RecordType;
+  }> = [
     {
       title: countPhrase(divCount, "divergence"),
       detail: divergenceResolutionSummary(trail),
-      type: "divergence" as RecordType,
+      type: "divergence",
     },
     {
       title:
@@ -1052,19 +1156,56 @@ function MobileTrailGroups({
         noCritCount > 0
           ? "respondidas sem diretriz que as apoie"
           : `${trail.retro.openGaps.length} ${trail.retro.openGaps.length === 1 ? "aberta" : "abertas"}`,
-      type: "gap" as RecordType,
+      type: "gap",
     },
     {
       title: countPhrase(premiseCount, "premise"),
-      detail: "todas confirmadas por você",
-      type: "premise" as RecordType,
+      detail: null,
+      type: "premise",
     },
     {
       title: countPhrase(decisionCount, "decision"),
-      detail: "cada uma apoiada numa premissa",
-      type: "decision" as RecordType,
+      detail: null,
+      type: "decision",
     },
   ];
+
+  const activeGroup = openGroupType
+    ? groups.find((g) => g.type === openGroupType) ?? null
+    : null;
+
+  if (activeGroup) {
+    const records = buildGroupRecords(trail, projectionNodes, activeGroup.type);
+    return (
+      <>
+        <h2 className="graph-mobile-group-heading">{activeGroup.title}</h2>
+        <div className="graph-mobile-records">
+          {records.length === 0 ? (
+            <p className="graph-detail-hint">Nenhum registro neste grupo.</p>
+          ) : (
+            records.map((rec) => (
+              <button
+                key={rec.id}
+                type="button"
+                className="graph-mobile-record"
+                onClick={() => onSelectRecord(rec.id)}
+              >
+                <span
+                  className={shapeClass(rec.type)}
+                  style={{ background: colorForState(rec.colorState) }}
+                  aria-hidden="true"
+                />
+                <span className="graph-mobile-record-title">{rec.title}</span>
+                <span className="graph-mobile-chevron" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      </>
+    );
+  }
 
   const workItemTitle = trail.workItem.title ?? trail.workItem.id;
 
@@ -1078,16 +1219,21 @@ function MobileTrailGroups({
       {lens === "retro" ? (
         <>
           {groups.map((g) => (
-            <div key={g.title} className="graph-mobile-card">
+            <button
+              key={g.type}
+              type="button"
+              className="graph-mobile-card"
+              onClick={() => onOpenGroup(g.type)}
+            >
               <span className={shapeClass(g.type)} aria-hidden="true" />
               <span className="graph-mobile-card-text">
                 <strong>{g.title}</strong>
-                <span>{g.detail}</span>
+                {g.detail && <span>{g.detail}</span>}
               </span>
               <span className="graph-mobile-chevron" aria-hidden="true">
                 ›
               </span>
-            </div>
+            </button>
           ))}
           {trail.suggestions.map((s, idx) => (
             <div key={idx} className="graph-suggestion">
