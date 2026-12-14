@@ -291,9 +291,12 @@ describe("check-ui-tokens literal families and accepted controls", () => {
     const relCss = toPanelRelative(cssFile);
     const cssResult = runChecker([relCss]);
     expect(cssResult.status).toBe(1);
-    expect(cssResult.lines.some((line) => line.startsWith(`${relCss}:1:`) && line.endsWith(" raw-color"))).toBe(true);
-    expect(cssResult.lines.some((line) => line.startsWith(`${relCss}:2:`) && line.endsWith(" raw-color"))).toBe(true);
-    expect(cssResult.lines.some((line) => line.startsWith(`${relCss}:3:`) && line.endsWith(" raw-color"))).toBe(true);
+    expect(cssResult.lines).toEqual([
+      `${relCss}:1:47 raw-color`,
+      `${relCss}:1:52 raw-color`,
+      `${relCss}:2:33 raw-color`,
+      `${relCss}:3:38 raw-color`,
+    ]);
 
     const relTsx = toPanelRelative(tsxFile);
     const tsxResult = runChecker([relTsx]);
@@ -396,7 +399,82 @@ describe("check-ui-tokens literal families and accepted controls", () => {
     const relTs = toPanelRelative(tsFile);
     const tsResult = runChecker([relTs]);
     expect(tsResult.status).toBe(1);
-    expect(tsResult.lines.some((line) => line.endsWith(" raw-transition-duration"))).toBe(true);
+    expect(tsResult.lines).toEqual([`${relTs}:2:31 raw-transition-duration`]);
+  });
+
+  it("should ignore color names inside CSS and JS url() values including quoted closing parens, while still flagging subsequent colors", () => {
+    const dir = createTempDir();
+    const cssFile = writeTempFile(
+      dir,
+      "url-with-paren.css",
+      [
+        '.a { background-image: url("icons/)red.svg"); }',
+        ".b { color: #abc; }",
+      ].join("\n") + "\n",
+    );
+    const tsFile = writeTempFile(
+      dir,
+      "url-style.ts",
+      'const style = { backgroundImage: \'url("/assets/red.svg")\' };\n',
+    );
+
+    const relCss = toPanelRelative(cssFile);
+    const cssResult = runChecker([relCss]);
+    expect(cssResult.status).toBe(1);
+    expect(cssResult.lines).toEqual([`${relCss}:2:13 raw-color`]);
+
+    const tsResult = runChecker([toPanelRelative(tsFile)]);
+    expect(tsResult.status).toBe(0);
+    expect(tsResult.lines).toEqual([]);
+  });
+
+  it("should report a single raw-transition-duration for shared viewport options across multiple calls and for Element.animate options objects", () => {
+    const dir = createTempDir();
+    const viewportFile = writeTempFile(
+      dir,
+      "shared-viewport-options.ts",
+      [
+        "export function fitMultiple(flow: any) {",
+        "  const options = { duration: 250 };",
+        "  flow.fitView(options);",
+        "  flow.fitView(options);",
+        "}",
+      ].join("\n") + "\n",
+    );
+    const animateFile = writeTempFile(
+      dir,
+      "animate-options.ts",
+      [
+        "export function animateWithOptions(el: Element, frames: Keyframe[]) {",
+        "  const opts = { duration: 120 };",
+        "  el.animate(frames, opts);",
+        "}",
+      ].join("\n") + "\n",
+    );
+
+    const relViewport = toPanelRelative(viewportFile);
+    const viewportResult = runChecker([relViewport]);
+    expect(viewportResult.status).toBe(1);
+    expect(viewportResult.lines).toEqual([`${relViewport}:2:31 raw-transition-duration`]);
+
+    const relAnimate = toPanelRelative(animateFile);
+    const animateResult = runChecker([relAnimate]);
+    expect(animateResult.status).toBe(1);
+    expect(animateResult.lines).toEqual([`${relAnimate}:2:28 raw-transition-duration`]);
+  });
+
+  it("should flag raw named colors in border-inline-start shorthand", () => {
+    const dir = createTempDir();
+    const cssFile = writeTempFile(
+      dir,
+      "logical-shorthand.css",
+      ".a { border-inline-start: 1px solid red; }\n",
+    );
+
+    const relCss = toPanelRelative(cssFile);
+    const result = runChecker([relCss]);
+    expect(result.status).toBe(1);
+    expect(result.lines).toEqual([`${relCss}:1:37 raw-color`]);
   });
 
   it("should accept tokens, accepted color keywords, instant 0 durations, comments, selectors, ordinary prose, unrelated numbers, and infinite animations", () => {
