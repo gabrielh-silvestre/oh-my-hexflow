@@ -143,7 +143,7 @@ function runCli(args: string[], timeoutMs = 30000): Promise<CliResult> {
   });
 }
 
-function initGitBuildRoot(options: { withDist?: boolean; withLockfile?: boolean } = {}): {
+function initGitBuildRoot(options: { withDist?: boolean; withLockfile?: boolean; withServer?: boolean } = {}): {
   repoRoot: string;
   panelRoot: string;
   sha: string;
@@ -162,6 +162,12 @@ function initGitBuildRoot(options: { withDist?: boolean; withLockfile?: boolean 
     fs.mkdirSync(assetsDir, { recursive: true });
     fs.writeFileSync(path.join(panelRoot, "dist", "index.html"), "<!doctype html><html><body></body></html>");
     fs.writeFileSync(path.join(assetsDir, "index-test.js"), "console.log('ok');");
+  }
+
+  if (options.withServer ?? true) {
+    const serverDir = path.join(panelRoot, "src", "server");
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.writeFileSync(path.join(serverDir, "cli.ts"), "export {};\n");
   }
 
   execFileSync("git", ["init"], { cwd: repoRoot, stdio: "ignore" });
@@ -188,37 +194,44 @@ function makeValidStockBaseline(sha = VALID_DUMMY_SHA): BaselineReport {
       viteVersion: "8.4.2",
       os: process.platform,
       arch: process.arch,
-      cachePolicy: "no-store",
+      cachePolicy: "fresh-context-per-load",
       origin: "http://127.0.0.1:4173",
       lockfileSha256: lockfileHash,
     },
-    cases: [
-      {
-        fixtureId: "trail",
-        viewport: { width: 1440, height: 900 },
-        vision: "trail",
-        filter: null,
-        boundingBoxes: {
-          status: "measured",
-          value: [
-            { recordId: "rec-1", x: 10, y: 10, width: 100, height: 40 },
-            { recordId: "rec-2", x: 110, y: 10, width: 100, height: 40 },
-          ],
-        },
-        overlap: {
-          status: "measured",
-          value: { passed: true, pairs: [] },
-        },
-        firstLayoutMs: { status: "measured", value: 0 },
-        panFrameMs: { status: "measured", value: [16, 17] },
-        zoomFrameMs: { status: "measured", value: [15, 16] },
-        dragFrameMs: {
-          status: "unavailable",
-          reason: "Node dragging is not supported in stock graph view",
-          evidence: "GraphView renders static positioned buttons without drag handlers",
-        },
+    cases: (
+      [
+        { fixtureId: "trail", viewport: { width: 1440, height: 900 }, vision: "trail" },
+        { fixtureId: "trail", viewport: { width: 1920, height: 1080 }, vision: "trail" },
+        { fixtureId: "panorama", viewport: { width: 1440, height: 900 }, vision: "panorama" },
+        { fixtureId: "panorama", viewport: { width: 1920, height: 1080 }, vision: "panorama" },
+        { fixtureId: "synthetic", viewport: { width: 1440, height: 900 }, vision: "panorama" },
+        { fixtureId: "synthetic", viewport: { width: 1920, height: 1080 }, vision: "panorama" },
+      ] as const
+    ).map(({ fixtureId, viewport, vision }) => ({
+      fixtureId,
+      viewport,
+      vision,
+      filter: null,
+      boundingBoxes: {
+        status: "measured" as const,
+        value: [
+          { recordId: "rec-1", x: 10, y: 10, width: 100, height: 40 },
+          { recordId: "rec-2", x: 110, y: 10, width: 100, height: 40 },
+        ],
       },
-    ],
+      overlap: {
+        status: "measured" as const,
+        value: { passed: true, pairs: [] as [string, string][] },
+      },
+      firstLayoutMs: { status: "measured" as const, value: 0 },
+      panFrameMs: { status: "measured" as const, value: [16, 17] },
+      zoomFrameMs: { status: "measured" as const, value: [15, 16] },
+      dragFrameMs: {
+        status: "unavailable" as const,
+        reason: "Node dragging is not supported in stock graph view",
+        evidence: "GraphView renders static positioned buttons without drag handlers",
+      },
+    })),
     assets: {
       chunks: [{ path: "assets/index-abc.js", kind: "initial", gzipBytes: 12000 }],
       initialGzipBytes: { status: "measured", value: 12000 },
@@ -231,6 +244,18 @@ function makeValidStockBaseline(sha = VALID_DUMMY_SHA): BaselineReport {
         {
           view: "list",
           viewport: { width: 1440, height: 900 },
+          chunkPaths: ["assets/index-abc.js"],
+          fontTransferBytes: { status: "measured", value: 0 },
+        },
+        {
+          view: "desktop-graph",
+          viewport: { width: 1440, height: 900 },
+          chunkPaths: ["assets/index-abc.js"],
+          fontTransferBytes: { status: "measured", value: 0 },
+        },
+        {
+          view: "phone-graph",
+          viewport: { width: 390, height: 844 },
           chunkPaths: ["assets/index-abc.js"],
           fontTransferBytes: { status: "measured", value: 0 },
         },
@@ -395,6 +420,65 @@ describe("Graph baseline measurement CLI and schema", () => {
       const result = await runCli(["--build-root", panelRoot, "--sha", sha, "--output", path.join(dir, "out.json"), "--compare", comparePath]);
 
       expect(result.exitCode).toBe(2);
+    });
+
+    it("should exit with code 2 and write no output when --compare only contains variant stock", async () => {
+      const { panelRoot, sha } = initGitBuildRoot();
+      const dir = makeTempDir();
+      const comparePath = path.join(dir, "only-variant.json");
+      const outputPath = path.join(dir, "out.json");
+      fs.writeFileSync(comparePath, JSON.stringify({ variant: "stock" }));
+
+      const result = await runCli(["--build-root", panelRoot, "--sha", sha, "--output", outputPath, "--compare", comparePath]);
+
+      expect(result.exitCode).toBe(2);
+      expect(fs.existsSync(outputPath)).toBe(false);
+      expect(`${result.stderr}\n${result.stdout}`).toMatch(/\b(sha|environment|cases|assets)\b/);
+    });
+
+    it("should exit with code 2 and write no output when --compare is a non-JSON file", async () => {
+      const { panelRoot, sha } = initGitBuildRoot();
+      const dir = makeTempDir();
+      const comparePath = path.join(dir, "plain.txt");
+      const outputPath = path.join(dir, "out.json");
+      fs.writeFileSync(comparePath, "not json at all\n");
+
+      const result = await runCli(["--build-root", panelRoot, "--sha", sha, "--output", outputPath, "--compare", comparePath]);
+
+      expect(result.exitCode).toBe(2);
+      expect(fs.existsSync(outputPath)).toBe(false);
+      expect(`${result.stderr}\n${result.stdout}`).toMatch(/json/i);
+    });
+
+    it("should exit with code 2 and write no output when --compare environment differs in chromiumVersion", async () => {
+      const { panelRoot, sha } = initGitBuildRoot();
+      const dir = makeTempDir();
+      const comparePath = path.join(dir, "chromium-mismatch.json");
+      const outputPath = path.join(dir, "out.json");
+      const baseline = makeValidStockBaseline();
+      baseline.environment.chromiumVersion = "0.0.0-mismatch";
+      fs.writeFileSync(comparePath, JSON.stringify(baseline));
+
+      const result = await runCli(["--build-root", panelRoot, "--sha", sha, "--output", outputPath, "--compare", comparePath]);
+
+      expect(result.exitCode).toBe(2);
+      expect(fs.existsSync(outputPath)).toBe(false);
+      expect(`${result.stderr}\n${result.stdout}`).toContain("chromiumVersion");
+    }, 30000);
+
+    it("should exit with code 2 and write no output when --compare is missing cases", async () => {
+      const { panelRoot, sha } = initGitBuildRoot();
+      const dir = makeTempDir();
+      const comparePath = path.join(dir, "missing-cases.json");
+      const outputPath = path.join(dir, "out.json");
+      const { cases: _cases, ...withoutCases } = makeValidStockBaseline();
+      fs.writeFileSync(comparePath, JSON.stringify(withoutCases));
+
+      const result = await runCli(["--build-root", panelRoot, "--sha", sha, "--output", outputPath, "--compare", comparePath]);
+
+      expect(result.exitCode).toBe(2);
+      expect(fs.existsSync(outputPath)).toBe(false);
+      expect(`${result.stderr}\n${result.stdout}`).toContain("cases");
     });
   });
 
