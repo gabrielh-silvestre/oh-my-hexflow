@@ -34,6 +34,7 @@ const layerBoundary = {
     schema: [],
     messages: {
       layer: 'The {{from}} layer must not import the {{to}} layer.',
+      outside: 'The {{from}} layer must not import a file outside the layers.',
       typeOnly: 'The {{from}} layer may only import the {{to}} layer with `import type`.',
       builtin: 'The {{from}} layer must not import Node modules.',
       package: 'The {{from}} layer must not import packages.',
@@ -45,7 +46,6 @@ const layerBoundary = {
     if (from === null) {
       return {};
     }
-    const isTest = context.filename.endsWith('.test.ts');
     const allowed = ALLOWED[from];
 
     const check = (node, source, isType) => {
@@ -62,13 +62,17 @@ const layerBoundary = {
         return;
       }
       const to = target.layer;
-      if (to === null || to === from) {
+      if (to === from) {
+        return;
+      }
+      if (to === null) {
+        context.report({ node, messageId: 'outside', data: { from } });
         return;
       }
       const access = allowed.layers[to];
       if (access === undefined) {
         context.report({ node, messageId: 'layer', data: { from, to } });
-      } else if (access === 'type' && !isType && !isTest) {
+      } else if (access === 'type' && !isType) {
         context.report({ node, messageId: 'typeOnly', data: { from, to } });
       }
     };

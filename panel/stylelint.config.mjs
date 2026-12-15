@@ -8,6 +8,10 @@ export default {
     'color-no-hex': true,
     'color-named': 'never',
     'function-disallowed-list': ['/^(rgb|hsl|hwb|lab|lch|oklab|oklch|color)a?$/'],
+    // A variable of a component only renames a token, so it never hides a literal value.
+    'declaration-property-value-allowed-list': {
+      '/^--/': ['/^var\\(--[a-z0-9-]+\\)$/'],
+    },
     'declaration-property-value-disallowed-list': {
       '/.*/': ['/var\\([^)]*,/'],
       font: ['/["\']/', '/(^|\\s)[\\d.]+(px|rem|em|%)/'],
@@ -24,14 +28,14 @@ export default {
         'stroke',
         'font-family',
         'font-size',
-        'border-radius',
+        '/radius$/',
         'scrollbar-color',
       ],
       {
         ignoreKeywords: ['inherit', 'transparent', 'currentColor', 'currentcolor', 'none'],
         ignoreValues: {
           'font-size': ['0.9em'],
-          'border-radius': ['50%'],
+          '/radius$/': ['50%'],
         },
         disableFix: true,
       },
@@ -43,6 +47,7 @@ export default {
       rules: {
         'scale-unlimited/declaration-strict-value': null,
         'color-no-hex': null,
+        'declaration-property-value-allowed-list': null,
         'function-disallowed-list': null,
       },
     },
