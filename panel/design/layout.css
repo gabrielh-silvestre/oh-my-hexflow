@@ -212,6 +212,7 @@ body {
     grid-area: failure;
     padding: 0;
     line-height: 20px;
+    min-height: 20px;
   }
 
   .refresh .note {

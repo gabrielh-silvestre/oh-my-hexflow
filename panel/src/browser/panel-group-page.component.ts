@@ -57,7 +57,7 @@ export class PanelGroupPageComponent {
     const checks = snap?.checks ?? [];
     const loading = this.state.loading();
     const error = this.state.error();
-    const ready = hasSnapshot && error === null && !(loading && !hasSnapshot);
+    const ready = hasSnapshot;
 
     let selectedGuideline: GuidelineItem | null = null;
     let selectedCheck: CheckItem | null = null;

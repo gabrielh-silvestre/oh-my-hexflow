@@ -12,6 +12,9 @@ interface ShellView {
   readonly checksCount: string;
   readonly tenant: string;
   readonly statusNote: string;
+  readonly isBusy: boolean;
+  readonly buttonLabel: string;
+  readonly showRefreshFailure: boolean;
 }
 
 function groupFromUrl(url: string): GroupKind {
@@ -41,9 +44,11 @@ export class PanelShellComponent {
 
   protected readonly vm = computed<ShellView>(() => {
     const snap = this.state.snapshot();
+    const isBusy = this.state.loading();
+    const err = this.state.error();
     const time = this.state.lastReadTime();
     let statusNote = '';
-    if (this.state.loading() && snap === null) {
+    if (isBusy && snap === null) {
       statusNote = 'Lendo o banco';
     } else if (time.length > 0) {
       statusNote = `Lido às ${time}`;
@@ -55,10 +60,20 @@ export class PanelShellComponent {
       checksCount: snap === null ? '' : String(snap.checks.length),
       tenant: snap?.tenant ?? '',
       statusNote,
+      isBusy,
+      buttonLabel: isBusy ? 'Atualizando' : 'Atualizar',
+      showRefreshFailure: err !== null && snap !== null,
     };
   });
 
   constructor() {
+    this.state.load();
+  }
+
+  protected refresh(): void {
+    if (this.state.loading()) {
+      return;
+    }
     this.state.load();
   }
 }

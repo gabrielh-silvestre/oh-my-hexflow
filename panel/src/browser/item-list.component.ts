@@ -181,7 +181,8 @@ export class ItemListComponent {
       toggleLabel: allOpen ? 'Recolher todas' : 'Expandir todas',
       status,
       sections,
-      showNativeNote: group === 'checks' && !isInitialLoading && err === null,
+      showNativeNote:
+        group === 'checks' && !isInitialLoading && !(err !== null && !this.hasSnapshot()),
     };
   });
 
