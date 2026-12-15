@@ -76,6 +76,7 @@ import {
   type RetroIntent,
 } from "./components/ChangeRequestPanel.tsx";
 import type { RetroSuggestion } from "./state/types-graph.ts";
+import { toggleTheme } from "./theme.ts";
 import { refreshChangeRequestQueue } from "./requestsApi.ts";
 
 const initialStore: ClientStoreState = {
@@ -330,24 +331,93 @@ function stripeStyle(selected: boolean): string {
   return selected ? "var(--accent)" : "var(--line-strong)";
 }
 
-const WIDE_DETAIL_QUERY = "(min-width: 1101px)";
+const DESKTOP_LAYOUT_QUERY = "(min-width: 761px)";
 
-function subscribeWideDetailLayout(onChange: () => void): () => void {
-  const mq = window.matchMedia(WIDE_DETAIL_QUERY);
+function subscribeDesktopLayout(onChange: () => void): () => void {
+  const mq = window.matchMedia(DESKTOP_LAYOUT_QUERY);
   mq.addEventListener("change", onChange);
   return () => mq.removeEventListener("change", onChange);
 }
 
-function wideDetailLayoutSnapshot(): boolean {
-  return window.matchMedia(WIDE_DETAIL_QUERY).matches;
+function desktopLayoutSnapshot(): boolean {
+  return window.matchMedia(DESKTOP_LAYOUT_QUERY).matches;
+}
+
+type LeftTab = "request" | "agent";
+type RightTab = "summary" | "values" | "timeline";
+type PhoneSheet = "request" | "agent" | "detail" | null;
+
+const LEFT_TAB_KEY = "omhl.panel.leftTab";
+const RIGHT_TAB_KEY = "omhl.panel.rightTab";
+const LEFT_WIDTH_KEY = "omhl.panel.leftWidth";
+const RIGHT_WIDTH_KEY = "omhl.panel.rightWidth";
+const DEFAULT_LEFT_WIDTH = 380;
+const DEFAULT_RIGHT_WIDTH = 440;
+const MIN_LEFT_WIDTH = 280;
+const MIN_RIGHT_WIDTH = 320;
+const MIN_CENTER_WIDTH = 480;
+
+function readLeftTab(): LeftTab {
+  try {
+    const v = window.localStorage.getItem(LEFT_TAB_KEY);
+    return v === "agent" ? "agent" : "request";
+  } catch {
+    return "request";
+  }
+}
+
+function writeLeftTab(tab: LeftTab): void {
+  try {
+    window.localStorage.setItem(LEFT_TAB_KEY, tab);
+  } catch {
+    // Ignore storage write failures.
+  }
+}
+
+function readRightTab(): RightTab {
+  try {
+    const v = window.localStorage.getItem(RIGHT_TAB_KEY);
+    if (v === "values" || v === "timeline") return v;
+    return "summary";
+  } catch {
+    return "summary";
+  }
+}
+
+function writeRightTab(tab: RightTab): void {
+  try {
+    window.localStorage.setItem(RIGHT_TAB_KEY, tab);
+  } catch {
+    // Ignore storage write failures.
+  }
+}
+
+function readPanelWidth(key: string, fallback: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePanelWidth(key: string, width: number): void {
+  try {
+    window.localStorage.setItem(key, String(Math.round(width)));
+  } catch {
+    // Ignore storage write failures.
+  }
 }
 
 export function App() {
-  const wideDetailLayout = useSyncExternalStore(
-    subscribeWideDetailLayout,
-    wideDetailLayoutSnapshot,
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktopLayout,
+    desktopLayoutSnapshot,
     () => true,
   );
+  const layout: "desktop" | "phone" = isDesktop ? "desktop" : "phone";
   const [store, setStore] = useState(initialStore);
   const [dbStatus, setDbStatus] = useState("ok");
   const [timeline, setTimeline] = useState<unknown>(null);
@@ -355,17 +425,37 @@ export function App() {
   const [agentInput, setAgentInput] = useState("");
   const [agentThinking, setAgentThinking] = useState(false);
   const [eventsView, setEventsView] = useState(false);
-  const [detailTab, setDetailTab] = useState<"values" | "summary">("summary");
-  const [mobileSheet, setMobileSheet] = useState<"detail" | "agent" | null>(
-    null,
+  const [leftTab, setLeftTab] = useState<LeftTab>(() => readLeftTab());
+  const [detailTab, setDetailTab] = useState<RightTab>(() => readRightTab());
+  const [leftOpen, setLeftOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [leftWidth, setLeftWidth] = useState(() =>
+    readPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH),
   );
-  const [agentCollapsed, setAgentCollapsed] = useState(true);
+  const [rightWidth, setRightWidth] = useState(() =>
+    readPanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH),
+  );
+  const [phoneSheet, setPhoneSheet] = useState<PhoneSheet>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [serverDown, setServerDown] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [retroIntent, setRetroIntent] = useState<RetroIntent>(null);
-  const [graphUiOpen, setGraphUiOpen] = useState(false);
+  const [graphUiOpen, setGraphUiOpen] = useState(() => desktopLayoutSnapshot());
   const [graphFocusId, setGraphFocusId] = useState<string | null>(null);
+  const [detailMountEl, setDetailMountEl] = useState<HTMLElement | null>(null);
+  const [graphDetailHost, setGraphDetailHost] = useState<HTMLElement | null>(
+    null,
+  );
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const leftPanelRef = useRef<HTMLElement | null>(null);
+  const detailPanelRef = useRef<HTMLElement | null>(null);
+  const phoneSheetRef = useRef<HTMLElement | null>(null);
+  const leftOpenerRef = useRef<HTMLElement | null>(null);
+  const detailOpenerRef = useRef<HTMLElement | null>(null);
+  const phoneOpenerRef = useRef<HTMLElement | null>(null);
+  const pendingLeftFocusRef = useRef(false);
+  const pendingDetailFocusRef = useRef(false);
+  const pendingPhoneFocusRef = useRef(false);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
@@ -432,7 +522,6 @@ export function App() {
   const openTimelineFromUi = useCallback(
     (id: string) => {
       setUiTimelineOpen(true);
-      setDetailTab("values");
       uiOpenTimelineIdRef.current = id;
       const item = store.config?.items.find((i) => i.id === id);
       if (item && !item.historyAvailable) {
@@ -471,13 +560,27 @@ export function App() {
     [],
   );
 
-  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
+  // Crossing 760px into phone closes any active phone sheet while preserving view & selection.
+  // eslint-disable-next-line no-restricted-syntax -- responds to media-query layout crossing
   useEffect(() => {
-    const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    if (!document.documentElement.dataset.theme) {
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (layout === "phone") {
+      setPhoneSheet(null);
     }
-  }, []);
+  }, [layout]);
+
+  // Escape closes the active phone sheet without a new history entry.
+  // eslint-disable-next-line no-restricted-syntax -- global Escape listener for active phone sheet
+  useEffect(() => {
+    if (layout !== "phone" || !phoneSheet) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closePhoneSheet();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [layout, phoneSheet]);
 
   const syncWindowWire = useCallback((envelope: AddressedEnvelope) => {
     const bound = getPanelWindowId();
@@ -676,21 +779,6 @@ export function App() {
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
-    if (!state?.selectedId) {
-      setMobileSheet((sheet) => (sheet === "detail" ? null : sheet));
-      return;
-    }
-    if (mobileBootstrapRestoreRef.current) return;
-    if (!window.matchMedia("(max-width: 760px)").matches) return;
-    mobileBootstrapRestoreRef.current = true;
-    setMobileSheet("detail");
-    if (state.activeView === "timeline") {
-      setUiTimelineOpen(true);
-    }
-  }, [state?.selectedId, state?.activeView]);
-
-  // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
-  useEffect(() => {
     selectedIdRef.current = state?.selectedId ?? null;
   }, [state?.selectedId]);
 
@@ -710,7 +798,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      setMobileSheet((sheet) => (sheet ? null : sheet));
+      setPhoneSheet((sheet) => (sheet ? null : sheet));
       setMobileFiltersOpen(false);
     };
     window.addEventListener("keydown", onKey);
@@ -719,7 +807,11 @@ export function App() {
 
   const timelineViewActive =
     state?.activeView === "timeline" ||
-    (uiTimelineOpen && !!state?.selectedId);
+    (uiTimelineOpen && !!state?.selectedId) ||
+    (detailTab === "timeline" &&
+      !!state?.selectedId &&
+      !graphUiOpen &&
+      (state?.activeView as string) !== "graph");
 
   // eslint-disable-next-line no-restricted-syntax -- legacy effect, removed in the useEffect refactor
   useEffect(() => {
@@ -779,6 +871,12 @@ export function App() {
           timelinePairLoadedRef.current = fetchKey;
         }
       });
+    } else if (
+      !activeForSelection &&
+      timelinePairLoadedRef.current !== fetchKey &&
+      uiOpenTimelineIdRef.current !== state.selectedId
+    ) {
+      openTimelineFromUi(state.selectedId);
     }
   }, [
     timelineViewActive,
@@ -787,6 +885,7 @@ export function App() {
     state?.version,
     config,
     tryApplyTimeline,
+    openTimelineFromUi,
     state,
   ]);
 
@@ -1126,6 +1225,39 @@ export function App() {
     }
   }, [maybeAutomaticRefresh]);
 
+  const focusInside = useCallback((container: HTMLElement | null) => {
+    if (!container) return;
+    const target = container.querySelector<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    (target ?? container).focus();
+  }, []);
+
+  // Move focus inside newly opened desktop/phone panels after React commits hidden={false}.
+  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened panels
+  useEffect(() => {
+    if (leftOpen && pendingLeftFocusRef.current) {
+      pendingLeftFocusRef.current = false;
+      focusInside(leftPanelRef.current);
+    }
+  }, [leftOpen, focusInside]);
+
+  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened detail panel
+  useEffect(() => {
+    if (detailOpen && pendingDetailFocusRef.current) {
+      pendingDetailFocusRef.current = false;
+      focusInside(detailPanelRef.current);
+    }
+  }, [detailOpen, focusInside]);
+
+  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened phone sheet
+  useEffect(() => {
+    if (phoneSheet && pendingPhoneFocusRef.current) {
+      pendingPhoneFocusRef.current = false;
+      focusInside(phoneSheetRef.current);
+    }
+  }, [phoneSheet, focusInside]);
+
   if (serverDown) {
     return (
       <div className="screen-full" data-testid="server-down-screen">
@@ -1158,12 +1290,137 @@ export function App() {
     void postAction("filter_items", patch);
   };
 
+  const selectLeftTab = (tab: LeftTab) => {
+    setLeftTab(tab);
+    if (layout === "desktop") {
+      writeLeftTab(tab);
+    }
+  };
+
+  const selectRightTab = (tab: RightTab) => {
+    setDetailTab(tab);
+    if (layout === "desktop") {
+      writeRightTab(tab);
+    }
+    if (tab === "timeline" && state.selectedId) {
+      openTimelineFromUi(state.selectedId);
+    } else if (tab !== "timeline" && timelineViewActive) {
+      leaveTimelineToTab(tab);
+    }
+  };
+
+  const restoreFocus = (opener: HTMLElement | null, fallbackTestId: string) => {
+    requestAnimationFrame(() => {
+      if (opener && opener.isConnected && opener.offsetParent !== null) {
+        opener.focus();
+        return;
+      }
+      const fallback = document.querySelector<HTMLElement>(
+        `[data-testid="${fallbackTestId}"]`,
+      );
+      fallback?.focus();
+    });
+  };
+
+  const openDesktopLeft = (tab?: LeftTab, opener?: HTMLElement | null) => {
+    if (opener) leftOpenerRef.current = opener;
+    if (tab) selectLeftTab(tab);
+    pendingLeftFocusRef.current = true;
+    setLeftOpen(true);
+  };
+
+  const closeDesktopLeft = () => {
+    const fallback = leftTab === "agent" ? "agent-toggle" : "request-toggle";
+    setLeftOpen(false);
+    restoreFocus(leftOpenerRef.current, fallback);
+    leftOpenerRef.current = null;
+  };
+
+  const openDesktopDetail = (opener?: HTMLElement | null) => {
+    if (opener !== undefined) detailOpenerRef.current = opener;
+    pendingDetailFocusRef.current = true;
+    setDetailOpen(true);
+  };
+
+  const closeDesktopDetail = () => {
+    setDetailOpen(false);
+    restoreFocus(detailOpenerRef.current, "detail-toggle");
+    detailOpenerRef.current = null;
+  };
+
+  const openPhoneSheet = (
+    sheet: Exclude<PhoneSheet, null>,
+    opener?: HTMLElement | null,
+  ) => {
+    if (opener !== undefined) phoneOpenerRef.current = opener;
+    pendingPhoneFocusRef.current = true;
+    setPhoneSheet(sheet);
+  };
+
+  const closePhoneSheet = () => {
+    const prev = phoneSheet;
+    const fallback =
+      prev === "agent"
+        ? "agent-toggle"
+        : prev === "request"
+          ? "request-toggle"
+          : "detail-toggle";
+    setPhoneSheet(null);
+    restoreFocus(phoneOpenerRef.current, fallback);
+    phoneOpenerRef.current = null;
+  };
+
+  const startResize = (side: "left" | "right", e: React.PointerEvent) => {
+    if (layout !== "desktop") return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = side === "left" ? leftWidth : rightWidth;
+    const shellEl = shellRef.current;
+    const shellW = shellEl ? shellEl.clientWidth : window.innerWidth;
+    const edgeBarW = 56;
+    const otherW =
+      side === "left"
+        ? detailOpen
+          ? rightWidth
+          : 0
+        : leftOpen
+          ? leftWidth
+          : 0;
+    const panelMargins = 32;
+    const maxW = Math.max(
+      side === "left" ? MIN_LEFT_WIDTH : MIN_RIGHT_WIDTH,
+      shellW - edgeBarW - otherW - panelMargins - MIN_CENTER_WIDTH,
+    );
+    const minW = side === "left" ? MIN_LEFT_WIDTH : MIN_RIGHT_WIDTH;
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = side === "left" ? ev.clientX - startX : startX - ev.clientX;
+      const clamped = Math.min(maxW, Math.max(minW, startW + delta));
+      if (side === "left") {
+        setLeftWidth(clamped);
+        writePanelWidth(LEFT_WIDTH_KEY, clamped);
+      } else {
+        setRightWidth(clamped);
+        writePanelWidth(RIGHT_WIDTH_KEY, clamped);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
   const onOpenItem = (id: string) => {
     setRetroIntent(null);
     setGraphUiOpen(false);
     setUiTimelineOpen(false);
-    setDetailTab("summary");
-    setMobileSheet("detail");
+    if (layout === "desktop") {
+      setDetailOpen(true);
+    } else {
+      setPhoneSheet("detail");
+    }
     void postAction("open_item", { id });
   };
 
@@ -1172,7 +1429,7 @@ export function App() {
     setUiTimelineOpen(false);
     setGraphUiOpen(true);
     setGraphFocusId(id);
-    setMobileSheet(null);
+    setPhoneSheet(null);
   };
 
   const exitGraphView = () => {
@@ -1182,15 +1439,20 @@ export function App() {
 
   const askAgentFromRetro = (suggestion: RetroSuggestion) => {
     setRetroIntent({ text: suggestion.text, kind: suggestion.kind });
-    setMobileSheet("detail");
     setGraphUiOpen(false);
     setGraphFocusId(null);
+    if (layout === "desktop") {
+      selectLeftTab("request");
+      setLeftOpen(true);
+    } else {
+      setPhoneSheet("request");
+    }
   };
 
   const onMisaligned = () => {
     setEventsView(false);
     setUiTimelineOpen(false);
-    setDetailTab("summary");
+    selectRightTab("summary");
     void postAction("list_misaligned", {});
   };
 
@@ -1203,12 +1465,18 @@ export function App() {
     state.selectedId !== null && selectedInList === null;
   const hiddenNoticeInDetail =
     hiddenSelectionActive &&
-    (wideDetailLayout || mobileSheet === "detail");
+    ((layout === "desktop" && detailOpen) ||
+      (layout === "phone" && phoneSheet === "detail"));
   const hiddenNoticeAboveList =
     hiddenSelectionActive && !hiddenNoticeInDetail;
 
   const sendAgent = () => {
-    setAgentCollapsed(false);
+    if (layout === "desktop") {
+      selectLeftTab("agent");
+      setLeftOpen(true);
+    } else {
+      setPhoneSheet("agent");
+    }
     enqueueAgentSend(agentInput);
   };
 
@@ -1274,6 +1542,105 @@ export function App() {
     pendingCount !== null && pendingCount > 0
       ? `${pendingCount} registros novos no banco`
       : null;
+
+  const renderAgentSidebar = (onClose: () => void) => (
+    <aside className="agent" data-testid="agent-sidebar">
+      <div className="agent-drawer">
+        <AgentHeader
+          collapsed={false}
+          onClose={onClose}
+          onNewChat={resetAgentChat}
+          newChatDisabled={agentNewChatDisabled}
+        />
+        <AgentChannels />
+        <div
+          className="msgs"
+          data-testid="agent-messages"
+          ref={agentMsgsRef}
+        >
+          <AgentWelcome />
+          {agentMessages.map((m, i) => {
+            if (m.kind === "tool") {
+              return (
+                <div
+                  key={`${m.toolCallId}-${i}`}
+                  className="agent-tool-note"
+                  data-testid="agent-tool-note"
+                >
+                  {m.text}
+                </div>
+              );
+            }
+            const isUser = m.kind === "user";
+            const isAssistant = m.kind === "assistant" || m.kind === "error";
+            return (
+              <div
+                key={i}
+                className={`msg ${isUser ? "user" : "bot"}`}
+                data-testid={
+                  isUser ? "agent-message-user" : "agent-message-assistant"
+                }
+              >
+                {isAssistant ? <AgentMarkdown text={m.text} /> : m.text}
+              </div>
+            );
+          })}
+          {agentThinking && (
+            <div className="agent-thinking" data-testid="agent-thinking">
+              Pensando
+            </div>
+          )}
+        </div>
+        {agentMessages.length === 0 && (
+          <AgentSuggestions onSend={enqueueAgentSend} />
+        )}
+      </div>
+      <div className="agent-bottom-bar">
+        <span className="agent-bottom-label">Agente</span>
+        <AgentCompose
+          agentInput={agentInput}
+          setAgentInput={setAgentInput}
+          agentInputRef={agentInputRef}
+          sendAgent={sendAgent}
+        />
+      </div>
+    </aside>
+  );
+
+  const renderDetailContent = () => {
+    if (graphViewActive) {
+      return <div className="detail-panel-graph" ref={setGraphDetailHost} />;
+    }
+    if (state.selectedId) {
+      return (
+        <ItemDetail
+          selectedId={state.selectedId}
+          item={selectedInList}
+          allItems={config.items}
+          timeline={timeline}
+          timelineViewActive={timelineViewActive}
+          detailTab={detailTab}
+          detailMountRef={setDetailMountEl}
+          showHiddenNotice={hiddenNoticeInDetail}
+          onCloseMobile={closePhoneSheet}
+          onLeaveTimeline={(tab) => selectRightTab(tab)}
+          onOpenTimeline={() => selectRightTab("timeline")}
+          onOpenItem={onOpenItem}
+          onOpenInGraph={openGraphFocused}
+          onResetFilters={() => onFilterChange({ ...DEFAULT_FILTER })}
+        />
+      );
+    }
+    return (
+      <section
+        className="detail col detail-empty-state"
+        data-testid="detail-empty"
+      >
+        Selecione um item da lista para ver arquivo × banco, resumo e linha do
+        tempo.
+      </section>
+    );
+  };
 
   return (
     <div className="app">
@@ -1383,11 +1750,7 @@ export function App() {
           className="iconbtn"
           data-testid="theme-toggle"
           aria-label="Alternar tema"
-          onClick={() => {
-            const cur = document.documentElement.dataset.theme ?? "light";
-            document.documentElement.dataset.theme =
-              cur === "dark" ? "light" : "dark";
-          }}
+          onClick={() => toggleTheme()}
         >
           ◐
         </button>
@@ -1430,11 +1793,133 @@ export function App() {
         )}
       </div>
 
-      <div className="shell">
+      <div className="shell" data-layout={layout} ref={shellRef}>
+        {layout === "desktop" && (
+          <nav className="edge-bar" aria-label="Painéis laterais">
+            <button
+              type="button"
+              className={`edge-btn${leftOpen && leftTab === "request" ? " active" : ""}`}
+              data-testid="request-toggle"
+              aria-label="Pedido"
+              aria-pressed={leftOpen && leftTab === "request"}
+              onClick={(e) => {
+                if (leftOpen && leftTab === "request") {
+                  closeDesktopLeft();
+                } else {
+                  openDesktopLeft("request", e.currentTarget);
+                }
+              }}
+            >
+              ✎
+            </button>
+            <button
+              type="button"
+              className={`edge-btn${leftOpen && leftTab === "agent" ? " active" : ""}`}
+              data-testid="agent-toggle"
+              aria-label="Agente"
+              aria-pressed={leftOpen && leftTab === "agent"}
+              onClick={(e) => {
+                if (leftOpen && leftTab === "agent") {
+                  closeDesktopLeft();
+                } else {
+                  openDesktopLeft("agent", e.currentTarget);
+                }
+              }}
+            >
+              ✦
+            </button>
+            <button
+              type="button"
+              className={`edge-btn${detailOpen ? " active" : ""}`}
+              data-testid="detail-toggle"
+              aria-label="Detalhe"
+              aria-pressed={detailOpen}
+              onClick={(e) => {
+                if (detailOpen) {
+                  closeDesktopDetail();
+                } else {
+                  openDesktopDetail(e.currentTarget);
+                }
+              }}
+            >
+              ▤
+            </button>
+          </nav>
+        )}
       <div
         className={`body${graphViewActive ? " body-graph" : ""}`}
-        data-sheet={mobileSheet ?? ""}
       >
+        {layout === "desktop" && (
+          <aside
+            ref={leftPanelRef}
+            className={`side-panel left-panel${leftOpen ? " is-open" : ""}`}
+            data-testid="left-panel"
+            tabIndex={-1}
+            style={{ width: `${leftWidth}px` }}
+            hidden={!leftOpen}
+          >
+            <div className="side-panel-head">
+              <div className="pill-tabs" role="tablist" aria-label="Painel esquerdo">
+                <button
+                  type="button"
+                  role="tab"
+                  className="pill-tab"
+                  aria-selected={leftTab === "request"}
+                  data-testid="request-tab"
+                  onClick={() => selectLeftTab("request")}
+                >
+                  Pedido
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="pill-tab"
+                  aria-selected={leftTab === "agent"}
+                  data-testid="agent-tab"
+                  onClick={() => selectLeftTab("agent")}
+                >
+                  Agente
+                </button>
+              </div>
+              <button
+                type="button"
+                className="iconbtn panel-close-btn"
+                data-testid="left-panel-close"
+                aria-label="Fechar painel esquerdo"
+                onClick={closeDesktopLeft}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="side-panel-body">
+              <div className="side-tab-pane" hidden={leftTab !== "request"}>
+                <ChangeRequestPanel
+                  windowId={panelWindowId}
+                  selectedItem={retroIntent ? null : selectedInList}
+                  existingIds={config.items.map((i) => i.id)}
+                  retroIntent={retroIntent}
+                  onClearIntent={() => setRetroIntent(null)}
+                  detailMount={detailMountEl}
+                />
+              </div>
+              <div className="side-tab-pane" hidden={leftTab !== "agent"}>
+                {renderAgentSidebar(closeDesktopLeft)}
+              </div>
+            </div>
+            <div
+              className="resize-handle resize-handle-left"
+              data-testid="left-panel-resize"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Redimensionar painel esquerdo"
+              onPointerDown={(e) => startResize("left", e)}
+              onDoubleClick={() => {
+                setLeftWidth(DEFAULT_LEFT_WIDTH);
+                writePanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH);
+              }}
+            />
+          </aside>
+        )}
         <main className="col main">
           {graphViewActive ? (
             <GraphView
@@ -1442,12 +1927,18 @@ export function App() {
               windowId={panelWindowId}
               stateVersion={state.version}
               lastActor={state.lastActor}
-              layout={wideDetailLayout ? "desktop" : "phone"}
+              layout={layout}
               highlightedIds={state.highlightedIds}
               focusId={graphFocusId}
-              detailHost={null}
-              onRequestDetail={() => {}}
-              onDismissDetail={() => {}}
+              detailHost={graphDetailHost}
+              onRequestDetail={(opener) => {
+                if (layout === "desktop") openDesktopDetail(opener);
+                else openPhoneSheet("detail", opener);
+              }}
+              onDismissDetail={() => {
+                if (layout === "desktop") closeDesktopDetail();
+                else closePhoneSheet();
+              }}
               onFocusApplied={() => setGraphFocusId(null)}
               onOpenInConfig={onOpenItem}
               onAskAgent={askAgentFromRetro}
@@ -1535,126 +2026,150 @@ export function App() {
           )}
         </main>
 
-        {state.selectedId && !graphViewActive ? (
-          <ItemDetail
-            selectedId={state.selectedId}
-            item={selectedInList}
-            allItems={config.items}
-            timeline={timeline}
-            timelineViewActive={timelineViewActive}
-            detailTab={detailTab}
-            showHiddenNotice={hiddenNoticeInDetail}
-            onCloseMobile={() => setMobileSheet(null)}
-            onLeaveTimeline={leaveTimelineToTab}
-            onOpenTimeline={() => openTimelineFromUi(state.selectedId!)}
-            onOpenItem={onOpenItem}
-            onOpenInGraph={openGraphFocused}
-            onResetFilters={() => onFilterChange({ ...DEFAULT_FILTER })}
-          />
-        ) : null}
-        {state.selectedId || retroIntent ? (
-          <ChangeRequestPanel
-            windowId={panelWindowId}
-            selectedItem={retroIntent ? null : selectedInList}
-            existingIds={config.items.map((i) => i.id)}
-            retroIntent={retroIntent}
-            onClearIntent={() => setRetroIntent(null)}
-          />
-        ) : !graphViewActive ? (
-          <section
-            className="detail col detail-empty-state"
-            data-testid="detail-empty"
+        {layout === "desktop" && (
+          <aside
+            ref={detailPanelRef}
+            className={`side-panel detail-panel${detailOpen ? " is-open" : ""}`}
+            data-testid="detail-panel"
+            tabIndex={-1}
+            style={{ width: `${rightWidth}px` }}
+            hidden={!detailOpen}
           >
-            Selecione um item da lista para ver arquivo × banco, resumo e
-            linha do tempo.
-          </section>
-        ) : null}
-      </div>
-
-        <aside
-          className={`agent${agentCollapsed ? " agent-collapsed" : ""}`}
-          data-testid="agent-sidebar"
-        >
-          <div className="agent-drawer">
-            <AgentHeader
-              collapsed={agentCollapsed}
-              onClose={() => setMobileSheet(null)}
-              onNewChat={resetAgentChat}
-              newChatDisabled={agentNewChatDisabled}
-            />
-            <AgentChannels />
             <div
-              className="msgs"
-              data-testid="agent-messages"
-              ref={agentMsgsRef}
-            >
-              <AgentWelcome />
-              {agentMessages.map((m, i) => {
-                if (m.kind === "tool") {
-                  return (
-                    <div
-                      key={`${m.toolCallId}-${i}`}
-                      className="agent-tool-note"
-                      data-testid="agent-tool-note"
-                    >
-                      {m.text}
-                    </div>
-                  );
-                }
-                const isUser = m.kind === "user";
-                const isAssistant =
-                  m.kind === "assistant" || m.kind === "error";
-                return (
-                  <div
-                    key={i}
-                    className={`msg ${isUser ? "user" : "bot"}`}
-                    data-testid={
-                      isUser
-                        ? "agent-message-user"
-                        : "agent-message-assistant"
-                    }
-                  >
-                    {isAssistant ? (
-                      <AgentMarkdown text={m.text} />
-                    ) : (
-                      m.text
-                    )}
-                  </div>
-                );
-              })}
-              {agentThinking && (
-                <div
-                  className="agent-thinking"
-                  data-testid="agent-thinking"
-                >
-                  Pensando
-                </div>
-              )}
-            </div>
-            {agentMessages.length === 0 && (
-              <AgentSuggestions onSend={enqueueAgentSend} />
-            )}
-          </div>
-          <div className="agent-bottom-bar">
-            <span className="agent-bottom-label">Agente</span>
-            <AgentCompose
-              agentInput={agentInput}
-              setAgentInput={setAgentInput}
-              agentInputRef={agentInputRef}
-              sendAgent={sendAgent}
+              className="resize-handle resize-handle-right"
+              data-testid="detail-panel-resize"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Redimensionar painel direito"
+              onPointerDown={(e) => startResize("right", e)}
+              onDoubleClick={() => {
+                setRightWidth(DEFAULT_RIGHT_WIDTH);
+                writePanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH);
+              }}
             />
+            <div className="detail-panel-head">
+              <span className="detail-panel-title">Detalhe</span>
+              <button
+                type="button"
+                className="iconbtn panel-close-btn"
+                data-testid="detail-close"
+                aria-label="Fechar detalhe"
+                onClick={closeDesktopDetail}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="side-panel-body">{renderDetailContent()}</div>
+          </aside>
+        )}
+      </div>
+      {layout === "phone" && (
+        <>
+          <section
+            ref={phoneSheetRef}
+            className="phone-sheet"
+            data-testid="phone-sheet"
+            tabIndex={-1}
+            hidden={!phoneSheet}
+          >
+            <div className="phone-sheet-head">
+              <span className="phone-sheet-title">
+                {phoneSheet === "request"
+                  ? "Pedido"
+                  : phoneSheet === "agent"
+                    ? "Agente"
+                    : "Detalhe"}
+              </span>
+              <button
+                type="button"
+                className="iconbtn panel-close-btn"
+                data-testid={
+                  phoneSheet === "request"
+                    ? "request-close"
+                    : phoneSheet === "agent"
+                      ? "agent-close"
+                      : "detail-close"
+                }
+                aria-label="Fechar"
+                onClick={closePhoneSheet}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="phone-sheet-body">
+              <div className="side-tab-pane" hidden={phoneSheet !== "request"}>
+                <ChangeRequestPanel
+                  windowId={panelWindowId}
+                  selectedItem={retroIntent ? null : selectedInList}
+                  existingIds={config.items.map((i) => i.id)}
+                  retroIntent={retroIntent}
+                  onClearIntent={() => setRetroIntent(null)}
+                  detailMount={detailMountEl}
+                />
+              </div>
+              <div className="side-tab-pane" hidden={phoneSheet !== "agent"}>
+                {renderAgentSidebar(closePhoneSheet)}
+              </div>
+              <div className="side-tab-pane" hidden={phoneSheet !== "detail"}>
+                {renderDetailContent()}
+              </div>
+            </div>
+          </section>
+          <nav
+            className="phone-bottom-bar"
+            data-testid="phone-bottom-bar"
+            aria-label="Navegação inferior"
+          >
             <button
               type="button"
-              className="iconbtn agent-collapse"
-              data-testid="agent-collapse"
-              aria-label={agentCollapsed ? "Expandir agente" : "Recolher agente"}
-              title={agentCollapsed ? "Expandir agente" : "Recolher agente"}
-              onClick={() => setAgentCollapsed((c) => !c)}
+              className={`phone-bar-btn${phoneSheet === null && !graphViewActive ? " active" : ""}`}
+              data-testid="list-toggle"
+              onClick={() => {
+                if (phoneSheet) closePhoneSheet();
+                if (graphViewActive) exitGraphView();
+              }}
             >
-              {agentCollapsed ? "▲" : "▼"}
+              Lista
             </button>
-          </div>
-        </aside>
+            <button
+              type="button"
+              className={`phone-bar-btn${phoneSheet === "request" ? " active" : ""}`}
+              data-testid="request-toggle"
+              aria-pressed={phoneSheet === "request"}
+              onClick={(e) => {
+                if (phoneSheet === "request") closePhoneSheet();
+                else openPhoneSheet("request", e.currentTarget);
+              }}
+            >
+              Pedido
+            </button>
+            <button
+              type="button"
+              className={`phone-bar-btn${phoneSheet === "agent" ? " active" : ""}`}
+              data-testid="agent-toggle"
+              aria-pressed={phoneSheet === "agent"}
+              onClick={(e) => {
+                if (phoneSheet === "agent") closePhoneSheet();
+                else openPhoneSheet("agent", e.currentTarget);
+              }}
+            >
+              Agente
+            </button>
+            <button
+              type="button"
+              className={`phone-bar-btn${phoneSheet === "detail" ? " active" : ""}`}
+              data-testid="detail-toggle"
+              aria-pressed={phoneSheet === "detail"}
+              onClick={(e) => {
+                if (phoneSheet === "detail") closePhoneSheet();
+                else openPhoneSheet("detail", e.currentTarget);
+              }}
+            >
+              Detalhe
+            </button>
+          </nav>
+        </>
+      )}
       </div>
     </div>
   );
@@ -2218,6 +2733,7 @@ function ItemDetail({
   timeline,
   timelineViewActive,
   detailTab,
+  detailMountRef,
   showHiddenNotice,
   onCloseMobile,
   onLeaveTimeline,
@@ -2231,7 +2747,8 @@ function ItemDetail({
   allItems: Item[];
   timeline: unknown;
   timelineViewActive: boolean;
-  detailTab: "values" | "summary";
+  detailTab: RightTab;
+  detailMountRef?: (el: HTMLElement | null) => void;
   showHiddenNotice: boolean;
   onCloseMobile: () => void;
   onLeaveTimeline: (tab: "values" | "summary") => void;
@@ -2242,16 +2759,12 @@ function ItemDetail({
 }) {
   const activeTab = timelineViewActive ? "timeline" : detailTab;
   return (
-    <section className="detail col" data-testid="item-detail">
+    <section
+      className="detail col"
+      data-testid="item-detail"
+      ref={detailMountRef}
+    >
       <div className="dhead">
-        <button
-          type="button"
-          className="sheet-close"
-          data-testid="detail-close"
-          onClick={onCloseMobile}
-        >
-          ← Voltar à lista
-        </button>
         {item && <div className="t">{detailTypeLabel(item.type)}</div>}
         <h2>{item?.id ?? selectedId}</h2>
         {item && (
@@ -2851,14 +3364,6 @@ function AgentHeader({
         Nova conversa
       </button>
       <span className="spacer" />
-      <button
-        type="button"
-        className="agent-close"
-        data-testid="agent-close"
-        onClick={onClose}
-      >
-        Fechar
-      </button>
     </div>
   );
 }
