@@ -1,0 +1,17 @@
+@let view = vm();
+<div class="list-head">
+  <h2 class="title">{{ view.groupTitle }}</h2>
+  @if (view.showToggleAll) {
+    <button class="button" type="button" (click)="toggleAll()">{{ view.toggleLabel }}</button>
+  }
+</div>
+
+@if (view.status; as status) {
+  <app-item-list-status [status]="status" (retry)="retry.emit()" />
+} @else {
+  <app-item-list-groups [sections]="view.sections" (toggleItem)="toggleItem($event)" />
+}
+
+@if (view.showNativeNote) {
+  <p class="note native">Os checks nativos do omhl não aparecem aqui, porque não ficam no banco.</p>
+}

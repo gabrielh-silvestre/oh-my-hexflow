@@ -18,12 +18,13 @@ use support::repo_checks::repo_root;
 use support::sid;
 use tempfile::TempDir;
 
-const REPO_CHECKS: [&str; 6] = [
+const REPO_CHECKS: [&str; 7] = [
     "checks.compile-build",
     "checks.compile-validate",
     "checks.doc-review",
     "checks.fmt",
     "checks.lint",
+    "checks.panel-style",
     "checks.test-suite",
 ];
 
@@ -155,7 +156,11 @@ fn it_should_order_lint_after_fmt_in_the_repository_plan() {
         plan.into_iter()
             .map(|planned| planned.id)
             .collect::<Vec<_>>(),
-        vec![sid("checks.fmt"), sid("checks.lint")]
+        vec![
+            sid("checks.fmt"),
+            sid("checks.panel-style"),
+            sid("checks.lint")
+        ]
     );
 }
 
@@ -198,6 +203,7 @@ fn it_should_derive_git_tree_only_for_the_before_commit_checks() {
             ("checks.doc-review", SnapshotKind::GitCommit),
             ("checks.fmt", SnapshotKind::GitTree),
             ("checks.lint", SnapshotKind::GitTree),
+            ("checks.panel-style", SnapshotKind::GitTree),
             ("checks.test-suite", SnapshotKind::GitCommit),
         ]
     );

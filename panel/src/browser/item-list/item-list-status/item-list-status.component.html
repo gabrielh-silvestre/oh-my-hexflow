@@ -1,0 +1,19 @@
+@let view = vm();
+@if (view.kind === 'loading') {
+  <div class="loading" role="status" aria-label="Lendo o banco">
+    @for (cls of skeletonClasses; track cls) {
+      <i [class]="`skeleton ${cls}`"></i>
+    }
+  </div>
+} @else if (view.kind === 'error') {
+  <div class="message">
+    <h3>Não foi possível ler o banco</h3>
+    <p>{{ view.errorMessage }}</p>
+    <button class="button" type="button" (click)="retry.emit()">Tentar de novo</button>
+  </div>
+} @else {
+  <div class="message">
+    <h3>{{ view.emptyTitle }}</h3>
+    <p>{{ view.emptyBody }}</p>
+  </div>
+}
