@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -70,6 +71,128 @@ type RelationSpec = {
   relationType: string;
 };
 
+type DirectRowInput =
+  | {
+      kind: "node";
+      id: string;
+      type: string;
+      data: Record<string, unknown>;
+    }
+  | {
+      kind: "relation";
+      id: string;
+      relationType: string;
+      sourceId: string;
+      targetId: string;
+      lineageKey?: string;
+    };
+
+function deterministicUuidV7(fixtureId: FixtureId, semanticId: string): string {
+  const hex = crypto.createHash("sha256").update(`${fixtureId}|${semanticId}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortKeys);
+  }
+  if (value !== null && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const v = (value as Record<string, unknown>)[key];
+      if (v !== undefined) {
+        sorted[key] = sortKeys(v);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(sortKeys(value));
+}
+
+function insertDirectRows(db: DatabaseSync, fixtureId: FixtureId, rows: DirectRowInput[]): void {
+  if (rows.length === 0) return;
+  const tpl = db
+    .prepare("SELECT tenant, seq, hash, at, body, def_hash FROM records ORDER BY seq DESC LIMIT 1")
+    .get() as Record<string, unknown>;
+  const tenant = String(tpl.tenant);
+  const at = String(tpl.at);
+  const defHash = String(tpl.def_hash ?? "");
+  const tplBody = JSON.parse(String(tpl.body)) as Record<string, unknown>;
+
+  let seq = Number(tpl.seq);
+  let prevHash = String(tpl.hash);
+  const insertRecord = db.prepare(
+    `INSERT INTO records (tenant, seq, id, prev_hash, hash, body, at, type, lineage_kind, lineage_key, retired, revises, relation_type, from_id, to_id, from_origin, to_origin, snapshot_kind, snapshot_id, external_id, def_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+
+  for (const row of rows) {
+    seq += 1;
+    const recordId = `${tenant}:${deterministicUuidV7(fixtureId, row.id)}`;
+    const typeName = row.kind === "node" ? row.type : row.relationType;
+    const lineage =
+      row.kind === "node"
+        ? { kind: "node", id: row.id }
+        : {
+            kind: "relation",
+            relation_type: row.relationType,
+            from: row.sourceId,
+            from_origin: "tenant",
+            to: row.targetId,
+            to_origin: "tenant",
+          };
+    const envelope: Record<string, unknown> = {
+      v: 1,
+      tenant,
+      seq,
+      id: recordId,
+      at: tplBody.at,
+      type: typeName,
+      lineage,
+      retirement: false,
+      author: tplBody.author,
+      def_hash: defHash,
+      ...(tplBody.session !== undefined ? { session: tplBody.session } : {}),
+      ...(row.kind === "node" ? { data: row.data } : {}),
+    };
+    const body = canonicalJson(envelope);
+    const hash = crypto.createHash("sha256").update(prevHash + body).digest("hex");
+    const lineageKey =
+      row.kind === "node"
+        ? row.id
+        : (row.lineageKey ?? `${row.relationType}|${row.sourceId}|${row.targetId}`);
+
+    insertRecord.run(
+      tenant,
+      seq,
+      recordId,
+      prevHash,
+      hash,
+      body,
+      at,
+      typeName,
+      row.kind,
+      lineageKey,
+      0,
+      null,
+      row.kind === "relation" ? row.relationType : null,
+      row.kind === "relation" ? row.sourceId : null,
+      row.kind === "relation" ? row.targetId : null,
+      row.kind === "relation" ? "tenant" : null,
+      row.kind === "relation" ? "tenant" : null,
+      null,
+      null,
+      null,
+      defHash,
+    );
+    prevHash = hash;
+  }
+}
+
 function appendBatch(
   projectDir: string,
   dbPath: string,
@@ -139,58 +262,112 @@ function buildBoardGraphData(includeOtherRoot: boolean): {
       data: {
         title: "panel-record-graph",
         summary: "Panel record graph refinement",
+        status: "open",
         confirmed_by: { by: "person:fixture", question: "Confirm?", answer: "Yes" },
       },
     },
     {
       id: bg["panel-dark-theme"],
       type: "premise",
-      data: { title: "panel-dark-theme", text: "Dark theme is the default surface." },
+      data: {
+        title: "panel-dark-theme",
+        text: "Dark theme is the default surface.",
+        work_item: "work-items.panel-record-graph",
+        status: "confirmed",
+      },
     },
     {
       id: bg["ide-three-columns"],
       type: "premise",
-      data: { title: "ide-three-columns", text: "Desktop uses three-column IDE layout." },
+      data: {
+        title: "ide-three-columns",
+        text: "Desktop uses three-column IDE layout.",
+        work_item: "work-items.panel-record-graph",
+        status: "confirmed",
+      },
     },
     {
       id: bg["graph-type-colors"],
       type: "premise",
-      data: { title: "graph-type-colors", text: "Each record type has a distinct color." },
+      data: {
+        title: "graph-type-colors",
+        text: "Each record type has a distinct color.",
+        work_item: "work-items.panel-record-graph",
+        status: "confirmed",
+      },
     },
     {
       id: bg["phone-bottom-bar"],
       type: "premise",
-      data: { title: "phone-bottom-bar", text: "Phone uses a bottom navigation bar." },
+      data: {
+        title: "phone-bottom-bar",
+        text: "Phone uses a bottom navigation bar.",
+        work_item: "work-items.panel-record-graph",
+        status: "confirmed",
+      },
     },
     {
       id: bg["graph-layout-layered"],
       type: "decision",
-      data: { title: "graph-layout-layered", text: "Use layered dagre layout for graph." },
+      data: {
+        title: "graph-layout-layered",
+        text: "Use layered dagre layout for graph.",
+        work_item: "work-items.panel-record-graph",
+      },
     },
     {
       id: bg["react-flow-canvas"],
       type: "decision",
-      data: { title: "react-flow-canvas", text: "Render graph on React Flow canvas." },
+      data: {
+        title: "react-flow-canvas",
+        text: "Render graph on React Flow canvas.",
+        work_item: "work-items.panel-record-graph",
+      },
     },
     {
       id: bg["theme-tokens"],
       type: "decision",
-      data: { title: "theme-tokens", text: "Use CSS custom properties for theme tokens." },
+      data: {
+        title: "theme-tokens",
+        text: "Use CSS custom properties for theme tokens.",
+        work_item: "work-items.panel-record-graph",
+      },
     },
     {
       id: bg["sheet-navigation"],
       type: "decision",
-      data: { title: "sheet-navigation", text: "Use bottom sheets on phone viewports." },
+      data: {
+        title: "sheet-navigation",
+        text: "Use bottom sheets on phone viewports.",
+        work_item: "work-items.panel-record-graph",
+      },
     },
     {
       id: bg["light-theme-colors"],
       type: "gap",
-      data: { title: "light-theme-colors", text: "Light theme contrast needs verification." },
+      data: {
+        title: "light-theme-colors",
+        text: "Light theme contrast needs verification.",
+        work_item: "work-items.panel-record-graph",
+      },
     },
     {
       id: bg["summary-cut"],
       type: "divergence",
-      data: { title: "summary-cut", text: "Summary truncation differs on narrow cards." },
+      data: {
+        title: "summary-cut",
+        text: "Summary truncation differs on narrow cards.",
+        work_item: "work-items.panel-record-graph",
+        source_ref: "panels.card-summary",
+        kind: "partial",
+        evidence: [
+          {
+            source: "panel-ui-fixture",
+            summary: "Summary truncation differs on narrow cards.",
+          },
+        ],
+        resolution: "open",
+      },
     },
     {
       id: bg["one-decision-per-turn"],
@@ -223,12 +400,20 @@ function buildBoardGraphData(includeOtherRoot: boolean): {
     {
       id: bg["#173"],
       type: "pull-request",
-      data: { title: "#173", summary: "Pull request #173" },
+      data: {
+        title: "#173",
+        summary: "Pull request #173",
+        work_item: "work-items.panel-record-graph",
+      },
     },
     {
       id: bg["roles.md"],
       type: "harness-adjustment",
-      data: { title: "roles.md", summary: "Harness adjustment for roles.md" },
+      data: {
+        title: "roles.md",
+        summary: "Harness adjustment for roles.md",
+        work_item: "work-items.panel-record-graph",
+      },
     },
   ];
 
@@ -239,6 +424,7 @@ function buildBoardGraphData(includeOtherRoot: boolean): {
       data: {
         title: "panel-ui-fixture-other",
         summary: "Secondary trail root",
+        status: "open",
         confirmed_by: { by: "person:fixture", question: "Confirm?", answer: "Yes" },
       },
     });
@@ -436,153 +622,49 @@ export function seedPanelFixture(fixtureId: FixtureId, root: string): SeededFixt
         },
       })),
     );
-  } else {
-    const dbInit = new DatabaseSync(dbPath);
-    const tpl = dbInit
-      .prepare("SELECT * FROM records ORDER BY seq DESC LIMIT 1")
-      .get() as Record<string, unknown>;
-    let seq = Number(tpl.seq);
-    let prevHash = String(tpl.hash);
-    const insertRecord = dbInit.prepare(
-      `INSERT INTO records (tenant, seq, id, prev_hash, hash, body, at, type, lineage_kind, lineage_key, retired, revises, relation_type, from_id, to_id, from_origin, to_origin, snapshot_kind, snapshot_id, external_id, def_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const wi of workItemNodes) {
-      seq += 1;
-      const hash = `hash-${wi.id}`;
-      const body = JSON.stringify({ kind: "node", id: wi.id, type: wi.type, data: wi.data });
-      insertRecord.run(
-        tpl.tenant,
-        seq,
-        wi.id,
-        prevHash,
-        hash,
-        body,
-        tpl.at,
-        wi.type,
-        "node",
-        wi.id,
-        0,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        tpl.def_hash ?? "",
-      );
-      prevHash = hash;
-    }
-    for (const r of relationsToAppend) {
-      seq += 1;
-      const hash = `hash-${r.id}`;
-      const body = JSON.stringify({
-        kind: "relation",
-        relation_type: r.relationType,
-        from: r.sourceId,
-        to: r.targetId,
-      });
-      insertRecord.run(
-        tpl.tenant,
-        seq,
-        r.id,
-        prevHash,
-        hash,
-        body,
-        tpl.at,
-        r.relationType,
-        "relation",
-        r.id,
-        0,
-        null,
-        r.relationType,
-        r.sourceId,
-        r.targetId,
-        r.fromOrigin ?? "local",
-        r.toOrigin ?? "local",
-        null,
-        null,
-        null,
-        tpl.def_hash ?? "",
-      );
-      prevHash = hash;
-    }
-    dbInit.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    dbInit.close();
   }
 
-  const db = new DatabaseSync(dbPath);
-  if (fixtureId === "synthetic") {
-    const template = db
-      .prepare(
-        "SELECT * FROM records WHERE from_id = 'checks.synthetic-001' AND to_id = 'checks.synthetic-002' LIMIT 1",
-      )
-      .get() as Record<string, unknown> | undefined;
-    if (template) {
-      const lastRow = db
-        .prepare("SELECT seq, hash FROM records ORDER BY seq DESC LIMIT 1")
-        .get() as { seq: number; hash: string };
-      const bodyObj = JSON.parse(String(template.body));
-      bodyObj.from = "checks.synthetic-002";
-      bodyObj.to = "checks.synthetic-001";
-      const insertRel = db.prepare(
-        `INSERT INTO records (tenant, seq, id, prev_hash, hash, body, at, type, lineage_kind, lineage_key, retired, revises, relation_type, from_id, to_id, from_origin, to_origin, snapshot_kind, snapshot_id, external_id, def_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      insertRel.run(
-        template.tenant,
-        lastRow.seq + 1,
-        "rel.syn.002",
-        lastRow.hash,
-        "hash-rel-syn-002",
-        JSON.stringify(bodyObj),
-        template.at,
-        template.type,
-        template.lineage_kind,
-        "rel.syn.002",
-        template.retired,
-        template.revises,
-        template.relation_type,
-        "checks.synthetic-002",
-        "checks.synthetic-001",
-        template.from_origin,
-        template.to_origin,
-        template.snapshot_kind,
-        template.snapshot_id,
-        template.external_id,
-        template.def_hash,
-      );
-      insertRel.run(
-        template.tenant,
-        lastRow.seq + 2,
-        "rel.syn.003",
-        "hash-rel-syn-002",
-        "hash-rel-syn-003",
-        String(template.body),
-        template.at,
-        template.type,
-        template.lineage_kind,
-        "rel.syn.003",
-        template.retired,
-        template.revises,
-        template.relation_type,
-        "checks.synthetic-001",
-        "checks.synthetic-002",
-        template.from_origin,
-        template.to_origin,
-        template.snapshot_kind,
-        template.snapshot_id,
-        template.external_id,
-        template.def_hash,
-      );
+  const directRows: DirectRowInput[] = [];
+  if (workItemNodes.length > 0) {
+    for (const wi of workItemNodes) {
+      directRows.push({ kind: "node", id: wi.id, type: wi.type, data: wi.data });
+    }
+    for (const r of relationsToAppend) {
+      directRows.push({
+        kind: "relation",
+        id: r.id,
+        relationType: r.relationType,
+        sourceId: r.sourceId,
+        targetId: r.targetId,
+      });
     }
   }
-  // Ensure WAL is checkpointed cleanly
-  db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-  db.close();
+  if (fixtureId === "synthetic") {
+    directRows.push(
+      {
+        kind: "relation",
+        id: "rel.syn.002",
+        relationType: "after",
+        sourceId: "checks.synthetic-002",
+        targetId: "checks.synthetic-001",
+      },
+      // Keep distinct lineage_key so parallel duplicate rel.syn.003 stays detectable by verify
+      {
+        kind: "relation",
+        id: "rel.syn.003",
+        relationType: "after",
+        sourceId: "checks.synthetic-001",
+        targetId: "checks.synthetic-002",
+        lineageKey: "rel.syn.003",
+      },
+    );
+  }
+  if (directRows.length > 0) {
+    const db = new DatabaseSync(dbPath);
+    insertDirectRows(db, fixtureId, directRows);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    db.close();
+  }
 
   return {
     fixtureId,
