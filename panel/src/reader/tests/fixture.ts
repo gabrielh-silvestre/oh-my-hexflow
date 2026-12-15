@@ -5,11 +5,11 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { isMainThread, Worker, workerData } from 'node:worker_threads';
-import type { Snapshot } from '../contract/snapshot.ts';
-import { ReaderError } from './error.ts';
+import type { Snapshot } from '../../contract/snapshot.ts';
+import { ReaderError } from '../error.ts';
 
 const SCHEMA = fileURLToPath(
-  new URL('../../../crates/hexlog/src/store/sqlite/schema.sql', import.meta.url),
+  new URL('../../../../crates/hexlog/src/store/sqlite/schema.sql', import.meta.url),
 );
 const ANCHOR = randomBytes(32).toString('hex');
 const AT = '2026-12-15T10:00:00.123456789Z';

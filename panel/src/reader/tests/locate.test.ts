@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTempProject, readerErrorOf, writeMarker } from './fixture.ts';
-import { resolveLaunchInputs } from './locate.ts';
+import { resolveLaunchInputs } from '../locate.ts';
 
 function tempProject(): ReturnType<typeof createTempProject> {
   const project = createTempProject();

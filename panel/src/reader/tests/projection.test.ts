@@ -1,4 +1,4 @@
-import type { CheckItem, GuidelineItem } from '../contract/snapshot.ts';
+import type { CheckItem, GuidelineItem } from '../../contract/snapshot.ts';
 import {
   check,
   createTempProject,
@@ -11,7 +11,7 @@ import {
   type Json,
   type RecordSpec,
 } from './fixture.ts';
-import { readSnapshot } from './snapshot.ts';
+import { readSnapshot } from '../snapshot.ts';
 
 const confirmation = { question: 'Commit only after approval?', answer: 'Yes' };
 const guidelineData = (text: string, extra: JsonObject = {}, confirmed = true): Json => ({

@@ -8,7 +8,7 @@ import {
   type Json,
   type RecordSpec,
 } from './fixture.ts';
-import { readSnapshot } from './snapshot.ts';
+import { readSnapshot } from '../snapshot.ts';
 
 const when: Json = { event: 'before-push', vocabulary: 'closed' };
 const fineGuideline: RecordSpec = guideline('alpha', 'guidelines.fine', {

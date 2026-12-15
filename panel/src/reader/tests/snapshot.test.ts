@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import type { Snapshot } from '../contract/snapshot.ts';
+import type { Snapshot } from '../../contract/snapshot.ts';
 import {
   check,
   createTempProject,
@@ -13,7 +13,7 @@ import {
   type ExpectedSnapshot,
   type Json,
 } from './fixture.ts';
-import { readSnapshot } from './snapshot.ts';
+import { readSnapshot } from '../snapshot.ts';
 
 const checkData = (name: string): Json => ({
   blocking: true,
