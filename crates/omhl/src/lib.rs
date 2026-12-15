@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::non_ascii_literal))]
+
 #[cfg(not(target_os = "linux"))]
 compile_error!("omhl is Linux-only until v0.4.0; build it on Linux");
 

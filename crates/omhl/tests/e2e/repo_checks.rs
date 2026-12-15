@@ -18,16 +18,6 @@ use support::repo_checks::repo_root;
 use support::sid;
 use tempfile::TempDir;
 
-const REPO_CHECKS: [&str; 7] = [
-    "checks.compile-build",
-    "checks.compile-validate",
-    "checks.doc-review",
-    "checks.fmt",
-    "checks.lint",
-    "checks.panel-style",
-    "checks.test-suite",
-];
-
 const WORKFLOW_FILE: &str = ".omhl/workflow.toml";
 const WORK_ITEM: &str = "work-items.w1";
 const GATE_BASE_LABELS: [&str; 3] = [
@@ -74,6 +64,80 @@ fn item_id(item: &Value) -> &str {
     item["id"].as_str().expect("the check has an id")
 }
 
+fn text_list(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("the value is an array")
+        .iter()
+        .map(|item| item.as_str().expect("the item is text").to_owned())
+        .collect()
+}
+
+/// Cada arquivo TOML de uma pasta de `.omhl`, com o id formado pelo nome do arquivo.
+fn folder_files(folder: &str) -> Vec<(String, toml::Table)> {
+    let mut files: Vec<(String, toml::Table)> =
+        fs::read_dir(repo_root().join(".omhl").join(folder))
+            .expect("the folder is readable")
+            .map(|entry| entry.expect("the entry is readable").path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "toml")
+            })
+            .map(|path| {
+                let text = fs::read_to_string(&path).expect("the file is readable");
+                let id = format!(
+                    "{folder}.{}",
+                    path.file_stem().expect("a stem").to_string_lossy()
+                );
+
+                (id, toml::from_str(&text).expect("the file is TOML"))
+            })
+            .collect();
+    files.sort_by(|first, second| first.0.cmp(&second.0));
+
+    assert!(!files.is_empty(), ".omhl/{folder} declares no file");
+
+    files
+}
+
+fn folder_ids(folder: &str) -> Vec<String> {
+    folder_files(folder).into_iter().map(|(id, _)| id).collect()
+}
+
+/// Só entram no plano os checks do evento que têm `run`.
+fn runnable_check_ids_of_event(event: &str) -> Vec<String> {
+    folder_files("checks")
+        .into_iter()
+        .filter(|(_, check)| {
+            check["when"]["event"].as_str() == Some(event) && check.contains_key("run")
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Cada `after` dos arquivos de check, como o par que o `load` grava.
+fn declared_after_relations() -> Vec<(String, String)> {
+    let mut relations: Vec<(String, String)> = folder_files("checks")
+        .into_iter()
+        .flat_map(|(id, check)| {
+            let after = check.get("after").and_then(toml::Value::as_array);
+            let targets: Vec<String> = after
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|target| target.as_str().expect("after names a check").to_owned())
+                .collect();
+
+            targets
+                .into_iter()
+                .map(move |target| (id.clone(), target))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    relations.sort();
+
+    relations
+}
+
 // load e dry-run
 
 #[test]
@@ -94,27 +158,46 @@ fn it_should_load_the_repository_checks_without_errors() {
 
 #[test]
 fn it_should_list_the_checks_and_the_guidelines_in_the_dry_run() {
-    const REPO_GUIDELINES: [&str; 8] = [
-        "guidelines.boundary-classification",
-        "guidelines.code-in-english-no-emoji",
-        "guidelines.commit-policy",
-        "guidelines.diferencial",
-        "guidelines.measure-before-performance-ceiling",
-        "guidelines.one-decision-per-turn",
-        "guidelines.premissa-so-vale-confirmada",
-        "guidelines.proposito",
-    ];
-    let expected: Vec<&str> = REPO_CHECKS.into_iter().chain(REPO_GUIDELINES).collect();
+    let mut expected: Vec<String> = folder_ids("checks")
+        .into_iter()
+        .chain(folder_ids("guidelines"))
+        .collect();
+    expected.sort_unstable();
     let xdg = TempDir::new().expect("data directory is created");
 
     let output = load(&["load", "--dry-run"], xdg.path());
     let listed = checks(xdg.path());
 
     let report = ok_json(&output);
+    let mut created = text_list(&report["created"]);
+    created.sort_unstable();
+
     assert_eq!(report["dry_run"], json!(true));
-    assert_eq!(report["created"], json!(expected));
+    assert_eq!(created, expected);
     assert_eq!(report["revised"], json!([]));
     assert_eq!(listed, Vec::<Value>::new());
+}
+
+#[test]
+fn it_should_record_the_after_relations_declared_by_the_check_files() {
+    let xdg = TempDir::new().expect("data directory is created");
+
+    let report = ok_json(&load(&["load", "--dry-run"], xdg.path()));
+
+    let mut recorded: Vec<(String, String)> = report["relations_created"]
+        .as_array()
+        .expect("relations_created is an array")
+        .iter()
+        .map(|pair| {
+            (
+                pair["from"].as_str().expect("from is text").to_owned(),
+                pair["to"].as_str().expect("to is text").to_owned(),
+            )
+        })
+        .collect();
+    recorded.sort();
+
+    assert_eq!(recorded, declared_after_relations());
 }
 
 // Plano e campos dos checks
@@ -144,24 +227,57 @@ fn it_should_order_lint_after_fmt_in_the_repository_plan() {
 
     let plan = plan_run("before-commit", &nodes, &after);
 
-    assert_eq!(
-        report["relations_created"],
-        json!([
-            {"from": "checks.compile-build", "to": "checks.compile-validate"},
-            {"from": "checks.lint", "to": "checks.fmt"},
-            {"from": "checks.test-suite", "to": "checks.compile-build"},
-        ])
+    let planned: Vec<_> = plan.iter().map(|check| check.id.clone()).collect();
+    let mut before_commit = runnable_check_ids_of_event("before-commit");
+    before_commit.sort_unstable();
+    let expected: Vec<_> = before_commit.iter().map(|id| sid(id)).collect();
+    let position = |id: &str| {
+        planned
+            .iter()
+            .position(|check| *check == sid(id))
+            .expect("the check is planned")
+    };
+
+    assert_eq!(planned.len(), expected.len(), "{planned:?}");
+    assert!(
+        expected.iter().all(|id| planned.contains(id)),
+        "{planned:?}"
     );
-    assert_eq!(
-        plan.into_iter()
-            .map(|planned| planned.id)
-            .collect::<Vec<_>>(),
-        vec![
-            sid("checks.fmt"),
-            sid("checks.panel-style"),
-            sid("checks.lint")
-        ]
+    assert!(
+        position("checks.fmt") < position("checks.lint"),
+        "{planned:?}"
     );
+}
+
+#[test]
+fn it_should_store_the_event_that_each_check_file_declares() {
+    let (_, items) = loaded_repo();
+
+    let mut stored: Vec<(String, String)> = items
+        .iter()
+        .map(|item| {
+            let event = item["data"]["when"]["event"]
+                .as_str()
+                .expect("the stored check has an event");
+
+            (item_id(item).to_owned(), event.to_owned())
+        })
+        .collect();
+    stored.sort();
+
+    let mut declared: Vec<(String, String)> = folder_files("checks")
+        .into_iter()
+        .map(|(id, check)| {
+            let event = check["when"]["event"]
+                .as_str()
+                .expect("the check file declares an event");
+
+            (id, event.to_owned())
+        })
+        .collect();
+    declared.sort();
+
+    assert_eq!(stored, declared);
 }
 
 #[test]
@@ -181,7 +297,7 @@ fn it_should_declare_a_timeout_for_every_repository_check_that_runs_a_command() 
         .map(item_id)
         .collect();
 
-    assert_eq!(ids, REPO_CHECKS);
+    assert_eq!(ids, folder_ids("checks"));
     assert_eq!(below_floor, Vec::<&str>::new());
 }
 
@@ -195,18 +311,26 @@ fn it_should_derive_git_tree_only_for_the_before_commit_checks() {
         .collect();
     kinds.sort_unstable_by_key(|(id, _)| *id);
 
-    assert_eq!(
-        kinds,
-        vec![
-            ("checks.compile-build", SnapshotKind::GitCommit),
-            ("checks.compile-validate", SnapshotKind::GitCommit),
-            ("checks.doc-review", SnapshotKind::GitCommit),
-            ("checks.fmt", SnapshotKind::GitTree),
-            ("checks.lint", SnapshotKind::GitTree),
-            ("checks.panel-style", SnapshotKind::GitTree),
-            ("checks.test-suite", SnapshotKind::GitCommit),
-        ]
-    );
+    let mut expected: Vec<(String, SnapshotKind)> = folder_files("checks")
+        .into_iter()
+        .map(|(id, check)| {
+            let before_commit = check["when"]["event"].as_str() == Some("before-commit");
+            let kind = if before_commit && check.contains_key("run") {
+                SnapshotKind::GitTree
+            } else {
+                SnapshotKind::GitCommit
+            };
+
+            (id, kind)
+        })
+        .collect();
+    expected.sort_by(|first, second| first.0.cmp(&second.0));
+    let expected: Vec<(&str, SnapshotKind)> = expected
+        .iter()
+        .map(|(id, kind)| (id.as_str(), *kind))
+        .collect();
+
+    assert_eq!(kinds, expected);
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -246,31 +370,17 @@ fn project_output(project: &Project, args: &[&str], stdin: &str) -> Value {
 
 /// Os ids dos checks bloqueantes de `.omhl/checks/` num evento que o gate cobra.
 fn blocking_repo_check_ids() -> Vec<String> {
-    let mut ids: Vec<String> = fs::read_dir(repo_root().join(".omhl/checks"))
-        .expect("the checks directory is readable")
-        .map(|entry| entry.expect("the entry is readable").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "toml")
-        })
-        .filter_map(|path| {
-            let text = fs::read_to_string(&path).expect("the check file is readable");
-            let check: toml::Table = toml::from_str(&text).expect("the check file is TOML");
+    folder_files("checks")
+        .into_iter()
+        .filter(|(_, check)| {
             let covered = check["when"]["event"]
                 .as_str()
                 .is_some_and(|event| REQUIRED_EVENTS.contains(&event));
 
-            (check.get("blocking") == Some(&toml::Value::Boolean(true)) && covered).then(|| {
-                format!(
-                    "checks.{}",
-                    path.file_stem().expect("a stem").to_string_lossy()
-                )
-            })
+            check.get("blocking") == Some(&toml::Value::Boolean(true)) && covered
         })
-        .collect();
-    ids.sort_unstable();
-
-    ids
+        .map(|(id, _)| id)
+        .collect()
 }
 
 #[test]

@@ -22,7 +22,7 @@ const NAMED_BEHAVIORS: [&str; 13] = [
     "role hook",
     "session start",
     "native checks",
-    "`commit-policy`",
+    "example guidelines",
     "branch name format",
     "prefix",
     "commit mark",

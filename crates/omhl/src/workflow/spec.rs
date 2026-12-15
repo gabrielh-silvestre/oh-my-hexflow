@@ -39,6 +39,13 @@ impl Vocab {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::non_ascii_literal,
+            reason = "Portuguese headings accepted by the spec format"
+        )
+    )]
     fn part_sections(self) -> [&'static str; 5] {
         match self {
             Vocab::Portuguese => [
@@ -58,6 +65,13 @@ impl Vocab {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::non_ascii_literal,
+            reason = "Portuguese headings accepted by the spec format"
+        )
+    )]
     fn amendment_sections(self) -> [&'static str; 3] {
         match self {
             Vocab::Portuguese => ["Divergência", "Correções", "Motivo"],

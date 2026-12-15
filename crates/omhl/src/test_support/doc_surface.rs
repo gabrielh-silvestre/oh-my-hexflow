@@ -1,5 +1,6 @@
 //! Varredura de texto de documentação que repete o código: reprova medida sem lastro, contagem, lista copiada e bloco
 //! `///` longo. Sem exceção marcada: reprovou, o autor melhora o código.
+//! Também reprova id da gramática de spec em comentário: o código se explica sem remeter à spec.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -43,6 +44,7 @@ const MIN_COPIED_IDENTIFIERS: usize = 3;
 const IDENTIFIER: &str = r"`[A-Za-z_][A-Za-z0-9_]*`";
 const LIST_SEPARATOR: &str = r"(?:\s*,\s*(?:(?:e|ou)\s+)?|\s+(?:e|ou)\s+|\s*[/|]\s*)";
 const NUMBER_WORDS: &str = "dois|duas|três|quatro|cinco|seis|sete|oito|nove|dez";
+const SPEC_ID: &str = r"\b(?:CA|CMP|EMD)-[0-9]+\b";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
@@ -50,6 +52,7 @@ pub enum Rule {
     Count,
     CopiedList,
     DocBlock,
+    SpecId,
 }
 
 impl Rule {
@@ -59,6 +62,7 @@ impl Rule {
             Self::Count => "count",
             Self::CopiedList => "copied-list",
             Self::DocBlock => "doc-block",
+            Self::SpecId => "spec-id",
         }
     }
 }
@@ -189,6 +193,7 @@ pub struct Scanner {
     backticked: Regex,
     enumeration: Regex,
     bullet_identifier: Regex,
+    spec_id: Regex,
     defined: HashSet<String>,
     backed: Backing,
     test_literals: Vec<String>,
@@ -211,6 +216,7 @@ impl Scanner {
             enumeration: Regex::new(&enumeration).expect("valid enumeration pattern"),
             bullet_identifier: Regex::new(r"^\s*(?:[-*+]|\d+\.)\s+`([A-Za-z_]\w*)`[\s.,;:]*$")
                 .expect("valid bullet pattern"),
+            spec_id: Regex::new(SPEC_ID).expect("valid spec id pattern"),
             defined,
             backed,
             test_literals,
@@ -228,6 +234,14 @@ impl Scanner {
         }
 
         found
+    }
+
+    pub fn spec_id_findings(&self, file: &str, source: &str) -> Vec<Finding> {
+        production_comments(source)
+            .into_iter()
+            .filter(|(_, text)| self.spec_id.is_match(text))
+            .map(|(line, _)| finding(file, line, Rule::SpecId))
+            .collect()
     }
 
     pub fn markdown_findings(&self, file: &str, source: &str) -> Vec<Finding> {
@@ -420,10 +434,23 @@ enum LexState {
     BlockComment(usize),
 }
 
-fn lines_starting_in_code(source: &str) -> Vec<bool> {
+#[derive(Default)]
+struct LexedLine {
+    starts_in_code: bool,
+    code: String,
+    // Um segmento por comentário: dois comentários na mesma linha não formam um texto só.
+    comments: Vec<String>,
+    brace_depth: isize,
+}
+
+fn lex_lines(source: &str) -> Vec<LexedLine> {
     let chars: Vec<char> = source.chars().collect();
-    let mut starts = vec![true];
+    let mut lines = vec![LexedLine {
+        starts_in_code: true,
+        ..LexedLine::default()
+    }];
     let mut state = LexState::Code;
+    let mut depth = 0isize;
     let mut i = 0;
 
     while i < chars.len() {
@@ -434,37 +461,68 @@ fn lines_starting_in_code(source: &str) -> Vec<bool> {
             if matches!(state, LexState::LineComment) {
                 state = LexState::Code;
             }
-            starts.push(matches!(state, LexState::Code));
+            let starts_in_code = matches!(state, LexState::Code);
+            let last = lines.last_mut().expect("there is always an open line");
+            last.brace_depth = depth;
+            lines.push(LexedLine {
+                starts_in_code,
+                ..LexedLine::default()
+            });
             i += 1;
+            let open = lines.last_mut().expect("there is always an open line");
+            if matches!(state, LexState::LineComment | LexState::BlockComment(_)) {
+                open.comments.push(String::new());
+            }
             continue;
         }
+
+        let line = lines.last_mut().expect("there is always an open line");
 
         match state {
             LexState::Code => match (current, next) {
                 ('/', Some('/')) => {
                     state = LexState::LineComment;
+                    line.comments.push(String::new());
                     i += 2;
                 }
                 ('/', Some('*')) => {
                     state = LexState::BlockComment(1);
+                    line.comments.push(String::new());
                     i += 2;
                 }
                 ('"', _) => {
                     state = LexState::Str;
                     i += 1;
                 }
-                ('r', _) => match raw_string_hashes(&chars, i) {
-                    Some(hashes) => {
+                ('r', _) | ('b' | 'c', Some('r')) => match raw_string_hashes(&chars, i) {
+                    Some((prefix, hashes)) => {
                         state = LexState::RawStr(hashes);
-                        i += 2 + hashes;
+                        i += prefix + 1 + hashes;
                     }
-                    None => i += 1,
+                    None => {
+                        line.code.push(current);
+                        i += 1;
+                    }
                 },
                 ('\'', Some('\\')) => i = skip_escaped_char_literal(&chars, i),
                 ('\'', _) if chars.get(i + 2) == Some(&'\'') => i += 3,
-                _ => i += 1,
+                _ => {
+                    line.code.push(current);
+                    match current {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
             },
-            LexState::LineComment => i += 1,
+            LexState::LineComment => {
+                line.comments
+                    .last_mut()
+                    .expect("a comment is open")
+                    .push(current);
+                i += 1;
+            }
             LexState::Str => match current {
                 '\\' if next == Some('\n') => i += 1,
                 '\\' => i += 2,
@@ -483,36 +541,98 @@ fn lines_starting_in_code(source: &str) -> Vec<bool> {
                     i += 1;
                 }
             }
-            LexState::BlockComment(depth) => match (current, next) {
+            LexState::BlockComment(nested) => match (current, next) {
                 ('/', Some('*')) => {
-                    state = LexState::BlockComment(depth + 1);
+                    state = LexState::BlockComment(nested + 1);
                     i += 2;
                 }
                 ('*', Some('/')) => {
-                    state = if depth == 1 {
+                    state = if nested == 1 {
                         LexState::Code
                     } else {
-                        LexState::BlockComment(depth - 1)
+                        LexState::BlockComment(nested - 1)
                     };
                     i += 2;
                 }
-                _ => i += 1,
+                _ => {
+                    line.comments
+                        .last_mut()
+                        .expect("a comment is open")
+                        .push(current);
+                    i += 1;
+                }
             },
         }
     }
 
-    starts
+    lines
+        .last_mut()
+        .expect("there is always an open line")
+        .brace_depth = depth;
+
+    lines
 }
 
-fn raw_string_hashes(chars: &[char], at: usize) -> Option<usize> {
-    let after_identifier = at > 0 && (chars[at - 1].is_alphanumeric() || chars[at - 1] == '_');
-    if after_identifier && chars[at - 1] != 'b' {
-        return None;
+/// Comentário por linha, fora dos itens marcados com `#[cfg(test)]`.
+fn production_comments(source: &str) -> Vec<(usize, String)> {
+    let lexed = lex_lines(source);
+    // Profundidade em que o item abriu e se o corpo com `{` já abriu; sem corpo, o item acaba no `;`.
+    let mut skipped: Option<(isize, bool)> = None;
+    let mut comments = Vec::new();
+    let mut depth_before = 0;
+
+    for (index, line) in lexed.iter().enumerate() {
+        let depth_at_start = depth_before;
+        depth_before = line.brace_depth;
+
+        let starts_test_item = is_test_attribute(&line.code);
+
+        if starts_test_item {
+            skipped = Some((depth_at_start, false));
+        }
+
+        if let Some((depth, opened)) = skipped {
+            let opened = opened || line.code.contains('{');
+            let ended = line.brace_depth == depth && (opened || line.code.contains(';'));
+
+            skipped = (!ended).then_some((depth, opened));
+            if !ended || starts_test_item {
+                continue;
+            }
+        } else {
+            comments.extend(
+                line.comments
+                    .iter()
+                    .map(|comment| (index + 1, comment.clone())),
+            );
+        }
     }
 
-    let hashes = chars[at + 1..].iter().take_while(|c| **c == '#').count();
+    comments
+}
 
-    (chars.get(at + 1 + hashes) == Some(&'"')).then_some(hashes)
+/// `#[cfg( test )]` é o mesmo atributo.
+fn is_test_attribute(code: &str) -> bool {
+    let trimmed = code.trim_start();
+
+    trimmed.find(']').is_some_and(|end| {
+        trimmed[..=end]
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .eq("#[cfg(test)]".chars())
+    })
+}
+
+/// Devolve o tamanho do prefixo (`r`, `br`, `cr`) e os hashes.
+fn raw_string_hashes(chars: &[char], at: usize) -> Option<(usize, usize)> {
+    let prefix = usize::from(chars[at] != 'r');
+    let starts_token = at == 0 || !(chars[at - 1].is_alphanumeric() || chars[at - 1] == '_');
+    let hashes = chars[at + prefix + 1..]
+        .iter()
+        .take_while(|c| **c == '#')
+        .count();
+
+    (starts_token && chars.get(at + prefix + 1 + hashes) == Some(&'"')).then_some((prefix, hashes))
 }
 
 /// `'\n'`, `'\''`, `'\u{..}'`.
@@ -543,7 +663,7 @@ fn doc_marker(line: &str) -> Option<&'static str> {
 
 /// Blocos de `///` (ou `//!`) contíguos; um atributo `#[...]` entre as linhas não quebra o bloco.
 fn rust_doc_blocks(source: &str) -> Vec<DocBlock> {
-    let starts_in_code = lines_starting_in_code(source);
+    let lexed = lex_lines(source);
     let mut blocks: Vec<DocBlock> = Vec::new();
     let mut open: Option<(&str, DocBlock)> = None;
     let mut attribute_depth = 0;
@@ -556,7 +676,7 @@ fn rust_doc_blocks(source: &str) -> Vec<DocBlock> {
             continue;
         }
 
-        let marker = doc_marker(line).filter(|_| starts_in_code[index]);
+        let marker = doc_marker(line).filter(|_| lexed[index].starts_in_code);
         let text = marker.map(|marker| line[marker.len()..].to_owned());
 
         match (marker, text, open.take()) {
@@ -694,6 +814,13 @@ fn is_test_path(relative_path: &str) -> bool {
         .any(|part| part == "tests" || part == "tests.rs")
 }
 
+/// O id de spec vale também na CLI, e o apoio de teste fica de fora como os arquivos de teste.
+fn is_production_rust(root: &Path, path: &Path) -> bool {
+    let relative_path = relative(root, path);
+
+    !is_test_path(&relative_path) && !relative_path.split('/').any(|part| part == "test_support")
+}
+
 /// Fixture de teste não dá lastro: o número dela só prova que o teste existe.
 fn backing_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -773,11 +900,18 @@ pub fn scan_repo(root: &Path) -> Vec<Finding> {
         .iter()
         .filter(|path| is_scanned_rust(root, path))
         .flat_map(|path| scanner.rust_findings(&relative(root, path), &read(path)));
+    let spec_id_found = rust_files
+        .iter()
+        .filter(|path| is_production_rust(root, path))
+        .flat_map(|path| scanner.spec_id_findings(&relative(root, path), &read(path)));
     let markdown_found = markdown_files(root)
         .into_iter()
         .flat_map(|path| scanner.markdown_findings(&relative(root, &path), &read(&path)));
 
-    let mut found: Vec<Finding> = rust_found.chain(markdown_found).collect();
+    let mut found: Vec<Finding> = rust_found
+        .chain(spec_id_found)
+        .chain(markdown_found)
+        .collect();
     found.sort_by(|a, b| (&a.file, a.line, a.rule.label()).cmp(&(&b.file, b.line, b.rule.label())));
 
     found

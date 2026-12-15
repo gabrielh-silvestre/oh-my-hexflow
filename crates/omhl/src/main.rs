@@ -1,6 +1,6 @@
-use std::process::ExitCode;
-
+#![cfg_attr(not(test), deny(clippy::non_ascii_literal))]
 use omhl::{adapters::cli, guard::ROLE_VARIABLE};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let parent_pid = std::os::unix::process::parent_id();
