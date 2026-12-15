@@ -1,0 +1,32 @@
+@let view = vm();
+<header class="rail">
+  <h1 class="brand">omhl-panel</h1>
+  <nav class="nav" aria-label="Grupos">
+    <a
+      routerLink="/guidelines"
+      [attr.aria-current]="view.activeGroup === 'guidelines' ? 'page' : null"
+    >
+      Diretivas <span class="count">{{ view.guidelinesCount }}</span>
+    </a>
+    <a routerLink="/checks" [attr.aria-current]="view.activeGroup === 'checks' ? 'page' : null">
+      Checks <span class="count">{{ view.checksCount }}</span>
+    </a>
+  </nav>
+  <div class="refresh">
+    <p class="failure" role="alert"></p>
+    <button class="button primary" type="button" disabled aria-disabled="true">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+      </svg>
+      Atualizar
+    </button>
+    <span class="note" role="status">{{ view.statusNote }}</span>
+  </div>
+  <p class="project">
+    Projeto<b>{{ view.tenant }}</b>
+  </p>
+</header>
+<main class="main">
+  <router-outlet />
+</main>

@@ -1,3 +1,42 @@
 import type { Routes } from '@angular/router';
 
-export const routes: Routes = [];
+import { PanelGroupPageComponent } from './panel-group-page.component';
+import { PanelShellComponent } from './panel-shell.component';
+
+export const routes: Routes = [
+  {
+    path: '',
+    component: PanelShellComponent,
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: 'guidelines',
+      },
+      {
+        path: 'guidelines',
+        component: PanelGroupPageComponent,
+        data: { group: 'guidelines' },
+      },
+      {
+        path: 'guidelines/:name',
+        component: PanelGroupPageComponent,
+        data: { group: 'guidelines' },
+      },
+      {
+        path: 'checks',
+        component: PanelGroupPageComponent,
+        data: { group: 'checks' },
+      },
+      {
+        path: 'checks/:name',
+        component: PanelGroupPageComponent,
+        data: { group: 'checks' },
+      },
+      {
+        path: '**',
+        redirectTo: 'guidelines',
+      },
+    ],
+  },
+];

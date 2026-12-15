@@ -11,6 +11,7 @@
     "format:check": "prettier --check \"**/*.{ts,html,css,json,mjs,js}\"",
     "format": "prettier --write \"**/*.{ts,html,css,json,mjs,js}\"",
     "build": "ng build --configuration production",
+    "start": "node src/server/main.ts",
     "typecheck": "npm run typecheck:contract && npm run typecheck:reader && npm run typecheck:server",
     "typecheck:contract": "tsc -p tsconfig/contract.json --noEmit",
     "typecheck:reader": "tsc -p tsconfig/reader.json --noEmit",

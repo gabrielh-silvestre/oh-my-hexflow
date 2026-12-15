@@ -1,0 +1,71 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { DestroyRef, Service, computed, inject, signal } from '@angular/core';
+import type { Subscription } from 'rxjs';
+
+import type { Snapshot, SnapshotError } from '../contract/snapshot';
+import { SnapshotApi } from './snapshot-api';
+
+function isSnapshotErrorBody(value: unknown): value is SnapshotError {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return typeof record['code'] === 'string' && typeof record['message'] === 'string';
+}
+
+function toSnapshotError(error: unknown): SnapshotError {
+  if (error instanceof HttpErrorResponse && isSnapshotErrorBody(error.error)) {
+    return { code: error.error.code, message: error.error.message };
+  }
+  if (error instanceof Error) {
+    return { code: 'request-failed', message: error.message };
+  }
+  return { code: 'request-failed', message: 'Erro desconhecido ao ler o banco.' };
+}
+
+function formatReadTime(isoTimestamp: string): string {
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+@Service()
+export class SnapshotState {
+  private readonly api = inject(SnapshotApi);
+  private readonly destroyRef = inject(DestroyRef);
+  private activeSubscription: Subscription | null = null;
+
+  readonly snapshot = signal<Snapshot | null>(null);
+  readonly loading = signal<boolean>(true);
+  readonly error = signal<SnapshotError | null>(null);
+  readonly lastReadTime = computed(() => {
+    const current = this.snapshot();
+    return current === null ? '' : formatReadTime(current.readAt);
+  });
+
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.activeSubscription?.unsubscribe();
+    });
+  }
+
+  load(): void {
+    this.activeSubscription?.unsubscribe();
+    this.loading.set(true);
+    this.error.set(null);
+
+    this.activeSubscription = this.api.getSnapshot().subscribe({
+      next: (data) => {
+        this.snapshot.set(data);
+        this.loading.set(false);
+        this.error.set(null);
+      },
+      error: (err: unknown) => {
+        this.loading.set(false);
+        this.error.set(toSnapshotError(err));
+      },
+    });
+  }
+}

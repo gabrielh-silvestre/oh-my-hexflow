@@ -86,6 +86,8 @@ export default tseslint.config(
     rules: {
       // This delivery is single-locale; i18n attributes are not used yet.
       '@angular-eslint/template/i18n': 'off',
+      // A signal is read by calling it: each component exposes a single computed view named vm.
+      '@angular-eslint/template/no-call-expression': ['error', { allowList: ['vm'] }],
     },
   },
   {

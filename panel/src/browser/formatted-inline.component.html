@@ -1,0 +1,8 @@
+@let view = vm();
+@for (seg of view; track $index) {
+  @if (seg.kind === 'code') {
+    <code>{{ seg.value }}</code>
+  } @else {
+    {{ seg.value }}
+  }
+}

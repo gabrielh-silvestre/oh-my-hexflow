@@ -1,1 +1,7 @@
-/* Shell layout is provided by shared design styles. */
+:host {
+  display: contents;
+}
+
+router-outlet {
+  display: none;
+}
