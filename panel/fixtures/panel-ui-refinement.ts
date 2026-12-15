@@ -141,9 +141,9 @@ function insertDirectRows(db: DatabaseSync, fixtureId: FixtureId, rows: DirectRo
             kind: "relation",
             relation_type: row.relationType,
             from: row.sourceId,
-            from_origin: tenant,
+            from_origin: "tenant",
             to: row.targetId,
-            to_origin: tenant,
+            to_origin: "tenant",
           };
     const envelope: Record<string, unknown> = {
       v: 1,
@@ -182,8 +182,8 @@ function insertDirectRows(db: DatabaseSync, fixtureId: FixtureId, rows: DirectRo
       row.kind === "relation" ? row.relationType : null,
       row.kind === "relation" ? row.sourceId : null,
       row.kind === "relation" ? row.targetId : null,
-      row.kind === "relation" ? tenant : null,
-      row.kind === "relation" ? tenant : null,
+      row.kind === "relation" ? "tenant" : null,
+      row.kind === "relation" ? "tenant" : null,
       null,
       null,
       null,
