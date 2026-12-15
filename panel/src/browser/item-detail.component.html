@@ -1,7 +1,33 @@
 @let view = vm();
-@if (view.visible) {
+@if (view.guideline; as guideline) {
+  <button class="button close" type="button" (click)="closeDetail.emit()">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+    Fechar
+  </button>
+  <app-guideline-detail [item]="guideline" />
+} @else if (view.check; as check) {
+  <button class="button close" type="button" (click)="closeDetail.emit()">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+    Fechar
+  </button>
+  <app-check-detail [item]="check" />
+} @else if (view.inactiveFullName !== null) {
   <div class="message">
-    <h3>{{ view.title }}</h3>
-    <p>{{ view.body }}</p>
+    <h2 class="title" tabindex="-1">Este item não está ativo</h2>
+    <p>
+      <b>{{ view.inactiveFullName }}</b> não existe no banco ou foi {{ view.inactiveWord }}.
+    </p>
+    <button class="button" type="button" (click)="closeDetail.emit()">{{ view.backLabel }}</button>
+  </div>
+} @else if (view.showNothingOpen) {
+  <div class="message">
+    <h3>{{ view.emptyTitle }}</h3>
+    <p>{{ view.emptyBody }}</p>
   </div>
 }

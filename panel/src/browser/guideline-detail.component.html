@@ -1,0 +1,50 @@
+@let view = vm();
+<article [class]="view.kindClass">
+  <p class="kind">{{ view.kindLabel }}</p>
+  <h2 class="title" tabindex="-1">{{ view.shortName }}</h2>
+  <ol class="stops">
+    <li class="stop">
+      <app-formatted-text class="statement" [text]="view.text" />
+    </li>
+    @if (view.confirmation; as conf) {
+      <li class="stop">
+        <h3 class="stop-title">Pergunta</h3>
+        <app-formatted-text class="prose" [text]="conf.question" />
+      </li>
+      <li class="stop">
+        <h3 class="stop-title">Resposta</h3>
+        <app-formatted-text class="prose" [text]="conf.answer" />
+      </li>
+    } @else {
+      <li class="stop">
+        <h3 class="stop-title">Confirmação</h3>
+        <div class="prose"><p>O banco não tem pergunta e resposta para esta diretiva.</p></div>
+      </li>
+    }
+    <li class="stop">
+      <h3 class="stop-title">
+        Transposição
+        <button
+          class="explain"
+          type="button"
+          aria-label="O que é transposição?"
+          [attr.aria-expanded]="view.explainOpen"
+          (click)="toggleExplain()"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 16v-4" />
+            <path d="M12 8h.01" />
+          </svg>
+        </button>
+      </h3>
+      <p class="explanation" [hidden]="!view.explainOpen">
+        Diz o quanto desta diretiva já foi levado para as instruções, os hooks e os checks do
+        projeto.
+      </p>
+      <div class="prose">
+        <p>{{ view.transpositionLabel }}</p>
+      </div>
+    </li>
+  </ol>
+</article>

@@ -3,6 +3,7 @@ import { DestroyRef, Service, computed, inject, signal } from '@angular/core';
 import type { Subscription } from 'rxjs';
 
 import type { Snapshot, SnapshotError } from '../contract/snapshot';
+import type { GroupKind } from './panel-types';
 import { SnapshotApi } from './snapshot-api';
 
 function isSnapshotErrorBody(value: unknown): value is SnapshotError {
@@ -40,6 +41,10 @@ export class SnapshotState {
   readonly snapshot = signal<Snapshot | null>(null);
   readonly loading = signal<boolean>(true);
   readonly error = signal<SnapshotError | null>(null);
+  lastRoute: { group: GroupKind; suffix: string | null } = {
+    group: 'guidelines',
+    suffix: null,
+  };
   readonly lastReadTime = computed(() => {
     const current = this.snapshot();
     return current === null ? '' : formatReadTime(current.readAt);

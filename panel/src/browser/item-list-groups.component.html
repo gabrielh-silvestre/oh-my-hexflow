@@ -24,13 +24,12 @@
                 <path d="m9 18 6-6-6-6" />
               </svg>
             </button>
+            <!-- prettier-ignore -->
             <a
               class="item-name"
               [routerLink]="['/', row.group, row.shortName]"
               [attr.aria-current]="row.isCurrent ? 'true' : null"
-            >
-              {{ row.shortName }}
-            </a>
+            >{{ row.shortName }}</a>
             <app-formatted-text class="item-text" [text]="row.text" [collapsed]="!row.isOpen" />
             @if (row.afterNote; as note) {
               <p class="item-after">{{ note }}</p>

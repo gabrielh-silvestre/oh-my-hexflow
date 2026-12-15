@@ -1,6 +1,6 @@
 @let view = vm();
 <div class="panes" [class.has-item]="view.hasItem">
-  <section class="list" aria-label="Lista">
+  <section #listPane class="list" aria-label="Lista">
     <app-item-list
       [group]="view.group"
       [guidelines]="view.guidelines"
@@ -12,7 +12,14 @@
       (retry)="retry()"
     />
   </section>
-  <section class="detail is-empty" aria-label="Detalhe">
-    <app-item-detail [group]="view.group" [showNothingOpen]="view.showNothingOpen" />
+  <section #detailPane class="detail" aria-label="Detalhe" [class.is-empty]="view.isDetailEmpty">
+    <app-item-detail
+      [group]="view.group"
+      [guideline]="view.selectedGuideline"
+      [check]="view.selectedCheck"
+      [inactiveFullName]="view.inactiveFullName"
+      [showNothingOpen]="view.showNothingOpen"
+      (closeDetail)="closeDetail()"
+    />
   </section>
 </div>

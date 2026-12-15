@@ -23,9 +23,11 @@
     </button>
     <span class="note" role="status">{{ view.statusNote }}</span>
   </div>
-  <p class="project">
-    Projeto<b>{{ view.tenant }}</b>
-  </p>
+  @if (view.tenant.length > 0) {
+    <p class="project">
+      Projeto<b>{{ view.tenant }}</b>
+    </p>
+  }
 </header>
 <main class="main">
   <router-outlet />
