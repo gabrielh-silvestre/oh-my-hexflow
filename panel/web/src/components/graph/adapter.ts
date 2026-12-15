@@ -69,18 +69,30 @@ export function toReactFlowElements(params: {
   });
 
   const occMap = new Map<string, number>();
+  const pairOccMap = new Map<string, number>();
   const rfEdges: Edge[] = [];
   for (const edge of edges) {
     if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) continue;
     const baseKey = `${edge.from}|${edge.to}|${edge.kind}|${edge.label}|${edge.retired ? "1" : "0"}`;
     const occ = occMap.get(baseKey) ?? 0;
     occMap.set(baseKey, occ + 1);
+    // Offset routes per ordered endpoint pair so differing kind/label parallel edges do not overlap.
+    const pairKey = `${edge.from}->${edge.to}`;
+    const pairOcc = pairOccMap.get(pairKey) ?? 0;
+    pairOccMap.set(pairKey, pairOcc + 1);
     const id = edgeIdentity(edge, occ);
+    const routeProps =
+      pairOcc === 0
+        ? { type: "default" as const }
+        : {
+            type: "smoothstep" as const,
+            pathOptions: { offset: 20 + (pairOcc - 1) * 16 },
+          };
     rfEdges.push({
       id,
       source: edge.from,
       target: edge.to,
-      type: occ > 0 ? "smoothstep" : "default",
+      ...routeProps,
       className: edge.retired ? "graph-rf-edge retired" : "graph-rf-edge",
       style: {
         stroke: "var(--graph-edge)",

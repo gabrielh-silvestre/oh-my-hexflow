@@ -10,10 +10,8 @@ import {
   BackgroundVariant,
   ReactFlow,
   ReactFlowProvider,
-  useEdgesState,
   useNodesState,
   useReactFlow,
-  type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -67,7 +65,7 @@ const TYPE_SINGULAR_LABELS: Record<RecordType, string> = {
   gap: "Lacuna",
   divergence: "Divergência",
   "pull-request": "Pull request",
-  "harness-adjustment": "Ajuste no harness",
+  "harness-adjustment": "Ajuste de harness",
   guideline: "Diretriz",
   check: "Check",
   native: "Nativo",
@@ -99,8 +97,10 @@ const LEGEND_TYPES: RecordType[] = [
   "work-item",
   "premise",
   "decision",
-  "divergence",
   "gap",
+  "divergence",
+  "pull-request",
+  "harness-adjustment",
   "guideline",
   "check",
   "native",
@@ -937,22 +937,6 @@ function GraphToolsSidebar({
           ))}
         </ul>
 
-        <span className="graph-section-label">COR É A SITUAÇÃO</span>
-        <ul className="graph-legend-states">
-          <li className="state-warn">
-            <span className="graph-state-dot warn" aria-hidden="true" />
-            <span>⚠ pede ação (aberta)</span>
-          </li>
-          <li className="state-bad">
-            <span className="graph-state-dot bad" aria-hidden="true" />
-            <span>✘ erro (check falhou)</span>
-          </li>
-          <li className="state-info">
-            <span className="graph-state-dot info" aria-hidden="true" />
-            <span>○ informação</span>
-          </li>
-        </ul>
-
         <span className="graph-section-label">LIGAÇÕES</span>
         <ul className="graph-legend-edges">
           <li>
@@ -1460,19 +1444,46 @@ function DesktopGraphCanvasInner({
   }, [rawNodes, rawEdges, selectedId, highlightedIds, centerId, centerLabel, onSelectNode]);
 
   const [rfNodes, , onNodesChange] = useNodesState<RecordFlowNode>(initial.nodes);
-  const [rfEdges, , onEdgesChange] = useEdgesState<Edge>(initial.edges);
 
+  const rawNodeById = useMemo(
+    () => new Map(rawNodes.map((n) => [n.id, n])),
+    [rawNodes],
+  );
+
+  // Derive display nodes and edges from the latest projection while keeping rfNodes coordinates.
   const displayNodes = useMemo(() => {
     const hlSet = new Set(highlightedIds);
-    return rfNodes.map((n) => ({
-      ...n,
-      data: {
-        ...n.data,
-        selected: selectedId === n.id,
-        highlighted: hlSet.has(n.id),
-      },
-    }));
-  }, [rfNodes, selectedId, highlightedIds]);
+    return rfNodes.map((n) => {
+      const latestRecord = rawNodeById.get(n.id) ?? n.data.record;
+      const isCenter = centerId === n.id;
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          record: latestRecord,
+          selected: selectedId === n.id,
+          highlighted: hlSet.has(n.id),
+          isCenter,
+          centerLabel: isCenter ? centerLabel : undefined,
+          onSelect: onSelectNode,
+        },
+      };
+    });
+  }, [rfNodes, rawNodeById, selectedId, highlightedIds, centerId, centerLabel, onSelectNode]);
+
+  const displayEdges = useMemo(
+    () =>
+      toReactFlowElements({
+        nodes: rawNodes,
+        edges: rawEdges,
+        selectedId: null,
+        highlightedIds: [],
+        centerId,
+        centerLabel,
+        onSelectNode,
+      }).edges,
+    [rawNodes, rawEdges, centerId, centerLabel, onSelectNode],
+  );
 
   const handleZoomIn = useCallback(() => {
     const next = Math.min(ZOOM_MAX, Number((getZoom() + ZOOM_STEP).toFixed(2)));
@@ -1502,9 +1513,8 @@ function DesktopGraphCanvasInner({
     >
       <ReactFlow
         nodes={displayNodes}
-        edges={rfEdges}
+        edges={displayEdges}
         onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
         nodeTypes={NODE_TYPES}
         minZoom={ZOOM_MIN}
         maxZoom={ZOOM_MAX}
