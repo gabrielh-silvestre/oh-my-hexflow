@@ -1,6 +1,15 @@
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
+export interface SeaApi {
+  isSea(): boolean;
+  getAssetKeys(): string[];
+  getRawAsset(key: string): ArrayBuffer;
+}
+
+export interface StaticSource {
+  readFile(relativePath: string): Uint8Array | null;
+}
 
 const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -39,8 +48,33 @@ function resolveRegularFile(root: string, candidate: string): string | null {
   }
 }
 
-function sendFile(res: http.ServerResponse, filePath: string): void {
-  const body = fs.readFileSync(filePath);
+export function createDiskSource(staticDir: string): StaticSource {
+  const resolvedRoot = fs.realpathSync(staticDir);
+  return {
+    readFile(relativePath: string): Uint8Array | null {
+      const candidate = path.resolve(resolvedRoot, relativePath);
+      if (!isInsideRoot(resolvedRoot, candidate)) {
+        return null;
+      }
+      const existing = resolveRegularFile(resolvedRoot, candidate);
+      return existing === null ? null : fs.readFileSync(existing);
+    },
+  };
+}
+
+export function createSeaSource(sea: SeaApi): StaticSource {
+  const keys = new Set(sea.getAssetKeys());
+  return {
+    readFile(relativePath: string): Uint8Array | null {
+      if (!keys.has(relativePath)) {
+        return null;
+      }
+      return new Uint8Array(sea.getRawAsset(relativePath));
+    },
+  };
+}
+
+function sendBytes(res: http.ServerResponse, filePath: string, body: Uint8Array): void {
   res.writeHead(200, {
     'Content-Type': contentTypeFor(filePath),
     'Content-Length': String(body.byteLength),
@@ -50,10 +84,12 @@ function sendFile(res: http.ServerResponse, filePath: string): void {
 }
 
 export function createStaticHandler(
-  staticDir: string,
+  source: StaticSource,
 ): (pathname: string, res: http.ServerResponse) => void {
-  const resolvedRoot = fs.realpathSync(staticDir);
-  const indexFile = path.join(resolvedRoot, 'index.html');
+  const indexBytes = source.readFile('index.html');
+  if (indexBytes === null) {
+    throw new Error('missing index.html in static source');
+  }
 
   return (pathname: string, res: http.ServerResponse): void => {
     let decoded: string;
@@ -73,24 +109,24 @@ export function createStaticHandler(
 
     const relative = decoded.replace(/^\/+/, '');
     if (relative === '') {
-      sendFile(res, indexFile);
+      sendBytes(res, 'index.html', indexBytes);
       return;
     }
 
-    const candidate = path.resolve(resolvedRoot, relative);
-    if (!isInsideRoot(resolvedRoot, candidate)) {
+    const normalized = path.posix.normalize(relative);
+    if (normalized === '..' || normalized.startsWith('../')) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
       return;
     }
 
-    const existing = resolveRegularFile(resolvedRoot, candidate);
-    if (existing !== null) {
-      sendFile(res, existing);
+    const body = source.readFile(normalized);
+    if (body !== null) {
+      sendBytes(res, normalized, body);
       return;
     }
 
     // SPA routes (including segments with dots like /guidelines/a.b) fall back to index.html.
-    sendFile(res, indexFile);
+    sendBytes(res, 'index.html', indexBytes);
   };
 }

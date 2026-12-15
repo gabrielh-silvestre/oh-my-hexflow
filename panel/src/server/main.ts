@@ -2,12 +2,13 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import type { SeaApi, StaticSource } from './static.ts';
 
 import type { SnapshotError } from '../contract/snapshot.ts';
 import { ReaderError } from '../reader/error.ts';
 import { resolveLaunchInputs } from '../reader/locate.ts';
 import { readSnapshot } from '../reader/snapshot.ts';
-import { createStaticHandler } from './static.ts';
+import { createDiskSource, createSeaSource, createStaticHandler } from './static.ts';
 
 const HOST = '127.0.0.1';
 const STATIC_DIR = path.resolve(import.meta.dirname, '../../dist/browser/browser');
@@ -47,6 +48,18 @@ function openBrowser(url: string): void {
   });
 }
 
+function resolveStaticSource(): StaticSource {
+  const sea = process.getBuiltinModule('node:sea') as SeaApi | undefined;
+  if (sea?.isSea() === true) {
+    return createSeaSource(sea);
+  }
+  if (!fs.existsSync(path.join(STATIC_DIR, 'index.html'))) {
+    console.error(`missing compiled browser assets in ${STATIC_DIR}; run npm run build first`);
+    process.exit(1);
+  }
+  return createDiskSource(STATIC_DIR);
+}
+
 function main(): void {
   let config;
   try {
@@ -58,12 +71,7 @@ function main(): void {
     process.exit(1);
   }
 
-  if (!fs.existsSync(path.join(STATIC_DIR, 'index.html'))) {
-    console.error(`missing compiled browser assets in ${STATIC_DIR}; run npm run build first`);
-    process.exit(1);
-  }
-
-  const serveStatic = createStaticHandler(STATIC_DIR);
+  const serveStatic = createStaticHandler(resolveStaticSource());
   let expectedHost = '';
 
   const server = http.createServer((req, res) => {
