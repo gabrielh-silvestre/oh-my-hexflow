@@ -163,6 +163,69 @@ async function closeDesktopPanelsIfOpen(page: Page): Promise<void> {
   }
 }
 
+async function expectDesktopColdStartInGraph(page: Page): Promise<void> {
+  await expectRendered(testId(page, "graph-view-active"));
+  await expectRendered(testId(page, "graph-canvas"));
+  await expectGone(testId(page, "left-panel"));
+  await expectGone(testId(page, "detail-panel"));
+  await expectNotRendered(testId(page, "graph-detail"));
+}
+
+async function expectPhoneColdStartInList(page: Page): Promise<void> {
+  await expectRendered(testId(page, "item-list"));
+  await expectRendered(testId(page, "phone-bottom-bar"));
+  await expectGone(testId(page, "phone-sheet"));
+  await expectNotRendered(testId(page, "graph-mobile-groups"));
+}
+
+async function readNodeFlowPositions(
+  page: Page,
+  ids: string[],
+): Promise<Record<string, { x: number; y: number }>> {
+  return page.evaluate((targetIds) => {
+    const out: Record<string, { x: number; y: number }> = {};
+    for (const id of targetIds) {
+      const inner = document.querySelector(`[data-testid="graph-node-${id}"]`);
+      const rfNode = inner?.closest(".react-flow__node");
+      if (!(rfNode instanceof HTMLElement)) continue;
+      const raw = getComputedStyle(rfNode).transform;
+      if (!raw || raw === "none") {
+        out[id] = { x: 0, y: 0 };
+        continue;
+      }
+      const matrix = new DOMMatrixReadOnly(raw);
+      out[id] = { x: matrix.e, y: matrix.f };
+    }
+    return out;
+  }, ids);
+}
+
+function expectPointsNear(
+  actual: { x: number; y: number },
+  expected: { x: number; y: number },
+  tolerance: number,
+  label: string,
+): void {
+  const dx = Math.abs(actual.x - expected.x);
+  const dy = Math.abs(actual.y - expected.y);
+  assert.ok(
+    dx <= tolerance && dy <= tolerance,
+    `${label}: expected (${expected.x.toFixed(1)}, ${expected.y.toFixed(1)}) ±${tolerance}, got (${actual.x.toFixed(1)}, ${actual.y.toFixed(1)})`,
+  );
+}
+
+function expectCameraNear(
+  actual: { scale: number; x: number; y: number },
+  expected: { scale: number; x: number; y: number },
+  label: string,
+): void {
+  assert.ok(
+    Math.abs(actual.scale - expected.scale) <= 0.04,
+    `${label}: expected scale ${expected.scale.toFixed(2)}, got ${actual.scale.toFixed(2)}`,
+  );
+  expectPointsNear(actual, expected, 8, `${label} camera`);
+}
+
 async function ensureVision(page: Page, vision: "trail" | "panorama"): Promise<void> {
   const toggle = testId(page, "graph-vision-toggle");
   const targetName = vision === "trail" ? "Rastro" : "Panorama";
@@ -276,14 +339,18 @@ export const flowsPart2: FlowDef[] = [
       try {
         await desktopPage.goto(baseUrl);
         await resetFilters(desktopPage, port);
+        await expectDesktopColdStartInGraph(desktopPage);
         await expectText(testId(desktopPage, "tab-graph"), "Grafo");
-
-        await testId(desktopPage, "tab-graph").click();
 
         await expectRendered(testId(desktopPage, "graph-legend"));
         await expectRendered(testId(desktopPage, "graph-filter-liveness"));
         await expectRendered(testId(desktopPage, "graph-vision-toggle"));
         await expectRendered(testId(desktopPage, "graph-canvas"));
+
+        const firstNode = testId(desktopPage, "graph-canvas").locator('[data-testid^="graph-node-"]').first();
+        await expectRendered(firstNode);
+        await firstNode.click();
+        await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
       } finally {
         await desktopContext.close();
       }
@@ -295,21 +362,22 @@ export const flowsPart2: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await testId(page, "tab-list").click();
       await expectRendered(testId(page, "item-list"));
 
       await row(page, "guidelines.arch-rule").click();
-      await expectRendered(testId(page, "item-detail"));
+      await expectRendered(testId(page, "detail-panel").getByTestId("item-detail"));
       await expectText(testId(page, "open-in-graph"), "Ver no grafo");
 
       await testId(page, "open-in-graph").click();
       await expectRendered(testId(page, "graph-canvas"));
-      await expectRendered(testId(page, "graph-detail"));
+      await expectRendered(testId(page, "detail-panel").getByTestId("graph-detail"));
       await expectContains(testId(page, "graph-detail"), "guidelines.arch-rule");
       await expectText(testId(page, "open-in-config"), "Abrir na configuração");
 
       await testId(page, "open-in-config").click();
       await expectRendered(testId(page, "item-list"));
-      await expectRendered(testId(page, "item-detail"));
+      await expectRendered(testId(page, "detail-panel").getByTestId("item-detail"));
       await expectContains(testId(page, "item-detail"), "guidelines.arch-rule");
     },
   },
@@ -325,8 +393,10 @@ export const flowsPart2: FlowDef[] = [
       try {
         await phonePage.goto(baseUrl);
         await resetFilters(phonePage, port);
+        await expectPhoneColdStartInList(phonePage);
         await testId(phonePage, "tab-graph").click();
 
+        await expectRendered(testId(phonePage, "graph-view-active"));
         await expectRendered(testId(phonePage, "graph-mobile-groups"));
         await expectRendered(testId(phonePage, "graph-back"));
         await expectText(testId(phonePage, "graph-back"), "← Voltar");
@@ -458,6 +528,7 @@ export const flowsPart2: FlowDef[] = [
       try {
         await phonePage.goto(`http://127.0.0.1:${tempPort}`);
         await resetFilters(phonePage, tempPort);
+        await expectPhoneColdStartInList(phonePage);
         await testId(phonePage, "tab-graph").click();
 
         const groupsContainer = testId(phonePage, "graph-mobile-groups");
@@ -525,14 +596,15 @@ export const flowsPart2: FlowDef[] = [
         const rowBox = await recordRows.first().boundingBox();
         assert.ok(rowBox && rowBox.width >= 24 && rowBox.height >= 24, "expected record row to be at least 24x24 px");
 
-        // Open revision history for the first record row.
+        // Open revision history for the first record row inside the shell sheet.
         await recordRows.first().click();
-        await expectRendered(testId(phonePage, "graph-detail"));
+        await expectRendered(testId(phonePage, "phone-sheet").getByTestId("graph-detail"));
         await expectContains(testId(phonePage, "graph-detail"), "Histórico de revisões");
 
-        // graph-back 1: revision detail -> open group's record list.
-        await testId(phonePage, "graph-back").click();
+        // Close revision detail sheet via shell detail-close so center is no longer inert.
+        await testId(phonePage, "detail-close").click();
         await expectGone(testId(phonePage, "graph-detail"));
+        await expectGone(testId(phonePage, "phone-sheet"));
         await expectRendered(heading);
         await expectText(heading, secondHeading);
 
@@ -1097,6 +1169,7 @@ export const flowsPart2: FlowDef[] = [
       try {
         await phonePage.goto(`http://127.0.0.1:${tempPort}`);
         await resetFilters(phonePage, tempPort);
+        await expectPhoneColdStartInList(phonePage);
         await testId(phonePage, "tab-graph").click();
 
         await expectRendered(testId(phonePage, "graph-view-active"));
@@ -1122,9 +1195,10 @@ export const flowsPart2: FlowDef[] = [
         );
         await recordButton.click();
 
-        await expectRendered(testId(phonePage, "graph-detail"));
-        await testId(phonePage, "graph-back").click();
+        await expectRendered(testId(phonePage, "phone-sheet").getByTestId("graph-detail"));
+        await testId(phonePage, "detail-close").click();
         await expectGone(testId(phonePage, "graph-detail"));
+        await expectGone(testId(phonePage, "phone-sheet"));
       } finally {
         await phoneContext.close();
         await tempServer.kill();
@@ -1441,6 +1515,469 @@ export const flowsPart2: FlowDef[] = [
         await tempServer.kill();
         removeProfile(tempProfile);
       }
+    },
+  },
+  {
+    name: "Graph detail opens inside the shell portal, restores focus on close, and stays closed on passive refresh",
+    run: async ({ page }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const targetId = fixtureRecords.boardGraph["test-suite"];
+      await withSeededPanel("panorama", async ({ baseUrl, port }) => {
+        const desktopCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+        const desktopPage = await desktopCtx.newPage();
+        desktopPage.setDefaultTimeout(15000);
+        const actionRequests: Array<{ url: string; body: string }> = [];
+        desktopPage.on("request", (req) => {
+          if (req.method() === "POST" && req.url().includes("/api/action")) {
+            actionRequests.push({ url: req.url(), body: req.postData() ?? "" });
+          }
+        });
+
+        try {
+          await desktopPage.goto(baseUrl);
+          await resetFilters(desktopPage, port);
+          await expectDesktopColdStartInGraph(desktopPage);
+          await ensureVision(desktopPage, "panorama");
+
+          // Activate node to verify select_node dispatch and late-mounted shell portal.
+          const node = testId(desktopPage, `graph-node-${targetId}`);
+          await expectRendered(node);
+          await node.click();
+
+          await eventually(
+            async () =>
+              actionRequests.some(
+                (p) => p.url.includes("select_node") && p.body.includes(targetId),
+              ),
+            Boolean,
+            "expected activating a graph node to dispatch select_node",
+          );
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
+          await expectContains(testId(desktopPage, "graph-detail"), targetId);
+          assert.equal(
+            await testId(desktopPage, "graph-view-active").getByTestId("graph-detail").count(),
+            0,
+            "expected no graph-owned detail inside graph-view-active",
+          );
+
+          // Close via shell and verify focus returns to the opener node.
+          await testId(desktopPage, "detail-close").click();
+          await expectGone(testId(desktopPage, "graph-detail"));
+          await expectGone(testId(desktopPage, "detail-panel"));
+          await eventually(
+            () =>
+              desktopPage.evaluate(
+                (id) => document.activeElement?.getAttribute("data-testid") === `graph-node-${id}`,
+                targetId,
+              ),
+            Boolean,
+            "expected detail-close to restore focus to the opener graph node",
+          );
+
+          // Passive refresh must not reopen a closed detail panel.
+          const windowId = await pageWindowId(desktopPage);
+          const refreshRes = await postAction(port, "refresh", {}, "ui", windowId);
+          assert.equal(refreshRes.status, 200, "expected passive refresh action to succeed");
+          await eventually(
+            async () =>
+              (await testId(desktopPage, "graph-detail").count()) === 0 &&
+              !(await testId(desktopPage, "detail-panel").isVisible().catch(() => false)),
+            Boolean,
+            "expected passive refresh not to reopen closed detail panel",
+          );
+
+          // Detach the opener via legend filter so close falls back to detail-toggle.
+          await node.click();
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
+          const checkCheckbox = testId(desktopPage, "graph-legend").locator('input[aria-label="Check"]');
+          await checkCheckbox.uncheck();
+          await expectNotRendered(node);
+
+          await testId(desktopPage, "detail-close").click();
+          await expectGone(testId(desktopPage, "graph-detail"));
+          await eventually(
+            () =>
+              desktopPage.evaluate(
+                () => document.activeElement?.getAttribute("data-testid") === "detail-toggle",
+              ),
+            Boolean,
+            "expected detail-close to fall back to detail-toggle when opener is detached",
+          );
+
+          // Reopen explicitly from list via open-in-graph.
+          await checkCheckbox.check();
+          await testId(desktopPage, "tab-list").click();
+          await expectRendered(testId(desktopPage, "item-list"));
+          await row(desktopPage, targetId).click();
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("item-detail"));
+          await testId(desktopPage, "open-in-graph").click();
+          await expectRendered(testId(desktopPage, "graph-canvas"));
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
+          await expectContains(testId(desktopPage, "graph-detail"), targetId);
+        } finally {
+          await desktopCtx.close();
+        }
+
+        // Verify phone sheet portaling for graph-detail using a fixture without work items.
+        await withSeededPanel("approved-list", async ({ baseUrl: phoneBaseUrl, port: phonePort }) => {
+          const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+          const phonePage = await phoneCtx.newPage();
+          phonePage.setDefaultTimeout(15000);
+          try {
+            await phonePage.goto(phoneBaseUrl);
+            await resetFilters(phonePage, phonePort);
+            await expectPhoneColdStartInList(phonePage);
+            await testId(phonePage, "tab-graph").click();
+            await expectRendered(testId(phonePage, "graph-mobile-groups"));
+
+            await testId(phonePage, "graph-group-check").click();
+            const phoneNode = testId(phonePage, `graph-node-${targetId}`);
+            await expectRendered(phoneNode);
+            await phoneNode.click();
+
+            await expectRendered(testId(phonePage, "phone-sheet").getByTestId("graph-detail"));
+            assert.equal(
+              await testId(phonePage, "graph-view-active").getByTestId("graph-detail").count(),
+              0,
+              "expected no graph-owned detail inside graph-view-active on phone",
+            );
+
+            await testId(phonePage, "detail-close").click();
+            await expectGone(testId(phonePage, "graph-detail"));
+            await expectGone(testId(phonePage, "phone-sheet"));
+          } finally {
+            await phoneCtx.close();
+          }
+        });
+      });
+    },
+  },
+  {
+    name: "Graph session preserves manual node layout and camera across in-key events and resets at boundaries",
+    run: async ({ page }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const nodeA = fixtureRecords.boardGraph["panel-dark-theme"];
+      const nodeB = fixtureRecords.boardGraph["graph-layout-layered"];
+      const trackedIds = [nodeA, nodeB];
+
+      await withSeededPanel("panorama", async ({ baseUrl, port }) => {
+        const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+        const desktopPage = await ctx.newPage();
+        desktopPage.setDefaultTimeout(15000);
+
+        const establishManualState = async (
+          baselinePos: Record<string, { x: number; y: number }>,
+          baselineCam: { scale: number; x: number; y: number },
+        ) => {
+          const targetNode = testId(desktopPage, `graph-node-${nodeA}`);
+          await expectRendered(targetNode);
+          const box = await targetNode.boundingBox();
+          assert.ok(box, "expected nodeA bounding box before drag");
+
+          const startX = box.x + box.width / 2;
+          const startY = box.y + box.height / 2;
+          await desktopPage.mouse.move(startX, startY);
+          await desktopPage.mouse.down();
+          await desktopPage.mouse.move(startX + 120, startY + 80, { steps: 10 });
+          await desktopPage.mouse.up();
+
+          const paneBox = await desktopPage
+            .locator('[data-testid="graph-canvas"] .react-flow__pane')
+            .boundingBox();
+          assert.ok(paneBox, "expected react-flow__pane bounding box");
+          await desktopPage.mouse.move(paneBox.x + 24, paneBox.y + 24);
+          await desktopPage.mouse.down();
+          await desktopPage.mouse.move(paneBox.x + 114, paneBox.y + 84, { steps: 8 });
+          await desktopPage.mouse.up();
+          await testId(desktopPage, "graph-zoom-in").click();
+
+          const manualPos = await readNodeFlowPositions(desktopPage, trackedIds);
+          const manualCam = await readViewportTransform(desktopPage);
+          assert.ok(
+            Math.abs(manualPos[nodeA].x - baselinePos[nodeA].x) > 30 ||
+              Math.abs(manualPos[nodeA].y - baselinePos[nodeA].y) > 30,
+            "expected manual drag to displace nodeA from automatic layout",
+          );
+          assert.ok(
+            Math.abs(manualCam.scale - baselineCam.scale) > 0.05 ||
+              Math.abs(manualCam.x - baselineCam.x) > 20 ||
+              Math.abs(manualCam.y - baselineCam.y) > 20,
+            "expected manual pan/zoom to offset camera from automatic layout",
+          );
+          return { manualPos, manualCam };
+        };
+
+        try {
+          await desktopPage.goto(baseUrl);
+          await resetFilters(desktopPage, port);
+          await expectDesktopColdStartInGraph(desktopPage);
+          await ensureVision(desktopPage, "panorama");
+          await expectRendered(testId(desktopPage, `graph-node-${nodeA}`));
+          await expectRendered(testId(desktopPage, `graph-node-${nodeB}`));
+
+          const autoPos = await readNodeFlowPositions(desktopPage, trackedIds);
+          const autoCam = await readViewportTransform(desktopPage);
+
+          const { manualPos, manualCam } = await establishManualState(autoPos, autoCam);
+
+          // Select another node within key and close detail: manual layout and camera survive.
+          await testId(desktopPage, `graph-node-${nodeB}`).click();
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], manualPos[nodeA], 4, "after select");
+          expectCameraNear(await readViewportTransform(desktopPage), manualCam, "after select");
+
+          await testId(desktopPage, "detail-close").click();
+          await expectGone(testId(desktopPage, "detail-panel"));
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], manualPos[nodeA], 4, "after detail-close");
+          expectCameraNear(await readViewportTransform(desktopPage), manualCam, "after detail-close");
+
+          // Passive same-projection refresh preserves manual layout and camera.
+          const windowId = await pageWindowId(desktopPage);
+          const refreshRes = await postAction(port, "refresh", {}, "ui", windowId);
+          assert.equal(refreshRes.status, 200, "expected refresh action to succeed");
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], manualPos[nodeA], 4, "after refresh");
+          expectCameraNear(await readViewportTransform(desktopPage), manualCam, "after refresh");
+
+          // Legend toggle preserves surviving node position and camera.
+          const checkLegendBox = testId(desktopPage, "graph-legend").locator('input[aria-label="Check"]');
+          await checkLegendBox.uncheck();
+          await checkLegendBox.check();
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], manualPos[nodeA], 4, "after legend toggle");
+          expectCameraNear(await readViewportTransform(desktopPage), manualCam, "after legend toggle");
+
+          // Liveness filter toggle preserves surviving node position and camera.
+          const liveness = testId(desktopPage, "graph-filter-liveness");
+          const livenessButtons = liveness.locator("button");
+          if ((await livenessButtons.count()) >= 2) {
+            await livenessButtons.nth(1).click();
+            await livenessButtons.nth(0).click();
+          } else {
+            await liveness.click();
+            await liveness.click();
+          }
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], manualPos[nodeA], 4, "after liveness toggle");
+          expectCameraNear(await readViewportTransform(desktopPage), manualCam, "after liveness toggle");
+
+          // Shell left-panel and detail-panel open/close/resize preserve manual layout and camera.
+          await testId(desktopPage, "request-toggle").click();
+          await expectRendered(testId(desktopPage, "left-panel"));
+          await testId(desktopPage, "left-panel-close").click();
+          await expectGone(testId(desktopPage, "left-panel"));
+          await testId(desktopPage, "detail-toggle").click();
+          await expectRendered(testId(desktopPage, "detail-panel"));
+          await testId(desktopPage, "detail-close").click();
+          await expectGone(testId(desktopPage, "detail-panel"));
+          await desktopPage.setViewportSize({ width: 1440, height: 900 });
+          await desktopPage.setViewportSize({ width: 1920, height: 1080 });
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], manualPos[nodeA], 4, "after panel/desktop resize");
+          expectCameraNear(await readViewportTransform(desktopPage), manualCam, "after panel/desktop resize");
+
+          // Reset boundary 1: graph-fit resets camera to automatic fit.
+          await testId(desktopPage, "graph-fit").click();
+          await eventually(async () => {
+            const cam = await readViewportTransform(desktopPage);
+            return Math.abs(cam.scale - autoCam.scale) <= 0.04;
+          }, Boolean, "expected graph-fit to reset camera scale to automatic fit");
+
+          // Reset boundary 2: vision toggle resets manual layout for the key.
+          await establishManualState(autoPos, autoCam);
+          await ensureVision(desktopPage, "trail");
+          await ensureVision(desktopPage, "panorama");
+          await expectRendered(testId(desktopPage, `graph-node-${nodeA}`));
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], autoPos[nodeA], 4, "after vision toggle");
+
+          // Reset boundary 3: different windowId starts with fresh automatic layout.
+          await establishManualState(autoPos, autoCam);
+          const secondCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+          const secondPage = await secondCtx.newPage();
+          secondPage.setDefaultTimeout(15000);
+          try {
+            await secondPage.goto(baseUrl);
+            await resetFilters(secondPage, port);
+            await ensureVision(secondPage, "panorama");
+            await expectRendered(testId(secondPage, `graph-node-${nodeA}`));
+            expectPointsNear((await readNodeFlowPositions(secondPage, trackedIds))[nodeA], autoPos[nodeA], 4, "different windowId");
+            expectCameraNear(await readViewportTransform(secondPage), autoCam, "different windowId");
+          } finally {
+            await secondCtx.close();
+          }
+
+          // Reset boundary 4: page reload resets manual layout and camera.
+          await desktopPage.reload();
+          await ensureVision(desktopPage, "panorama");
+          await expectRendered(testId(desktopPage, `graph-node-${nodeA}`));
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], autoPos[nodeA], 4, "after reload");
+          expectCameraNear(await readViewportTransform(desktopPage), autoCam, "after reload");
+
+          // Reset boundary 5: exiting via graph-back to list and returning resets layout.
+          await establishManualState(autoPos, autoCam);
+          await closeDesktopPanelsIfOpen(desktopPage);
+          await testId(desktopPage, "graph-back").click();
+          await expectRendered(testId(desktopPage, "item-list"));
+          await testId(desktopPage, "tab-graph").click();
+          await ensureVision(desktopPage, "panorama");
+          await expectRendered(testId(desktopPage, `graph-node-${nodeA}`));
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], autoPos[nodeA], 4, "after graph-back to list");
+          expectCameraNear(await readViewportTransform(desktopPage), autoCam, "after graph-back to list");
+
+          // Reset boundary 6: crossing 1920 -> 760 and returning resets layout.
+          await establishManualState(autoPos, autoCam);
+          await desktopPage.setViewportSize({ width: 760, height: 844 });
+          await expectRendered(testId(desktopPage, "graph-mobile-groups"));
+          await desktopPage.setViewportSize({ width: 1920, height: 1080 });
+          await expectRendered(testId(desktopPage, "graph-canvas"));
+          await ensureVision(desktopPage, "panorama");
+          await expectRendered(testId(desktopPage, `graph-node-${nodeA}`));
+          expectPointsNear((await readNodeFlowPositions(desktopPage, trackedIds))[nodeA], autoPos[nodeA], 4, "after crossing 1920->760->1920");
+          expectCameraNear(await readViewportTransform(desktopPage), autoCam, "after crossing 1920->760->1920");
+        } finally {
+          await ctx.close();
+        }
+      });
+    },
+  },
+  {
+    name: "Graph back navigates detail and list levels and open-in-config opens the record in list",
+    run: async ({ page }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const targetId = fixtureRecords.boardGraph["test-suite"];
+      await withSeededPanel("panorama", async ({ baseUrl, port }) => {
+        // Desktop: open node detail, bridge via open-in-config, then navigate back via graph-back.
+        const desktopCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+        const desktopPage = await desktopCtx.newPage();
+        desktopPage.setDefaultTimeout(15000);
+        try {
+          await desktopPage.goto(baseUrl);
+          await resetFilters(desktopPage, port);
+          await expectDesktopColdStartInGraph(desktopPage);
+          await ensureVision(desktopPage, "panorama");
+
+          await testId(desktopPage, `graph-node-${targetId}`).click();
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
+
+          await testId(desktopPage, "open-in-config").click();
+          await expectRendered(testId(desktopPage, "item-list"));
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("item-detail"));
+          await expectContains(testId(desktopPage, "item-detail"), targetId);
+
+          await testId(desktopPage, "open-in-graph").click();
+          await expectRendered(testId(desktopPage, "graph-canvas"));
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
+          await testId(desktopPage, "graph-back").click();
+          await expectGone(testId(desktopPage, "graph-detail"));
+          await testId(desktopPage, "graph-back").click();
+          await expectRendered(testId(desktopPage, "item-list"));
+        } finally {
+          await desktopCtx.close();
+        }
+
+        // Phone: group list -> node detail sheet -> close sheet -> graph-back levels down to list.
+        await withSeededPanel("approved-list", async ({ baseUrl: phoneBaseUrl, port: phonePort }) => {
+          const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+          const phonePage = await phoneCtx.newPage();
+          phonePage.setDefaultTimeout(15000);
+          try {
+            await phonePage.goto(phoneBaseUrl);
+            await resetFilters(phonePage, phonePort);
+            await expectPhoneColdStartInList(phonePage);
+
+            await testId(phonePage, "tab-graph").click();
+            await expectRendered(testId(phonePage, "graph-mobile-groups"));
+
+            await testId(phonePage, "graph-group-check").click();
+            const phoneNode = testId(phonePage, `graph-node-${targetId}`);
+            await expectRendered(phoneNode);
+            await phoneNode.click();
+            await expectRendered(testId(phonePage, "phone-sheet").getByTestId("graph-detail"));
+
+            await testId(phonePage, "detail-close").click();
+            await expectGone(testId(phonePage, "graph-detail"));
+            await expectGone(testId(phonePage, "phone-sheet"));
+            await expectRendered(phoneNode);
+
+            await testId(phonePage, "graph-back").click();
+            await expectRendered(testId(phonePage, "graph-group-check"));
+
+            await testId(phonePage, "graph-back").click();
+            await expectRendered(testId(phonePage, "item-list"));
+          } finally {
+            await phoneCtx.close();
+          }
+        });
+      });
+    },
+  },
+  {
+    name: "Desktop opens in graph with panels closed independently of saved rightTab, while phone opens in list",
+    run: async ({ page }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const targetId = fixtureRecords.boardGraph["test-suite"];
+      await withSeededPanel("panorama", async ({ baseUrl, port }) => {
+        const desktopCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+        const desktopPage = await desktopCtx.newPage();
+        desktopPage.setDefaultTimeout(15000);
+        try {
+          await desktopPage.addInitScript(() => {
+            window.localStorage.setItem("omhl.panel.rightTab", "timeline");
+          });
+          await desktopPage.goto(baseUrl);
+          await resetFilters(desktopPage, port);
+          await expectDesktopColdStartInGraph(desktopPage);
+
+          await desktopPage.reload();
+          await expectDesktopColdStartInGraph(desktopPage);
+
+          // Explicit node selection opens graph-detail regardless of saved omhl.panel.rightTab.
+          await ensureVision(desktopPage, "panorama");
+          await testId(desktopPage, `graph-node-${targetId}`).click();
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("graph-detail"));
+
+          // Returning to List preserves the saved rightTab preference for item-detail.
+          await testId(desktopPage, "tab-list").click();
+          await expectRendered(testId(desktopPage, "item-list"));
+          await row(desktopPage, targetId).click();
+          await expectRendered(testId(desktopPage, "detail-panel").getByTestId("item-detail"));
+          const savedRightTab = await desktopPage.evaluate(() =>
+            window.localStorage.getItem("omhl.panel.rightTab"),
+          );
+          assert.equal(savedRightTab, "timeline", "expected omhl.panel.rightTab to remain available in List");
+        } finally {
+          await desktopCtx.close();
+        }
+
+        // Phone cold start and reload open in List with no sheet.
+        await withSeededPanel("approved-list", async ({ baseUrl: phoneBaseUrl, port: phonePort }) => {
+          const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+          const phonePage = await phoneCtx.newPage();
+          phonePage.setDefaultTimeout(15000);
+          try {
+            await phonePage.goto(phoneBaseUrl);
+            await resetFilters(phonePage, phonePort);
+            await expectPhoneColdStartInList(phonePage);
+
+            await phonePage.reload();
+            await expectPhoneColdStartInList(phonePage);
+
+            await testId(phonePage, "tab-graph").click();
+            await expectRendered(testId(phonePage, "graph-mobile-groups"));
+            await testId(phonePage, "graph-group-check").click();
+            await testId(phonePage, `graph-node-${targetId}`).click();
+            await expectRendered(testId(phonePage, "phone-sheet").getByTestId("graph-detail"));
+            await testId(phonePage, "detail-close").click();
+            await expectGone(testId(phonePage, "phone-sheet"));
+          } finally {
+            await phoneCtx.close();
+          }
+        });
+      });
     },
   },
 ];
