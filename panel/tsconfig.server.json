@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "moduleResolution": "node16",
+    "module": "Node16",
+    "paths": {
+      "#contract/*": ["src/contract/*"],
+      "#reader/*": ["src/reader/*"],
+      "#server/*": ["src/server/*"]
+    }
+  },
+  "include": ["src/server/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

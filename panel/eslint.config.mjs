@@ -1,0 +1,188 @@
+import { builtinModules } from 'node:module';
+import eslint from '@eslint/js';
+import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
+import angular from 'angular-eslint';
+import tseslint from 'typescript-eslint';
+
+const layerPattern = (layer) =>
+  `^(?:\\.\\.?\\/)+${layer}(?:\\/|$)|^#${layer}(?:\\/|$)|(?:^|\\/)src\\/${layer}(?:\\/|$)`;
+
+const denyLayer = (layer, message, allowTypeImports = false) => ({
+  regex: layerPattern(layer),
+  allowTypeImports,
+  message,
+});
+
+const nodeBuiltinPaths = (message) =>
+  builtinModules.map((name) => ({
+    name,
+    allowTypeImports: false,
+    message,
+  }));
+
+const nodePrefixPattern = (message) => ({
+  regex: '^node:',
+  allowTypeImports: false,
+  message,
+});
+
+const typeImportRule = [
+  'error',
+  {
+    prefer: 'type-imports',
+    fixStyle: 'separate-type-imports',
+    disallowTypeAnnotations: false,
+  },
+];
+
+export default tseslint.config(
+  {
+    ignores: ['dist/**', 'node_modules/**', '.angular/**', 'package-lock.json'],
+  },
+  {
+    files: ['**/*.ts'],
+    extends: [
+      eslint.configs.recommended,
+      ...tseslint.configs.strictTypeChecked,
+      ...tseslint.configs.stylisticTypeChecked,
+      ...angular.configs.tsAll,
+    ],
+    languageOptions: {
+      parserOptions: {
+        projectService: {
+          // Reader tests are excluded from tsconfig.reader.json so typecheck stays production-only.
+          allowDefaultProject: ['src/reader/*.test.ts', 'src/reader/*/*.test.ts'],
+        },
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    plugins: {
+      'eslint-comments': eslintComments,
+    },
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+      'eslint-comments/require-description': 'error',
+      'eslint-comments/no-unused-disable': 'error',
+      'eslint-comments/no-unlimited-disable': 'error',
+      '@angular-eslint/directive-selector': [
+        'error',
+        {
+          type: 'attribute',
+          prefix: 'app',
+          style: 'camelCase',
+        },
+      ],
+      '@angular-eslint/component-selector': [
+        'error',
+        {
+          type: 'element',
+          prefix: 'app',
+          style: 'kebab-case',
+        },
+      ],
+      '@typescript-eslint/consistent-type-definitions': 'error',
+    },
+  },
+  {
+    files: ['**/*.html', '**/*inline-template*.component.html'],
+    extends: [...angular.configs.templateAll],
+    rules: {
+      // This delivery is single-locale; i18n attributes are not used yet.
+      '@angular-eslint/template/i18n': 'off',
+    },
+  },
+  {
+    files: ['src/browser/**/*.ts'],
+    processor: angular.createProcessor(),
+  },
+  {
+    files: ['**/*.test.ts'],
+    ignores: ['src/reader/**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'Program',
+          message: 'Test files (*.test.ts) are only allowed under src/reader/.',
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/contract/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: nodeBuiltinPaths('Contract layer must not import Node modules.'),
+          patterns: [
+            denyLayer('reader', 'Contract layer must not import the reader layer.'),
+            denyLayer('browser', 'Contract layer must not import the browser layer.'),
+            denyLayer('server', 'Contract layer must not import the server layer.'),
+            nodePrefixPattern('Contract layer must not import Node modules.'),
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/browser/**/*.ts'],
+    rules: {
+      '@typescript-eslint/consistent-type-imports': typeImportRule,
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: nodeBuiltinPaths('Browser layer must not import Node modules.'),
+          patterns: [
+            denyLayer('reader', 'Browser layer must not import the reader layer.'),
+            denyLayer('server', 'Browser layer must not import the server layer.'),
+            denyLayer('contract', 'Browser may only import contract symbols as types.', true),
+            nodePrefixPattern('Browser layer must not import Node modules.'),
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/reader/**/*.ts'],
+    ignores: ['src/reader/**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/consistent-type-imports': typeImportRule,
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            denyLayer('browser', 'Reader layer must not import the browser layer.'),
+            denyLayer('server', 'Reader layer must not import the server layer.'),
+            denyLayer('contract', 'Reader may only import contract symbols as types.', true),
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/reader/**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            denyLayer('browser', 'Reader tests must not import the browser layer.'),
+            denyLayer('server', 'Reader tests must not import the server layer.'),
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/server/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [denyLayer('browser', 'Server must not import the browser layer.')],
+        },
+      ],
+    },
+  },
+);

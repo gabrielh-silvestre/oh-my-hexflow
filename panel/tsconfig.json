@@ -1,0 +1,9 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.contract.json" },
+    { "path": "./tsconfig.reader.json" },
+    { "path": "./tsconfig.server.json" },
+    { "path": "./tsconfig.browser.json" }
+  ]
+}
