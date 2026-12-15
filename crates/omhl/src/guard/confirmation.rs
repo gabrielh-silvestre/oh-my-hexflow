@@ -29,6 +29,7 @@ fn check_premise(node: &NodeItem<'_>, author: &str) -> Result<(), OmhlError> {
     if node.has_field("origin") && node.field("kind") != Some("business") {
         return Err(node.error(RuleCode::OriginInvalid, "body/data/origin"));
     }
+    // Rever se este bloqueio ainda é necessário: a instrução ao agente tem bastado para ele pedir a confirmação.
     if node.field("status") == Some("confirmed") {
         let critic_may_confirm = author == CRITIC && node.field("kind") == Some("technical");
         require_confirmation(node, critic_may_confirm)

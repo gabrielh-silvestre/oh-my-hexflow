@@ -364,7 +364,7 @@ impl Specialization for Byproduct {
             .collect()
     }
 
-    /// O aviso de segredos vale para toda saída guardada de check (CA-10), nos dois layouts.
+    /// O aviso de segredos vale para toda saída guardada de check, nos dois layouts, porque a saída capturada pode conter segredos.
     fn extras(&self, value: &Value) -> Vec<Line> {
         let truncated = value["truncated_lines"].as_u64().map(|cut| Line::Note {
             state: State::Warning,

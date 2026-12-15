@@ -170,7 +170,7 @@ impl Specialization for Merge {
             1,
             "pull_request",
             format!(
-                "#{} · {}",
+                "#{} \u{00B7} {}",
                 pull_request["number"],
                 text(pull_request, "repo")
             ),

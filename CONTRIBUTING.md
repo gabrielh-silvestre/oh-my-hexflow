@@ -11,7 +11,7 @@ Este arquivo é a casa de quem desenvolve o plugin e do que vale só para este r
 
 ## Convenções
 
-As convenções do repositório moram em `.omhl/guidelines/`, como diretivas carregadas no grafo, inclusive a do código em inglês e sem emoji. Leia-as antes de mexer no código.
+As convenções do repositório moram no [AGENTS.md](AGENTS.md), inclusive a do idioma do código, e em `.omhl/guidelines/`, como diretivas carregadas no grafo. Leia as duas fontes antes de mexer no código.
 
 ## Desenvolvimento
 

@@ -1615,6 +1615,7 @@ fn it_should_accept_a_confirmed_premise_with_a_confirmation() {
     assert_eq!(result, Ok(1));
 }
 
+// Rever se este bloqueio ainda é necessário: a instrução ao agente tem bastado para ele pedir a confirmação.
 #[test]
 fn it_should_refuse_a_confirmed_premise_without_a_confirmation() {
     let harness = OmhlHarness::new(FakeProbe::failing());

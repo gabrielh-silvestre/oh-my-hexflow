@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::non_ascii_literal))]
+
 use std::process::ExitCode;
 
 use omhl::{adapters::cli, guard::ROLE_VARIABLE};

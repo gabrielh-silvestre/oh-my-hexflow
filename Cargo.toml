@@ -9,6 +9,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+non_ascii_idents = "deny"
 
 # Regra do dono: borrow checker ao máximo e nenhuma exceção de memória sem registro (ver clippy.toml).
 [workspace.lints.clippy]

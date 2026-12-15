@@ -400,6 +400,98 @@ fn it_should_ignore_plain_comments() {
     assert_eq!(found, []);
 }
 
+fn spec_id_rules(source: &str) -> Vec<(usize, Rule)> {
+    scanner()
+        .spec_id_findings("a.rs", source)
+        .into_iter()
+        .map(|found| (found.line, found.rule))
+        .collect()
+}
+
+#[test]
+fn it_should_reject_a_spec_id_in_each_comment_form() {
+    let forms = [
+        "/// CA-10\nfn f() {}\n",
+        "//! CA-10\n",
+        "// CA-10\nfn f() {}\n",
+        "let n = 1; // CA-10\n",
+        "/* CA-10 */\nfn f() {}\n",
+        "/** CA-10 */\nfn f() {}\n",
+    ];
+
+    for source in forms {
+        let found = spec_id_rules(source);
+
+        assert_eq!(found, [(1, Rule::SpecId)], "{source}");
+    }
+}
+
+#[test]
+fn it_should_reject_a_spec_id_in_the_middle_of_a_block_comment() {
+    let source = "/*\nsem id\nCMP-045\n*/\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, [(3, Rule::SpecId)]);
+}
+
+#[test]
+fn it_should_reject_each_prefix_of_the_spec_id_grammar() {
+    for id in ["CA-10", "CMP-045", "EMD-7"] {
+        let found = spec_id_rules(&format!("// vê {id}\n"));
+
+        assert_eq!(found, [(1, Rule::SpecId)], "{id}");
+    }
+}
+
+#[test]
+fn it_should_accept_a_spec_id_glued_to_a_longer_word() {
+    for text in ["XCA-10", "CA-10x"] {
+        let found = spec_id_rules(&format!("// {text}\n"));
+
+        assert_eq!(found, [], "{text}");
+    }
+}
+
+#[test]
+fn it_should_accept_a_standard_code_that_ends_like_a_spec_id() {
+    let source = "// ECMA-262\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_accept_a_spec_id_placeholder() {
+    let source = "// EMD-###\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_ignore_a_spec_id_inside_a_string_literal() {
+    let source = "const X: &str = \"\n// CA-10\n\";\nconst Y: &str = r#\"\n// CMP-045\n\"#;\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_ignore_a_spec_id_inside_a_cfg_test_item() {
+    let source = "// CA-10\n#[cfg(test)]\nmod tests {\n    // CMP-045\n}\n// EMD-7\n#[cfg(test)]\nmod more;\n// CA-10\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(
+        found,
+        [(1, Rule::SpecId), (6, Rule::SpecId), (9, Rule::SpecId)]
+    );
+}
+
 #[test]
 fn it_should_flag_a_measure_in_markdown_outside_fences_only() {
     let source = "Espera 30 segundos.\n\n```\nEspera 40 segundos.\n```\n";
@@ -472,6 +564,33 @@ fn it_should_scan_the_contributing_page() {
     let found = scan_repo(root.path());
 
     assert_eq!(found, [finding("CONTRIBUTING.md", 1, Rule::Measure)]);
+}
+
+#[test]
+fn it_should_ignore_a_spec_id_in_test_files_and_test_support() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let comment = "// CA-10\n";
+    write(root.path(), "crates/c/src/tests.rs", comment);
+    write(root.path(), "crates/c/src/tests/helper.rs", comment);
+    write(root.path(), "crates/c/tests/e2e.rs", comment);
+    write(root.path(), "crates/c/src/test_support/helper.rs", comment);
+
+    let found = scan_repo(root.path());
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_reject_a_spec_id_in_the_cli_file_that_the_other_rules_skip() {
+    let root = tempfile::tempdir().expect("temp dir");
+    write(root.path(), "crates/omhl/src/adapters/cli.rs", "// CA-10\n");
+
+    let found = scan_repo(root.path());
+
+    assert_eq!(
+        found,
+        [finding("crates/omhl/src/adapters/cli.rs", 1, Rule::SpecId)]
+    );
 }
 
 #[test]

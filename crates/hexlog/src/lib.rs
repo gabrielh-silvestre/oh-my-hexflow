@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::non_ascii_literal))]
+
 mod catalog;
 mod engine;
 mod error;

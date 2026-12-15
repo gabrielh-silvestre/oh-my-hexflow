@@ -251,8 +251,7 @@ pub fn is_mechanical(data: &Value) -> bool {
     data.get("run").is_some()
 }
 
-/// Não passa pelo
-/// `from_data`: um spec inválido também tem kind (AF-MINOR 22).
+/// Não passa pelo `from_data` porque um spec inválido também tem kind.
 pub fn snapshot_for(data: &Value) -> hexlog::SnapshotKind {
     let before_commit =
         data.pointer("/when/event").and_then(Value::as_str) == Some("before-commit");

@@ -257,7 +257,7 @@ impl Specialization for Get {
                 lines.push(Line::Raw {
                     depth: 1,
                     text: format!(
-                        "{} · work_item: {} · commit: {commit} · holds: {holds}",
+                        "{} \u{00B7} work_item: {} \u{00B7} commit: {commit} \u{00B7} holds: {holds}",
                         text(entry, "id"),
                         text(entry, "work_item")
                     ),

@@ -78,7 +78,7 @@ impl Specialization for List {
         let count = plural(seqs.len(), "node");
         match (seqs.iter().min(), seqs.iter().max()) {
             (Some(first), Some(last)) if first != last => {
-                vec![count, format!("seq {first}–{last}")]
+                vec![count, format!("seq {first}\u{2013}{last}")]
             }
             (Some(only), _) => vec![count, seq_label(only)],
             (None, _) => vec![count],
