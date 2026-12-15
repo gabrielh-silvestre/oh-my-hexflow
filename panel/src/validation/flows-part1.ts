@@ -5,6 +5,7 @@ import path from "node:path";
 import { copyProfile, cachedProfiles, removeProfile } from "../../fixtures/builder.ts";
 import { runOmhl } from "../../fixtures/omhl.ts";
 import { fixtureRecords, seedPanelFixture } from "../../fixtures/panel-ui-refinement.ts";
+import { CHECKS } from "../../fixtures/seed-files.ts";
 import { freePort, getState, isolatedEnv, panelArgs, postAction, rawRequest, startPanel } from "../../tests/helpers/panel.ts";
 import type { Page } from "playwright";
 import {
@@ -2356,6 +2357,492 @@ export const flowsPart1: FlowDef[] = [
         await expectContains(testId(phonePage, "item-detail"), "checks.aligned-check");
       } finally {
         await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should meet 4.5 contrast on enabled accent controls and user message bubble in dark and light themes",
+    run: async ({ page }: Context) => {
+      const profile = copyProfile(cachedProfiles().primary, "omhl-panel-accent-contrast-");
+      const scriptFile = path.join(profile.root, "agent-script.json");
+      fs.writeFileSync(scriptFile, JSON.stringify({ toolCalls: [], text: "Resposta de contraste." }));
+      const port = await freePort();
+      const server = await startPanel({
+        args: panelArgs({ projectDir: profile.projectDir, dbPath: profile.dbPath, port }),
+        env: isolatedEnv({
+          XDG_STATE_HOME: path.join(profile.root, "xdg-state"),
+          PANEL_LLM_PROVIDER: "scripted",
+          PANEL_LLM_SCRIPT: scriptFile,
+        }),
+      });
+
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      const assertControlContrast = async (selector: string, themeLabel: string): Promise<void> => {
+        const result = await testPage.evaluate((id) => {
+          const el = document.querySelector(`[data-testid="${id}"]`);
+          if (!el) return { ok: false, reason: `missing element ${id}` };
+          if ((el as HTMLButtonElement).disabled) return { ok: false, reason: `element ${id} is disabled` };
+
+          const canvas = document.createElement("canvas");
+          canvas.width = 1;
+          canvas.height = 1;
+          const ctx2d = canvas.getContext("2d");
+          if (!ctx2d) return { ok: false, reason: "no 2d canvas context" };
+
+          const bgLayers: Array<[number, number, number, number]> = [];
+          let cur: Element | null = el;
+          while (cur) {
+            ctx2d.clearRect(0, 0, 1, 1);
+            ctx2d.fillStyle = "rgba(0, 0, 0, 0)";
+            ctx2d.fillStyle = getComputedStyle(cur).backgroundColor;
+            ctx2d.fillRect(0, 0, 1, 1);
+            const data = ctx2d.getImageData(0, 0, 1, 1).data;
+            bgLayers.push([data[0], data[1], data[2], data[3] / 255]);
+            cur = cur.parentElement;
+          }
+          let resolvedBg: [number, number, number, number] = [0, 0, 0, 1];
+          for (let i = bgLayers.length - 1; i >= 0; i -= 1) {
+            const fgLayer = bgLayers[i];
+            const a = fgLayer[3] + resolvedBg[3] * (1 - fgLayer[3]);
+            resolvedBg =
+              a === 0
+                ? [0, 0, 0, 0]
+                : [
+                    (fgLayer[0] * fgLayer[3] + resolvedBg[0] * resolvedBg[3] * (1 - fgLayer[3])) / a,
+                    (fgLayer[1] * fgLayer[3] + resolvedBg[1] * resolvedBg[3] * (1 - fgLayer[3])) / a,
+                    (fgLayer[2] * fgLayer[3] + resolvedBg[2] * resolvedBg[3] * (1 - fgLayer[3])) / a,
+                    a,
+                  ];
+          }
+
+          ctx2d.clearRect(0, 0, 1, 1);
+          ctx2d.fillStyle = "rgba(0, 0, 0, 0)";
+          ctx2d.fillStyle = getComputedStyle(el).color;
+          ctx2d.fillRect(0, 0, 1, 1);
+          const fgData = ctx2d.getImageData(0, 0, 1, 1).data;
+          const rawFg: [number, number, number, number] = [fgData[0], fgData[1], fgData[2], fgData[3] / 255];
+          const fgAlpha = rawFg[3] + resolvedBg[3] * (1 - rawFg[3]);
+          const resolvedFg: [number, number, number, number] =
+            fgAlpha === 0
+              ? [0, 0, 0, 0]
+              : [
+                  (rawFg[0] * rawFg[3] + resolvedBg[0] * resolvedBg[3] * (1 - rawFg[3])) / fgAlpha,
+                  (rawFg[1] * rawFg[3] + resolvedBg[1] * resolvedBg[3] * (1 - rawFg[3])) / fgAlpha,
+                  (rawFg[2] * rawFg[3] + resolvedBg[2] * resolvedBg[3] * (1 - rawFg[3])) / fgAlpha,
+                  fgAlpha,
+                ];
+
+          const fgLumChannels = [resolvedFg[0] / 255, resolvedFg[1] / 255, resolvedFg[2] / 255].map((c) =>
+            c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4),
+          );
+          const bgLumChannels = [resolvedBg[0] / 255, resolvedBg[1] / 255, resolvedBg[2] / 255].map((c) =>
+            c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4),
+          );
+          const l1 = 0.2126 * fgLumChannels[0] + 0.7152 * fgLumChannels[1] + 0.0722 * fgLumChannels[2];
+          const l2 = 0.2126 * bgLumChannels[0] + 0.7152 * bgLumChannels[1] + 0.0722 * bgLumChannels[2];
+          const contrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          return {
+            ok: true,
+            contrast,
+            fg: getComputedStyle(el).color,
+            bg: getComputedStyle(el).backgroundColor,
+          };
+        }, selector);
+
+        assert.equal(result.ok, true, result.reason ?? `contrast check failed for ${selector}`);
+        assert.ok(
+          typeof result.contrast === "number" && result.contrast >= 4.5,
+          `expected ${selector} contrast >= 4.5 in ${themeLabel} theme, got ${result.contrast?.toFixed(2)} (fg=${result.fg}, bg=${result.bg})`,
+        );
+      };
+
+      try {
+        await testPage.goto(`http://127.0.0.1:${port}`);
+        await testPage.evaluate(() => window.localStorage.removeItem("omhl.panel.theme"));
+        await testPage.reload();
+        assert.equal(await testPage.locator("html").getAttribute("data-theme"), "dark");
+
+        await ensureDesktopAgentOpen(testPage);
+        await testId(testPage, "agent-input").fill("Teste de contraste");
+        await eventually(async () => !(await testId(testPage, "agent-send").isDisabled()), Boolean, "expected agent-send enabled");
+        await assertControlContrast("agent-send", "dark");
+        await testId(testPage, "agent-send").click();
+        await expectRendered(testId(testPage, "agent-message-user"));
+        await assertControlContrast("agent-message-user", "dark");
+
+        await ensureListView(testPage);
+        await row(testPage, "checks.dirty-timeout").click();
+        await ensureDesktopRequestOpen(testPage);
+        const windowId = await pageWindowId(testPage);
+        const preview = await postAction(
+          port,
+          "preview_change_request",
+          {
+            id: "checks.dirty-timeout",
+            prompt: "Make dirty-timeout non-blocking",
+            proposedFiles: {
+              ".omhl/checks/dirty-timeout.toml": CHECKS["dirty-timeout"].replace("blocking = true", "blocking = false"),
+            },
+          },
+          "ui",
+          windowId,
+        );
+        assert.equal(preview.status, 200, "preview_change_request failed");
+        await expectRendered(testId(testPage, "request-run-now"));
+        await eventually(
+          async () => !(await testId(testPage, "request-run-now").isDisabled()),
+          Boolean,
+          "expected request-run-now enabled",
+        );
+        await assertControlContrast("request-run-now", "dark");
+
+        await testId(testPage, "request-run-now").click();
+        await expectRendered(testId(testPage, "loosening-modal"));
+        await testId(testPage, "loosening-confirm-input").fill("checks.dirty-timeout");
+        await eventually(
+          async () => !(await testId(testPage, "loosening-confirm-submit").isDisabled()),
+          Boolean,
+          "expected loosening-confirm-submit enabled",
+        );
+        await assertControlContrast("loosening-confirm-submit", "dark");
+        await testId(testPage, "loosening-confirm-cancel").click();
+        await expectGone(testId(testPage, "loosening-modal"));
+
+        await testId(testPage, "theme-toggle").click();
+        assert.equal(await testPage.locator("html").getAttribute("data-theme"), "light");
+        await assertControlContrast("request-run-now", "light");
+        await testId(testPage, "request-run-now").click();
+        await expectRendered(testId(testPage, "loosening-modal"));
+        await testId(testPage, "loosening-confirm-input").fill("checks.dirty-timeout");
+        await eventually(
+          async () => !(await testId(testPage, "loosening-confirm-submit").isDisabled()),
+          Boolean,
+          "expected loosening-confirm-submit enabled in light",
+        );
+        await assertControlContrast("loosening-confirm-submit", "light");
+        await testId(testPage, "loosening-confirm-cancel").click();
+        await expectGone(testId(testPage, "loosening-modal"));
+
+        await testId(testPage, "agent-tab").click();
+        await expectRendered(testId(testPage, "agent-message-user"));
+        await assertControlContrast("agent-message-user", "light");
+        await testId(testPage, "agent-input").fill("Teste claro");
+        await eventually(
+          async () => !(await testId(testPage, "agent-send").isDisabled()),
+          Boolean,
+          "expected agent-send enabled in light",
+        );
+        await assertControlContrast("agent-send", "light");
+      } finally {
+        await ctx.close();
+        await server.kill();
+        removeProfile(profile);
+      }
+    },
+  },
+  {
+    name: "should keep the center inert to keyboard navigation and Enter while a phone sheet is open and restore it on close",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const phonePage = await ctx.newPage();
+      phonePage.setDefaultTimeout(15000);
+
+      const assertFocusNotInCenter = async (stepLabel: string): Promise<void> => {
+        const insideCenter = await phonePage.evaluate(() => {
+          const active = document.activeElement;
+          if (!active) return false;
+          return Boolean(active.closest('[data-testid="item-list"], [data-testid="graph-view-active"]'));
+        });
+        assert.equal(insideCenter, false, `center must not receive focus while phone sheet is open (${stepLabel})`);
+      };
+
+      try {
+        await phonePage.goto(baseUrl);
+        await expectRendered(testId(phonePage, "item-list"));
+        await row(phonePage, "checks.aligned-check").click();
+
+        await testId(phonePage, "request-toggle").click();
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet for request");
+
+        for (let i = 0; i < 30; i += 1) {
+          await phonePage.keyboard.press("Tab");
+          await assertFocusNotInCenter(`Tab ${i + 1}`);
+        }
+        for (let i = 0; i < 30; i += 1) {
+          await phonePage.keyboard.press("Shift+Tab");
+          await assertFocusNotInCenter(`Shift+Tab ${i + 1}`);
+        }
+
+        await phonePage.keyboard.press("Enter");
+        await testId(phonePage, "agent-toggle").click();
+        await eventually(() => testId(phonePage, "agent-sidebar").isVisible(), Boolean, "expected phone-bottom-bar agent-toggle to work");
+        await testId(phonePage, "detail-toggle").click();
+        await expectContains(testId(phonePage, "item-detail"), "checks.aligned-check");
+
+        await testId(phonePage, "detail-close").click();
+        await expectGone(testId(phonePage, "phone-sheet"));
+        await row(phonePage, "checks.dirty-timeout").click();
+        await testId(phonePage, "detail-toggle").click();
+        await expectContains(testId(phonePage, "item-detail"), "checks.dirty-timeout");
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should move focus inside detail on Enter from a configuration row and return focus to the row on Escape and close",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const desktopCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const desktopPage = await desktopCtx.newPage();
+      desktopPage.setDefaultTimeout(15000);
+      try {
+        await desktopPage.goto(baseUrl);
+        await ensureListView(desktopPage);
+        await expectGone(testId(desktopPage, "detail-panel"));
+
+        await row(desktopPage, "checks.dirty-timeout").focus();
+        await desktopPage.keyboard.press("Enter");
+        await eventually(() => testId(desktopPage, "detail-panel").isVisible(), Boolean, "expected detail-panel on Enter");
+        const insideDesktopDetail = await desktopPage.evaluate(() =>
+          Boolean(document.activeElement?.closest('[data-testid="detail-panel"]')),
+        );
+        assert.equal(insideDesktopDetail, true, "expected focus inside detail-panel on row Enter");
+
+        await desktopPage.keyboard.press("Escape");
+        await expectGone(testId(desktopPage, "detail-panel"));
+        const returnedOnEscape = await desktopPage.evaluate(
+          () => document.activeElement?.getAttribute("data-testid") === "item-row-checks.dirty-timeout",
+        );
+        assert.equal(returnedOnEscape, true, "expected focus to return to row on Escape");
+
+        await desktopPage.keyboard.press("Enter");
+        await eventually(() => testId(desktopPage, "detail-panel").isVisible(), Boolean, "expected detail-panel on second Enter");
+        await testId(desktopPage, "detail-close").click();
+        await expectGone(testId(desktopPage, "detail-panel"));
+        const returnedOnClose = await desktopPage.evaluate(
+          () => document.activeElement?.getAttribute("data-testid") === "item-row-checks.dirty-timeout",
+        );
+        assert.equal(returnedOnClose, true, "expected focus to return to row on detail-close");
+      } finally {
+        await desktopCtx.close();
+      }
+
+      const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const phonePage = await phoneCtx.newPage();
+      phonePage.setDefaultTimeout(15000);
+      try {
+        await phonePage.goto(baseUrl);
+        await expectRendered(testId(phonePage, "item-list"));
+        await expectGone(testId(phonePage, "phone-sheet"));
+
+        await row(phonePage, "checks.dirty-timeout").focus();
+        await phonePage.keyboard.press("Enter");
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet on Enter");
+        const insidePhoneSheet = await phonePage.evaluate(() =>
+          Boolean(document.activeElement?.closest('[data-testid="phone-sheet"]')),
+        );
+        assert.equal(insidePhoneSheet, true, "expected focus inside phone-sheet on row Enter");
+
+        await phonePage.keyboard.press("Escape");
+        await expectGone(testId(phonePage, "phone-sheet"));
+        const returnedPhoneEscape = await phonePage.evaluate(
+          () => document.activeElement?.getAttribute("data-testid") === "item-row-checks.dirty-timeout",
+        );
+        assert.equal(returnedPhoneEscape, true, "expected phone focus to return to row on Escape");
+
+        await phonePage.keyboard.press("Enter");
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet on second Enter");
+        await testId(phonePage, "detail-close").click();
+        await expectGone(testId(phonePage, "phone-sheet"));
+        const returnedPhoneClose = await phonePage.evaluate(
+          () => document.activeElement?.getAttribute("data-testid") === "item-row-checks.dirty-timeout",
+        );
+        assert.equal(returnedPhoneClose, true, "expected phone focus to return to row on detail-close");
+      } finally {
+        await phoneCtx.close();
+      }
+    },
+  },
+  {
+    name: "should preserve the center minimum width when opening detail after dragging left panel to max and clamp out-of-range stored widths",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      try {
+        await testPage.goto(baseUrl);
+        await testId(testPage, "request-toggle").click();
+        await eventually(() => testId(testPage, "left-panel").isVisible(), Boolean, "expected left-panel");
+
+        const leftHandle = await testId(testPage, "left-panel-resize").boundingBox();
+        assert.ok(leftHandle, "expected left-panel-resize box");
+        await testPage.mouse.move(leftHandle.x + leftHandle.width / 2, leftHandle.y + leftHandle.height / 2);
+        await testPage.mouse.down();
+        await testPage.mouse.move(leftHandle.x + 1400, leftHandle.y + leftHandle.height / 2);
+        await testPage.mouse.up();
+
+        await testId(testPage, "detail-toggle").click();
+        await eventually(() => testId(testPage, "detail-panel").isVisible(), Boolean, "expected detail-panel");
+        const centerAfterBoth = await testId(testPage, "graph-view-active").boundingBox();
+        assert.ok(
+          centerAfterBoth && Math.round(centerAfterBoth.width) >= 480,
+          `expected center >= 480px after opening detail, got ${centerAfterBoth?.width}`,
+        );
+
+        await testPage.evaluate(() => {
+          window.localStorage.setItem("omhl.panel.leftWidth", "1400");
+          window.localStorage.setItem("omhl.panel.rightWidth", "1400");
+        });
+        await testPage.reload();
+        await testId(testPage, "request-toggle").click();
+        await testId(testPage, "detail-toggle").click();
+        await eventually(() => testId(testPage, "left-panel").isVisible(), Boolean, "expected left-panel after reload");
+        await eventually(() => testId(testPage, "detail-panel").isVisible(), Boolean, "expected detail-panel after reload");
+
+        const leftClamped = await testId(testPage, "left-panel").boundingBox();
+        const rightClamped = await testId(testPage, "detail-panel").boundingBox();
+        const centerClamped = await testId(testPage, "graph-view-active").boundingBox();
+        assert.ok(leftClamped && Math.round(leftClamped.width) >= 280, `expected left >= 280px, got ${leftClamped?.width}`);
+        assert.ok(rightClamped && Math.round(rightClamped.width) >= 320, `expected right >= 320px, got ${rightClamped?.width}`);
+        assert.ok(centerClamped && Math.round(centerClamped.width) >= 480, `expected center >= 480px after clamped reload, got ${centerClamped?.width}`);
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should position the open phone sheet below the project header and keep header controls clickable",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const phonePage = await ctx.newPage();
+      phonePage.setDefaultTimeout(15000);
+
+      try {
+        await phonePage.goto(baseUrl);
+        await expectRendered(testId(phonePage, "project-header"));
+        await testId(phonePage, "detail-toggle").click();
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet");
+
+        const headerBox = await testId(phonePage, "project-header").boundingBox();
+        const sheetBox = await testId(phonePage, "phone-sheet").boundingBox();
+        assert.ok(headerBox && sheetBox, "expected bounding boxes for project-header and phone-sheet");
+        assert.ok(
+          sheetBox.y >= headerBox.y + headerBox.height - 0.5,
+          `expected phone-sheet top (${sheetBox.y}) >= project-header bottom (${headerBox.y + headerBox.height})`,
+        );
+
+        const headerButtonsClickable = await phonePage.evaluate(() => {
+          const header = document.querySelector('[data-testid="project-header"]');
+          if (!header) return false;
+          const buttons = Array.from(header.querySelectorAll("button")).filter((btn) => {
+            const rect = btn.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
+          if (buttons.length === 0) return false;
+          return buttons.every((btn) => {
+            const rect = btn.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return Boolean(hit && (hit === btn || btn.contains(hit)));
+          });
+        });
+        assert.equal(headerButtonsClickable, true, "expected all visible header controls to remain clickable");
+
+        const themeBefore = await phonePage.locator("html").getAttribute("data-theme");
+        await testId(phonePage, "theme-toggle").click();
+        const themeAfter = await phonePage.locator("html").getAttribute("data-theme");
+        assert.notEqual(themeAfter, themeBefore, "expected theme-toggle in header to remain clickable with sheet open");
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should style the selected configuration detail tab as a pill without an underline on desktop and phone",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const assertDetailTabPill = async (targetPage: Page, tabId: string, layoutLabel: string): Promise<void> => {
+        await testId(targetPage, tabId).click();
+        assert.equal(await testId(targetPage, tabId).getAttribute("aria-selected"), "true");
+        const style = await targetPage.evaluate((id) => {
+          const el = document.querySelector(`[data-testid="${id}"]`);
+          if (!el) return null;
+          const computed = getComputedStyle(el);
+          return {
+            backgroundColor: computed.backgroundColor,
+            borderRadius: computed.borderTopLeftRadius,
+            borderBottomWidth: computed.borderBottomWidth,
+            borderBottomStyle: computed.borderBottomStyle,
+            textDecorationLine: computed.textDecorationLine,
+          };
+        }, tabId);
+        assert.ok(style, `expected computed style for ${tabId} on ${layoutLabel}`);
+        assert.ok(
+          style.backgroundColor !== "transparent" && style.backgroundColor !== "rgba(0, 0, 0, 0)",
+          `expected non-transparent background on ${tabId} (${layoutLabel}), got ${style.backgroundColor}`,
+        );
+        assert.ok(
+          Number.parseFloat(style.borderRadius) > 0,
+          `expected border-radius > 0 on ${tabId} (${layoutLabel}), got ${style.borderRadius}`,
+        );
+        assert.ok(
+          style.borderBottomStyle === "none" || Number.parseFloat(style.borderBottomWidth) === 0,
+          `expected no border-bottom on ${tabId} (${layoutLabel}), got ${style.borderBottomWidth} ${style.borderBottomStyle}`,
+        );
+        assert.equal(
+          style.textDecorationLine.includes("underline"),
+          false,
+          `expected no underline text-decoration on ${tabId} (${layoutLabel}), got ${style.textDecorationLine}`,
+        );
+      };
+
+      const desktopCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const desktopPage = await desktopCtx.newPage();
+      desktopPage.setDefaultTimeout(15000);
+      try {
+        await desktopPage.goto(baseUrl);
+        await ensureListView(desktopPage);
+        await row(desktopPage, "checks.dirty-timeout").click();
+        await ensureDesktopDetailOpen(desktopPage);
+        for (const tabId of ["detail-tab-summary", "detail-tab-values", "detail-tab-timeline"] as const) {
+          await assertDetailTabPill(desktopPage, tabId, "desktop");
+        }
+      } finally {
+        await desktopCtx.close();
+      }
+
+      const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const phonePage = await phoneCtx.newPage();
+      phonePage.setDefaultTimeout(15000);
+      try {
+        await phonePage.goto(baseUrl);
+        await expectRendered(testId(phonePage, "item-list"));
+        await row(phonePage, "checks.dirty-timeout").click();
+        if (!(await testId(phonePage, "phone-sheet").isVisible().catch(() => false))) {
+          await testId(phonePage, "detail-toggle").click();
+        }
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet");
+        for (const tabId of ["detail-tab-summary", "detail-tab-values", "detail-tab-timeline"] as const) {
+          await assertDetailTabPill(phonePage, tabId, "phone");
+        }
+      } finally {
+        await phoneCtx.close();
       }
     },
   },
