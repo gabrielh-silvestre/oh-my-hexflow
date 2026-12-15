@@ -20,7 +20,19 @@ const VALID_PROFILES: readonly FixtureId[] = [
   "long-summary",
 ];
 
-const DETERMINISTIC_PROFILES: readonly FixtureId[] = ["trail", "panorama"];
+const ALL_PROFILES: readonly FixtureId[] = [
+  "approved-list",
+  "trail",
+  "panorama",
+  "synthetic",
+  "long-summary",
+];
+
+const RENDER_PROFILES: readonly FixtureId[] = ["trail", "panorama", "synthetic"];
+
+const DETERMINISTIC_PROFILES: readonly FixtureId[] = ["approved-list", "trail", "panorama"];
+
+const ALLOWED_RELATION_ORIGINS = new Set(["tenant", "native"]);
 
 function isNativeOrWorkflow(id: string): boolean {
   return id.startsWith("natives.") || id.startsWith("workflows.");
@@ -34,7 +46,7 @@ describe("Fixture omhl readability and panel trail", () => {
   const tempRoots: string[] = [];
   const activeServers: PanelProcess[] = [];
 
-  function seedInTempRoot(fixtureId: FixtureId, suffix = fixtureId): SeededFixture {
+  function seedInTempRoot(fixtureId: FixtureId, suffix: string = fixtureId): SeededFixture {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-fixture-readable-"));
     tempRoots.push(root);
     return seedPanelFixture(fixtureId, path.join(root, suffix));
@@ -266,6 +278,54 @@ describe("Fixture omhl readability and panel trail", () => {
     expect(run.exitCode, run.stderr).toBe(0);
   });
 
+  it.each(RENDER_PROFILES)("should render valid json with exit zero on %s", (fixtureId) => {
+    const seeded = seedInTempRoot(fixtureId);
+
+    const run = runOmhl(["render"], {
+      projectDir: seeded.projectDir,
+      dbPath: seeded.dbPath,
+      env: omhlEnv(),
+    });
+
+    expect(run.exitCode, run.stderr).toBe(0);
+    const parsed = JSON.parse(run.stdout) as unknown;
+    expect(parsed).toBeTruthy();
+  });
+
+  it.each(ALL_PROFILES)(
+    "should store only tenant or native in all four relation origin positions on %s",
+    (fixtureId) => {
+      const seeded = seedInTempRoot(fixtureId);
+      const db = openDb(seeded.dbPath, { readOnly: true });
+      try {
+        const rows = all(
+          db,
+          `
+            SELECT
+              id,
+              from_origin,
+              to_origin,
+              json_extract(body, '$.lineage.from_origin') AS body_from_origin,
+              json_extract(body, '$.lineage.to_origin') AS body_to_origin
+            FROM records
+            WHERE lineage_kind = 'relation'
+            ORDER BY tenant, seq
+          `,
+        );
+        const invalid = rows.filter(
+          (row) =>
+            !ALLOWED_RELATION_ORIGINS.has(String(row.from_origin)) ||
+            !ALLOWED_RELATION_ORIGINS.has(String(row.to_origin)) ||
+            !ALLOWED_RELATION_ORIGINS.has(String(row.body_from_origin)) ||
+            !ALLOWED_RELATION_ORIGINS.has(String(row.body_to_origin)),
+        );
+        expect(invalid).toEqual([]);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it.each(DETERMINISTIC_PROFILES)(
     "should produce identical record ids, relations, direct row ids, and record content across two %s seeds",
     (fixtureId) => {
@@ -294,14 +354,43 @@ describe("Fixture omhl readability and panel trail", () => {
           ORDER BY tenant, seq
         `;
 
+        const directIdsA = all(dbA, directIdSql);
+        const directIdsB = all(dbB, directIdSql);
+
         expect(seededA.recordIds).toEqual(seededB.recordIds);
         expect(seededA.relations).toEqual(seededB.relations);
         expect(all(dbA, contentSql)).toEqual(all(dbB, contentSql));
-        expect(all(dbA, directIdSql)).toEqual(all(dbB, directIdSql));
+        expect(directIdsA.length).toBeGreaterThanOrEqual(2);
+        expect(directIdsA).toEqual(directIdsB);
       } finally {
         dbA.close();
         dbB.close();
       }
     },
   );
+
+  it("should produce identical direct relation ids across two synthetic seeds", () => {
+    const seededA = seedInTempRoot("synthetic", "synthetic-a");
+    const seededB = seedInTempRoot("synthetic", "synthetic-b");
+
+    const dbA = openDb(seededA.dbPath, { readOnly: true });
+    const dbB = openDb(seededB.dbPath, { readOnly: true });
+    try {
+      const directRelationSql = `
+        SELECT id, lineage_key
+        FROM records
+        WHERE lineage_kind = 'relation'
+          AND lineage_key IN ('after|checks.synthetic-002|checks.synthetic-001', 'rel.syn.003')
+        ORDER BY tenant, seq
+      `;
+      const rowsA = all(dbA, directRelationSql);
+      const rowsB = all(dbB, directRelationSql);
+
+      expect(rowsA).toHaveLength(2);
+      expect(rowsA).toEqual(rowsB);
+    } finally {
+      dbA.close();
+      dbB.close();
+    }
+  });
 });
