@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { copyProfile, cachedProfiles, removeProfile } from "../../fixtures/builder.ts";
 import { runOmhl } from "../../fixtures/omhl.ts";
+import { fixtureRecords, seedPanelFixture } from "../../fixtures/panel-ui-refinement.ts";
 import { freePort, getState, isolatedEnv, panelArgs, postAction, rawRequest, startPanel } from "../../tests/helpers/panel.ts";
+import type { Page } from "playwright";
 import {
   aguiSse,
   currentServer,
@@ -29,6 +31,53 @@ import {
   type FlowDef,
 } from "./run-browser.ts";
 
+// Helpers keep existing journeys aligned with Shell cold-start Graph and closed side panels.
+async function ensureListView(page: Page): Promise<void> {
+  const listVisible = await testId(page, "item-list").isVisible().catch(() => false);
+  if (!listVisible) {
+    await testId(page, "tab-list").click();
+    await expectRendered(testId(page, "item-list"));
+  }
+}
+
+async function ensureDesktopDetailOpen(page: Page): Promise<void> {
+  const detailVisible = await testId(page, "detail-panel").isVisible().catch(() => false);
+  if (!detailVisible) {
+    await testId(page, "detail-toggle").click();
+    await eventually(() => testId(page, "detail-panel").isVisible(), Boolean, "expected detail-panel to be visible");
+  }
+}
+
+async function ensureDesktopAgentOpen(page: Page): Promise<void> {
+  const leftVisible = await testId(page, "left-panel").isVisible().catch(() => false);
+  if (!leftVisible) {
+    await testId(page, "agent-toggle").click();
+    await eventually(() => testId(page, "left-panel").isVisible(), Boolean, "expected left-panel to be visible");
+  }
+  const agentVisible = await testId(page, "agent-input").isVisible().catch(() => false);
+  if (!agentVisible) {
+    await testId(page, "agent-tab").click();
+    await eventually(() => testId(page, "agent-input").isVisible(), Boolean, "expected agent-input to be visible");
+  }
+}
+
+async function ensureDesktopRequestOpen(page: Page): Promise<void> {
+  const leftVisible = await testId(page, "left-panel").isVisible().catch(() => false);
+  if (!leftVisible) {
+    await testId(page, "request-toggle").click();
+    await eventually(() => testId(page, "left-panel").isVisible(), Boolean, "expected left-panel to be visible");
+  }
+  const requestVisible = await testId(page, "change-request-panel-slot").isVisible().catch(() => false);
+  if (!requestVisible) {
+    await testId(page, "request-tab").click();
+    await eventually(
+      () => testId(page, "change-request-panel-slot").isVisible(),
+      Boolean,
+      "expected change-request-panel-slot to be visible",
+    );
+  }
+}
+
 export const flowsPart1: FlowDef[] = [
   {
     ca: "project overview",
@@ -43,6 +92,7 @@ export const flowsPart1: FlowDef[] = [
       await expectNotRendered(testId(page, "nav-tab-misaligned"));
       await expectNotRendered(testId(page, "nav-tab-timeline"));
       await expectNotRendered(testId(page, "nav-tab-agent"));
+      await ensureListView(page);
       await expectRendered(row(page, "workflow.toml").getByTestId("row-status-badge"));
       await expectRendered(row(page, "checks.ci-green-before-merge").getByTestId("row-status-badge"));
       await expectRendered(row(page, "checks.aligned-check").getByTestId("row-status-badge"));
@@ -66,6 +116,7 @@ export const flowsPart1: FlowDef[] = [
     ca: "misaligned values",
     name: "should compare file and database values for an edited check and show only the database value for a deleted file",
     run: async ({ page }: Context) => {
+      await ensureListView(page);
       await testId(page, "filter-alignment").selectOption("misaligned");
       const dirty = row(page, "checks.dirty-timeout");
       await expectText(dirty.getByTestId("row-status-badge"), "não carregado");
@@ -74,6 +125,7 @@ export const flowsPart1: FlowDef[] = [
       await expectText(dirty.getByTestId("field-after"), "—");
 
       await dirty.click();
+      await ensureDesktopDetailOpen(page);
       await testId(page, "detail-tab-values").click();
       const diffTable = testId(page, "value-diff-table");
       await expectRendered(diffTable);
@@ -209,6 +261,7 @@ export const flowsPart1: FlowDef[] = [
 
       try {
         await row(page, "checks.after-timeline").click();
+        await ensureDesktopDetailOpen(page);
         await testId(page, "detail-tab-timeline").click();
         await firstFetched;
 
@@ -245,6 +298,7 @@ export const flowsPart1: FlowDef[] = [
         "expected workflow.toml to become selected",
       );
       const stateBefore = (await getState(port, { windowId })).json() as { state: { version: number } };
+      await ensureDesktopDetailOpen(page);
       await testId(page, "detail-tab-timeline").click();
 
       const timeline = testId(page, "timeline-panel");
@@ -260,6 +314,8 @@ export const flowsPart1: FlowDef[] = [
     name: "should highlight the blocking check through the embedded agent and keep it highlighted when filters change",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureListView(page);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(row(page, "checks.aligned-check"));
       await testId(page, "agent-input").fill("Qual check é bloqueante?");
       await testId(page, "agent-send").click();
@@ -370,6 +426,7 @@ export const flowsPart1: FlowDef[] = [
         await page.goto(`http://127.0.0.1:${tempPort}`);
         await expectRendered(testId(page, "provenance-banner"));
         await expectContains(testId(page, "provenance-banner"), expectedMessage);
+        await ensureListView(page);
         await expectText(row(page, "checks.broken").getByTestId("row-status-badge"), "arquivo inválido");
 
         await testId(page, "filter-origin").selectOption("file-only");
@@ -397,6 +454,7 @@ export const flowsPart1: FlowDef[] = [
         await expectRendered(testId(page, "project-header"));
         await page.waitForFunction(() => window.__panelSnapshots.length > 0);
         await expectNotRendered(testId(page, "error-banner"));
+        await ensureListView(page);
         await expectRendered(row(page, "checks.aligned-check"));
         const snapshotsBefore = await page.evaluate(() => window.__panelSnapshots.length);
         const marker = await setReloadMarker(page);
@@ -409,6 +467,7 @@ export const flowsPart1: FlowDef[] = [
 
         await page.waitForTimeout(300);
         await expectNotRendered(testId(page, "error-banner"));
+        await ensureListView(page);
         await expectRendered(row(page, "checks.aligned-check"));
         await expectSamePage(page, marker);
         assert.equal(await page.evaluate(() => window.__panelSnapshots.length), snapshotsBefore);
@@ -478,8 +537,10 @@ export const flowsPart1: FlowDef[] = [
       });
       try {
         await page.goto(`http://127.0.0.1:${tempPort}`);
+        await ensureListView(page);
         await expectRendered(row(page, "checks.aligned-check"));
         await row(page, "checks.aligned-check").click();
+        await ensureDesktopDetailOpen(page);
         await testId(page, "detail-tab-timeline").click();
 
         const timeline = testId(page, "timeline-panel");
@@ -506,6 +567,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(row(page, "checks.aligned-check"));
 
       await testId(page, "tab-events").click();
@@ -520,6 +582,7 @@ export const flowsPart1: FlowDef[] = [
       await expectRendered(columns.nth(1).getByTestId("event-node-checks.after-only"));
 
       await lane.getByTestId("event-node-checks.after-only").click();
+      await ensureDesktopDetailOpen(page);
 
       await expectRendered(testId(page, "item-detail"));
       await expectContains(testId(page, "item-detail"), "checks.after-only");
@@ -536,9 +599,11 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(row(page, "checks.dirty-timeout"));
 
       await row(page, "checks.dirty-timeout").click();
+      await ensureDesktopDetailOpen(page);
       await testId(page, "detail-tab-summary").click();
 
       const summary = testId(page, "item-summary");
@@ -567,6 +632,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(testId(page, "top-answer"));
       await expectRendered(testId(page, "top-counts"));
       await expectNotRendered(testId(page, "kpi-strip"));
@@ -598,9 +664,11 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(row(page, "checks.dirty-timeout"));
 
       await row(page, "checks.dirty-timeout").click();
+      await ensureDesktopDetailOpen(page);
       await testId(page, "detail-tab-values").click();
 
       const callout = testId(page, "alignment-callout");
@@ -694,6 +762,9 @@ export const flowsPart1: FlowDef[] = [
         await expectRendered(row(narrowPage, "checks.aligned-check"));
 
         await row(narrowPage, "checks.aligned-check").click();
+        if (!(await testId(narrowPage, "phone-sheet").isVisible().catch(() => false))) {
+          await testId(narrowPage, "detail-toggle").click();
+        }
 
         await expectRendered(testId(narrowPage, "detail-close"));
         await expectRendered(testId(narrowPage, "item-detail"));
@@ -703,31 +774,25 @@ export const flowsPart1: FlowDef[] = [
         await expectGone(testId(narrowPage, "detail-close"));
         await expectRendered(testId(narrowPage, "item-list"));
         await expectNotRendered(testId(narrowPage, "agent-fab"));
-        await expectRendered(testId(narrowPage, "agent-sidebar"));
-        await expectRendered(testId(narrowPage, "agent-input"));
-        await expectRendered(testId(narrowPage, "agent-send"));
-        await eventually(
-          () => testId(narrowPage, "agent-input").isVisible(),
-          Boolean,
-          "expected agent-input to be visible in footer bar",
-        );
-        await eventually(
-          () => testId(narrowPage, "agent-send").isVisible(),
-          Boolean,
-          "expected agent-send to be visible in footer bar",
-        );
+        await expectRendered(testId(narrowPage, "phone-bottom-bar"));
 
         const rows = testId(narrowPage, "item-list").locator('[data-testid^="item-row-"]');
         const lastRow = rows.last();
         await lastRow.scrollIntoViewIfNeeded();
         const lastRowBox = await lastRow.boundingBox();
-        const sidebarBox = await testId(narrowPage, "agent-sidebar").boundingBox();
+        const bottomBarBox = await testId(narrowPage, "phone-bottom-bar").boundingBox();
         assert.ok(lastRowBox, "expected last item row bounding box");
-        assert.ok(sidebarBox, "expected agent-sidebar bounding box");
+        assert.ok(bottomBarBox, "expected phone-bottom-bar bounding box");
         assert.ok(
-          lastRowBox.y + lastRowBox.height <= sidebarBox.y + 1,
-          `expected last item row (bottom ${lastRowBox.y + lastRowBox.height}) not to overlap agent-sidebar (top ${sidebarBox.y})`,
+          lastRowBox.y + lastRowBox.height <= bottomBarBox.y + 1,
+          `expected last item row (bottom ${lastRowBox.y + lastRowBox.height}) not to overlap phone-bottom-bar (top ${bottomBarBox.y})`,
         );
+
+        await testId(narrowPage, "agent-toggle").click();
+        await expectRendered(testId(narrowPage, "phone-sheet"));
+        await expectRendered(testId(narrowPage, "agent-sidebar"));
+        await expectRendered(testId(narrowPage, "agent-input"));
+        await expectRendered(testId(narrowPage, "agent-send"));
       } finally {
         await narrowContext.close();
       }
@@ -739,6 +804,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(testId(page, "tab-list"));
       await expectRendered(row(page, "checks.aligned-check"));
       const windowId = await pageWindowId(page);
@@ -775,6 +841,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should clear input immediately on send and ignore empty sends",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
 
       const requests: unknown[] = [];
@@ -813,6 +880,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should debounce sends into one request and queue a send while a run is in flight without aborting",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
 
       type AguiBody = { messages: Array<{ role: string; content: string }> };
@@ -895,6 +963,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should show agent-thinking while request is held, hide it on answer, and merge deltas into one bubble",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
 
       let markStarted!: () => void;
@@ -947,6 +1016,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should send conversation history in the second request body",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
 
       type AguiBody = { messages: Array<{ role: string; content: string }> };
@@ -992,6 +1062,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should clear messages and restore suggestions when clicking agent-new-chat",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
       assert.equal(await testId(page, "agent-new-chat").isDisabled(), true, "agent-new-chat should be disabled on empty conversation");
 
@@ -1029,7 +1100,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should hide suggestion chips after first message and send chip text on click",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
-      await testId(page, "agent-collapse").click();
+      await ensureDesktopAgentOpen(page);
       await expectRendered(suggestionChips(page).first());
 
       type AguiBody = { messages: Array<{ role: string; content: string }> };
@@ -1068,6 +1139,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should render agent-tool-note with item id for open_item tool call",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
 
       await page.route("**/api/agui", async (route) => {
@@ -1102,6 +1174,7 @@ export const flowsPart1: FlowDef[] = [
     name: "should insert a newline on Shift+Enter without sending",
     run: async ({ page, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
 
       const requests: unknown[] = [];
@@ -1139,6 +1212,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
 
       const eventSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Qualquer evento" }) });
       const blockingOnly = testId(page, "filter-blocking-only");
@@ -1179,6 +1253,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
 
       const eventSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Qualquer evento" }) });
 
@@ -1202,6 +1277,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       const windowId = await pageWindowId(page);
       const initial = (await getState(port, { windowId })).json() as { config: { items: unknown[] } };
       const fullCount = initial.config.items.length;
@@ -1237,6 +1313,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       const windowId = await pageWindowId(page);
       const initial = (await getState(port, { windowId })).json() as { config: { items: unknown[] } };
       const fullCount = initial.config.items.length;
@@ -1274,7 +1351,10 @@ export const flowsPart1: FlowDef[] = [
     name: "should render one row-status-badge per row, default detail to Summary with collapsed agent, show value-diff-table and collapsed raw JSON",
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await page.evaluate(() => window.localStorage.removeItem("omhl.panel.rightTab"));
+      await page.reload();
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(testId(page, "item-list"));
 
       const rows = testId(page, "item-list").locator('[data-testid^="item-row-"]');
@@ -1287,11 +1367,14 @@ export const flowsPart1: FlowDef[] = [
         assert.equal(await currentRow.getByTestId("alignment-badge").count(), 0, `expected no alignment-badge on row ${i}`);
       }
 
+      await expectGone(testId(page, "left-panel"));
       await expectGone(testId(page, "agent-messages"));
+      await ensureDesktopAgentOpen(page);
       await expectRendered(testId(page, "agent-input"));
       await expectRendered(testId(page, "agent-send"));
 
       await row(page, "checks.dirty-timeout").click();
+      await ensureDesktopDetailOpen(page);
 
       await expectRendered(testId(page, "item-detail"));
       await eventually(
@@ -1365,6 +1448,7 @@ export const flowsPart1: FlowDef[] = [
       });
       try {
         await page.goto(`http://127.0.0.1:${tempPort}`);
+        await ensureListView(page);
         await expectText(testId(page, "top-answer"), "✔ Nada pede ação");
         await expectRendered(testId(page, "top-counts"));
 
@@ -1411,11 +1495,11 @@ export const flowsPart1: FlowDef[] = [
         const topAnswerBox = await testId(narrowPage, "top-answer").boundingBox();
         const filtersBox = await testId(narrowPage, "filters-bar").boundingBox();
         const listBox = await testId(narrowPage, "item-list").boundingBox();
-        const agentBox = await testId(narrowPage, "agent-sidebar").boundingBox();
-        assert.ok(topAnswerBox && filtersBox && listBox && agentBox, "expected bounding boxes on 390x844");
+        const bottomBarBox = await testId(narrowPage, "phone-bottom-bar").boundingBox();
+        assert.ok(topAnswerBox && filtersBox && listBox && bottomBarBox, "expected bounding boxes on 390x844");
         assert.ok(topAnswerBox.y < filtersBox.y, "expected top-answer above filters-bar");
         assert.ok(filtersBox.y < listBox.y, "expected filters-bar above item-list");
-        assert.ok(listBox.y < agentBox.y, "expected item-list above agent-sidebar");
+        assert.ok(listBox.y < bottomBarBox.y, "expected item-list above phone-bottom-bar");
       } finally {
         await narrowContext.close();
       }
@@ -1427,9 +1511,11 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(row(page, "checks.aligned-check"));
 
       await row(page, "checks.aligned-check").click();
+      await ensureDesktopDetailOpen(page);
       await expectRendered(testId(page, "item-detail"));
 
       await testId(page, "filter-search").fill("dirty-timeout");
@@ -1452,6 +1538,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(testId(page, "tab-list"));
 
       await testId(page, "tab-list").focus();
@@ -1467,6 +1554,7 @@ export const flowsPart1: FlowDef[] = [
 
       await row(page, "checks.aligned-check").focus();
       await page.keyboard.press("Enter");
+      await ensureDesktopDetailOpen(page);
       await expectRendered(testId(page, "item-detail"));
       await expectContains(testId(page, "item-detail"), "checks.aligned-check");
     },
@@ -1503,10 +1591,14 @@ export const flowsPart1: FlowDef[] = [
     name: "should open detail on summary tab with visible value-diff-table and closed raw json details",
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
+      await page.evaluate(() => window.localStorage.removeItem("omhl.panel.rightTab"));
+      await page.reload();
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(testId(page, "item-list"));
 
       await testId(page, "item-list").locator('[data-testid^="item-row-"]').first().click();
+      await ensureDesktopDetailOpen(page);
 
       await expectRendered(testId(page, "item-detail"));
       await eventually(
@@ -1532,6 +1624,7 @@ export const flowsPart1: FlowDef[] = [
     run: async ({ page, port, baseUrl }: Context) => {
       await page.goto(baseUrl);
       await resetFilters(page, port);
+      await ensureListView(page);
       await expectRendered(testId(page, "item-list"));
       const marker = await setReloadMarker(page);
 
@@ -1576,6 +1669,9 @@ export const flowsPart1: FlowDef[] = [
         await expectRendered(testId(narrowPage, "item-list"));
 
         await testId(narrowPage, "item-list").locator('[data-testid^="item-row-"]').first().click();
+        if (!(await testId(narrowPage, "phone-sheet").isVisible().catch(() => false))) {
+          await testId(narrowPage, "detail-toggle").click();
+        }
         await expectRendered(testId(narrowPage, "item-detail"));
         await testId(narrowPage, "detail-close").click();
         await expectGone(testId(narrowPage, "item-detail"));
@@ -1602,6 +1698,664 @@ export const flowsPart1: FlowDef[] = [
       } finally {
         await resetFilters(narrowPage, port).catch(() => undefined);
         await narrowContext.close();
+      }
+    },
+  },
+  {
+    name: "should switch desktop side panels, persist active left and right tabs, and keep Graph detail independent of right tab",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const desktopPage = await ctx.newPage();
+      desktopPage.setDefaultTimeout(15000);
+
+      try {
+        await desktopPage.goto(baseUrl);
+        await desktopPage.evaluate(() => window.localStorage.clear());
+        await desktopPage.reload();
+
+        await expectRendered(testId(desktopPage, "graph-view-active"));
+        assert.equal(await desktopPage.locator("[data-layout]").first().getAttribute("data-layout"), "desktop");
+        await expectGone(testId(desktopPage, "left-panel"));
+        await expectGone(testId(desktopPage, "detail-panel"));
+
+        const centerInitial = await testId(desktopPage, "graph-view-active").boundingBox();
+        assert.ok(centerInitial && centerInitial.width >= 1800, `expected center to use full width, got ${JSON.stringify(centerInitial)}`);
+
+        await testId(desktopPage, "request-toggle").click();
+        await eventually(() => testId(desktopPage, "left-panel").isVisible(), Boolean, "expected left-panel to open");
+        const centerWithLeft = await testId(desktopPage, "graph-view-active").boundingBox();
+        assert.ok(centerWithLeft && centerWithLeft.width < centerInitial.width, "expected center width to shrink when left-panel opens");
+        await testId(desktopPage, "left-panel-close").click();
+        await expectGone(testId(desktopPage, "left-panel"));
+
+        await testId(desktopPage, "agent-toggle").click();
+        await eventually(() => testId(desktopPage, "agent-sidebar").isVisible(), Boolean, "expected agent-sidebar to open");
+        await testId(desktopPage, "left-panel-close").click();
+        await expectGone(testId(desktopPage, "left-panel"));
+
+        await testId(desktopPage, "detail-toggle").click();
+        await eventually(() => testId(desktopPage, "detail-panel").isVisible(), Boolean, "expected detail-panel to open");
+        const centerWithDetail = await testId(desktopPage, "graph-view-active").boundingBox();
+        assert.ok(centerWithDetail && centerWithDetail.width < centerInitial.width, "expected center width to shrink when detail-panel opens");
+        await testId(desktopPage, "detail-close").click();
+        await expectGone(testId(desktopPage, "detail-panel"));
+
+        await testId(desktopPage, "tab-list").click();
+        await expectRendered(row(desktopPage, "checks.dirty-timeout"));
+        await row(desktopPage, "checks.dirty-timeout").click();
+
+        await ensureDesktopRequestOpen(desktopPage);
+        assert.equal(await desktopPage.evaluate(() => window.localStorage.getItem("omhl.panel.leftTab")), "request");
+        await testId(desktopPage, "agent-tab").click();
+        await eventually(() => testId(desktopPage, "agent-sidebar").isVisible(), Boolean, "expected Agent tab");
+        assert.equal(await desktopPage.evaluate(() => window.localStorage.getItem("omhl.panel.leftTab")), "agent");
+
+        await ensureDesktopDetailOpen(desktopPage);
+        await eventually(() => testId(desktopPage, "item-detail").isVisible(), Boolean, "expected item-detail");
+        await testId(desktopPage, "detail-tab-summary").click();
+        assert.equal(await desktopPage.evaluate(() => window.localStorage.getItem("omhl.panel.rightTab")), "summary");
+        await testId(desktopPage, "detail-tab-values").click();
+        assert.equal(await desktopPage.evaluate(() => window.localStorage.getItem("omhl.panel.rightTab")), "values");
+        await testId(desktopPage, "detail-tab-timeline").click();
+        assert.equal(await desktopPage.evaluate(() => window.localStorage.getItem("omhl.panel.rightTab")), "timeline");
+
+        await testId(desktopPage, "left-panel-close").click();
+        await testId(desktopPage, "detail-close").click();
+        await testId(desktopPage, "agent-toggle").click();
+        await testId(desktopPage, "detail-toggle").click();
+        await eventually(() => testId(desktopPage, "agent-sidebar").isVisible(), Boolean, "expected reopened Agent tab");
+        await eventually(
+          () => testId(desktopPage, "detail-tab-timeline").getAttribute("aria-selected"),
+          (val) => val === "true",
+          "expected detail-tab-timeline restored on same-page reopen",
+        );
+
+        await desktopPage.reload();
+        await expectRendered(testId(desktopPage, "graph-view-active"));
+        await testId(desktopPage, "detail-toggle").click();
+        assert.equal(await desktopPage.evaluate(() => window.localStorage.getItem("omhl.panel.rightTab")), "timeline");
+
+        await testId(desktopPage, "tab-list").click();
+        await eventually(() => testId(desktopPage, "item-detail").isVisible(), Boolean, "expected configuration detail");
+        await eventually(
+          () => testId(desktopPage, "detail-tab-timeline").getAttribute("aria-selected"),
+          (val) => val === "true",
+          "expected detail-tab-timeline restored after reload",
+        );
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should fall back to default tabs and keep switching usable when tab storage is missing, invalid, or throwing",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const desktopPage = await ctx.newPage();
+      desktopPage.setDefaultTimeout(15000);
+
+      try {
+        await desktopPage.goto(baseUrl);
+        await desktopPage.evaluate(() => {
+          window.localStorage.removeItem("omhl.panel.leftTab");
+          window.localStorage.removeItem("omhl.panel.rightTab");
+        });
+        await desktopPage.reload();
+        await ensureListView(desktopPage);
+        await row(desktopPage, "checks.dirty-timeout").click();
+        await ensureDesktopRequestOpen(desktopPage);
+        await ensureDesktopDetailOpen(desktopPage);
+        await eventually(() => testId(desktopPage, "change-request-panel-slot").isVisible(), Boolean, "expected default request tab");
+        assert.equal(await testId(desktopPage, "detail-tab-summary").getAttribute("aria-selected"), "true");
+
+        await desktopPage.evaluate(() => {
+          window.localStorage.setItem("omhl.panel.leftTab", "agent");
+          window.localStorage.setItem("omhl.panel.rightTab", "invalid-tab");
+        });
+        await desktopPage.reload();
+        await ensureListView(desktopPage);
+        await row(desktopPage, "checks.dirty-timeout").click();
+        await ensureDesktopAgentOpen(desktopPage);
+        await ensureDesktopDetailOpen(desktopPage);
+        await eventually(() => testId(desktopPage, "agent-sidebar").isVisible(), Boolean, "expected saved agent tab");
+        assert.equal(await testId(desktopPage, "detail-tab-summary").getAttribute("aria-selected"), "true");
+
+        const throwingCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+        const throwingPage = await throwingCtx.newPage();
+        throwingPage.setDefaultTimeout(15000);
+        try {
+          await throwingPage.addInitScript(() => {
+            Storage.prototype.getItem = () => {
+              throw new Error("storage read blocked");
+            };
+            Storage.prototype.setItem = () => {
+              throw new Error("storage write blocked");
+            };
+          });
+          await throwingPage.goto(baseUrl);
+          await ensureListView(throwingPage);
+          await row(throwingPage, "checks.dirty-timeout").click();
+          await ensureDesktopRequestOpen(throwingPage);
+          await ensureDesktopDetailOpen(throwingPage);
+          await eventually(() => testId(throwingPage, "change-request-panel-slot").isVisible(), Boolean, "expected default request tab when storage throws");
+          assert.equal(await testId(throwingPage, "detail-tab-summary").getAttribute("aria-selected"), "true");
+
+          await testId(throwingPage, "agent-tab").click();
+          await eventually(() => testId(throwingPage, "agent-sidebar").isVisible(), Boolean, "expected in-memory switch to agent");
+          await testId(throwingPage, "detail-tab-values").click();
+          assert.equal(await testId(throwingPage, "detail-tab-values").getAttribute("aria-selected"), "true");
+        } finally {
+          await throwingCtx.close();
+        }
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should open one phone sheet inside the content area and close via toggle, X, and Escape without adding history",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const phonePage = await ctx.newPage();
+      phonePage.setDefaultTimeout(15000);
+
+      try {
+        await phonePage.goto(baseUrl);
+        await expectRendered(testId(phonePage, "phone-bottom-bar"));
+        assert.equal(await phonePage.locator("[data-layout]").first().getAttribute("data-layout"), "phone");
+        const historyBefore = await phonePage.evaluate(() => window.history.length);
+
+        await testId(phonePage, "request-toggle").click();
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet for request");
+        const sheetBox = await testId(phonePage, "phone-sheet").boundingBox();
+        assert.ok(sheetBox, "expected phone-sheet bounding box");
+        assert.ok(sheetBox.y >= 46 && sheetBox.y <= 52, `expected sheet top near 48px, got ${sheetBox.y}`);
+        assert.ok(sheetBox.y + sheetBox.height <= 844 - 60, `expected sheet bottom above 64px bar, got ${sheetBox.y + sheetBox.height}`);
+        await testId(phonePage, "request-toggle").click();
+        await expectGone(testId(phonePage, "phone-sheet"));
+
+        await testId(phonePage, "agent-toggle").click();
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet for agent");
+        await testId(phonePage, "agent-close").click();
+        await expectGone(testId(phonePage, "phone-sheet"));
+
+        await testId(phonePage, "detail-toggle").click();
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet for detail");
+        await phonePage.keyboard.press("Escape");
+        await expectGone(testId(phonePage, "phone-sheet"));
+
+        const historyAfter = await phonePage.evaluate(() => window.history.length);
+        assert.equal(historyAfter, historyBefore, "phone sheet open/close must not add history entries");
+
+        await phonePage.setViewportSize({ width: 760, height: 800 });
+        await eventually(
+          () => phonePage.locator("[data-layout]").first().getAttribute("data-layout"),
+          (val) => val === "phone",
+          "expected data-layout=phone at 760px",
+        );
+        await phonePage.setViewportSize({ width: 761, height: 800 });
+        await eventually(
+          () => phonePage.locator("[data-layout]").first().getAttribute("data-layout"),
+          (val) => val === "desktop",
+          "expected data-layout=desktop at 761px",
+        );
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should preserve request draft, agent input, and selected record across tab switches, panel toggles, and 760px crossings",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      try {
+        await testPage.goto(baseUrl);
+        await ensureListView(testPage);
+        await row(testPage, "checks.aligned-check").click();
+
+        await ensureDesktopRequestOpen(testPage);
+        await testId(testPage, "request-input").fill("Keep my request draft");
+        await testId(testPage, "agent-tab").click();
+        await eventually(() => testId(testPage, "agent-input").isVisible(), Boolean, "expected agent-input");
+        await testId(testPage, "agent-input").fill("Keep my agent draft");
+
+        await testId(testPage, "request-tab").click();
+        assert.equal(await testId(testPage, "request-input").inputValue(), "Keep my request draft");
+
+        await testId(testPage, "left-panel-close").click();
+        await expectGone(testId(testPage, "left-panel"));
+        await testId(testPage, "request-toggle").click();
+        assert.equal(await testId(testPage, "request-input").inputValue(), "Keep my request draft");
+        await testId(testPage, "agent-tab").click();
+        assert.equal(await testId(testPage, "agent-input").inputValue(), "Keep my agent draft");
+
+        await testPage.setViewportSize({ width: 761, height: 900 });
+        await testPage.setViewportSize({ width: 760, height: 900 });
+        await eventually(
+          () => testPage.locator("[data-layout]").first().getAttribute("data-layout"),
+          (val) => val === "phone",
+          "expected phone layout at 760px",
+        );
+        await expectRendered(testId(testPage, "item-list"));
+        await expectGone(testId(testPage, "phone-sheet"));
+
+        await testPage.setViewportSize({ width: 761, height: 900 });
+        await eventually(
+          () => testPage.locator("[data-layout]").first().getAttribute("data-layout"),
+          (val) => val === "desktop",
+          "expected desktop layout at 761px",
+        );
+        await expectRendered(testId(testPage, "item-list"));
+        await eventually(() => testId(testPage, "left-panel").isVisible(), Boolean, "expected left-panel restored after crossing back");
+        assert.equal(await testId(testPage, "agent-input").inputValue(), "Keep my agent draft");
+
+        await testId(testPage, "tab-graph").click();
+        await expectRendered(testId(testPage, "graph-view-active"));
+        await testPage.setViewportSize({ width: 760, height: 900 });
+        await expectRendered(testId(testPage, "graph-view-active"));
+        await expectGone(testId(testPage, "phone-sheet"));
+        await testPage.setViewportSize({ width: 761, height: 900 });
+        await expectRendered(testId(testPage, "graph-view-active"));
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should move focus inside on keyboard open, restore opener on close, and skip hidden panels in tab order",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const kbPage = await ctx.newPage();
+      kbPage.setDefaultTimeout(15000);
+
+      try {
+        await kbPage.goto(baseUrl);
+        await expectGone(testId(kbPage, "left-panel"));
+        await expectGone(testId(kbPage, "detail-panel"));
+
+        await testId(kbPage, "request-toggle").focus();
+        for (let i = 0; i < 12; i += 1) {
+          await kbPage.keyboard.press("Tab");
+          const insideClosed = await kbPage.evaluate(() => {
+            const active = document.activeElement;
+            if (!active) return false;
+            return Boolean(active.closest('[data-testid="left-panel"], [data-testid="detail-panel"]'));
+          });
+          assert.equal(insideClosed, false, "hidden side panels must not receive Tab focus");
+        }
+
+        await testId(kbPage, "request-toggle").focus();
+        await kbPage.keyboard.press("Enter");
+        await eventually(() => testId(kbPage, "left-panel").isVisible(), Boolean, "expected left-panel to open on Enter");
+        const insideLeft = await kbPage.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="left-panel"]')));
+        assert.equal(insideLeft, true, "expected focus to move inside left-panel on open");
+
+        await testId(kbPage, "left-panel-close").focus();
+        await kbPage.keyboard.press("Enter");
+        await expectGone(testId(kbPage, "left-panel"));
+        const returnedToOpener = await kbPage.evaluate(
+          () => document.activeElement?.getAttribute("data-testid") === "request-toggle",
+        );
+        assert.equal(returnedToOpener, true, "expected focus to return to request-toggle on close");
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should show empty states for detail and request, render full long summary without clipping, and mount summarize-result only in configuration detail",
+    run: async ({ page }: Context) => {
+      const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omhl-panel-long-summary-"));
+      const fixture = seedPanelFixture("long-summary", path.join(tempRoot, "seed"));
+      const scriptPath = path.join(tempRoot, "agent-script.json");
+      fs.writeFileSync(scriptPath, JSON.stringify({ toolCalls: [], text: "Resumo longo traduzido." }));
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir: fixture.projectDir, dbPath: fixture.dbPath, port: tempPort }),
+        env: isolatedEnv({ PANEL_LLM_PROVIDER: "scripted", PANEL_LLM_SCRIPT: scriptPath }),
+      });
+
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      try {
+        await testPage.goto(`http://127.0.0.1:${tempPort}`);
+        await ensureListView(testPage);
+        await ensureDesktopDetailOpen(testPage);
+        await expectRendered(testId(testPage, "detail-empty"));
+        await ensureDesktopRequestOpen(testPage);
+        await expectRendered(testId(testPage, "change-request-panel-slot").getByTestId("request-empty"));
+
+        await row(testPage, fixtureRecords.longSummary).click();
+        const summaryText = testId(testPage, "summary-text");
+        await expectRendered(summaryText);
+        const longId = "identifier_".repeat(10) + "0123456789";
+        await expectContains(summaryText, longId);
+
+        await summaryText.scrollIntoViewIfNeeded();
+        const summaryBox = await summaryText.boundingBox();
+        assert.ok(summaryBox && summaryBox.height > 0, "expected visible summary-text box");
+        const hitOk = await summaryText.evaluate((el) => {
+          el.scrollIntoView({ block: "end" });
+          const rect = el.getBoundingClientRect();
+          const target = document.elementFromPoint(rect.left + Math.min(20, rect.width / 2), rect.bottom - 4);
+          return Boolean(target && (target === el || el.contains(target)));
+        });
+        assert.equal(hitOk, true, "expected end of long summary-text to be reachable by hit-test");
+
+        await testId(testPage, "summarize-item").click();
+        await expectRendered(testId(testPage, "item-detail").getByTestId("summarize-result"));
+
+        await testId(testPage, "tab-graph").click();
+        await expectNotRendered(testId(testPage, "summarize-result"));
+
+        await testPage.setViewportSize({ width: 390, height: 844 });
+        await testId(testPage, "tab-list").click().catch(() => undefined);
+        await testId(testPage, "detail-toggle").click();
+        await expectRendered(testId(testPage, "phone-sheet"));
+        await expectContains(testId(testPage, "summary-text"), longId);
+      } finally {
+        await ctx.close();
+        await tempServer.kill();
+        fs.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "should clamp, persist, reload, and double-click reset desktop panel widths and omit handles on phone",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      try {
+        await testPage.goto(baseUrl);
+        await testId(testPage, "request-toggle").click();
+        await testId(testPage, "detail-toggle").click();
+        await eventually(() => testId(testPage, "left-panel-resize").isVisible(), Boolean, "expected left-panel-resize");
+        await eventually(() => testId(testPage, "detail-panel-resize").isVisible(), Boolean, "expected detail-panel-resize");
+
+        const leftHandle = await testId(testPage, "left-panel-resize").boundingBox();
+        assert.ok(leftHandle, "expected left handle box");
+        await testPage.mouse.move(leftHandle.x + leftHandle.width / 2, leftHandle.y + leftHandle.height / 2);
+        await testPage.mouse.down();
+        await testPage.mouse.move(leftHandle.x - 300, leftHandle.y + leftHandle.height / 2);
+        await testPage.mouse.up();
+        const leftClamped = await testId(testPage, "left-panel").boundingBox();
+        assert.ok(leftClamped && Math.round(leftClamped.width) >= 280, `expected left-panel >= 280px, got ${leftClamped?.width}`);
+
+        const rightHandle = await testId(testPage, "detail-panel-resize").boundingBox();
+        assert.ok(rightHandle, "expected right handle box");
+        await testPage.mouse.move(rightHandle.x + rightHandle.width / 2, rightHandle.y + rightHandle.height / 2);
+        await testPage.mouse.down();
+        await testPage.mouse.move(rightHandle.x + 300, rightHandle.y + rightHandle.height / 2);
+        await testPage.mouse.up();
+        const rightClamped = await testId(testPage, "detail-panel").boundingBox();
+        assert.ok(rightClamped && Math.round(rightClamped.width) >= 320, `expected detail-panel >= 320px, got ${rightClamped?.width}`);
+
+        const leftAfterClamp = await testId(testPage, "left-panel-resize").boundingBox();
+        assert.ok(leftAfterClamp, "expected left handle box");
+        await testPage.mouse.move(leftAfterClamp.x + leftAfterClamp.width / 2, leftAfterClamp.y + leftAfterClamp.height / 2);
+        await testPage.mouse.down();
+        await testPage.mouse.move(leftAfterClamp.x + 1200, leftAfterClamp.y + leftAfterClamp.height / 2);
+        await testPage.mouse.up();
+        const centerBox = await testId(testPage, "graph-view-active").boundingBox();
+        assert.ok(centerBox && Math.round(centerBox.width) >= 480, `expected center >= 480px, got ${centerBox?.width}`);
+
+        const storedLeft = await testPage.evaluate(() => window.localStorage.getItem("omhl.panel.leftWidth"));
+        const storedRight = await testPage.evaluate(() => window.localStorage.getItem("omhl.panel.rightWidth"));
+        assert.ok(storedLeft && Number.isFinite(Number.parseFloat(storedLeft)), `expected numeric leftWidth, got ${storedLeft}`);
+        assert.ok(storedRight && Number.isFinite(Number.parseFloat(storedRight)), `expected numeric rightWidth, got ${storedRight}`);
+
+        await testPage.reload();
+        await testId(testPage, "request-toggle").click();
+        await testId(testPage, "detail-toggle").click();
+        const leftReloaded = await testId(testPage, "left-panel").boundingBox();
+        assert.ok(leftReloaded && Math.abs(leftReloaded.width - Number.parseFloat(storedLeft)) <= 2, "expected left width to persist on reload");
+
+        await testId(testPage, "left-panel-resize").dblclick();
+        await testId(testPage, "detail-panel-resize").dblclick();
+        const leftReset = await testId(testPage, "left-panel").boundingBox();
+        const rightReset = await testId(testPage, "detail-panel").boundingBox();
+        assert.ok(leftReset && Math.abs(leftReset.width - 380) <= 2, `expected left reset to 380px, got ${leftReset?.width}`);
+        assert.ok(rightReset && Math.abs(rightReset.width - 440) <= 2, `expected right reset to 440px, got ${rightReset?.width}`);
+
+        await testPage.setViewportSize({ width: 390, height: 844 });
+        for (const toggleId of ["request-toggle", "agent-toggle", "detail-toggle"] as const) {
+          await testId(testPage, toggleId).click();
+          await expectRendered(testId(testPage, "phone-sheet"));
+          await expectGone(testId(testPage, "left-panel-resize"));
+          await expectGone(testId(testPage, "detail-panel-resize"));
+          await testId(testPage, toggleId).click();
+        }
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should fall back to default panel widths and remain resizable when width storage is missing, invalid, or throwing",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      try {
+        await testPage.goto(baseUrl);
+        await testPage.evaluate(() => {
+          window.localStorage.setItem("omhl.panel.leftWidth", "not-a-number");
+          window.localStorage.setItem("omhl.panel.rightWidth", "-100");
+        });
+        await testPage.reload();
+        await testId(testPage, "request-toggle").click();
+        await testId(testPage, "detail-toggle").click();
+        const leftDefault = await testId(testPage, "left-panel").boundingBox();
+        const rightDefault = await testId(testPage, "detail-panel").boundingBox();
+        assert.ok(leftDefault && Math.abs(leftDefault.width - 380) <= 2, `expected default 380px, got ${leftDefault?.width}`);
+        assert.ok(rightDefault && Math.abs(rightDefault.width - 440) <= 2, `expected default 440px, got ${rightDefault?.width}`);
+
+        const throwingCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+        const throwingPage = await throwingCtx.newPage();
+        throwingPage.setDefaultTimeout(15000);
+        try {
+          await throwingPage.addInitScript(() => {
+            Storage.prototype.getItem = () => {
+              throw new Error("storage read blocked");
+            };
+            Storage.prototype.setItem = () => {
+              throw new Error("storage write blocked");
+            };
+          });
+          await throwingPage.goto(baseUrl);
+          await testId(throwingPage, "request-toggle").click();
+          const handle = await testId(throwingPage, "left-panel-resize").boundingBox();
+          assert.ok(handle, "expected left-panel-resize");
+          await throwingPage.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+          await throwingPage.mouse.down();
+          await throwingPage.mouse.move(handle.x + 80, handle.y + handle.height / 2);
+          await throwingPage.mouse.up();
+          const resized = await testId(throwingPage, "left-panel").boundingBox();
+          assert.ok(resized && resized.width > 400, `expected in-memory resize when storage throws, got ${resized?.width}`);
+          await testId(throwingPage, "left-panel-resize").dblclick();
+          const reset = await testId(throwingPage, "left-panel").boundingBox();
+          assert.ok(reset && Math.abs(reset.width - 380) <= 2, `expected in-memory reset to 380px, got ${reset?.width}`);
+        } finally {
+          await throwingCtx.close();
+        }
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should restore detail focus with fallback and preserve saved configuration right tab across Graph visits",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      try {
+        await testPage.goto(baseUrl);
+        await ensureListView(testPage);
+        await row(testPage, "checks.dirty-timeout").click();
+        await ensureDesktopDetailOpen(testPage);
+        await testId(testPage, "detail-tab-values").click();
+        assert.equal(await testPage.evaluate(() => window.localStorage.getItem("omhl.panel.rightTab")), "values");
+        await testId(testPage, "detail-close").click();
+
+        await testId(testPage, "tab-graph").click();
+        await expectRendered(testId(testPage, "graph-view-active"));
+        assert.equal(await testPage.evaluate(() => window.localStorage.getItem("omhl.panel.rightTab")), "values");
+
+        await testId(testPage, "detail-toggle").focus();
+        await testPage.keyboard.press("Enter");
+        await eventually(() => testId(testPage, "detail-panel").isVisible(), Boolean, "expected detail-panel to open");
+        const focusInside = await testPage.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="detail-panel"]')));
+        assert.equal(focusInside, true, "expected focus inside detail-panel on open");
+        await testId(testPage, "detail-close").click();
+        await expectGone(testId(testPage, "detail-panel"));
+        const focusReturned = await testPage.evaluate(
+          () => document.activeElement?.getAttribute("data-testid") === "detail-toggle",
+        );
+        assert.equal(focusReturned, true, "expected focus to return to detail-toggle on close");
+
+        await testId(testPage, "tab-list").click();
+        await testId(testPage, "detail-toggle").click();
+        assert.equal(await testId(testPage, "detail-tab-values").getAttribute("aria-selected"), "true");
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should toggle theme in desktop and phone layouts, persist across reload, and honor reduced motion tokens",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const testPage = await ctx.newPage();
+      testPage.setDefaultTimeout(15000);
+
+      try {
+        await testPage.goto(baseUrl);
+        await testPage.evaluate(() => window.localStorage.removeItem("omhl.panel.theme"));
+        await testPage.reload();
+        assert.equal(await testPage.locator("html").getAttribute("data-theme"), "dark");
+
+        await testId(testPage, "theme-toggle").click();
+        assert.equal(await testPage.locator("html").getAttribute("data-theme"), "light");
+        assert.equal(await testPage.evaluate(() => window.localStorage.getItem("omhl.panel.theme")), "light");
+
+        await testPage.reload();
+        assert.equal(await testPage.locator("html").getAttribute("data-theme"), "light");
+
+        await testPage.setViewportSize({ width: 390, height: 844 });
+        await testId(testPage, "theme-toggle").click();
+        assert.equal(await testPage.locator("html").getAttribute("data-theme"), "dark");
+        assert.equal(await testPage.evaluate(() => window.localStorage.getItem("omhl.panel.theme")), "dark");
+
+        await testPage.emulateMedia({ reducedMotion: "reduce" });
+        const motionValues = await testPage.evaluate(() => {
+          const style = getComputedStyle(document.documentElement);
+          return [
+            "--motion-press",
+            "--motion-hover",
+            "--motion-tab",
+            "--motion-panel-in",
+            "--motion-panel-out",
+            "--motion-zoom",
+          ].map((token) => [token, style.getPropertyValue(token).trim()]);
+        });
+        for (const [token, value] of motionValues) {
+          assert.ok(value === "0ms" || value === "0s", `expected ${token} to resolve to 0ms under reduced motion, got "${value}"`);
+        }
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should open Graph with closed sides on desktop cold load and reload, and restore saved tabs on reopen",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const desktopPage = await ctx.newPage();
+      desktopPage.setDefaultTimeout(15000);
+
+      try {
+        await desktopPage.goto(baseUrl);
+        await expectRendered(testId(desktopPage, "graph-view-active"));
+        await expectGone(testId(desktopPage, "left-panel"));
+        await expectGone(testId(desktopPage, "detail-panel"));
+
+        await testId(desktopPage, "tab-list").click();
+        await row(desktopPage, "checks.dirty-timeout").click();
+        await ensureDesktopAgentOpen(desktopPage);
+        await ensureDesktopDetailOpen(desktopPage);
+        await testId(desktopPage, "detail-tab-values").click();
+
+        await desktopPage.reload();
+        await expectRendered(testId(desktopPage, "graph-view-active"));
+        await expectGone(testId(desktopPage, "left-panel"));
+        await expectGone(testId(desktopPage, "detail-panel"));
+
+        await testId(desktopPage, "agent-toggle").click();
+        await testId(desktopPage, "detail-toggle").click();
+        await testId(desktopPage, "tab-list").click();
+        await eventually(() => testId(desktopPage, "agent-sidebar").isVisible(), Boolean, "expected restored agent tab");
+        assert.equal(await testId(desktopPage, "detail-tab-values").getAttribute("aria-selected"), "true");
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: "should open List without a sheet on phone first load and reload even with a restored selection",
+    run: async ({ page, baseUrl }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const phonePage = await ctx.newPage();
+      phonePage.setDefaultTimeout(15000);
+
+      try {
+        await phonePage.goto(baseUrl);
+        await expectRendered(testId(phonePage, "item-list"));
+        await expectGone(testId(phonePage, "phone-sheet"));
+
+        await row(phonePage, "checks.aligned-check").click();
+        await phonePage.reload();
+        await expectRendered(testId(phonePage, "item-list"));
+        await expectGone(testId(phonePage, "phone-sheet"));
+
+        await testId(phonePage, "detail-toggle").click();
+        await eventually(() => testId(phonePage, "phone-sheet").isVisible(), Boolean, "expected phone-sheet on explicit detail-toggle");
+        await expectContains(testId(phonePage, "item-detail"), "checks.aligned-check");
+      } finally {
+        await ctx.close();
       }
     },
   },
