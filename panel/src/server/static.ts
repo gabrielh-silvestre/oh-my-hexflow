@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
+
+import { sendText } from './utils/send-text.ts';
+
 export interface SeaApi {
   isSea(): boolean;
   getAssetKeys(): string[];
@@ -96,14 +99,12 @@ export function createStaticHandler(
     try {
       decoded = decodeURIComponent(pathname);
     } catch {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Bad Request');
+      sendText(res, 400, 'Bad Request');
       return;
     }
 
     if (decoded.includes('\0')) {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Bad Request');
+      sendText(res, 400, 'Bad Request');
       return;
     }
 
@@ -115,8 +116,7 @@ export function createStaticHandler(
 
     const normalized = path.posix.normalize(relative);
     if (normalized === '..' || normalized.startsWith('../')) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
+      sendText(res, 404, 'Not Found');
       return;
     }
 

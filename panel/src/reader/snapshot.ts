@@ -1,7 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import type {
-  CheckDependency,
   CheckEvent,
   CheckItem,
   Confirmation,
@@ -12,11 +11,11 @@ import type {
 } from '../contract/snapshot.ts';
 import { ReaderError } from './error.ts';
 import type { LaunchConfig } from './locate.ts';
+import { NAME_PATTERN, isPlainRecord } from './utils/validation.ts';
 
 const EXPECTED_SCHEMA_VERSION = 1;
 const BUSY_TIMEOUT_MS = 5000;
 const SEMANTIC_ID_MAX_LENGTH = 200;
-const NAME_SEGMENT_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 const EVENT_ORDER: readonly CheckEvent[] = [
   'before-commit',
@@ -25,19 +24,18 @@ const EVENT_ORDER: readonly CheckEvent[] = [
   'before-publishing-review-comments',
 ];
 
-const GUIDELINE_KINDS = new Set<string>(['business', 'architecture']);
-const TRANSPOSITIONS = new Set<string>(['not-transposed', 'partially-transposed', 'transposed']);
-const CHECK_EVENTS = new Set<string>(EVENT_ORDER);
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+const GUIDELINE_KINDS: readonly GuidelineKind[] = ['business', 'architecture'];
+const TRANSPOSITIONS: readonly Transposition[] = [
+  'not-transposed',
+  'partially-transposed',
+  'transposed',
+];
 
 function isSemanticId(value: string): boolean {
   if (value.length === 0 || value.length > SEMANTIC_ID_MAX_LENGTH) {
     return false;
   }
-  return value.split('.').every((segment) => NAME_SEGMENT_PATTERN.test(segment));
+  return value.split('.').every((segment) => NAME_PATTERN.test(segment));
 }
 
 function compareStrings(a: string, b: string): number {
@@ -51,45 +49,30 @@ function compareStrings(a: string, b: string): number {
 }
 
 function parseGuidelineKind(name: string, value: unknown): GuidelineKind {
-  if (typeof value !== 'string' || !GUIDELINE_KINDS.has(value)) {
+  const kind = GUIDELINE_KINDS.find((known) => known === value);
+  if (kind === undefined) {
     throw new ReaderError('invalid-record', `${name}: missing or invalid guideline kind`);
   }
-  if (value === 'business') {
-    return 'business';
-  }
-  return 'architecture';
+  return kind;
 }
 
 function parseTransposition(name: string, value: unknown): Transposition {
   if (value === undefined) {
     return 'not-transposed';
   }
-  if (typeof value !== 'string' || !TRANSPOSITIONS.has(value)) {
+  const transposition = TRANSPOSITIONS.find((known) => known === value);
+  if (transposition === undefined) {
     throw new ReaderError('invalid-record', `${name}: invalid transposition`);
   }
-  if (value === 'partially-transposed') {
-    return 'partially-transposed';
-  }
-  if (value === 'transposed') {
-    return 'transposed';
-  }
-  return 'not-transposed';
+  return transposition;
 }
 
 function parseCheckEvent(name: string, value: unknown): CheckEvent {
-  if (typeof value !== 'string' || !CHECK_EVENTS.has(value)) {
+  const event = EVENT_ORDER.find((known) => known === value);
+  if (event === undefined) {
     throw new ReaderError('invalid-record', `${name}: missing or invalid check event`);
   }
-  if (value === 'before-commit') {
-    return 'before-commit';
-  }
-  if (value === 'before-push') {
-    return 'before-push';
-  }
-  if (value === 'before-merge') {
-    return 'before-merge';
-  }
-  return 'before-publishing-review-comments';
+  return event;
 }
 
 function parseConfirmation(name: string, value: unknown): Confirmation | null {
@@ -383,21 +366,15 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
         throw new ReaderError('invalid-record', `${config.dbPath}: unexpected relation row`);
       }
       const fromId = row['from_id'];
-      if (typeof fromId !== 'string' || !checksByName.has(fromId)) {
+      const check = typeof fromId === 'string' ? checksByName.get(fromId) : undefined;
+      if (check === undefined) {
         continue;
       }
       const toId = row['to_id'];
       if (typeof toId !== 'string' || !isSemanticId(toId)) {
-        throw new ReaderError('invalid-record', `${fromId}: invalid after target`);
+        throw new ReaderError('invalid-record', `${check.name}: invalid after target`);
       }
-      const check = checksByName.get(fromId);
-      if (check !== undefined) {
-        const dependency: CheckDependency = {
-          name: toId,
-          inPanel: checksByName.has(toId),
-        };
-        check.after.push(dependency);
-      }
+      check.after.push({ name: toId, inPanel: checksByName.has(toId) });
     }
 
     db.exec('COMMIT');

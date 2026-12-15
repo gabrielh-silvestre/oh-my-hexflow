@@ -3,11 +3,11 @@ import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 
 import { ReaderError } from './error.ts';
+import { NAME_PATTERN, isPlainRecord } from './utils/validation.ts';
 
 const MARKER_FILE = '.omhl.toml';
 const MAX_MARKER_BYTES = 4096;
-const SUPPORTED_MARKER_VERSION = 1;
-const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SUPPORTED_MARKER_VERSION = 1n;
 
 export interface LaunchEnv {
   readonly XDG_DATA_HOME?: string | undefined;
@@ -22,10 +22,6 @@ export interface LaunchConfig {
 interface ParsedArgs {
   readonly projectDir?: string | undefined;
   readonly db?: string | undefined;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function readArgValue(
@@ -132,7 +128,7 @@ function parseMarkerFile(markerPath: string, bytes: Uint8Array): string {
       `${markerPath}: needs an integer version and a string tenant`,
     );
   }
-  if (version !== BigInt(SUPPORTED_MARKER_VERSION)) {
+  if (version !== SUPPORTED_MARKER_VERSION) {
     throw new ReaderError(
       'invalid-marker',
       `${markerPath}: does not understand version = ${String(version)}`,

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import type { SeaApi, StaticSource } from './static.ts';
+import { sendText } from './utils/send-text.ts';
 
 import type { SnapshotError } from '../contract/snapshot.ts';
 import { ReaderError } from '../reader/error.ts';
@@ -89,17 +90,12 @@ function main(): void {
 
   const server = http.createServer((req, res) => {
     if (req.headers.host !== expectedHost) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Forbidden');
+      sendText(res, 403, 'Forbidden');
       return;
     }
 
     if (req.method !== 'GET') {
-      res.writeHead(405, {
-        Allow: 'GET',
-        'Content-Type': 'text/plain; charset=utf-8',
-      });
-      res.end('Method Not Allowed');
+      sendText(res, 405, 'Method Not Allowed', { Allow: 'GET' });
       return;
     }
 
@@ -107,8 +103,7 @@ function main(): void {
     try {
       pathname = new URL(req.url ?? '/', `http://${expectedHost}`).pathname;
     } catch {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Bad Request');
+      sendText(res, 400, 'Bad Request');
       return;
     }
 
