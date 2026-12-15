@@ -2,7 +2,12 @@
 export default {
   extends: ['stylelint-config-standard'],
   plugins: ['stylelint-declaration-strict-value'],
+  referenceFiles: ['design/tokens.css'],
   rules: {
+    'no-unknown-custom-properties': true,
+    'declaration-property-value-disallowed-list': {
+      '/.*/': ['/var\\([^)]*,/'],
+    },
     'scale-unlimited/declaration-strict-value': [
       [
         '/color$/',

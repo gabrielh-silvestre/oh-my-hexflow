@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, signal } from '@an
 
 import type { Confirmation, GuidelineItem, Transposition } from '../../../contract/snapshot';
 import { FormattedTextComponent } from '../../formatted-text/formatted-text.component';
+import { GUIDELINE_KINDS } from '../../panel-types';
 import { itemSuffix } from '../../utils/item-suffix';
 
 interface GuidelineDetailView {
@@ -33,9 +34,10 @@ export class GuidelineDetailComponent {
 
   protected readonly vm = computed<GuidelineDetailView>(() => {
     const d = this.item();
+    const kindLabel = GUIDELINE_KINDS.find((entry) => entry.key === d.kind)?.label ?? d.kind;
     return {
       kindClass: d.kind,
-      kindLabel: d.kind === 'business' ? 'Negócio' : 'Arquitetura',
+      kindLabel,
       shortName: itemSuffix('guidelines', d.name),
       text: d.text,
       confirmation: d.confirmation,

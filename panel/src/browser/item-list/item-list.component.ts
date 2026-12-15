@@ -1,13 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 
-import type {
-  CheckEvent,
-  CheckItem,
-  GuidelineItem,
-  GuidelineKind,
-  SnapshotError,
-} from '../../contract/snapshot';
+import type { CheckItem, GuidelineItem, SnapshotError } from '../../contract/snapshot';
 import type { GroupKind, ListRowView, ListSectionView } from '../panel-types';
+import { CHECK_EVENTS, GUIDELINE_KINDS } from '../panel-types';
+import { SnapshotState } from '../snapshot/snapshot-state';
 import { itemSuffix } from '../utils/item-suffix';
 import { ItemListGroupsComponent } from './item-list-groups/item-list-groups.component';
 import type { ListStatusView } from './item-list-status/item-list-status.component';
@@ -22,18 +18,6 @@ interface ItemListView {
   readonly showNativeNote: boolean;
 }
 
-const GUIDELINE_SECTIONS: readonly { readonly key: GuidelineKind; readonly title: string }[] = [
-  { key: 'business', title: 'Negócio' },
-  { key: 'architecture', title: 'Arquitetura' },
-];
-
-const CHECK_SECTIONS: readonly { readonly key: CheckEvent; readonly title: string }[] = [
-  { key: 'before-commit', title: 'Antes do commit' },
-  { key: 'before-push', title: 'Antes do push' },
-  { key: 'before-merge', title: 'Antes do merge' },
-  { key: 'before-publishing-review-comments', title: 'Antes de publicar comentários' },
-];
-
 const LIST_FORMATTER = new Intl.ListFormat('pt-BR');
 
 @Component({
@@ -44,6 +28,8 @@ const LIST_FORMATTER = new Intl.ListFormat('pt-BR');
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ItemListComponent {
+  private readonly state = inject(SnapshotState);
+
   readonly group = input.required<GroupKind>();
   readonly guidelines = input.required<readonly GuidelineItem[]>();
   readonly checks = input.required<readonly CheckItem[]>();
@@ -52,8 +38,6 @@ export class ItemListComponent {
   readonly hasSnapshot = input<boolean>(false);
   readonly error = input<SnapshotError | null>(null);
   readonly retry = output();
-
-  private readonly openKeys = signal<ReadonlySet<string>>(new Set());
 
   private readonly activeNames = computed<readonly string[]>(() =>
     this.group() === 'checks'
@@ -66,7 +50,7 @@ export class ItemListComponent {
     const isInitialLoading = this.loading() && !this.hasSnapshot();
     const err = this.error();
     const names = this.activeNames();
-    const opened = this.openKeys();
+    const opened = this.state.expanded();
     const allOpen = names.length > 0 && names.every((name) => opened.has(name));
 
     const sections =
@@ -103,32 +87,14 @@ export class ItemListComponent {
   });
 
   protected toggleItem(name: string): void {
-    this.openKeys.update((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) {
-        next.delete(name);
-      } else {
-        next.add(name);
-      }
-      return next;
-    });
+    this.state.toggleExpanded(name);
   }
 
   protected toggleAll(): void {
     const names = this.activeNames();
-    const opened = this.openKeys();
+    const opened = this.state.expanded();
     const shouldClose = names.length > 0 && names.every((name) => opened.has(name));
-    this.openKeys.update((prev) => {
-      const next = new Set(prev);
-      for (const name of names) {
-        if (shouldClose) {
-          next.delete(name);
-        } else {
-          next.add(name);
-        }
-      }
-      return next;
-    });
+    this.state.setExpandedAll(names, !shouldClose);
   }
 
   private splitCheckChains(items: readonly CheckItem[]): readonly (readonly CheckItem[])[] {
@@ -165,7 +131,7 @@ export class ItemListComponent {
     opened: ReadonlySet<string>,
     current: string | null,
   ): readonly ListSectionView[] {
-    return GUIDELINE_SECTIONS.map((sec) => {
+    return GUIDELINE_KINDS.map((sec) => {
       const filtered = items.filter((item) => item.kind === sec.key);
       const rows: ListRowView[] = filtered.map((item) => ({
         group: 'guidelines',
@@ -179,7 +145,7 @@ export class ItemListComponent {
       }));
       return {
         key: sec.key,
-        title: sec.title,
+        title: sec.label,
         count: filtered.length,
         chains: [rows],
       };
@@ -191,7 +157,7 @@ export class ItemListComponent {
     opened: ReadonlySet<string>,
     current: string | null,
   ): readonly ListSectionView[] {
-    return CHECK_SECTIONS.map((sec) => {
+    return CHECK_EVENTS.map((sec) => {
       const filtered = items.filter((item) => item.event === sec.key);
       const chains = this.splitCheckChains(filtered).map((chainItems) => {
         const loose = chainItems.length === 1;
@@ -211,7 +177,7 @@ export class ItemListComponent {
       });
       return {
         key: sec.key,
-        title: sec.title,
+        title: sec.label,
         count: filtered.length,
         chains,
       };

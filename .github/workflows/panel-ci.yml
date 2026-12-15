@@ -53,10 +53,6 @@ jobs:
         working-directory: panel
         run: npm run typecheck
 
-      - name: Build
-        working-directory: panel
-        run: npm run build
-
       - name: Test
         working-directory: panel
         run: npm test

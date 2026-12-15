@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import type { CheckEvent, CheckItem } from '../../../contract/snapshot';
+import type { CheckItem } from '../../../contract/snapshot';
 import { FormattedTextComponent } from '../../formatted-text/formatted-text.component';
+import { CHECK_EVENTS } from '../../panel-types';
 import { itemSuffix } from '../../utils/item-suffix';
 
 interface CheckDepView {
@@ -22,12 +23,7 @@ interface CheckDetailView {
   readonly deps: readonly CheckDepView[];
 }
 
-const EVENT_LABELS: Record<CheckEvent, string> = {
-  'before-commit': 'Antes do commit',
-  'before-push': 'Antes do push',
-  'before-merge': 'Antes do merge',
-  'before-publishing-review-comments': 'Antes de publicar comentários',
-};
+const SAFE_SHELL_ARG = /^[A-Za-z0-9_./:=,@%+-]+$/;
 
 @Component({
   selector: 'app-check-detail',
@@ -41,12 +37,13 @@ export class CheckDetailComponent {
 
   protected readonly vm = computed<CheckDetailView>(() => {
     const d = this.item();
+    const eventLabel = CHECK_EVENTS.find((entry) => entry.key === d.event)?.label ?? d.event;
     return {
       eventClass: d.event,
-      eventLabel: EVENT_LABELS[d.event],
+      eventLabel,
       shortName: itemSuffix('checks', d.name),
       how: d.how,
-      command: d.run !== null && d.run.length > 0 ? d.run.join(' ') : null,
+      command: d.run !== null && d.run.length > 0 ? this.formatCommand(d.run) : null,
       blockingLabel: d.blocking ? 'Sim' : 'Não',
       timeoutLabel: d.timeoutSecs !== null ? `${String(d.timeoutSecs)} segundos` : null,
       deps: d.after.map((dep) => ({
@@ -56,4 +53,10 @@ export class CheckDetailComponent {
       })),
     };
   });
+
+  private formatCommand(args: readonly string[]): string {
+    return args
+      .map((arg) => (SAFE_SHELL_ARG.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`))
+      .join(' ');
+  }
 }

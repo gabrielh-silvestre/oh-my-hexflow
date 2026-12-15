@@ -109,7 +109,7 @@ function parseMarkerFile(markerPath: string, bytes: Uint8Array): string {
 
   let parsed: unknown;
   try {
-    parsed = parseToml(text);
+    parsed = parseToml(text, { integersAsBigInt: true });
   } catch (error) {
     const detail = error instanceof Error ? error.message : 'invalid TOML';
     throw new ReaderError('invalid-marker', `${markerPath}: ${detail}`);
@@ -126,13 +126,13 @@ function parseMarkerFile(markerPath: string, bytes: Uint8Array): string {
   }
 
   const version = parsed['version'];
-  if (typeof version !== 'number' || !Number.isInteger(version)) {
+  if (typeof version !== 'bigint') {
     throw new ReaderError(
       'invalid-marker',
       `${markerPath}: needs an integer version and a string tenant`,
     );
   }
-  if (version !== SUPPORTED_MARKER_VERSION) {
+  if (version !== BigInt(SUPPORTED_MARKER_VERSION)) {
     throw new ReaderError(
       'invalid-marker',
       `${markerPath}: does not understand version = ${String(version)}`,

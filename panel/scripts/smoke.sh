@@ -30,7 +30,6 @@ exe="${tmp_dir}/omhl-panel"
 cp "$src_exe" "$exe"
 chmod +x "$exe"
 
-# 1. Missing marker must fail before listening and exit 1.
 empty_dir="${tmp_dir}/empty"
 mkdir -p "$empty_dir"
 set +e
@@ -42,7 +41,6 @@ if [ "$marker_rc" -ne 1 ] || ! grep -q 'missing-marker' <<<"$marker_err"; then
   exit 1
 fi
 
-# 2. Valid marker + WAL database created from schema.sql (user_version 1).
 proj_dir="${tmp_dir}/project"
 mkdir -p "$proj_dir"
 printf 'version = 1\ntenant = "smoke-test"\n' > "${proj_dir}/.omhl.toml"
@@ -98,7 +96,53 @@ check_200() {
 
 check_200 "/"
 check_200 "/guidelines/a.b"
-check_200 "/fonts/atkinson-hyperlegible-next-latin.woff2"
+
+index_html="${tmp_dir}/index.html"
+curl -sS --max-time 10 -o "$index_html" "${url}/"
+css_path=$(python3 - "$index_html" <<'PY'
+import re
+import sys
+
+html = open(sys.argv[1], encoding="utf-8").read()
+match = re.search(r'<link[^>]+href="([^"]+\.css)"', html)
+if not match:
+    sys.exit(1)
+href = match.group(1)
+print(href if href.startswith("/") else "/" + href)
+PY
+)
+css_body="${tmp_dir}/styles.css"
+curl -sS --max-time 10 -o "$css_body" "${url}${css_path}"
+font_path=$(python3 - "$css_body" <<'PY'
+import re
+import sys
+
+css = open(sys.argv[1], encoding="utf-8").read()
+match = re.search(r'url\(["\']?([^"\')]+\.woff2)["\']?\)', css)
+if not match:
+    sys.exit(1)
+ref = match.group(1).lstrip("./")
+print(ref if ref.startswith("/") else "/" + ref)
+PY
+)
+
+font_headers="${tmp_dir}/font-headers.txt"
+font_body="${tmp_dir}/font.woff2"
+font_status=$(curl -sS --max-time 10 -D "$font_headers" -o "$font_body" -w '%{http_code}' "${url}${font_path}")
+if [ "$font_status" != "200" ]; then
+  echo "expected 200 on ${font_path}, got ${font_status}" >&2
+  exit 1
+fi
+if ! grep -qi '^content-type: *font/woff2' "$font_headers"; then
+  echo "expected Content-Type: font/woff2 for ${font_path}" >&2
+  exit 1
+fi
+python3 - "$font_body" <<'PY'
+import sys
+
+magic = open(sys.argv[1], "rb").read(4)
+assert magic == b"wOF2", f"expected wOF2 magic, got {magic!r}"
+PY
 
 snap_body="${tmp_dir}/snapshot.json"
 snap_status=$(curl -sS --max-time 10 -o "$snap_body" -w '%{http_code}' "${url}/api/snapshot")

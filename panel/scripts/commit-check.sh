@@ -6,22 +6,21 @@ if [[ -z "${changes}" ]]; then
   exit 0
 fi
 
-expected_major="$(tr -d '[:space:]' < panel/.nvmrc)"
-expected_major="${expected_major%%.*}"
+expected_version="$(tr -d '[:space:]' < panel/.node-version)"
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Missing node ${expected_major}: install or activate Node ${expected_major} (see panel/.nvmrc)." >&2
+  echo "Missing node ${expected_version}: install or activate Node ${expected_version} (see panel/.node-version)." >&2
   exit 1
 fi
 
-node_major="$(node -p 'process.versions.node.split(".")[0]')"
-if [[ "${node_major}" != "${expected_major}" ]]; then
-  echo "Wrong node major ${node_major} (expected ${expected_major}): activate Node ${expected_major} (see panel/.nvmrc)." >&2
+node_version="$(node -p 'process.versions.node')"
+if [[ "${node_version}" != "${expected_version}" ]]; then
+  echo "Wrong node version ${node_version} (expected ${expected_version}): activate Node ${expected_version} (see panel/.node-version)." >&2
   exit 1
 fi
 
 if ! command -v npm >/dev/null 2>&1; then
-  echo "Missing npm: install Node ${expected_major} with npm (see panel/.nvmrc)." >&2
+  echo "Missing npm: install Node ${expected_version} with npm (see panel/.node-version)." >&2
   exit 1
 fi
 

@@ -245,6 +245,9 @@ function orderChecksInEvent(group: readonly CheckItem[]): CheckItem[] {
         if (aDependsOnLast !== bDependsOnLast) {
           return aDependsOnLast ? -1 : 1;
         }
+        if (aDependsOnLast && bDependsOnLast) {
+          return compareStrings(a.name, b.name);
+        }
       }
       const aHasDependents = hasDependents.has(a.name);
       const bHasDependents = hasDependents.has(b.name);

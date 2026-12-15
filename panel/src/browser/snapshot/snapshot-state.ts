@@ -10,11 +10,13 @@ import { SnapshotApi } from './snapshot-api';
 export class SnapshotState {
   private readonly api = inject(SnapshotApi);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly expandedKeys = signal<ReadonlySet<string>>(new Set());
   private activeSubscription: Subscription | null = null;
 
   readonly snapshot = signal<Snapshot | null>(null);
   readonly loading = signal<boolean>(true);
   readonly error = signal<SnapshotError | null>(null);
+  readonly expanded = this.expandedKeys.asReadonly();
   lastRoute: { group: GroupKind; suffix: string | null } = {
     group: 'guidelines',
     suffix: null,
@@ -45,6 +47,32 @@ export class SnapshotState {
         this.loading.set(false);
         this.error.set(this.toSnapshotError(err));
       },
+    });
+  }
+
+  toggleExpanded(name: string): void {
+    this.expandedKeys.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+      return next;
+    });
+  }
+
+  setExpandedAll(names: readonly string[], open: boolean): void {
+    this.expandedKeys.update((prev) => {
+      const next = new Set(prev);
+      for (const name of names) {
+        if (open) {
+          next.add(name);
+        } else {
+          next.delete(name);
+        }
+      }
+      return next;
     });
   }
 

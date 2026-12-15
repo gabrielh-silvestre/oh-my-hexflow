@@ -13,6 +13,19 @@ import { createDiskSource, createSeaSource, createStaticHandler } from './static
 const HOST = '127.0.0.1';
 const STATIC_DIR = path.resolve(import.meta.dirname, '../../dist/browser/browser');
 
+function sanitizeTerminalText(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    const code = ch.codePointAt(0);
+    if (code !== undefined && ((code >= 0x00 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f))) {
+      out += `\\u${code.toString(16).padStart(4, '0')}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function formatError(error: unknown): string {
   if (error instanceof ReaderError) {
     return `${error.code}: ${error.message}`;
@@ -67,7 +80,7 @@ function main(): void {
     // Validate that the database is readable before binding a port.
     readSnapshot(config);
   } catch (error) {
-    console.error(formatError(error));
+    console.error(sanitizeTerminalText(formatError(error)));
     process.exit(1);
   }
 

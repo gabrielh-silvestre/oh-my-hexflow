@@ -1,8 +1,8 @@
 import type { ElementRef } from '@angular/core';
 import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
-import { filter } from 'rxjs';
+import { distinctUntilChanged, filter } from 'rxjs';
 
 import type { CheckItem, GuidelineItem, SnapshotError } from '../../../contract/snapshot';
 import { ItemDetailComponent } from '../../item-detail/item-detail.component';
@@ -48,6 +48,15 @@ export class PanelGroupPageComponent {
   private readonly routeData = toSignal(this.route.data);
   private readonly routeParams = toSignal(this.route.paramMap);
 
+  private readonly focusTarget = computed<string | null>(() => {
+    const view = this.vm();
+    if (!view.hasSnapshot) {
+      return null;
+    }
+    const suffix = this.routeParams()?.get('name') ?? null;
+    return suffix === null ? null : `${view.group}/${suffix}`;
+  });
+
   protected readonly vm = computed<GroupPageView>(() => {
     const group: GroupKind = this.routeData()?.['group'] === 'checks' ? 'checks' : 'guidelines';
     const suffix = this.routeParams()?.get('name') ?? null;
@@ -57,11 +66,10 @@ export class PanelGroupPageComponent {
     const checks = snap?.checks ?? [];
     const loading = this.state.loading();
     const error = this.state.error();
-    const ready = hasSnapshot;
 
     let selectedGuideline: GuidelineItem | null = null;
     let selectedCheck: CheckItem | null = null;
-    if (ready && suffix !== null) {
+    if (hasSnapshot && suffix !== null) {
       if (group === 'checks') {
         selectedCheck = checks.find((item) => itemSuffix('checks', item.name) === suffix) ?? null;
       } else {
@@ -72,7 +80,7 @@ export class PanelGroupPageComponent {
 
     const currentName = selectedGuideline?.name ?? selectedCheck?.name ?? null;
     const inactiveFullName =
-      ready && suffix !== null && currentName === null ? `${group}.${suffix}` : null;
+      hasSnapshot && suffix !== null && currentName === null ? `${group}.${suffix}` : null;
     const activeCount = group === 'checks' ? checks.length : guidelines.length;
 
     return {
@@ -87,8 +95,8 @@ export class PanelGroupPageComponent {
       loading,
       hasSnapshot,
       error,
-      hasItem: suffix !== null && !(loading && !hasSnapshot),
-      showNothingOpen: ready && suffix === null && activeCount > 0,
+      hasItem: hasSnapshot && suffix !== null,
+      showNothingOpen: hasSnapshot && suffix === null && activeCount > 0,
     };
   });
 
@@ -99,6 +107,24 @@ export class PanelGroupPageComponent {
     if (initialSuffix !== null) {
       this.state.lastRoute = { group: initialGroup, suffix: initialSuffix };
     }
+
+    // Focus the detail title once the snapshot and detail heading are rendered; refresh leaves focus untouched.
+    toObservable(this.focusTarget)
+      .pipe(distinctUntilChanged(), takeUntilDestroyed())
+      .subscribe((target) => {
+        if (target === null) {
+          return;
+        }
+        requestAnimationFrame(() => {
+          this.detailPane()?.nativeElement.scrollTo(0, 0);
+          this.detailPane()
+            ?.nativeElement.querySelector<HTMLElement>('.title')
+            ?.focus({ preventScroll: true });
+          this.listPane()
+            ?.nativeElement.querySelector<HTMLElement>('.item.is-current')
+            ?.scrollIntoView({ block: 'nearest' });
+        });
+      });
 
     this.router.events
       .pipe(
@@ -112,24 +138,16 @@ export class PanelGroupPageComponent {
         const prev = this.state.lastRoute;
         this.state.lastRoute = { group, suffix };
 
-        requestAnimationFrame(() => {
-          if (suffix !== null) {
-            this.detailPane()?.nativeElement.scrollTo(0, 0);
-            this.detailPane()
-              ?.nativeElement.querySelector<HTMLElement>('.title')
-              ?.focus({ preventScroll: true });
-            this.listPane()
-              ?.nativeElement.querySelector<HTMLElement>('.item.is-current')
-              ?.scrollIntoView({ block: 'nearest' });
-          } else if (prev.suffix !== null && prev.group === group) {
-            const targetHref = `/${group}/${prev.suffix}`;
+        if (suffix === null && prev.suffix !== null && prev.group === group) {
+          const targetHref = `/${group}/${prev.suffix}`;
+          requestAnimationFrame(() => {
             const link = this.listPane()?.nativeElement.querySelector<HTMLAnchorElement>(
               `a.item-name[href="${CSS.escape(targetHref)}"]`,
             );
             link?.scrollIntoView({ block: 'nearest' });
             link?.focus();
-          }
-        });
+          });
+        }
       });
   }
 

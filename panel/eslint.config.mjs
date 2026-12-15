@@ -61,6 +61,22 @@ export default tseslint.config(
       'eslint-comments/require-description': 'error',
       'eslint-comments/no-unused-disable': 'error',
       'eslint-comments/no-unlimited-disable': 'error',
+      'eslint-comments/no-use': [
+        'error',
+        { allow: ['eslint-disable-line', 'eslint-disable-next-line'] },
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex:
+                '^\\.{1,2}\\/(?:.*\\/(?:\\.(?:\\/|$)|[^./][^/]*\\/\\.\\.(?:\\/|$))|[^./][^/]*\\/\\.\\.(?:\\/|$))',
+              message: 'Relative import paths must not contain redundant `.` or `..` segments.',
+            },
+          ],
+        },
+      ],
       '@angular-eslint/directive-selector': [
         'error',
         {
@@ -156,6 +172,15 @@ export default tseslint.config(
   {
     files: ['src/contract/**/*.ts'],
     rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'Program > :not(TSInterfaceDeclaration, TSTypeAliasDeclaration, ImportDeclaration[importKind="type"], ExportNamedDeclaration[exportKind="type"], ExportNamedDeclaration[declaration.type="TSInterfaceDeclaration"], ExportNamedDeclaration[declaration.type="TSTypeAliasDeclaration"])',
+          message:
+            'Contract layer may only contain types (interface, type alias, type imports, and type exports).',
+        },
+      ],
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
