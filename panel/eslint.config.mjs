@@ -49,10 +49,7 @@ export default tseslint.config(
     ],
     languageOptions: {
       parserOptions: {
-        projectService: {
-          // Reader tests are excluded from tsconfig.reader.json so typecheck stays production-only.
-          allowDefaultProject: ['src/reader/*.test.ts', 'src/reader/*/*.test.ts'],
-        },
+        projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -94,6 +91,26 @@ export default tseslint.config(
   {
     files: ['src/browser/**/*.ts'],
     processor: angular.createProcessor(),
+  },
+  {
+    files: ['src/reader/**/*.ts'],
+    languageOptions: {
+      // The reader tests take the Vitest functions from the globals, never from an import.
+      globals: Object.fromEntries(
+        [
+          'afterAll',
+          'afterEach',
+          'beforeAll',
+          'beforeEach',
+          'describe',
+          'expect',
+          'it',
+          'onTestFailed',
+          'onTestFinished',
+          'vi',
+        ].map((name) => [name, 'readonly']),
+      ),
+    },
   },
   {
     files: ['**/*.test.ts'],

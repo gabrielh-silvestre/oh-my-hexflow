@@ -15,7 +15,7 @@
     "typecheck:contract": "tsc -p tsconfig.contract.json --noEmit",
     "typecheck:reader": "tsc -p tsconfig.reader.json --noEmit",
     "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
-    "test": "node --test \"src/reader/**/*.test.ts\"",
+    "test": "vitest run",
     "check": "npm run lint && npm run lint:css && npm run format:check"
   },
   "dependencies": {
@@ -25,6 +25,7 @@
     "@angular/platform-browser": "22.3.3",
     "@angular/router": "22.3.3",
     "rxjs": "7.8.2",
+    "smol-toml": "1.9.1",
     "tslib": "2.9.1"
   },
   "devDependencies": {
@@ -41,6 +42,7 @@
     "stylelint-config-standard": "41.1.0",
     "stylelint-declaration-strict-value": "1.13.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0"
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
   }
 }

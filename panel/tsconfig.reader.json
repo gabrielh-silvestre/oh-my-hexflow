@@ -2,12 +2,12 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2022"],
-    "types": ["node"],
+    "types": ["node", "vitest/globals"],
+    "allowImportingTsExtensions": true,
     "paths": {
       "#contract/*": ["src/contract/*"],
       "#reader/*": ["src/reader/*"]
     }
   },
-  "include": ["src/reader/**/*.ts"],
-  "exclude": ["node_modules", "dist", "src/reader/**/*.test.ts"]
+  "include": ["src/reader/**/*.ts", "vitest.config.ts"]
 }

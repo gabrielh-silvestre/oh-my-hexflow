@@ -13,6 +13,7 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "importHelpers": true,
+    "types": ["vitest/globals"],
     "noEmit": true,
     "ignoreDeprecations": "6.0",
     "baseUrl": ".",
