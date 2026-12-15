@@ -181,6 +181,10 @@
 .requests-cta.primary {
   border: 0;
   background: var(--accent);
+  color: var(--text);
+}
+
+:root[data-theme="light"] .requests-cta.primary {
   color: var(--surf-card);
 }
 
@@ -371,6 +375,10 @@
 .requests-modal-actions .btn.accent {
   border-color: var(--accent);
   background: var(--accent);
+  color: var(--text);
+}
+
+:root[data-theme="light"] .requests-modal-actions .btn.accent {
   color: var(--surf-card);
 }
 

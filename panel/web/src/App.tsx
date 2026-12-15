@@ -392,15 +392,76 @@ function writeRightTab(tab: RightTab): void {
   }
 }
 
-function readPanelWidth(key: string, fallback: number): number {
+const EDGE_BAR_WIDTH = 56;
+const PANEL_MARGINS = 32;
+
+function maxSoloPanelWidth(minWidth: number): number {
+  if (typeof window === "undefined" || window.innerWidth <= 760) {
+    return minWidth;
+  }
+  return Math.max(
+    minWidth,
+    window.innerWidth - EDGE_BAR_WIDTH - PANEL_MARGINS - MIN_CENTER_WIDTH,
+  );
+}
+
+function readPanelWidth(key: string, fallback: number, minWidth: number): number {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
     const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : fallback;
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    const maxWidth = maxSoloPanelWidth(minWidth);
+    const clamped = Math.min(maxWidth, Math.max(minWidth, n));
+    if (clamped !== n) {
+      writePanelWidth(key, clamped);
+    }
+    return clamped;
   } catch {
     return fallback;
   }
+}
+
+function reconcileDesktopWidths(
+  leftW: number,
+  rightW: number,
+  isLeftOpen: boolean,
+  isDetailOpen: boolean,
+  availableShellW: number,
+): { nextLeft: number; nextRight: number } {
+  const budget = Math.max(
+    0,
+    availableShellW - EDGE_BAR_WIDTH - PANEL_MARGINS - MIN_CENTER_WIDTH,
+  );
+  let nextLeft = Math.min(
+    Math.max(leftW, MIN_LEFT_WIDTH),
+    Math.max(MIN_LEFT_WIDTH, budget),
+  );
+  let nextRight = Math.min(
+    Math.max(rightW, MIN_RIGHT_WIDTH),
+    Math.max(MIN_RIGHT_WIDTH, budget),
+  );
+  if (isLeftOpen && isDetailOpen) {
+    let excess = nextLeft + nextRight - budget;
+    if (excess > 0) {
+      if (nextLeft >= nextRight) {
+        const shrinkLeft = Math.min(excess, nextLeft - MIN_LEFT_WIDTH);
+        nextLeft -= shrinkLeft;
+        excess -= shrinkLeft;
+        if (excess > 0) {
+          nextRight -= Math.min(excess, nextRight - MIN_RIGHT_WIDTH);
+        }
+      } else {
+        const shrinkRight = Math.min(excess, nextRight - MIN_RIGHT_WIDTH);
+        nextRight -= shrinkRight;
+        excess -= shrinkRight;
+        if (excess > 0) {
+          nextLeft -= Math.min(excess, nextLeft - MIN_LEFT_WIDTH);
+        }
+      }
+    }
+  }
+  return { nextLeft, nextRight };
 }
 
 function writePanelWidth(key: string, width: number): void {
@@ -430,10 +491,10 @@ export function App() {
   const [leftOpen, setLeftOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [leftWidth, setLeftWidth] = useState(() =>
-    readPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH),
+    readPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH),
   );
   const [rightWidth, setRightWidth] = useState(() =>
-    readPanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH),
+    readPanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH, MIN_RIGHT_WIDTH),
   );
   const [phoneSheet, setPhoneSheet] = useState<PhoneSheet>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
@@ -456,6 +517,9 @@ export function App() {
   const pendingLeftFocusRef = useRef(false);
   const pendingDetailFocusRef = useRef(false);
   const pendingPhoneFocusRef = useRef(false);
+  const pendingLeftRestoreRef = useRef<{ opener: HTMLElement | null; fallback: string } | null>(null);
+  const pendingDetailRestoreRef = useRef<{ opener: HTMLElement | null; fallback: string } | null>(null);
+  const pendingPhoneRestoreRef = useRef<{ opener: HTMLElement | null; fallback: string } | null>(null);
   const aguiAbort = useRef<AbortController | null>(null);
   const aguiGeneration = useRef(0);
   const timelinePairLoadedRef = useRef<string | null>(null);
@@ -568,19 +632,34 @@ export function App() {
     }
   }, [layout]);
 
-  // Escape closes the active phone sheet without a new history entry.
-  // eslint-disable-next-line no-restricted-syntax -- global Escape listener for active phone sheet
+  // Escape closes the active phone sheet or desktop detail panel without a new history entry.
+  // eslint-disable-next-line no-restricted-syntax -- global Escape listener for active phone sheet or desktop detail
   useEffect(() => {
-    if (layout !== "phone" || !phoneSheet) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closePhoneSheet();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [layout, phoneSheet]);
+    if (layout === "phone" && phoneSheet) {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closePhoneSheet();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }
+    if (layout === "desktop" && detailOpen) {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape" && !e.defaultPrevented) {
+          if (leftOpen && leftPanelRef.current?.contains(document.activeElement)) {
+            return;
+          }
+          e.preventDefault();
+          closeDesktopDetail();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }
+    return undefined;
+  }, [layout, phoneSheet, detailOpen, leftOpen]);
 
   const syncWindowWire = useCallback((envelope: AddressedEnvelope) => {
     const bound = getPanelWindowId();
@@ -798,7 +877,6 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      setPhoneSheet((sheet) => (sheet ? null : sheet));
       setMobileFiltersOpen(false);
     };
     window.addEventListener("keydown", onKey);
@@ -1233,28 +1311,80 @@ export function App() {
     (target ?? container).focus();
   }, []);
 
-  // Move focus inside newly opened desktop/phone panels after React commits hidden={false}.
-  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened panels
+  // Keep desktop side panel widths within the center minimum budget.
+  // eslint-disable-next-line no-restricted-syntax -- sync side panel widths with viewport/open-panel budget
+  useEffect(() => {
+    if (layout !== "desktop") return;
+    const applyBudget = () => {
+      const shellW = shellRef.current?.clientWidth || window.innerWidth;
+      if (shellW <= 760) return;
+      const { nextLeft, nextRight } = reconcileDesktopWidths(
+        leftWidth,
+        rightWidth,
+        leftOpen,
+        detailOpen,
+        shellW,
+      );
+      if (nextLeft !== leftWidth) {
+        setLeftWidth(nextLeft);
+        writePanelWidth(LEFT_WIDTH_KEY, nextLeft);
+      }
+      if (nextRight !== rightWidth) {
+        setRightWidth(nextRight);
+        writePanelWidth(RIGHT_WIDTH_KEY, nextRight);
+      }
+    };
+    applyBudget();
+    window.addEventListener("resize", applyBudget);
+    return () => window.removeEventListener("resize", applyBudget);
+  }, [layout, leftOpen, detailOpen, leftWidth, rightWidth]);
+
+  // Move focus inside newly opened desktop/phone panels or restore opener focus after close commits.
+  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened/closed panels
   useEffect(() => {
     if (leftOpen && pendingLeftFocusRef.current) {
       pendingLeftFocusRef.current = false;
       focusInside(leftPanelRef.current);
+    } else if (!leftOpen && pendingLeftRestoreRef.current) {
+      const { opener, fallback } = pendingLeftRestoreRef.current;
+      pendingLeftRestoreRef.current = null;
+      if (opener && opener.isConnected && opener.offsetParent !== null) {
+        opener.focus();
+      } else {
+        document.querySelector<HTMLElement>(`[data-testid="${fallback}"]`)?.focus();
+      }
     }
   }, [leftOpen, focusInside]);
 
-  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened detail panel
+  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened/closed detail panel
   useEffect(() => {
     if (detailOpen && pendingDetailFocusRef.current) {
       pendingDetailFocusRef.current = false;
       focusInside(detailPanelRef.current);
+    } else if (!detailOpen && pendingDetailRestoreRef.current) {
+      const { opener, fallback } = pendingDetailRestoreRef.current;
+      pendingDetailRestoreRef.current = null;
+      if (opener && opener.isConnected && opener.offsetParent !== null) {
+        opener.focus();
+      } else {
+        document.querySelector<HTMLElement>(`[data-testid="${fallback}"]`)?.focus();
+      }
     }
   }, [detailOpen, focusInside]);
 
-  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened phone sheet
+  // eslint-disable-next-line no-restricted-syntax -- post-commit DOM focus management for opened/closed phone sheet
   useEffect(() => {
     if (phoneSheet && pendingPhoneFocusRef.current) {
       pendingPhoneFocusRef.current = false;
       focusInside(phoneSheetRef.current);
+    } else if (!phoneSheet && pendingPhoneRestoreRef.current) {
+      const { opener, fallback } = pendingPhoneRestoreRef.current;
+      pendingPhoneRestoreRef.current = null;
+      if (opener && opener.isConnected && opener.offsetParent !== null) {
+        opener.focus();
+      } else {
+        document.querySelector<HTMLElement>(`[data-testid="${fallback}"]`)?.focus();
+      }
     }
   }, [phoneSheet, focusInside]);
 
@@ -1309,19 +1439,6 @@ export function App() {
     }
   };
 
-  const restoreFocus = (opener: HTMLElement | null, fallbackTestId: string) => {
-    requestAnimationFrame(() => {
-      if (opener && opener.isConnected && opener.offsetParent !== null) {
-        opener.focus();
-        return;
-      }
-      const fallback = document.querySelector<HTMLElement>(
-        `[data-testid="${fallbackTestId}"]`,
-      );
-      fallback?.focus();
-    });
-  };
-
   const openDesktopLeft = (tab?: LeftTab, opener?: HTMLElement | null) => {
     if (opener) leftOpenerRef.current = opener;
     if (tab) selectLeftTab(tab);
@@ -1331,21 +1448,29 @@ export function App() {
 
   const closeDesktopLeft = () => {
     const fallback = leftTab === "agent" ? "agent-toggle" : "request-toggle";
-    setLeftOpen(false);
-    restoreFocus(leftOpenerRef.current, fallback);
+    pendingLeftRestoreRef.current = { opener: leftOpenerRef.current, fallback };
     leftOpenerRef.current = null;
+    setLeftOpen(false);
   };
 
   const openDesktopDetail = (opener?: HTMLElement | null) => {
     if (opener !== undefined) detailOpenerRef.current = opener;
+    if (detailOpen) {
+      pendingDetailFocusRef.current = false;
+      requestAnimationFrame(() => focusInside(detailPanelRef.current));
+      return;
+    }
     pendingDetailFocusRef.current = true;
     setDetailOpen(true);
   };
 
   const closeDesktopDetail = () => {
-    setDetailOpen(false);
-    restoreFocus(detailOpenerRef.current, "detail-toggle");
+    pendingDetailRestoreRef.current = {
+      opener: detailOpenerRef.current,
+      fallback: "detail-toggle",
+    };
     detailOpenerRef.current = null;
+    setDetailOpen(false);
   };
 
   const openPhoneSheet = (
@@ -1353,6 +1478,11 @@ export function App() {
     opener?: HTMLElement | null,
   ) => {
     if (opener !== undefined) phoneOpenerRef.current = opener;
+    if (phoneSheet === sheet) {
+      pendingPhoneFocusRef.current = false;
+      requestAnimationFrame(() => focusInside(phoneSheetRef.current));
+      return;
+    }
     pendingPhoneFocusRef.current = true;
     setPhoneSheet(sheet);
   };
@@ -1365,9 +1495,9 @@ export function App() {
         : prev === "request"
           ? "request-toggle"
           : "detail-toggle";
-    setPhoneSheet(null);
-    restoreFocus(phoneOpenerRef.current, fallback);
+    pendingPhoneRestoreRef.current = { opener: phoneOpenerRef.current, fallback };
     phoneOpenerRef.current = null;
+    setPhoneSheet(null);
   };
 
   const startResize = (side: "left" | "right", e: React.PointerEvent) => {
@@ -1412,14 +1542,14 @@ export function App() {
     window.addEventListener("pointerup", onUp);
   };
 
-  const onOpenItem = (id: string) => {
+  const onOpenItem = (id: string, opener?: HTMLElement | null) => {
     setRetroIntent(null);
     setGraphUiOpen(false);
     setUiTimelineOpen(false);
     if (layout === "desktop") {
-      setDetailOpen(true);
+      openDesktopDetail(opener);
     } else {
-      setPhoneSheet("detail");
+      openPhoneSheet("detail", opener);
     }
     void postAction("open_item", { id });
   };
@@ -1920,7 +2050,10 @@ export function App() {
             />
           </aside>
         )}
-        <main className="col main">
+        <main
+          className="col main"
+          inert={layout === "phone" && phoneSheet !== null}
+        >
           {graphViewActive ? (
             <GraphView
               active
@@ -2011,7 +2144,7 @@ export function App() {
                               item={item}
                               selected={state.selectedId === item.id}
                               highlighted={state.highlightedIds.includes(item.id)}
-                              onOpen={() => onOpenItem(item.id)}
+                              onOpen={(opener) => onOpenItem(item.id, opener)}
                             />
                           ))}
                         </ul>
@@ -2600,7 +2733,7 @@ function ItemRow({
   item: Item;
   selected: boolean;
   highlighted: boolean;
-  onOpen: () => void;
+  onOpen: (opener?: HTMLElement | null) => void;
 }) {
   const display = item.fileValue ?? item.dbValue;
   const data = display?.data ?? {};
@@ -2625,11 +2758,11 @@ function ItemRow({
     <li
       data-testid={`item-row-${item.id}`}
       className={`row ${selected ? "sel" : ""} ${highlighted ? "hl" : ""}`}
-      onClick={onOpen}
+      onClick={(e) => onOpen(e.currentTarget)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onOpen();
+          onOpen(e.currentTarget);
         }
       }}
       role="button"
