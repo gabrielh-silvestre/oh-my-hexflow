@@ -3,8 +3,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Background,
   BackgroundVariant,
@@ -20,6 +22,13 @@ import {
 } from "./graph/adapter";
 import { layoutGraph } from "./graph/layout";
 import { RecordNode } from "./graph/RecordNode";
+import {
+  applyManualPositions,
+  buildGraphSessionKey,
+  clearManualPositions,
+  recordManualPosition,
+  type NodePosition,
+} from "./graph/session";
 import {
   fetchGraphSnapshot,
   fetchRevisionsForItem,
@@ -270,6 +279,69 @@ type RevisionPayload = {
   }>;
 };
 
+function detailHostContainer(detailHost: HTMLElement | null): HTMLElement | null {
+  if (!detailHost) return null;
+  return (
+    (detailHost.closest('[data-testid="detail-panel"]') as HTMLElement | null) ??
+    detailHost.parentElement?.parentElement ??
+    detailHost.parentElement ??
+    detailHost
+  );
+}
+
+function readDetailHostOpen(detailHost: HTMLElement | null): boolean {
+  if (!detailHost) return false;
+  let cur: HTMLElement | null = detailHost;
+  while (cur && cur !== document.body) {
+    if (
+      cur.hasAttribute("hidden") ||
+      cur.hasAttribute("inert") ||
+      cur.getAttribute("aria-hidden") === "true"
+    ) {
+      return false;
+    }
+    if (typeof window !== "undefined") {
+      const cs = window.getComputedStyle(cur);
+      if (cs.display === "none" || cs.visibility === "hidden") {
+        return false;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return true;
+}
+
+function useDetailHostOpen(detailHost: HTMLElement | null): boolean {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!detailHost || typeof MutationObserver === "undefined") {
+        return () => {};
+      }
+      const targets: HTMLElement[] = [];
+      let cur: HTMLElement | null = detailHost;
+      while (cur && cur !== document.body) {
+        targets.push(cur);
+        cur = cur.parentElement;
+      }
+      const container = detailHostContainer(detailHost);
+      if (container && !targets.includes(container)) {
+        targets.push(container);
+      }
+      const observer = new MutationObserver(() => onStoreChange());
+      for (const target of targets) {
+        observer.observe(target, {
+          attributes: true,
+          attributeFilter: ["class", "style", "hidden", "aria-hidden", "inert", "data-open"],
+        });
+      }
+      return () => observer.disconnect();
+    },
+    [detailHost],
+  );
+  const getSnapshot = useCallback(() => readDetailHostOpen(detailHost), [detailHost]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => false);
+}
+
 export function GraphView({
   active,
   windowId,
@@ -278,9 +350,9 @@ export function GraphView({
   layout,
   highlightedIds,
   focusId,
-  detailHost: _detailHost,
-  onRequestDetail: _onRequestDetail,
-  onDismissDetail: _onDismissDetail,
+  detailHost,
+  onRequestDetail,
+  onDismissDetail,
   onFocusApplied,
   onOpenInConfig,
   onAskAgent,
@@ -306,8 +378,10 @@ export function GraphView({
   const desiredTrailIdRef = useRef<string | null>(null);
   const trailInFlightRef = useRef<string | null>(null);
   const revisionsIdRef = useRef<string | null>(null);
+  const visionRef = useRef(vision);
   trailIdRef.current = trail?.workItem.id ?? null;
   revisionsIdRef.current = revisions?.id ?? null;
+  visionRef.current = vision;
 
   const ensureTrailLoaded = useCallback(async (targetId: string) => {
     desiredTrailIdRef.current = targetId;
@@ -359,7 +433,9 @@ export function GraphView({
         if (prevTop?.kind !== "revisions" || trailIdRef.current !== topFrame.id) {
           setOpenGroupType(null);
         }
-        setVision("trail");
+        if (initial || visionRef.current === "trail") {
+          setVision("trail");
+        }
       } else if (topFrame?.kind === "revisions") {
         const bgTrail =
           [...stack].reverse().find((f) => f.kind === "trail")?.id ??
@@ -375,7 +451,7 @@ export function GraphView({
         }
         if (suppressRevisionsRef.current || (popped && prevTop?.kind === "revisions")) {
           setRevisions(null);
-          if (bgTrail) setVision("trail");
+          if (bgTrail && visionRef.current === "trail") setVision("trail");
         } else if (topChanged || revisionsIdRef.current !== topFrame.id) {
           const revRes = (await fetchRevisionsForItem(
             topFrame.id,
@@ -395,7 +471,9 @@ export function GraphView({
         if (defaultId) {
           await ensureTrailLoaded(defaultId);
           if (seq !== syncSeqRef.current) return;
-          setVision("trail");
+          if (initial) {
+            setVision("trail");
+          }
         } else {
           desiredTrailIdRef.current = null;
           setTrail(null);
@@ -410,7 +488,19 @@ export function GraphView({
   );
 
   const selectNode = useCallback(
-    async (id: string) => {
+    async (id: string, explicitOpener?: HTMLElement | null) => {
+      const nodeEl = document.querySelector(
+        `[data-testid="graph-node-${CSS.escape(id)}"]`,
+      );
+      const opener =
+        explicitOpener ??
+        (nodeEl instanceof HTMLElement
+          ? nodeEl
+          : document.activeElement instanceof HTMLElement &&
+              document.activeElement !== document.body
+            ? document.activeElement
+            : null);
+      onRequestDetail(opener);
       suppressRevisionsRef.current = false;
       const res = (await postGraphAction("select_node", { id })) as {
         error?: unknown;
@@ -447,7 +537,7 @@ export function GraphView({
       }
       await reload();
     },
-    [reload, snapshot, trail],
+    [onRequestDetail, reload, snapshot, trail],
   );
 
   const bindGraphShell = useCallback(
@@ -509,9 +599,7 @@ export function GraphView({
   const zoomBack = async () => {
     suppressRevisionsRef.current = true;
     setRevisions(null);
-    if (trailIdRef.current) {
-      setVision("trail");
-    }
+    onDismissDetail();
     await postGraphAction("zoom_back", {});
     await reload();
   };
@@ -630,8 +718,6 @@ export function GraphView({
 
   const canZoomBack = snapshot?.canZoomBack ?? false;
 
-  if (!active) return null;
-
   const selectedNode =
     selectedId && projection
       ? projection.nodes.find((n) => n.id === selectedId) ?? null
@@ -668,11 +754,77 @@ export function GraphView({
     return selectedNode;
   }, [revisions, projection, trail, selectedNode]);
 
+  if (!active) return null;
+
   const mobileGroupTypes = LEGEND_TYPES.filter(
     (t) => (typeCounts.get(t) ?? 0) > 0,
   );
 
   const workItemTitle = trail?.workItem.title ?? trail?.workItem.id ?? "";
+
+  const detailHostOpen = useDetailHostOpen(detailHost);
+  const sessionKey = buildGraphSessionKey({
+    windowId,
+    vision,
+    trailRoot: trail?.workItem.id ?? null,
+    trailLens,
+  });
+
+  const detailContent = (
+    <div className="graph-detail" data-testid="graph-detail">
+      {revisions && detailNode ? (
+        <>
+          <div className="graph-detail-head">
+            <span className="graph-section-label">
+              {TYPE_SINGULAR_LABELS[detailNode.type]} ·{" "}
+              {livenessStateLabel(detailNode.liveness)}
+            </span>
+            <h2>{detailNode.title ?? detailNode.id}</h2>
+            {(detailNode.type === "guideline" ||
+              detailNode.type === "check") && (
+              <button
+                type="button"
+                className="btn graph-link-btn"
+                data-testid="open-in-config"
+                onClick={() => onOpenInConfig(detailNode.id)}
+              >
+                Abrir na configuração
+              </button>
+            )}
+          </div>
+          <RevisionPanel
+            revisions={revisions}
+            onOpenInConfig={onOpenInConfig}
+          />
+        </>
+      ) : trail ? (
+        <>
+          <div className="graph-detail-head">
+            <span className="graph-section-label">
+              WORK ITEM · {livenessStateLabel(trail.workItem.liveness)}
+            </span>
+            <h2>{workItemTitle}</h2>
+            <p className="graph-detail-counts">
+              {formatTrailCounts(trail)}
+            </p>
+          </div>
+          <TrailPanel
+            trail={trail}
+            lens={trailLens}
+            setLens={setTrailLens}
+            onAskAgent={onAskAgent}
+          />
+          <p className="graph-detail-hint">
+            Clique num ponto para abrir o histórico dele.
+          </p>
+        </>
+      ) : (
+        <p className="graph-detail-hint">
+          Escolha um nó no grafo ou use &quot;Ver no grafo&quot; na lista.
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <section
@@ -680,12 +832,25 @@ export function GraphView({
       data-testid="graph-view-active"
       ref={bindGraphShell}
     >
-      {wideLayout && canZoomBack && (
+      {wideLayout && (
         <button
           type="button"
           className="graph-back-btn"
           data-testid="graph-back"
-          onClick={() => void zoomBack()}
+          onClick={() => {
+            if (detailHostOpen) {
+              if (revisions || canZoomBack) {
+                void zoomBack();
+              } else {
+                onDismissDetail();
+              }
+            } else if (vision === "trail" && trail && canZoomBack) {
+              void zoomBack();
+            } else {
+              onDismissDetail();
+              onExitGraph();
+            }
+          }}
         >
           ← Voltar
         </button>
@@ -696,11 +861,16 @@ export function GraphView({
           className="graph-back-btn"
           data-testid="graph-back"
           onClick={() => {
-            if (revisions) {
+            if (detailHostOpen && revisions) {
               void zoomBack();
             } else if (openGroupType) {
               setOpenGroupType(null);
+              if (revisions) {
+                suppressRevisionsRef.current = true;
+                setRevisions(null);
+              }
             } else {
+              onDismissDetail();
               onExitGraph();
             }
           }}
@@ -729,7 +899,29 @@ export function GraphView({
                 Rastro · {workItemTitle}
               </div>
             )}
+            {vision === "trail" &&
+              trail &&
+              !detailHostOpen &&
+              trail.suggestions.length > 0 && (
+                <div className="graph-retro">
+                  {trail.suggestions.map((s, i) => (
+                    <div key={i} className="graph-suggestion">
+                      <strong>Sugestão: {s.group || s.kind}</strong>
+                      <p>{s.text}</p>
+                      <button
+                        type="button"
+                        className="btn graph-ask-btn"
+                        data-testid="retro-ask-agent"
+                        onClick={() => onAskAgent(s)}
+                      >
+                        Pedir ao agente
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             <DesktopGraphCanvas
+              sessionKey={sessionKey}
               nodes={activeCanvas.nodes}
               edges={activeCanvas.edges}
               selectedId={selectedId}
@@ -756,6 +948,42 @@ export function GraphView({
                 onSelectRecord={(id) => void selectNode(id)}
                 onAskAgent={onAskAgent}
               />
+            ) : openGroupType ? (
+              <>
+                <h2 className="graph-mobile-group-heading">
+                  {countPhrase(
+                    (projection?.nodes ?? []).filter(
+                      (n) => n.type === openGroupType,
+                    ).length,
+                    openGroupType,
+                  )}
+                </h2>
+                <div className="graph-mobile-records">
+                  {(projection?.nodes ?? [])
+                    .filter((n) => n.type === openGroupType)
+                    .map((rec) => (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        className="graph-mobile-record"
+                        data-testid={`graph-node-${rec.id}`}
+                        onClick={(e) => void selectNode(rec.id, e.currentTarget)}
+                      >
+                        <span
+                          className={shapeClass(rec.type)}
+                          style={{ background: colorForState(rec.colorState) }}
+                          aria-hidden="true"
+                        />
+                        <span className="graph-mobile-record-title">
+                          {rec.title ?? rec.id}
+                        </span>
+                        <span className="graph-mobile-chevron" aria-hidden="true">
+                          ›
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </>
             ) : (
               mobileGroupTypes.map((type) => (
                 <button
@@ -763,17 +991,14 @@ export function GraphView({
                   type="button"
                   className="graph-mobile-card"
                   data-testid={`graph-group-${type}`}
-                  onClick={() => {
-                    const first = projection?.nodes.find((n) => n.type === type);
-                    if (first) void selectNode(first.id);
-                  }}
+                  onClick={() => setOpenGroupType(type)}
                 >
                   <span className={shapeClass(type)} aria-hidden="true" />
                   <span className="graph-mobile-card-text">
                     <strong>
                       {typeCounts.get(type)} {TYPE_PLURAL_LABELS[type]}
                     </strong>
-                    <span>Toque para abrir o primeiro</span>
+                    <span>Toque para abrir</span>
                   </span>
                   <span className="graph-mobile-chevron">›</span>
                 </button>
@@ -781,63 +1006,8 @@ export function GraphView({
             )}
           </div>
         )}
-
-        {(wideLayout || revisions) && (
-          <aside className="graph-detail" data-testid="graph-detail">
-            {revisions && detailNode ? (
-              <>
-                <div className="graph-detail-head">
-                  <span className="graph-section-label">
-                    {TYPE_SINGULAR_LABELS[detailNode.type]} ·{" "}
-                    {livenessStateLabel(detailNode.liveness)}
-                  </span>
-                  <h2>{detailNode.title ?? detailNode.id}</h2>
-                  {(detailNode.type === "guideline" ||
-                    detailNode.type === "check") && (
-                    <button
-                      type="button"
-                      className="btn graph-link-btn"
-                      data-testid="open-in-config"
-                      onClick={() => onOpenInConfig(detailNode.id)}
-                    >
-                      Abrir na configuração
-                    </button>
-                  )}
-                </div>
-                <RevisionPanel
-                  revisions={revisions}
-                  onOpenInConfig={onOpenInConfig}
-                />
-              </>
-            ) : trail ? (
-              <>
-                <div className="graph-detail-head">
-                  <span className="graph-section-label">
-                    WORK ITEM · {livenessStateLabel(trail.workItem.liveness)}
-                  </span>
-                  <h2>{workItemTitle}</h2>
-                  <p className="graph-detail-counts">
-                    {formatTrailCounts(trail)}
-                  </p>
-                </div>
-                <TrailPanel
-                  trail={trail}
-                  lens={trailLens}
-                  setLens={setTrailLens}
-                  onAskAgent={onAskAgent}
-                />
-                <p className="graph-detail-hint">
-                  Clique num ponto para abrir o histórico dele.
-                </p>
-              </>
-            ) : (
-              <p className="graph-detail-hint">
-                Escolha um nó no grafo ou use &quot;Ver no grafo&quot; na lista.
-              </p>
-            )}
-          </aside>
-        )}
       </div>
+      {detailHost && detailHostOpen ? createPortal(detailContent, detailHost) : null}
     </section>
   );
 }
@@ -1386,6 +1556,7 @@ function zoomDurationMs(): number {
 }
 
 function DesktopGraphCanvas(props: {
+  sessionKey: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
   selectedId: string | null;
@@ -1394,17 +1565,9 @@ function DesktopGraphCanvas(props: {
   centerLabel?: string;
   onSelectNode: (id: string) => void;
 }) {
-  const layoutKey = useMemo(() => {
-    const nKey = props.nodes.map((n) => `${n.id}:${n.type}:${n.dimmed ? 1 : 0}`).join(",");
-    const eKey = props.edges
-      .map((e) => `${e.from}->${e.to}:${e.kind}:${e.retired ? 1 : 0}`)
-      .join(",");
-    return `${props.centerId ?? ""}|${nKey}|${eKey}`;
-  }, [props.nodes, props.edges, props.centerId]);
-
   return (
     <ReactFlowProvider>
-      <DesktopGraphCanvasInner key={layoutKey} {...props} />
+      <DesktopGraphCanvasInner key={props.sessionKey} {...props} />
     </ReactFlowProvider>
   );
 }
@@ -1418,6 +1581,7 @@ function DesktopGraphCanvasInner({
   centerLabel,
   onSelectNode,
 }: {
+  sessionKey: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
   selectedId: string | null;
@@ -1427,7 +1591,16 @@ function DesktopGraphCanvasInner({
   onSelectNode: (id: string) => void;
 }) {
   const { fitView, getZoom, zoomTo } = useReactFlow();
-  const initial = useMemo(() => {
+  const manualPositionsRef = useRef<Map<string, NodePosition>>(new Map());
+  const topologyKey = useMemo(() => {
+    const nKey = rawNodes.map((n) => `${n.id}:${n.type}`).join(",");
+    const eKey = rawEdges
+      .map((e) => `${e.from}->${e.to}:${e.kind}`)
+      .join(",");
+    return `${centerId ?? ""}|${nKey}|${eKey}`;
+  }, [rawNodes, rawEdges, centerId]);
+
+  const initialNodes = useMemo(() => {
     const { nodes: adaptedNodes, edges: adaptedEdges } = toReactFlowElements({
       nodes: rawNodes,
       edges: rawEdges,
@@ -1437,13 +1610,26 @@ function DesktopGraphCanvasInner({
       centerLabel,
       onSelectNode,
     });
-    return {
-      nodes: layoutGraph(adaptedNodes, adaptedEdges),
-      edges: adaptedEdges,
-    };
-  }, [rawNodes, rawEdges, selectedId, highlightedIds, centerId, centerLabel, onSelectNode]);
+    return layoutGraph(adaptedNodes, adaptedEdges);
+  }, []); // initial mount only; topology updates below preserve manual positions
 
-  const [rfNodes, , onNodesChange] = useNodesState<RecordFlowNode>(initial.nodes);
+  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<RecordFlowNode>(initialNodes);
+  const [prevTopologyKey, setPrevTopologyKey] = useState(topologyKey);
+
+  if (prevTopologyKey !== topologyKey) {
+    setPrevTopologyKey(topologyKey);
+    const { nodes: adaptedNodes, edges: adaptedEdges } = toReactFlowElements({
+      nodes: rawNodes,
+      edges: rawEdges,
+      selectedId,
+      highlightedIds,
+      centerId,
+      centerLabel,
+      onSelectNode,
+    });
+    const laidOut = layoutGraph(adaptedNodes, adaptedEdges);
+    setRfNodes(applyManualPositions(laidOut, manualPositionsRef.current));
+  }
 
   const rawNodeById = useMemo(
     () => new Map(rawNodes.map((n) => [n.id, n])),
@@ -1496,13 +1682,36 @@ function DesktopGraphCanvasInner({
   }, [getZoom, zoomTo]);
 
   const handleFit = useCallback(() => {
-    void fitView({
-      maxZoom: 1,
-      minZoom: ZOOM_MIN,
-      padding: 0.15,
-      duration: zoomDurationMs(),
+    clearManualPositions(manualPositionsRef.current);
+    const { nodes: adaptedNodes, edges: adaptedEdges } = toReactFlowElements({
+      nodes: rawNodes,
+      edges: rawEdges,
+      selectedId,
+      highlightedIds,
+      centerId,
+      centerLabel,
+      onSelectNode,
     });
-  }, [fitView]);
+    setRfNodes(layoutGraph(adaptedNodes, adaptedEdges));
+    requestAnimationFrame(() => {
+      void fitView({
+        maxZoom: 1,
+        minZoom: ZOOM_MIN,
+        padding: 0.15,
+        duration: zoomDurationMs(),
+      });
+    });
+  }, [
+    rawNodes,
+    rawEdges,
+    selectedId,
+    highlightedIds,
+    centerId,
+    centerLabel,
+    onSelectNode,
+    setRfNodes,
+    fitView,
+  ]);
 
   return (
     <div
@@ -1515,6 +1724,12 @@ function DesktopGraphCanvasInner({
         nodes={displayNodes}
         edges={displayEdges}
         onNodesChange={onNodesChange}
+        onNodeDrag={(_event, node) =>
+          recordManualPosition(manualPositionsRef.current, node.id, node.position)
+        }
+        onNodeDragStop={(_event, node) =>
+          recordManualPosition(manualPositionsRef.current, node.id, node.position)
+        }
         nodeTypes={NODE_TYPES}
         minZoom={ZOOM_MIN}
         maxZoom={ZOOM_MAX}
