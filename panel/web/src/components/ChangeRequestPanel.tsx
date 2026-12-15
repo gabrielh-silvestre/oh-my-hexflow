@@ -36,9 +36,12 @@ export type ChangeRequestPanelProps = {
   existingIds?: string[];
   retroIntent: RetroIntent;
   onClearIntent: () => void;
+  detailMount: HTMLElement | null;
 };
 
 type PreviewState = PreviewChangeRequestResult & { targetId: string };
+
+const draftByTarget = new Map<string, string>();
 
 function retroPromptText(intent: RetroIntent): string {
   if (!intent || typeof intent.text !== "string") return "";
@@ -240,37 +243,39 @@ export function ChangeRequestPanel(props: ChangeRequestPanelProps) {
     configTarget(props.selectedItem) ??
     retroTargetId(props.retroIntent, props.existingIds ?? []);
   return (
-    <>
-      {!targetId ? (
-        <section
-          className="change-request-panel detail col"
-          data-testid="change-request-panel-slot"
-          aria-hidden="true"
-          hidden
-        />
-      ) : (
-        <ChangeRequestPanelBody
-          key={`${targetId}:${retroSeed}`}
-          targetId={targetId}
-          initialPrompt={retroSeed}
-          onClearIntent={props.retroIntent ? props.onClearIntent : undefined}
-        />
-      )}
-    </>
+    <ChangeRequestPanelBody
+      key={`${targetId ?? "none"}:${retroSeed}`}
+      targetId={targetId}
+      initialPrompt={retroSeed}
+      detailMount={props.detailMount}
+      onClearIntent={props.retroIntent ? props.onClearIntent : undefined}
+    />
   );
 }
 
 function ChangeRequestPanelBody({
   targetId,
   initialPrompt,
+  detailMount,
   onClearIntent,
 }: {
-  targetId: string;
+  targetId: string | null;
   initialPrompt: string;
+  detailMount: HTMLElement | null;
   onClearIntent?: () => void;
 }) {
+  const draftKey = targetId ?? "__none__";
   const queueBootstrapped = useRef(false);
-  const [prompt, setPrompt] = useState(initialPrompt);
+  const [prompt, setPromptState] = useState(
+    () => initialPrompt || draftByTarget.get(draftKey) || "",
+  );
+  const setPrompt = useCallback(
+    (next: string) => {
+      draftByTarget.set(draftKey, next);
+      setPromptState(next);
+    },
+    [draftKey],
+  );
   const [localPreview, setLocalPreview] = useState<PreviewState | null>(null);
   const [summaryText, setSummaryText] = useState<string | null>(null);
   const [summaryBusy, setSummaryBusy] = useState(false);
@@ -293,8 +298,10 @@ function ChangeRequestPanelBody({
   );
   const queuedPreview = useMemo(
     () =>
-      previewFromWindow(windowPreviews, targetId) ??
-      previewFromQueue(queue, targetId),
+      targetId
+        ? previewFromWindow(windowPreviews, targetId) ??
+          previewFromQueue(queue, targetId)
+        : null,
     [windowPreviews, queue, targetId],
   );
   const preview = localPreview ?? queuedPreview;
@@ -320,7 +327,7 @@ function ChangeRequestPanelBody({
     !loosening?.expectedConfirmation ||
     confirmDraft.trim() === loosening.expectedConfirmation;
 
-  const targetFilePath = configRelPathForId(targetId);
+  const targetFilePath = targetId ? configRelPathForId(targetId) : null;
   const primaryFile = preview?.files[0];
   const diffLines = diffPreviewLines(primaryFile);
   const impactLines = preview ? formatImpactLines(preview.impact) : [];
@@ -333,6 +340,7 @@ function ChangeRequestPanelBody({
   const showAppliedBanner = applySuccess || appliedInQueue;
 
   const onSummarize = async () => {
+    if (!targetId) return;
     setSummaryBusy(true);
     setActionError(null);
     try {
@@ -348,7 +356,7 @@ function ChangeRequestPanelBody({
   };
 
   const onGeneratePreview = async () => {
-    if (!prompt.trim()) return;
+    if (!targetId || !prompt.trim()) return;
     setPreviewBusy(true);
     setActionError(null);
     setApplySuccess(false);
@@ -420,11 +428,6 @@ function ChangeRequestPanelBody({
     void executeRun();
   };
 
-  const detailMount =
-    typeof document !== "undefined"
-      ? document.querySelector('[data-testid="item-detail"]')
-      : null;
-
   const onMarkStalled = async (requestId: string) => {
     setActionError(null);
     const result = await markStalledFailed(requestId);
@@ -443,6 +446,11 @@ function ChangeRequestPanelBody({
       aria-label="Pedido de mudança"
     >
       <div className="requests-layout">
+        {!targetId ? (
+          <div className="requests-empty" data-testid="request-empty">
+            Selecione um item na lista ou peça uma alteração a partir do grafo.
+          </div>
+        ) : (
         <div className="requests-main">
           <div className="requests-card">
             <div className="requests-card-head">
@@ -455,6 +463,7 @@ function ChangeRequestPanelBody({
               <span className="visually-hidden">Descreva o pedido ao agente</span>
               <textarea
                 className="requests-prompt"
+                data-testid="request-input"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 rows={3}
@@ -540,6 +549,7 @@ function ChangeRequestPanelBody({
             )}
           </div>
         </div>
+        )}
 
         <aside className="requests-aside">
           <div className="requests-card">

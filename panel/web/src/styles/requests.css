@@ -181,7 +181,11 @@
 .requests-cta.primary {
   border: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--text);
+}
+
+:root[data-theme="light"] .requests-cta.primary {
+  color: var(--surf-card);
 }
 
 .requests-cta.primary:disabled {
@@ -290,7 +294,7 @@
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: rgba(20, 24, 33, 0.45);
+  background: color-mix(in srgb, var(--bg-recessed) 75%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -371,13 +375,23 @@
 .requests-modal-actions .btn.accent {
   border-color: var(--accent);
   background: var(--accent);
-  color: #ffffff;
+  color: var(--text);
 }
 
-/* On the phone the detail sheet scrolls as one page so the request screen stacks below the item. */
+:root[data-theme="light"] .requests-modal-actions .btn.accent {
+  color: var(--surf-card);
+}
+
+.requests-empty {
+  padding: 20px 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 @media (max-width: 760px) {
   .change-request-panel {
-    display: none !important;
+    width: 100%;
   }
   .body[data-sheet="detail"]:not(.body-graph):not(:has(.graph-back-btn)) {
     position: fixed;
