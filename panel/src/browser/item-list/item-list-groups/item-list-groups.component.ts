@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import { FormattedTextComponent } from './formatted-text.component';
-import type { ListSectionView } from './panel-types';
+import { FormattedTextComponent } from '../../formatted-text/formatted-text.component';
+import type { ListSectionView } from '../../panel-types';
 
 @Component({
   selector: 'app-item-list-groups',

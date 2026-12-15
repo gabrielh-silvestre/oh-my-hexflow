@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 
-import type { CheckItem, GuidelineItem } from '../contract/snapshot';
-import { CheckDetailComponent } from './check-detail.component';
-import { GuidelineDetailComponent } from './guideline-detail.component';
-import type { GroupKind } from './panel-types';
+import type { CheckItem, GuidelineItem } from '../../contract/snapshot';
+import type { GroupKind } from '../panel-types';
+import { CheckDetailComponent } from './check-detail/check-detail.component';
+import { GuidelineDetailComponent } from './guideline-detail/guideline-detail.component';
 
 interface ItemDetailView {
   readonly guideline: GuidelineItem | null;

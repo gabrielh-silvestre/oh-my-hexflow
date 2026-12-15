@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 
-import type { Confirmation, GuidelineItem, Transposition } from '../contract/snapshot';
-import { FormattedTextComponent } from './formatted-text.component';
-import { itemSuffix } from './panel-types';
+import type { Confirmation, GuidelineItem, Transposition } from '../../../contract/snapshot';
+import { FormattedTextComponent } from '../../formatted-text/formatted-text.component';
+import { itemSuffix } from '../../utils/item-suffix';
 
 interface GuidelineDetailView {
   readonly kindClass: string;

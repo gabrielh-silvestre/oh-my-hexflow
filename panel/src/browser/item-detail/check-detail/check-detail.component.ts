@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import type { CheckEvent, CheckItem } from '../contract/snapshot';
-import { FormattedTextComponent } from './formatted-text.component';
-import { itemSuffix } from './panel-types';
+import type { CheckEvent, CheckItem } from '../../../contract/snapshot';
+import { FormattedTextComponent } from '../../formatted-text/formatted-text.component';
+import { itemSuffix } from '../../utils/item-suffix';
 
 interface CheckDepView {
   readonly name: string;

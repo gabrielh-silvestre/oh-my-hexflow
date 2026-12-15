@@ -4,12 +4,12 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs';
 
-import type { CheckItem, GuidelineItem, SnapshotError } from '../contract/snapshot';
-import { ItemDetailComponent } from './item-detail.component';
-import { ItemListComponent } from './item-list.component';
-import type { GroupKind } from './panel-types';
-import { itemSuffix } from './panel-types';
-import { SnapshotState } from './snapshot-state';
+import type { CheckItem, GuidelineItem, SnapshotError } from '../../../contract/snapshot';
+import { ItemDetailComponent } from '../../item-detail/item-detail.component';
+import { ItemListComponent } from '../../item-list/item-list.component';
+import type { GroupKind } from '../../panel-types';
+import { SnapshotState } from '../../snapshot/snapshot-state';
+import { itemSuffix } from '../../utils/item-suffix';
 
 interface GroupPageView {
   readonly group: GroupKind;

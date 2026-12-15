@@ -6,12 +6,12 @@ import type {
   GuidelineItem,
   GuidelineKind,
   SnapshotError,
-} from '../contract/snapshot';
-import { ItemListGroupsComponent } from './item-list-groups.component';
-import type { ListStatusView } from './item-list-status.component';
-import { ItemListStatusComponent } from './item-list-status.component';
-import type { GroupKind, ListRowView, ListSectionView } from './panel-types';
-import { itemSuffix } from './panel-types';
+} from '../../contract/snapshot';
+import type { GroupKind, ListRowView, ListSectionView } from '../panel-types';
+import { itemSuffix } from '../utils/item-suffix';
+import { ItemListGroupsComponent } from './item-list-groups/item-list-groups.component';
+import type { ListStatusView } from './item-list-status/item-list-status.component';
+import { ItemListStatusComponent } from './item-list-status/item-list-status.component';
 
 interface ItemListView {
   readonly groupTitle: string;
@@ -35,90 +35,6 @@ const CHECK_SECTIONS: readonly { readonly key: CheckEvent; readonly title: strin
 ];
 
 const LIST_FORMATTER = new Intl.ListFormat('pt-BR');
-
-function splitCheckChains(items: readonly CheckItem[]): readonly (readonly CheckItem[])[] {
-  const chains: CheckItem[][] = [];
-  for (const item of items) {
-    const currentChain = chains.at(-1);
-    const previous = currentChain?.at(-1);
-    if (
-      currentChain !== undefined &&
-      previous !== undefined &&
-      item.after.some((dep) => dep.name === previous.name)
-    ) {
-      currentChain.push(item);
-    } else {
-      chains.push([item]);
-    }
-  }
-  return chains;
-}
-
-function formatAfterNote(item: CheckItem, aboveName: string | undefined): string | null {
-  const others = item.after
-    .filter((dep) => dep.name !== aboveName)
-    .map((dep) => itemSuffix('checks', dep.name));
-  if (others.length === 0) {
-    return null;
-  }
-  const connector = others.length < item.after.length ? 'também ' : '';
-  return `Depois ${connector}de ${LIST_FORMATTER.format(others)}`;
-}
-
-function buildGuidelineSections(
-  items: readonly GuidelineItem[],
-  opened: ReadonlySet<string>,
-  current: string | null,
-): readonly ListSectionView[] {
-  return GUIDELINE_SECTIONS.map((sec) => {
-    const filtered = items.filter((item) => item.kind === sec.key);
-    const rows: ListRowView[] = filtered.map((item) => ({
-      group: 'guidelines',
-      name: item.name,
-      shortName: itemSuffix('guidelines', item.name),
-      text: item.text,
-      isOpen: opened.has(item.name),
-      isCurrent: item.name === current,
-      loose: false,
-      afterNote: null,
-    }));
-    return {
-      key: sec.key,
-      title: sec.title,
-      count: filtered.length,
-      chains: [rows],
-    };
-  }).filter((sec) => sec.count > 0);
-}
-
-function buildCheckSections(
-  items: readonly CheckItem[],
-  opened: ReadonlySet<string>,
-  current: string | null,
-): readonly ListSectionView[] {
-  return CHECK_SECTIONS.map((sec) => {
-    const filtered = items.filter((item) => item.event === sec.key);
-    const chains = splitCheckChains(filtered).map((chainItems) => {
-      const loose = chainItems.length === 1;
-      return chainItems.map((item, index): ListRowView => ({
-        group: 'checks',
-        name: item.name,
-        shortName: itemSuffix('checks', item.name),
-        text: item.how,
-        isOpen: opened.has(item.name),
-        isCurrent: item.name === current,
-        loose,
-        afterNote: formatAfterNote(item, index > 0 ? chainItems[index - 1]?.name : undefined),
-      }));
-    });
-    return {
-      key: sec.key,
-      title: sec.title,
-      count: filtered.length,
-      chains,
-    };
-  }).filter((sec) => sec.count > 0);
-}
 
 @Component({
   selector: 'app-item-list',
@@ -155,8 +71,8 @@ export class ItemListComponent {
 
     const sections =
       group === 'checks'
-        ? buildCheckSections(this.checks(), opened, this.currentName())
-        : buildGuidelineSections(this.guidelines(), opened, this.currentName());
+        ? this.buildCheckSections(this.checks(), opened, this.currentName())
+        : this.buildGuidelineSections(this.guidelines(), opened, this.currentName());
 
     let status: ListStatusView | null = null;
     if (isInitialLoading) {
@@ -213,5 +129,92 @@ export class ItemListComponent {
       }
       return next;
     });
+  }
+
+  private splitCheckChains(items: readonly CheckItem[]): readonly (readonly CheckItem[])[] {
+    const chains: CheckItem[][] = [];
+    for (const item of items) {
+      const currentChain = chains.at(-1);
+      const previous = currentChain?.at(-1);
+      if (
+        currentChain !== undefined &&
+        previous !== undefined &&
+        item.after.some((dep) => dep.name === previous.name)
+      ) {
+        currentChain.push(item);
+      } else {
+        chains.push([item]);
+      }
+    }
+    return chains;
+  }
+
+  private formatAfterNote(item: CheckItem, aboveName: string | undefined): string | null {
+    const others = item.after
+      .filter((dep) => dep.name !== aboveName)
+      .map((dep) => itemSuffix('checks', dep.name));
+    if (others.length === 0) {
+      return null;
+    }
+    const connector = others.length < item.after.length ? 'também ' : '';
+    return `Depois ${connector}de ${LIST_FORMATTER.format(others)}`;
+  }
+
+  private buildGuidelineSections(
+    items: readonly GuidelineItem[],
+    opened: ReadonlySet<string>,
+    current: string | null,
+  ): readonly ListSectionView[] {
+    return GUIDELINE_SECTIONS.map((sec) => {
+      const filtered = items.filter((item) => item.kind === sec.key);
+      const rows: ListRowView[] = filtered.map((item) => ({
+        group: 'guidelines',
+        name: item.name,
+        shortName: itemSuffix('guidelines', item.name),
+        text: item.text,
+        isOpen: opened.has(item.name),
+        isCurrent: item.name === current,
+        loose: false,
+        afterNote: null,
+      }));
+      return {
+        key: sec.key,
+        title: sec.title,
+        count: filtered.length,
+        chains: [rows],
+      };
+    }).filter((sec) => sec.count > 0);
+  }
+
+  private buildCheckSections(
+    items: readonly CheckItem[],
+    opened: ReadonlySet<string>,
+    current: string | null,
+  ): readonly ListSectionView[] {
+    return CHECK_SECTIONS.map((sec) => {
+      const filtered = items.filter((item) => item.event === sec.key);
+      const chains = this.splitCheckChains(filtered).map((chainItems) => {
+        const loose = chainItems.length === 1;
+        return chainItems.map((item, index): ListRowView => ({
+          group: 'checks',
+          name: item.name,
+          shortName: itemSuffix('checks', item.name),
+          text: item.how,
+          isOpen: opened.has(item.name),
+          isCurrent: item.name === current,
+          loose,
+          afterNote: this.formatAfterNote(
+            item,
+            index > 0 ? chainItems[index - 1]?.name : undefined,
+          ),
+        }));
+      });
+      return {
+        key: sec.key,
+        title: sec.title,
+        count: filtered.length,
+        chains,
+      };
+    }).filter((sec) => sec.count > 0);
   }
 }

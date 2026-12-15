@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Service, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 
-import type { Snapshot } from '../contract/snapshot';
+import type { Snapshot } from '../../contract/snapshot';
 
 @Service()
 export class SnapshotApi {

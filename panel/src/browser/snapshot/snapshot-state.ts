@@ -2,35 +2,9 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Service, computed, inject, signal } from '@angular/core';
 import type { Subscription } from 'rxjs';
 
-import type { Snapshot, SnapshotError } from '../contract/snapshot';
-import type { GroupKind } from './panel-types';
+import type { Snapshot, SnapshotError } from '../../contract/snapshot';
+import type { GroupKind } from '../panel-types';
 import { SnapshotApi } from './snapshot-api';
-
-function isSnapshotErrorBody(value: unknown): value is SnapshotError {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  return typeof record['code'] === 'string' && typeof record['message'] === 'string';
-}
-
-function toSnapshotError(error: unknown): SnapshotError {
-  if (error instanceof HttpErrorResponse && isSnapshotErrorBody(error.error)) {
-    return { code: error.error.code, message: error.error.message };
-  }
-  if (error instanceof Error) {
-    return { code: 'request-failed', message: error.message };
-  }
-  return { code: 'request-failed', message: 'Erro desconhecido ao ler o banco.' };
-}
-
-function formatReadTime(isoTimestamp: string): string {
-  const date = new Date(isoTimestamp);
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-  return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-}
 
 @Service()
 export class SnapshotState {
@@ -47,7 +21,7 @@ export class SnapshotState {
   };
   readonly lastReadTime = computed(() => {
     const current = this.snapshot();
-    return current === null ? '' : formatReadTime(current.readAt);
+    return current === null ? '' : this.formatReadTime(current.readAt);
   });
 
   constructor() {
@@ -69,8 +43,34 @@ export class SnapshotState {
       },
       error: (err: unknown) => {
         this.loading.set(false);
-        this.error.set(toSnapshotError(err));
+        this.error.set(this.toSnapshotError(err));
       },
     });
+  }
+
+  private isSnapshotErrorBody(value: unknown): value is SnapshotError {
+    if (typeof value !== 'object' || value === null) {
+      return false;
+    }
+    const record = value as Record<string, unknown>;
+    return typeof record['code'] === 'string' && typeof record['message'] === 'string';
+  }
+
+  private toSnapshotError(error: unknown): SnapshotError {
+    if (error instanceof HttpErrorResponse && this.isSnapshotErrorBody(error.error)) {
+      return { code: error.error.code, message: error.error.message };
+    }
+    if (error instanceof Error) {
+      return { code: 'request-failed', message: error.message };
+    }
+    return { code: 'request-failed', message: 'Erro desconhecido ao ler o banco.' };
+  }
+
+  private formatReadTime(isoTimestamp: string): string {
+    const date = new Date(isoTimestamp);
+    if (Number.isNaN(date.getTime())) {
+      return '';
+    }
+    return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   }
 }

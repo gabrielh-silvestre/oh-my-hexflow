@@ -128,6 +128,32 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/browser/**/*.ts'],
+    rules: {
+      '@typescript-eslint/member-ordering': [
+        'error',
+        {
+          default: ['field', 'constructor', 'public-method', 'protected-method', 'private-method'],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/browser/**/*.ts'],
+    ignores: ['src/browser/utils/**/*.ts', '**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            ':matches(Program, ExportNamedDeclaration) > :matches(FunctionDeclaration, VariableDeclaration:has(> VariableDeclarator > :matches(ArrowFunctionExpression, FunctionExpression)))',
+          message:
+            'Use a method of the class, or move a function shared by files to src/browser/utils/.',
+        },
+      ],
+    },
+  },
+  {
     files: ['src/contract/**/*.ts'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [

@@ -3,8 +3,8 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
 
-import type { GroupKind } from './panel-types';
-import { SnapshotState } from './snapshot-state';
+import type { GroupKind } from '../../panel-types';
+import { SnapshotState } from '../../snapshot/snapshot-state';
 
 interface ShellView {
   readonly activeGroup: GroupKind;
@@ -15,10 +15,6 @@ interface ShellView {
   readonly isBusy: boolean;
   readonly buttonLabel: string;
   readonly showRefreshFailure: boolean;
-}
-
-function groupFromUrl(url: string): GroupKind {
-  return url === '/checks' || url.startsWith('/checks/') ? 'checks' : 'guidelines';
 }
 
 @Component({
@@ -36,10 +32,10 @@ export class PanelShellComponent {
   private readonly activeGroup = toSignal(
     this.router.events.pipe(
       filter((event): event is NavigationEnd => event instanceof NavigationEnd),
-      map((event) => groupFromUrl(event.urlAfterRedirects)),
-      startWith(groupFromUrl(this.router.url)),
+      map((event) => this.groupFromUrl(event.urlAfterRedirects)),
+      startWith(this.groupFromUrl(this.router.url)),
     ),
-    { initialValue: groupFromUrl(this.router.url) },
+    { initialValue: this.groupFromUrl(this.router.url) },
   );
 
   protected readonly vm = computed<ShellView>(() => {
@@ -75,5 +71,9 @@ export class PanelShellComponent {
       return;
     }
     this.state.load();
+  }
+
+  private groupFromUrl(url: string): GroupKind {
+    return url === '/checks' || url.startsWith('/checks/') ? 'checks' : 'guidelines';
   }
 }

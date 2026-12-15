@@ -22,8 +22,3 @@ export interface ListSectionView {
   readonly count: number;
   readonly chains: readonly (readonly ListRowView[])[];
 }
-
-export function itemSuffix(group: GroupKind, fullName: string): string {
-  const prefix = `${group}.`;
-  return fullName.startsWith(prefix) ? fullName.slice(prefix.length) : fullName;
-}

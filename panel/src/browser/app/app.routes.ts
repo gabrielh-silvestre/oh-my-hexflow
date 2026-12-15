@@ -1,7 +1,7 @@
 import type { Routes } from '@angular/router';
 
-import { PanelGroupPageComponent } from './panel-group-page.component';
-import { PanelShellComponent } from './panel-shell.component';
+import { PanelGroupPageComponent } from '../layout/panel-group-page/panel-group-page.component';
+import { PanelShellComponent } from '../layout/panel-shell/panel-shell.component';
 
 export const routes: Routes = [
   {

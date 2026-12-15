@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 
-import type { InlineSegment } from './panel-types';
+import type { InlineSegment } from '../../panel-types';
 
 @Component({
   selector: 'app-formatted-inline',
