@@ -565,19 +565,19 @@ async function collectGraphCase(
 }
 
 async function measureRafFrames(page: Page, action: () => Promise<void>): Promise<Measured<number[]>> {
-  await page.evaluate(() => {
-    const win = window as unknown as { __rafSamples?: number[]; __rafRunning?: boolean };
+  await page.evaluate(`(() => {
+    const win = window;
     win.__rafSamples = [];
     win.__rafRunning = true;
     let last = performance.now();
-    function tick(now: number) {
+    function tick(now) {
       if (!win.__rafRunning) return;
-      win.__rafSamples!.push(Math.round((now - last) * 100) / 100);
+      win.__rafSamples.push(Math.round((now - last) * 100) / 100);
       last = now;
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
-  });
+  })()`);
   await action();
   await page.waitForTimeout(120);
   const samples = await page.evaluate(() => {
