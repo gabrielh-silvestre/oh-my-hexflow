@@ -11,16 +11,19 @@ import {
   type FixtureId,
   type SeededFixture,
 } from "../../fixtures/panel-ui-refinement.ts";
-import { freePort, isolatedEnv, panelArgs, startPanel } from "../../tests/helpers/panel.ts";
+import { freePort, isolatedEnv, panelArgs, postAction, startPanel } from "../../tests/helpers/panel.ts";
 import {
   eventually,
   expectContains,
   expectGone,
   expectNotRendered,
   expectRendered,
+  expectSamePage,
   expectText,
+  pageWindowId,
   resetFilters,
   row,
+  setReloadMarker,
   testId,
   type Context,
   type FlowDef,
@@ -815,9 +818,12 @@ export const flowsPart2: FlowDef[] = [
                 await checkNodePaletteAndShape(desktopPage, entry.id, entry.type);
               }
 
-              // Verify legend includes types.
+              // Verify legend includes types and omits deprecated status-color copy.
               const legendText = (await testId(desktopPage, "graph-legend").textContent()) ?? "";
               assert.ok(legendText.trim().length > 0, `${theme}: expected non-empty graph-legend`);
+              assert.ok(!legendText.includes("COR É A SITUAÇÃO"), `${theme}: expected legend not to include "COR É A SITUAÇÃO"`);
+              assert.ok(legendText.includes("TIPO É A FORMA"), `${theme}: expected legend to include "TIPO É A FORMA"`);
+              assert.ok(legendText.includes("LIGAÇÕES"), `${theme}: expected legend to include "LIGAÇÕES"`);
 
               // Verify edges use --graph-edge.
               const edgeStrokes = await desktopPage.evaluate(() => {
@@ -1143,6 +1149,298 @@ export const flowsPart2: FlowDef[] = [
           await desktopContext.close();
         }
       });
+    },
+  },
+  {
+    name: "Desktop legend lists all eleven record types in order and hides all nodes when unchecked",
+    run: async ({ page }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const expectedLabels = [
+        "Work item",
+        "Premissa",
+        "Decisão",
+        "Lacuna",
+        "Divergência",
+        "Pull request",
+        "Ajuste de harness",
+        "Diretriz",
+        "Check",
+        "Nativo",
+        "Workflow",
+      ];
+
+      await withSeededPanel("panorama", async ({ baseUrl, port }) => {
+        const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const desktopPage = await ctx.newPage();
+        desktopPage.setDefaultTimeout(15000);
+        try {
+          await desktopPage.goto(baseUrl);
+          await ensureDesktopGraph(desktopPage, port);
+          await ensureVision(desktopPage, "panorama");
+
+          await expectRendered(testId(desktopPage, `graph-node-${fixtureRecords.boardGraph["#173"]}`));
+          await expectRendered(testId(desktopPage, `graph-node-${fixtureRecords.boardGraph["roles.md"]}`));
+
+          const legend = testId(desktopPage, "graph-legend");
+          const checkboxes = legend.locator('input[type="checkbox"]');
+          assert.equal(await checkboxes.count(), 11, "expected exactly 11 legend type checkboxes");
+
+          const labels: string[] = [];
+          for (let i = 0; i < 11; i += 1) {
+            labels.push((await checkboxes.nth(i).getAttribute("aria-label")) ?? "");
+          }
+          assert.deepEqual(labels, expectedLabels, "expected legend checkboxes in board order");
+
+          await uncheckAllLegendTypes(legend);
+          await eventually(
+            async () =>
+              (await testId(desktopPage, "graph-canvas").locator('[data-testid^="graph-node-"]').count()) === 0 &&
+              (await testId(desktopPage, "graph-canvas").locator(".react-flow__edge").count()) === 0 &&
+              (await testId(desktopPage, "graph-empty-state").isVisible().catch(() => false)),
+            Boolean,
+            "expected unchecking all 11 legend types to leave zero nodes, zero edges, and show graph-empty-state",
+          );
+        } finally {
+          await ctx.close();
+        }
+      });
+    },
+  },
+  {
+    name: "Desktop graph updates a renamed node label on refresh without moving the node",
+    run: async ({ page }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-rename-");
+      const recordId = "work-items.w-rename";
+      const initialTitle = "Original node title";
+      const updatedTitle = "Updated node title";
+
+      const createRes = runOmhl(["append"], {
+        projectDir: tempProfile.projectDir,
+        dbPath: tempProfile.dbPath,
+        input: JSON.stringify({
+          items: [
+            {
+              body: {
+                kind: "node",
+                id: recordId,
+                type: "work-item",
+                data: { title: initialTitle, status: "open" },
+              },
+            },
+          ],
+        }),
+      });
+      assert.equal(createRes.exitCode, 0, `omhl append work-item failed: ${createRes.stderr}`);
+
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const desktopPage = await ctx.newPage();
+      desktopPage.setDefaultTimeout(15000);
+      try {
+        await desktopPage.goto(`http://127.0.0.1:${tempPort}`);
+        await ensureDesktopGraph(desktopPage, tempPort);
+        await ensureVision(desktopPage, "panorama");
+        await closeDesktopPanelsIfOpen(desktopPage);
+
+        const marker = await setReloadMarker(desktopPage);
+        const node = testId(desktopPage, `graph-node-${recordId}`);
+        await expectRendered(node);
+
+        const beforeBox = await node.boundingBox();
+        assert.ok(beforeBox, "expected node bounding box before rename");
+
+        const probe = runOmhl(["append"], {
+          projectDir: tempProfile.projectDir,
+          dbPath: tempProfile.dbPath,
+          input: JSON.stringify({
+            items: [
+              {
+                body: {
+                  kind: "node",
+                  id: recordId,
+                  type: "work-item",
+                  data: { title: updatedTitle, status: "open" },
+                },
+              },
+            ],
+          }),
+        });
+        const currentHash = (JSON.parse(probe.stderr.trim()) as { error?: { details?: Array<{ current?: string }> } }).error?.details?.[0]?.current;
+        assert.ok(currentHash, `expected current hash from omhl append probe: ${probe.stderr}`);
+
+        const reviseRes = runOmhl(["append"], {
+          projectDir: tempProfile.projectDir,
+          dbPath: tempProfile.dbPath,
+          input: JSON.stringify({
+            items: [
+              {
+                base: currentHash,
+                body: {
+                  kind: "node",
+                  id: recordId,
+                  type: "work-item",
+                  data: { title: updatedTitle, status: "open" },
+                },
+              },
+            ],
+          }),
+        });
+        assert.equal(reviseRes.exitCode, 0, `omhl append revision failed: ${reviseRes.stderr}`);
+
+        const windowId = await pageWindowId(desktopPage);
+        const refreshRes = await postAction(tempPort, "refresh", {}, "ui", windowId);
+        assert.equal(refreshRes.status, 200, "expected refresh action to succeed");
+
+        await eventually(
+          async () => {
+            const ariaLabel = (await node.getAttribute("aria-label")) ?? "";
+            const titleAttr = (await node.getAttribute("title")) ?? "";
+            return ariaLabel.includes(updatedTitle) && titleAttr.includes(updatedTitle);
+          },
+          Boolean,
+          "expected node aria-label and title to show the updated title after refresh",
+        );
+
+        await expectSamePage(desktopPage, marker);
+        const afterBox = await node.boundingBox();
+        assert.ok(afterBox, "expected node bounding box after rename");
+        assert.ok(
+          Math.abs(afterBox.x - beforeBox.x) <= 2 && Math.abs(afterBox.y - beforeBox.y) <= 2,
+          `expected node position to stay within 2px, moved (${(afterBox.x - beforeBox.x).toFixed(2)}, ${(afterBox.y - beforeBox.y).toFixed(2)})`,
+        );
+      } finally {
+        await ctx.close();
+        await tempServer.kill();
+        removeProfile(tempProfile);
+      }
+    },
+  },
+  {
+    name: "Desktop graph renders distinct paths for parallel relations with different kinds",
+    run: async ({ page }: Context) => {
+      const browser = page.context().browser();
+      assert.ok(browser, "expected browser instance");
+
+      const tempProfile = copyProfile(cachedProfiles().primary, "omhl-panel-parallel-");
+      const wiId = "work-items.w-parallel";
+      const srcId = "premises.p-parallel";
+      const dstId = "decisions.d-parallel";
+
+      const appendWi = runOmhl(["append"], {
+        projectDir: tempProfile.projectDir,
+        dbPath: tempProfile.dbPath,
+        input: JSON.stringify({
+          items: [
+            {
+              body: {
+                kind: "node",
+                id: wiId,
+                type: "work-item",
+                data: { title: "Parallel work item", status: "open" },
+              },
+            },
+          ],
+        }),
+      });
+      assert.equal(appendWi.exitCode, 0, `omhl append work-item failed: ${appendWi.stderr}`);
+
+      const appendNodes = runOmhl(["append"], {
+        projectDir: tempProfile.projectDir,
+        dbPath: tempProfile.dbPath,
+        input: JSON.stringify({
+          items: [
+            {
+              body: {
+                kind: "node",
+                id: srcId,
+                type: "premise",
+                data: { text: "Parallel source premise", status: "assumed", work_item: wiId },
+              },
+            },
+            {
+              body: {
+                kind: "node",
+                id: dstId,
+                type: "decision",
+                data: {
+                  text: "Parallel target decision",
+                  evidence: [{ source: "spec", summary: "Parallel target" }],
+                  work_item: wiId,
+                },
+              },
+            },
+          ],
+        }),
+      });
+      assert.equal(appendNodes.exitCode, 0, `omhl append parallel nodes failed: ${appendNodes.stderr}`);
+
+      const appendRelations = runOmhl(["append"], {
+        projectDir: tempProfile.projectDir,
+        dbPath: tempProfile.dbPath,
+        input: JSON.stringify({
+          items: [
+            { body: { kind: "relation", relation_type: "supports", from: srcId, to: dstId } },
+            { body: { kind: "relation", relation_type: "contradicts", from: srcId, to: dstId } },
+          ],
+        }),
+      });
+      assert.equal(appendRelations.exitCode, 0, `omhl append parallel relations failed: ${appendRelations.stderr}`);
+
+      const tempPort = await freePort();
+      const tempServer = await startPanel({
+        args: panelArgs({ projectDir: tempProfile.projectDir, dbPath: tempProfile.dbPath, port: tempPort }),
+        env: isolatedEnv(),
+      });
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const desktopPage = await ctx.newPage();
+      desktopPage.setDefaultTimeout(15000);
+      try {
+        await desktopPage.goto(`http://127.0.0.1:${tempPort}`);
+        await ensureDesktopGraph(desktopPage, tempPort);
+        await ensureVision(desktopPage, "panorama");
+        await closeDesktopPanelsIfOpen(desktopPage);
+
+        await expectRendered(testId(desktopPage, `graph-node-${srcId}`));
+        await expectRendered(testId(desktopPage, `graph-node-${dstId}`));
+
+        const parallelPaths = await eventually(
+          async () => {
+            const paths = await desktopPage.evaluate(
+              ({ source, target }) => {
+                const edges = Array.from(
+                  document.querySelectorAll('[data-testid="graph-canvas"] .react-flow__edge'),
+                );
+                return edges
+                  .filter((el) => {
+                    const edgeId = el.getAttribute("data-id") ?? el.id ?? "";
+                    return edgeId.includes(source) && edgeId.includes(target);
+                  })
+                  .map((el) => el.querySelector("path.react-flow__edge-path")?.getAttribute("d") ?? "");
+              },
+              { source: srcId, target: dstId },
+            );
+            return paths.length === 2 && new Set(paths.filter(Boolean)).size === 2 ? paths : null;
+          },
+          (value): value is string[] => value !== null,
+          "expected two parallel edges between the same ordered pair with distinct d attributes",
+        );
+
+        assert.equal(parallelPaths.length, 2);
+        assert.notEqual(parallelPaths[0], parallelPaths[1]);
+      } finally {
+        await ctx.close();
+        await tempServer.kill();
+        removeProfile(tempProfile);
+      }
     },
   },
 ];
