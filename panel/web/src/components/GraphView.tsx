@@ -6,6 +6,21 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  Background,
+  BackgroundVariant,
+  ReactFlow,
+  ReactFlowProvider,
+  useNodesState,
+  useReactFlow,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import {
+  toReactFlowElements,
+  type RecordFlowNode,
+} from "./graph/adapter";
+import { layoutGraph } from "./graph/layout";
+import { RecordNode } from "./graph/RecordNode";
+import {
   fetchGraphSnapshot,
   fetchRevisionsForItem,
   fetchTrailForWorkItem,
@@ -50,7 +65,7 @@ const TYPE_SINGULAR_LABELS: Record<RecordType, string> = {
   gap: "Lacuna",
   divergence: "Divergência",
   "pull-request": "Pull request",
-  "harness-adjustment": "Ajuste no harness",
+  "harness-adjustment": "Ajuste de harness",
   guideline: "Diretriz",
   check: "Check",
   native: "Nativo",
@@ -82,8 +97,10 @@ const LEGEND_TYPES: RecordType[] = [
   "work-item",
   "premise",
   "decision",
-  "divergence",
   "gap",
+  "divergence",
+  "pull-request",
+  "harness-adjustment",
   "guideline",
   "check",
   "native",
@@ -712,84 +729,15 @@ export function GraphView({
                 Rastro · {workItemTitle}
               </div>
             )}
-            <svg
-              className="graph-canvas"
-              data-testid="graph-canvas"
-              viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
-              role="img"
-              aria-label="Grafo de registros"
-            >
-              <GraphEdges
-                edges={activeCanvas.edges}
-                positions={activeCanvas.positions}
-              />
-              {activeCanvas.clusters.map((c) => (
-                <text
-                  key={`cluster-${c.type}`}
-                  x={c.labelPos.x}
-                  y={c.labelPos.y}
-                  textAnchor="middle"
-                  className="graph-cluster-label"
-                >
-                  {c.label}
-                </text>
-              ))}
-              {activeCanvas.nodes.map((node) => {
-                const pos = activeCanvas.positions.get(node.id);
-                if (!pos) return null;
-                const hl = highlightedIds.includes(node.id);
-                const isCenter = activeCanvas.centerId === node.id;
-                const box = nodeBox(node.type, isCenter);
-                return (
-                  <g
-                    key={node.id}
-                    transform={`translate(${pos.x}, ${pos.y})`}
-                    className={node.dimmed ? "dimmed" : undefined}
-                  >
-                    <title>{node.title ?? node.id}</title>
-                    <foreignObject
-                      x={-box.w / 2}
-                      y={-box.h / 2}
-                      width={box.w}
-                      height={box.h}
-                    >
-                      <div
-                        xmlns="http://www.w3.org/1999/xhtml"
-                        className="graph-node-fo"
-                      >
-                        <button
-                          type="button"
-                          className={`graph-node-btn ${shapeClass(node.type)} ${
-                            selectedId === node.id ? "selected" : ""
-                          } ${hl ? "highlighted" : ""}`}
-                          style={
-                            {
-                              "--node-color": colorForState(node.colorState),
-                              width: `${box.w}px`,
-                              height: `${box.h}px`,
-                            } as CSSProperties
-                          }
-                          onClick={() => void selectNode(node.id)}
-                          aria-label={node.title ?? node.id}
-                        />
-                      </div>
-                    </foreignObject>
-                    {isCenter && (
-                      <text
-                        x={0}
-                        y={box.h / 2 + 16}
-                        textAnchor="middle"
-                        className="graph-center-label"
-                      >
-                        {workItemTitle.length > 34
-                          ? `${workItemTitle.slice(0, 33)}…`
-                          : workItemTitle}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
+            <DesktopGraphCanvas
+              nodes={activeCanvas.nodes}
+              edges={activeCanvas.edges}
+              selectedId={selectedId}
+              highlightedIds={highlightedIds}
+              centerId={activeCanvas.centerId}
+              centerLabel={vision === "trail" && trail ? workItemTitle : undefined}
+              onSelectNode={(id) => void selectNode(id)}
+            />
             {loading && <div className="graph-loading">Atualizando…</div>}
           </div>
         ) : (
@@ -814,6 +762,7 @@ export function GraphView({
                   key={type}
                   type="button"
                   className="graph-mobile-card"
+                  data-testid={`graph-group-${type}`}
                   onClick={() => {
                     const first = projection?.nodes.find((n) => n.type === type);
                     if (first) void selectNode(first.id);
@@ -986,22 +935,6 @@ function GraphToolsSidebar({
               </span>
             </li>
           ))}
-        </ul>
-
-        <span className="graph-section-label">COR É A SITUAÇÃO</span>
-        <ul className="graph-legend-states">
-          <li className="state-warn">
-            <span className="graph-state-dot warn" aria-hidden="true" />
-            <span>⚠ pede ação (aberta)</span>
-          </li>
-          <li className="state-bad">
-            <span className="graph-state-dot bad" aria-hidden="true" />
-            <span>✘ erro (check falhou)</span>
-          </li>
-          <li className="state-info">
-            <span className="graph-state-dot info" aria-hidden="true" />
-            <span>○ informação</span>
-          </li>
         </ul>
 
         <span className="graph-section-label">LIGAÇÕES</span>
@@ -1312,6 +1245,7 @@ function MobileTrailGroups({
                 key={rec.id}
                 type="button"
                 className="graph-mobile-record"
+                data-testid={`graph-node-${rec.id}`}
                 onClick={() => onSelectRecord(rec.id)}
               >
                 <span
@@ -1347,6 +1281,7 @@ function MobileTrailGroups({
               key={g.type}
               type="button"
               className="graph-mobile-card"
+              data-testid={`graph-group-${g.type}`}
               onClick={() => onOpenGroup(g.type)}
             >
               <span className={shapeClass(g.type)} aria-hidden="true" />
@@ -1431,6 +1366,208 @@ function RevisionPanel({
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+const NODE_TYPES = { record: RecordNode };
+const ZOOM_MIN = 0.7;
+const ZOOM_MAX = 1.6;
+const ZOOM_STEP = 0.15;
+
+function zoomDurationMs(): number {
+  if (typeof window === "undefined" || typeof document === "undefined") return 0;
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue("--motion-zoom")
+    .trim();
+  if (!raw) return 260;
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) ? parsed : 260;
+}
+
+function DesktopGraphCanvas(props: {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  selectedId: string | null;
+  highlightedIds: string[];
+  centerId: string | null;
+  centerLabel?: string;
+  onSelectNode: (id: string) => void;
+}) {
+  const layoutKey = useMemo(() => {
+    const nKey = props.nodes.map((n) => `${n.id}:${n.type}:${n.dimmed ? 1 : 0}`).join(",");
+    const eKey = props.edges
+      .map((e) => `${e.from}->${e.to}:${e.kind}:${e.retired ? 1 : 0}`)
+      .join(",");
+    return `${props.centerId ?? ""}|${nKey}|${eKey}`;
+  }, [props.nodes, props.edges, props.centerId]);
+
+  return (
+    <ReactFlowProvider>
+      <DesktopGraphCanvasInner key={layoutKey} {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function DesktopGraphCanvasInner({
+  nodes: rawNodes,
+  edges: rawEdges,
+  selectedId,
+  highlightedIds,
+  centerId,
+  centerLabel,
+  onSelectNode,
+}: {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  selectedId: string | null;
+  highlightedIds: string[];
+  centerId: string | null;
+  centerLabel?: string;
+  onSelectNode: (id: string) => void;
+}) {
+  const { fitView, getZoom, zoomTo } = useReactFlow();
+  const initial = useMemo(() => {
+    const { nodes: adaptedNodes, edges: adaptedEdges } = toReactFlowElements({
+      nodes: rawNodes,
+      edges: rawEdges,
+      selectedId,
+      highlightedIds,
+      centerId,
+      centerLabel,
+      onSelectNode,
+    });
+    return {
+      nodes: layoutGraph(adaptedNodes, adaptedEdges),
+      edges: adaptedEdges,
+    };
+  }, [rawNodes, rawEdges, selectedId, highlightedIds, centerId, centerLabel, onSelectNode]);
+
+  const [rfNodes, , onNodesChange] = useNodesState<RecordFlowNode>(initial.nodes);
+
+  const rawNodeById = useMemo(
+    () => new Map(rawNodes.map((n) => [n.id, n])),
+    [rawNodes],
+  );
+
+  // Derive display nodes and edges from the latest projection while keeping rfNodes coordinates.
+  const displayNodes = useMemo(() => {
+    const hlSet = new Set(highlightedIds);
+    return rfNodes.map((n) => {
+      const latestRecord = rawNodeById.get(n.id) ?? n.data.record;
+      const isCenter = centerId === n.id;
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          record: latestRecord,
+          selected: selectedId === n.id,
+          highlighted: hlSet.has(n.id),
+          isCenter,
+          centerLabel: isCenter ? centerLabel : undefined,
+          onSelect: onSelectNode,
+        },
+      };
+    });
+  }, [rfNodes, rawNodeById, selectedId, highlightedIds, centerId, centerLabel, onSelectNode]);
+
+  const displayEdges = useMemo(
+    () =>
+      toReactFlowElements({
+        nodes: rawNodes,
+        edges: rawEdges,
+        selectedId: null,
+        highlightedIds: [],
+        centerId,
+        centerLabel,
+        onSelectNode,
+      }).edges,
+    [rawNodes, rawEdges, centerId, centerLabel, onSelectNode],
+  );
+
+  const handleZoomIn = useCallback(() => {
+    const next = Math.min(ZOOM_MAX, Number((getZoom() + ZOOM_STEP).toFixed(2)));
+    void zoomTo(next, { duration: zoomDurationMs() });
+  }, [getZoom, zoomTo]);
+
+  const handleZoomOut = useCallback(() => {
+    const next = Math.max(ZOOM_MIN, Number((getZoom() - ZOOM_STEP).toFixed(2)));
+    void zoomTo(next, { duration: zoomDurationMs() });
+  }, [getZoom, zoomTo]);
+
+  const handleFit = useCallback(() => {
+    void fitView({
+      maxZoom: 1,
+      minZoom: ZOOM_MIN,
+      padding: 0.15,
+      duration: zoomDurationMs(),
+    });
+  }, [fitView]);
+
+  return (
+    <div
+      className="graph-canvas"
+      data-testid="graph-canvas"
+      role="region"
+      aria-label="Grafo de registros"
+    >
+      <ReactFlow
+        nodes={displayNodes}
+        edges={displayEdges}
+        onNodesChange={onNodesChange}
+        nodeTypes={NODE_TYPES}
+        minZoom={ZOOM_MIN}
+        maxZoom={ZOOM_MAX}
+        fitView
+        fitViewOptions={{ maxZoom: 1, minZoom: ZOOM_MIN, padding: 0.15 }}
+        nodesDraggable
+        nodesConnectable={false}
+        elementsSelectable={false}
+        panOnDrag
+        zoomOnScroll
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={22}
+          size={1.5}
+          color="var(--graph-grid)"
+        />
+      </ReactFlow>
+      {rawNodes.length === 0 && (
+        <div className="graph-empty-state" data-testid="graph-empty-state">
+          Nenhum registro visível com os filtros atuais.
+        </div>
+      )}
+      <div className="graph-zoom-controls">
+        <button
+          type="button"
+          className="graph-zoom-btn"
+          data-testid="graph-zoom-in"
+          onClick={handleZoomIn}
+          aria-label="Aumentar zoom"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="graph-zoom-btn"
+          data-testid="graph-zoom-out"
+          onClick={handleZoomOut}
+          aria-label="Diminuir zoom"
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="graph-zoom-btn graph-zoom-fit"
+          data-testid="graph-fit"
+          onClick={handleFit}
+          aria-label="Ajustar visualização"
+        >
+          Fit
+        </button>
+      </div>
     </div>
   );
 }

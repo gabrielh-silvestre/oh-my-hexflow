@@ -1,18 +1,12 @@
 .graph-view {
-  --graph-info: rgb(138, 146, 163);
-  --graph-warn: #c47600;
-  --graph-bad: #c93b31;
+  --graph-info: var(--info);
+  --graph-warn: var(--warn);
+  --graph-bad: var(--bad);
   display: flex;
   flex-direction: column;
   gap: 0;
   min-height: 0;
   flex: 1;
-}
-
-[data-theme="dark"] .graph-view {
-  --graph-info: rgb(138, 146, 163);
-  --graph-warn: #e09822;
-  --graph-bad: #e05a52;
 }
 
 .graph-view-inner {
@@ -138,7 +132,7 @@
 .graph-edge-sample {
   width: 24px;
   height: 0;
-  border-top: 2px solid #7c8495;
+  border-top: 2px solid var(--graph-edge);
   display: inline-block;
   flex-shrink: 0;
 }
@@ -175,6 +169,7 @@
   width: 100%;
   flex: 1;
   min-height: 420px;
+  position: relative;
   display: block;
 }
 
@@ -199,12 +194,12 @@
 }
 
 .graph-edge.solid {
-  stroke: #b5bcc9;
+  stroke: var(--graph-edge);
   stroke-width: 1.5;
 }
 
 .graph-edge.citation {
-  stroke: #8e96a6;
+  stroke: var(--graph-edge);
   stroke-width: 1.5;
   stroke-dasharray: 5 4;
 }
@@ -233,30 +228,36 @@
   width: 14px;
   height: 14px;
   flex-shrink: 0;
-  background: var(--graph-info);
+  background: var(--node-color, var(--graph-info));
 }
 
 .graph-shape-work-item {
+  --node-color: var(--graph-node-work-item);
   clip-path: polygon(25% 6.7%, 75% 6.7%, 100% 50%, 75% 93.3%, 25% 93.3%, 0% 50%);
 }
 
 .graph-shape-premise {
+  --node-color: var(--graph-node-premise);
   clip-path: circle(50% at 50% 50%);
 }
 
 .graph-shape-decision {
+  --node-color: var(--graph-node-decision);
   clip-path: inset(8% round 2px);
 }
 
 .graph-shape-divergence {
+  --node-color: var(--graph-node-divergence);
   clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
 }
 
 .graph-shape-gap {
+  --node-color: var(--graph-node-gap);
   clip-path: polygon(50% 6%, 96% 92%, 4% 92%);
 }
 
 .graph-shape-guideline {
+  --node-color: var(--graph-node-guideline);
   clip-path: polygon(
     30% 0%,
     70% 0%,
@@ -270,24 +271,32 @@
 }
 
 .graph-shape-check {
+  --node-color: var(--graph-node-check);
   clip-path: polygon(50% 2%, 98% 37%, 80% 95%, 20% 95%, 2% 37%);
 }
 
 .graph-shape-native {
+  --node-color: var(--graph-node-native);
   clip-path: polygon(4% 8%, 96% 8%, 50% 94%);
 }
 
 .graph-shape-workflow {
+  --node-color: var(--graph-node-workflow);
   clip-path: none;
   background: transparent;
-  border: 3px solid var(--node-color, var(--graph-info));
+  border: 3px solid var(--node-color);
   border-radius: 50%;
   box-sizing: border-box;
 }
 
-.graph-shape-pull-request,
-.graph-shape-harness-adjustment {
+.graph-shape-pull-request {
+  --node-color: var(--graph-node-pull-request);
   clip-path: inset(12% 0 round 6px);
+}
+
+.graph-shape-harness-adjustment {
+  --node-color: var(--graph-node-harness-adjustment);
+  clip-path: inset(14% 0 round 2px);
 }
 
 .graph-detail {
@@ -401,7 +410,7 @@
 .graph-ask-btn {
   align-self: flex-start;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
   border: 0;
   border-radius: 8px;
   padding: 8px 14px;
@@ -570,4 +579,96 @@
     border-top: 1px solid var(--line);
     max-height: 55vh;
   }
+}
+
+.graph-canvas .react-flow {
+  background: var(--bg);
+}
+
+.graph-canvas .react-flow__node {
+  background: transparent;
+  border: none;
+  padding: 0;
+  width: auto;
+  height: auto;
+}
+
+.graph-rf-node {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.graph-rf-node.dimmed {
+  opacity: 0.38;
+}
+
+.graph-rf-handle {
+  opacity: 0;
+  width: 4px;
+  height: 4px;
+  pointer-events: none;
+}
+
+.graph-rf-center-label {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 6px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  pointer-events: none;
+}
+
+.graph-rf-edge path {
+  stroke: var(--graph-edge);
+}
+
+.graph-rf-edge.retired path {
+  opacity: 0.55;
+}
+
+.graph-empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.graph-zoom-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.graph-zoom-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.graph-zoom-btn:hover {
+  background: var(--bg-hover);
 }
