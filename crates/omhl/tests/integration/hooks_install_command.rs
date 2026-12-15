@@ -68,6 +68,16 @@ fn expected_script(command: &str) -> String {
     )
 }
 
+fn expected_pre_merge_commit_script(command: &str) -> String {
+    let binary = test_binary();
+    let hint =
+        "omhl: pre-merge-commit does not auto-fix; conclude the merge with an ordinary commit";
+
+    format!(
+        "#!/bin/sh\n[ -x \"{binary}\" ] || {{ printf '%s\n' \"omhl: binary not found at {binary}; run omhl hooks install again\" >&2; exit 1; }}; \"{binary}\" {command}; status=$?; if [ \"$status\" -ne 0 ]; then printf '%s\\n' \"{hint}\" >&2; fi; exit \"$status\"\n"
+    )
+}
+
 #[test]
 fn it_should_install_five_executable_scripts_in_xdg_hooks_dir_and_set_local_hooks_path() {
     let project = Project::with_git("acme");
@@ -131,12 +141,12 @@ fn it_should_write_the_expected_shell_commands_in_all_five_installed_scripts() {
     assert_eq!(stderr, "");
     assert_eq!(
         fs::read_to_string(hooks_dir.join("pre-commit")).expect("pre-commit is readable"),
-        expected_script("check run --event before-commit")
+        expected_script("check run --event before-commit --pre-commit")
     );
     assert_eq!(
         fs::read_to_string(hooks_dir.join("pre-merge-commit"))
             .expect("pre-merge-commit is readable"),
-        expected_script("check run --event before-commit")
+        expected_pre_merge_commit_script("check run --event before-commit")
     );
     assert_eq!(
         fs::read_to_string(hooks_dir.join("pre-push")).expect("pre-push is readable"),
@@ -192,7 +202,7 @@ fn it_should_rewrite_an_existing_script_to_the_current_content() {
     assert_eq!(stderr, "");
     assert_eq!(
         fs::read_to_string(hooks_dir.join("pre-commit")).expect("pre-commit is readable"),
-        expected_script("check run --event before-commit")
+        expected_script("check run --event before-commit --pre-commit")
     );
 }
 

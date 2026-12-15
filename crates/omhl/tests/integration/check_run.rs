@@ -346,6 +346,7 @@ fn received(specs: &Receiver<RunSpec>) -> Vec<Vec<String>> {
 fn on_event(event: &str) -> Action {
     Action::CheckRun {
         target: CheckTarget::Event(event.to_owned()),
+        pre_commit: false,
         pre_push: None,
     }
 }
@@ -353,6 +354,7 @@ fn on_event(event: &str) -> Action {
 fn on_check(id: &str) -> Action {
     Action::CheckRun {
         target: CheckTarget::Check(id.to_owned()),
+        pre_commit: false,
         pre_push: None,
     }
 }
@@ -360,6 +362,7 @@ fn on_check(id: &str) -> Action {
 fn on_push(stdin: &str) -> Action {
     Action::CheckRun {
         target: CheckTarget::Event("before-push".to_owned()),
+        pre_commit: false,
         pre_push: Some(stdin.to_owned()),
     }
 }

@@ -9,12 +9,14 @@ use crate::ports::hooks::GitHooks;
 use crate::ports::workflow::read_workflow;
 
 const SCRIPTS: [(&str, &str); 5] = [
-    ("pre-commit", "check run --event before-commit"),
+    ("pre-commit", "check run --event before-commit --pre-commit"),
     ("pre-merge-commit", "check run --event before-commit"),
     ("pre-push", "check run --event before-push --pre-push"),
     ("post-commit", "hooks post-commit >/dev/null"),
     ("post-merge", "hooks post-merge \"$1\" >/dev/null"),
 ];
+const PRE_MERGE_REFUSAL_HINT: &str =
+    "omhl: pre-merge-commit does not auto-fix; conclude the merge with an ordinary commit";
 const UNWRITABLE_HINT: &str =
     "the hooks folder of the user cannot be written; check XDG_DATA_HOME and permissions";
 const UNSTABLE_BINARY_HINT: &str = "install an omhl binary outside any worktree (cargo install or ~/.local/bin) and run omhl hooks install again; every clone shares these hooks";
@@ -70,7 +72,7 @@ impl Engine<'_> {
             .iter()
             .filter(|(name, command)| {
                 std::fs::read_to_string(hooks_dir.join(name)).ok()
-                    != Some(script(&binary_text, command))
+                    != Some(script(&binary_text, name, command))
             })
             .map(|(name, _)| (*name).to_owned())
             .collect();
@@ -126,7 +128,7 @@ fn install(git: &GitHooks, hooks_dir: Option<&Path>, force: bool) -> Result<Valu
     let worktrees = git.linked_worktree_roots().map_err(probe_failed)?;
     // shortcut: caminho que não é UTF-8 vira texto com perda e o hook diz "binary not found"; trocar por bytes se aparecer.
     let binary_text = binary.to_string_lossy();
-    let scripts = SCRIPTS.map(|(name, command)| (name, script(&binary_text, command)));
+    let scripts = SCRIPTS.map(|(name, command)| (name, script(&binary_text, name, command)));
     git.write_scripts(hooks_dir, &scripts)
         .map_err(|_| unwritable())?;
     git.set_local_hooks_path(hooks_dir).map_err(probe_failed)?;
@@ -167,12 +169,19 @@ fn refuse_conflict(
     }
 }
 
-fn script(binary: &str, command: &str) -> String {
+fn script(binary: &str, name: &str, command: &str) -> String {
     let p = double_quoted(binary);
+    let prefix = format!(
+        "#!/bin/sh\n[ -x \"{p}\" ] || {{ printf '%s\n' \"omhl: binary not found at {p}; run omhl hooks install again\" >&2; exit 1; }}; "
+    );
+    if name == "pre-merge-commit" {
+        // Keep `omhl` in the foreground so PR_SET_PDEATHSIG and signal termination still apply without `exec`.
+        return format!(
+            "{prefix}\"{p}\" {command}; status=$?; if [ \"$status\" -ne 0 ]; then printf '%s\\n' \"{PRE_MERGE_REFUSAL_HINT}\" >&2; fi; exit \"$status\"\n"
+        );
+    }
 
-    format!(
-        "#!/bin/sh\n[ -x \"{p}\" ] || {{ printf '%s\n' \"omhl: binary not found at {p}; run omhl hooks install again\" >&2; exit 1; }}; exec \"{p}\" {command}\n"
-    )
+    format!("{prefix}exec \"{p}\" {command}\n")
 }
 
 /// Escapa o que as aspas duplas do `sh` interpretam (POSIX): `\`, `"`, `$` e crase.

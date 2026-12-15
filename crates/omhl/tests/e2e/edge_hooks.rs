@@ -923,6 +923,27 @@ fn it_should_say_git_hooks_outdated_when_a_script_has_other_content() {
 }
 
 #[test]
+fn it_should_say_git_hooks_outdated_for_a_pre_commit_script_installed_without_the_fix_flag() {
+    let edge = Edge::new();
+    edge.workflow(GIT_HOOKS_ON);
+    edge.install_hooks();
+    let path = edge.hooks_dir().join("pre-commit");
+    let current = fs::read_to_string(&path).expect("the script is readable");
+    let previous = current.replace(" --pre-commit\n", "\n");
+    assert_ne!(previous, current, "pre-commit: {current}");
+    write_executable(&path, &previous);
+
+    let output = edge.session_start();
+
+    assert_hooks_warning(&output, "git-hooks-outdated");
+    assert!(
+        system_message(&output).contains("pre-commit"),
+        "systemMessage: {}",
+        system_message(&output)
+    );
+}
+
+#[test]
 fn it_should_say_git_hooks_outdated_when_the_scripts_call_another_binary() {
     let edge = Edge::new();
     edge.workflow(GIT_HOOKS_ON);

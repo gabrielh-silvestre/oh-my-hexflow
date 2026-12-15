@@ -227,6 +227,9 @@ pub struct CheckRunArgs {
     pub event: Option<String>,
     #[arg(long)]
     pub check: Option<String>,
+    /// Allow installed pre-commit hook auto-fix on before-commit checks.
+    #[arg(long, requires = "event")]
+    pub pre_commit: bool,
     #[arg(long, requires = "event")]
     pub pre_push: bool,
 }
@@ -339,7 +342,7 @@ pub fn run(
         Err(usage) => return report_usage(&usage, out, err),
     };
     let key = command_key(&cli.command);
-    if let Some(usage) = pre_push_misuse(&cli)
+    if let Some(usage) = hook_flag_misuse(&cli)
         .or_else(|| byproduct_misuse(&cli))
         .or_else(|| format_misuse(&cli, key))
     {
@@ -497,7 +500,7 @@ fn report_usage(
 }
 
 /// O clap não exprime "só com este valor de `--event`"; o erro sai pelo mesmo caminho do de uso.
-fn pre_push_misuse(cli: &Cli) -> Option<clap::Error> {
+fn hook_flag_misuse(cli: &Cli) -> Option<clap::Error> {
     let Command::Action(ActionCommand::Check {
         command: CheckCommand::Run(args),
     }) = &cli.command
@@ -505,12 +508,20 @@ fn pre_push_misuse(cli: &Cli) -> Option<clap::Error> {
         return None;
     };
 
-    (args.pre_push && args.event.as_deref() != Some("before-push")).then(|| {
-        Cli::command().error(
+    if args.pre_commit && args.event.as_deref() != Some("before-commit") {
+        return Some(Cli::command().error(
+            ErrorKind::ArgumentConflict,
+            "--pre-commit is only valid with --event before-commit",
+        ));
+    }
+    if args.pre_push && args.event.as_deref() != Some("before-push") {
+        return Some(Cli::command().error(
             ErrorKind::ArgumentConflict,
             "--pre-push is only valid with --event before-push",
-        )
-    })
+        ));
+    }
+
+    None
 }
 
 const BYPRODUCT_NEEDS_TARGET: &str =
@@ -1098,7 +1109,11 @@ fn check_run(args: CheckRunArgs, stdin: &mut impl Read) -> Result<Action, AppErr
         false => None,
     };
 
-    Ok(Action::CheckRun { target, pre_push })
+    Ok(Action::CheckRun {
+        target,
+        pre_commit: args.pre_commit,
+        pre_push,
+    })
 }
 
 /// Lê um byte além do limite: a entrada grande demais é recusada sem ler o resto.

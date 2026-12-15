@@ -130,8 +130,10 @@ impl Engine<'_> {
     pub(super) fn check_run(
         &mut self,
         target: &CheckTarget,
+        pre_commit: bool,
         pre_push: Option<&str>,
     ) -> Result<Value, AppError> {
+        let _ = pre_commit;
         let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
         let runner = self.exec.ok_or_else(AppError::runner_unavailable)?.runner;
         self.prune_quietly();

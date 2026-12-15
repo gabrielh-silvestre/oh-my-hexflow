@@ -56,6 +56,7 @@ pub enum Action {
     Project,
     CheckRun {
         target: CheckTarget,
+        pre_commit: bool,
         pre_push: Option<String>,
     },
     CheckRetire {

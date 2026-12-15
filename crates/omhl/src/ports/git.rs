@@ -242,6 +242,30 @@ impl GitProbe {
         self.line(&["rev-parse", "--show-prefix"])
     }
 
+    pub fn normal_index(&self) -> Result<PathBuf, ProbeError> {
+        self.line(&["rev-parse", "--path-format=absolute", "--git-path", "index"])
+            .map(PathBuf::from)
+    }
+
+    pub fn allows_index_correction(&self) -> Result<bool, ProbeError> {
+        let normal = self.normal_index()?;
+        let Some(effective) = &self.index_file else {
+            return Ok(true);
+        };
+        let Some(normal) = normalized_index_path(&normal) else {
+            return Ok(false);
+        };
+        let Some(effective) = normalized_index_path(effective) else {
+            return Ok(false);
+        };
+        Ok(effective == normal || effective == normal.with_file_name("index.lock"))
+    }
+
+    pub fn stage_tracked(&self) -> Result<(), ProbeError> {
+        self.run_ok(self.tree_git(&["add", "-u"]))?;
+        Ok(())
+    }
+
     fn line(&self, args: &[&str]) -> Result<String, ProbeError> {
         text_line(self.run_ok(self.git(args))?)
     }
@@ -716,6 +740,13 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Result<ExitStatus, ProbeE
             Err(io_error) => return Err(error(io_error.to_string())),
         }
     }
+}
+
+fn normalized_index_path(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    let name = path.file_name()?;
+    let canonical_parent = fs::canonicalize(parent).ok()?;
+    Some(canonical_parent.join(name))
 }
 
 fn parse_status(stdout: &[u8]) -> Result<ProbeOutcome, ProbeError> {

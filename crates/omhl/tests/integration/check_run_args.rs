@@ -103,6 +103,65 @@ fn it_should_exit_two_with_usage_error_when_pre_push_is_given_without_event() {
 }
 
 #[test]
+fn it_should_exit_two_with_usage_error_when_pre_commit_is_given_without_event() {
+    let project = Project::with_git("acme");
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["check", "run", "--pre-commit", "--check", "checks.lint"],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("--event"), "stderr: {stderr}");
+}
+
+#[test]
+fn it_should_exit_two_with_usage_error_when_pre_commit_is_given_with_another_event() {
+    let project = Project::with_git("acme");
+
+    let usages: Vec<(ExitCode, bool, bool)> = ["before-push", "before-merge"]
+        .into_iter()
+        .map(|event| {
+            let (code, stdout, stderr) = run_cli_at(
+                project.dir(),
+                project.xdg(),
+                false,
+                &["check", "run", "--event", event, "--pre-commit"],
+                "",
+            );
+
+            (
+                code,
+                stdout.is_empty(),
+                stderr.contains("--pre-commit is only valid with --event before-commit"),
+            )
+        })
+        .collect();
+
+    assert_eq!(usages, [(ExitCode::from(2), true, true); 2]);
+}
+
+#[test]
+fn it_should_take_pre_commit_with_the_before_commit_event_as_a_valid_usage() {
+    let project = Project::with_git("acme");
+
+    let (code, _, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["check", "run", "--event", "before-commit", "--pre-commit"],
+        "",
+    );
+
+    assert_ne!(code, ExitCode::from(2), "stderr: {stderr}");
+    assert!(!stderr.contains("--pre-commit"), "stderr: {stderr}");
+}
+
+#[test]
 fn it_should_exit_two_with_usage_error_when_event_is_outside_the_three_runnable_events() {
     let project = Project::with_git("acme");
 

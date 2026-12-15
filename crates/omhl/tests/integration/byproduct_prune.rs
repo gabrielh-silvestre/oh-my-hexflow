@@ -181,6 +181,7 @@ fn no_runs() -> FakeRunner {
 fn run_before_push(app: &mut App<'_>) -> Result<Value, AppError> {
     let action = Action::CheckRun {
         target: CheckTarget::Event("before-push".to_owned()),
+        pre_commit: false,
         pre_push: None,
     };
 
@@ -319,6 +320,7 @@ fn it_should_prune_on_a_pre_push_run_that_has_nothing_to_attest() {
     let mut app = fx.app(&probe, &runner);
     let action = Action::CheckRun {
         target: CheckTarget::Event("before-push".to_owned()),
+        pre_commit: false,
         pre_push: Some(String::new()),
     };
 
@@ -351,6 +353,7 @@ fn it_should_prune_on_a_develop_run() {
     let mut app = fx.app(&probe, &runner).with_native_resolver(&native);
     let action = Action::CheckRun {
         target: CheckTarget::Event("before-commit".to_owned()),
+        pre_commit: false,
         pre_push: None,
     };
 
