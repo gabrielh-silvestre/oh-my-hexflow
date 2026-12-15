@@ -5,8 +5,13 @@ export default {
   referenceFiles: ['design/tokens.css'],
   rules: {
     'no-unknown-custom-properties': true,
+    'color-no-hex': true,
+    'color-named': 'never',
+    'function-disallowed-list': ['/^(rgb|hsl|hwb|lab|lch|oklab|oklch|color)a?$/'],
     'declaration-property-value-disallowed-list': {
       '/.*/': ['/var\\([^)]*,/'],
+      font: ['/["\']/', '/(^|\\s)[\\d.]+(px|rem|em|%)/'],
+      '/^(transition|animation)/': ['/cubic-bezier\\(/', '/(^|[\\s,])ease/'],
     },
     'scale-unlimited/declaration-strict-value': [
       [
@@ -17,6 +22,7 @@ export default {
         'outline-color',
         'fill',
         'stroke',
+        'font-family',
         'font-size',
         'border-radius',
         'scrollbar-color',
@@ -36,6 +42,8 @@ export default {
       files: ['design/tokens.css'],
       rules: {
         'scale-unlimited/declaration-strict-value': null,
+        'color-no-hex': null,
+        'function-disallowed-list': null,
       },
     },
     {

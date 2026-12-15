@@ -1,30 +1,8 @@
-import { builtinModules } from 'node:module';
 import eslint from '@eslint/js';
 import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
 import angular from 'angular-eslint';
 import tseslint from 'typescript-eslint';
-
-const layerPattern = (layer) =>
-  `^(?:\\.\\.?\\/)+${layer}(?:\\/|$)|^#${layer}(?:\\/|$)|(?:^|\\/)src\\/${layer}(?:\\/|$)`;
-
-const denyLayer = (layer, message, allowTypeImports = false) => ({
-  regex: layerPattern(layer),
-  allowTypeImports,
-  message,
-});
-
-const nodeBuiltinPaths = (message) =>
-  builtinModules.map((name) => ({
-    name,
-    allowTypeImports: false,
-    message,
-  }));
-
-const nodePrefixPattern = (message) => ({
-  regex: '^node:',
-  allowTypeImports: false,
-  message,
-});
+import layers from './eslint-layers.mjs';
 
 const typeImportRule = [
   'error',
@@ -55,27 +33,17 @@ export default tseslint.config(
     },
     plugins: {
       'eslint-comments': eslintComments,
+      layers,
     },
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
+      'layers/boundary': 'error',
       'eslint-comments/require-description': 'error',
       'eslint-comments/no-unused-disable': 'error',
       'eslint-comments/no-unlimited-disable': 'error',
       'eslint-comments/no-use': [
         'error',
         { allow: ['eslint-disable-line', 'eslint-disable-next-line'] },
-      ],
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              regex:
-                '^\\.{1,2}\\/(?:.*\\/(?:\\.(?:\\/|$)|[^./][^/]*\\/\\.\\.(?:\\/|$))|[^./][^/]*\\/\\.\\.(?:\\/|$))',
-              message: 'Relative import paths must not contain redundant `.` or `..` segments.',
-            },
-          ],
-        },
       ],
       '@angular-eslint/directive-selector': [
         'error',
@@ -181,78 +149,13 @@ export default tseslint.config(
             'Contract layer may only contain types (interface, type alias, type imports, and type exports).',
         },
       ],
-      '@typescript-eslint/no-restricted-imports': [
-        'error',
-        {
-          paths: nodeBuiltinPaths('Contract layer must not import Node modules.'),
-          patterns: [
-            denyLayer('reader', 'Contract layer must not import the reader layer.'),
-            denyLayer('browser', 'Contract layer must not import the browser layer.'),
-            denyLayer('server', 'Contract layer must not import the server layer.'),
-            nodePrefixPattern('Contract layer must not import Node modules.'),
-          ],
-        },
-      ],
     },
   },
   {
-    files: ['src/browser/**/*.ts'],
+    files: ['src/browser/**/*.ts', 'src/reader/**/*.ts'],
+    ignores: ['**/*.test.ts'],
     rules: {
       '@typescript-eslint/consistent-type-imports': typeImportRule,
-      '@typescript-eslint/no-restricted-imports': [
-        'error',
-        {
-          paths: nodeBuiltinPaths('Browser layer must not import Node modules.'),
-          patterns: [
-            denyLayer('reader', 'Browser layer must not import the reader layer.'),
-            denyLayer('server', 'Browser layer must not import the server layer.'),
-            denyLayer('contract', 'Browser may only import contract symbols as types.', true),
-            nodePrefixPattern('Browser layer must not import Node modules.'),
-          ],
-        },
-      ],
-    },
-  },
-  {
-    files: ['src/reader/**/*.ts'],
-    ignores: ['src/reader/**/*.test.ts'],
-    rules: {
-      '@typescript-eslint/consistent-type-imports': typeImportRule,
-      '@typescript-eslint/no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            denyLayer('browser', 'Reader layer must not import the browser layer.'),
-            denyLayer('server', 'Reader layer must not import the server layer.'),
-            denyLayer('contract', 'Reader may only import contract symbols as types.', true),
-          ],
-        },
-      ],
-    },
-  },
-  {
-    files: ['src/reader/**/*.test.ts'],
-    rules: {
-      '@typescript-eslint/no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            denyLayer('browser', 'Reader tests must not import the browser layer.'),
-            denyLayer('server', 'Reader tests must not import the server layer.'),
-          ],
-        },
-      ],
-    },
-  },
-  {
-    files: ['src/server/**/*.ts'],
-    rules: {
-      '@typescript-eslint/no-restricted-imports': [
-        'error',
-        {
-          patterns: [denyLayer('browser', 'Server must not import the browser layer.')],
-        },
-      ],
     },
   },
 );
