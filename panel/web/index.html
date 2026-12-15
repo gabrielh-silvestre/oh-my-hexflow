@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OMHL Panel</title>
+    <script>
+      (() => {
+        let theme = "dark";
+        try {
+          const stored = window.localStorage.getItem("omhl.panel.theme");
+          if (stored === "dark" || stored === "light") theme = stored;
+        } catch {}
+        document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

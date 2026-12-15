@@ -1,0 +1,65 @@
+[
+  {
+    "scenario": "project-view-origins",
+    "actionsCalled": ["list_items"],
+    "expected": "workflow.toml (type workflow) and checks.ci-green-before-merge (type native) have origin file-only and alignment file-only; checks.aligned-check has origin file and alignment aligned; checks.db-only-check has origin db-only and alignment db-only; checks.deleted-orphan has origin db-only and alignment deleted-in-file.",
+    "observed": "workflow.toml (type=workflow, origin=file-only, alignment=file-only); checks.ci-green-before-merge (type=native, origin=file-only, alignment=file-only); checks.aligned-check (origin=file, alignment=aligned); checks.db-only-check (origin=db-only, alignment=db-only); checks.deleted-orphan (origin=db-only, alignment=deleted-in-file).",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "not-loaded-side-by-side",
+    "actionsCalled": ["open_item"],
+    "expected": "alignment is not-loaded, fileValue.data.timeout_secs is 120 and dbValue.data.timeout_secs is 60.",
+    "observed": "checks.dirty-timeout returned alignment=not-loaded, fileValue.data.timeout_secs=120, dbValue.data.timeout_secs=60.",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "after-removal-is-not-deleted",
+    "actionsCalled": ["open_item", "open_item"],
+    "expected": "checks.after-remove has alignment not-loaded, fileValue.after [] and dbValue.after [\"checks.aligned-check\"]; checks.deleted-orphan has alignment deleted-in-file, fileValue null and a non-null dbValue.",
+    "observed": "checks.after-remove: alignment=not-loaded, fileValue.after=[], dbValue.after=[\"checks.aligned-check\"]; checks.deleted-orphan: alignment=deleted-in-file, fileValue=null, dbValue={\"data\":{\"blocking\":false,\"expect\":[{\"exit\":0,\"outcome\":\"passed\"}],\"how\":\"Orphan check\",\"run\":[\"sh\",\"-c\",\"exit 0\"],\"timeout_secs\":30,\"when\":{\"event\":\"before-commit\",\"vocabulary\":\"closed\"}},\"after\":[]}.",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "misaligned-list",
+    "actionsCalled": ["list_misaligned"],
+    "expected": "The items are exactly checks.dirty-timeout, checks.after-only, checks.after-remove and checks.deleted-orphan; workflow.toml, checks.ci-green-before-merge and every aligned item are absent.",
+    "observed": "Returned 4 items with ids: checks.after-only, checks.after-remove, checks.deleted-orphan, checks.dirty-timeout (counts.total=4, counts.aligned=0, counts.misaligned=4); workflow.toml, checks.ci-green-before-merge and aligned items were absent.",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "retired-guideline-timeline",
+    "actionsCalled": ["open_timeline"],
+    "expected": "retired is true, retirementMode is force-retired, supersededBy is [\"guidelines.business-rule\"], and the last entry has kind retirement with a diff on path force whose after value is retired.",
+    "observed": "guidelines.retired-rule returned retired=true, retirementMode=force-retired, supersededBy=[\"guidelines.business-rule\"]; last entry (seq=20) has kind=retirement with diff=[{\"path\":\"force\",\"op\":\"replace\",\"before\":\"in-force\",\"after\":\"retired\"}].",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "invalid-toml-provenance",
+    "actionsCalled": ["list_items"],
+    "expected": "checks.broken has type check, origin file and alignment invalid-file; checks.aligned-check and guidelines.arch-rule have alignment provenance-unavailable with refusalCode extensions-invalid; workflow.toml and checks.ci-green-before-merge have alignment file-only.",
+    "observed": "checks.broken: type=check, origin=file, alignment=invalid-file; checks.aligned-check: alignment=provenance-unavailable, refusalCode=extensions-invalid; guidelines.arch-rule: alignment=provenance-unavailable, refusalCode=extensions-invalid; workflow.toml: alignment=file-only; checks.ci-green-before-merge: alignment=file-only.",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "loosening-refused-provenance",
+    "actionsCalled": ["list_items"],
+    "expected": "Every check and guideline has alignment provenance-unavailable with refusalCode check-loosening-refused; no item has alignment aligned, not-loaded or deleted-in-file.",
+    "observed": "All 9 check items and 3 guideline items had alignment=provenance-unavailable and provenanceUnavailable.refusalCode=check-loosening-refused; the other 2 items (workflow.toml, checks.ci-green-before-merge) had alignment=file-only; no item had alignment aligned, not-loaded or deleted-in-file.",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "external-mcp-filter",
+    "actionsCalled": ["initialize", "filter_items"],
+    "expected": "protocolVersion is 2025-11-25; the state_changed state has lastActor mcp and filter.guidelineKind business; the returned items are guidelines of kind business only, including guidelines.business-rule.",
+    "observed": "initialize returned protocolVersion=2025-11-25; SSE event state_changed carried state.lastActor=mcp and state.filter.guidelineKind=business (version=8); filter_items returned 2 items: guidelines.business-rule and guidelines.retired-rule (both type=guideline, data.kind=business).",
+    "verdict": "PASS"
+  },
+  {
+    "scenario": "highlight-shared-state",
+    "actionsCalled": ["highlight_items", "open_item"],
+    "expected": "The state has highlightedIds [\"checks.dirty-timeout\"] and highlightReason \"Check bloqueante\"; open_item answers with the item checks.dirty-timeout and a stateVersion one above the stateVersion returned by highlight_items.",
+    "observed": "highlight_items returned highlightedIds=[\"checks.dirty-timeout\"] and stateVersion=9; open_item returned item.id=checks.dirty-timeout and stateVersion=10 (one above 9); GET /api/state returned state.version=10, state.highlightedIds=[\"checks.dirty-timeout\"], state.highlightReason=\"Check bloqueante\".",
+    "verdict": "PASS"
+  }
+]

@@ -1,0 +1,65 @@
+[
+  {
+    "id": "project-view-origins",
+    "title": "Project view shows the origin of every kind of item",
+    "profile": "primary",
+    "prompt": "Call list_items over POST /api/actions/list_items with an empty params object. Report the origin and alignment of workflow.toml, checks.ci-green-before-merge, checks.aligned-check, checks.db-only-check and checks.deleted-orphan.",
+    "expected": "workflow.toml (type workflow) and checks.ci-green-before-merge (type native) have origin file-only and alignment file-only; checks.aligned-check has origin file and alignment aligned; checks.db-only-check has origin db-only and alignment db-only; checks.deleted-orphan has origin db-only and alignment deleted-in-file."
+  },
+  {
+    "id": "not-loaded-side-by-side",
+    "title": "An edited check shows the file value next to the database value",
+    "profile": "primary",
+    "prompt": "Call open_item over POST /api/actions/open_item with params {\"id\":\"checks.dirty-timeout\"}. Report the alignment, fileValue.data.timeout_secs and dbValue.data.timeout_secs of the returned item.",
+    "expected": "alignment is not-loaded, fileValue.data.timeout_secs is 120 and dbValue.data.timeout_secs is 60."
+  },
+  {
+    "id": "after-removal-is-not-deleted",
+    "title": "A check that only lost its after target is not reported as deleted",
+    "profile": "primary",
+    "prompt": "Call open_item over POST /api/actions/open_item for checks.after-remove and for checks.deleted-orphan. Report the alignment, fileValue and dbValue.after of both items.",
+    "expected": "checks.after-remove has alignment not-loaded, fileValue.after [] and dbValue.after [\"checks.aligned-check\"]; checks.deleted-orphan has alignment deleted-in-file, fileValue null and a non-null dbValue."
+  },
+  {
+    "id": "misaligned-list",
+    "title": "The misaligned view lists only the misaligned items",
+    "profile": "primary",
+    "prompt": "Call list_misaligned over POST /api/actions/list_misaligned. Report every item id in the response.",
+    "expected": "The items are exactly checks.dirty-timeout, checks.after-only, checks.after-remove and checks.deleted-orphan; workflow.toml, checks.ci-green-before-merge and every aligned item are absent."
+  },
+  {
+    "id": "retired-guideline-timeline",
+    "title": "The timeline of a retired guideline names its replacement",
+    "profile": "primary",
+    "prompt": "Call open_timeline over POST /api/actions/open_timeline with params {\"id\":\"guidelines.retired-rule\"}. Report retired, retirementMode, supersededBy and the diff of the last entry.",
+    "expected": "retired is true, retirementMode is force-retired, supersededBy is [\"guidelines.business-rule\"], and the last entry has kind retirement with a diff on path force whose after value is retired."
+  },
+  {
+    "id": "invalid-toml-provenance",
+    "title": "Invalid TOML marks the file and hides the provenance of the other extensions",
+    "profile": "invalid-toml",
+    "prompt": "Call list_items over POST /api/actions/list_items. For checks.broken report type, origin and alignment; for checks.aligned-check and guidelines.arch-rule report alignment and provenanceUnavailable.refusalCode; report workflow.toml and checks.ci-green-before-merge alignment.",
+    "expected": "checks.broken has type check, origin file and alignment invalid-file; checks.aligned-check and guidelines.arch-rule have alignment provenance-unavailable with refusalCode extensions-invalid; workflow.toml and checks.ci-green-before-merge have alignment file-only."
+  },
+  {
+    "id": "loosening-refused-provenance",
+    "title": "A refused loosening hides the provenance of the extensions",
+    "profile": "loosening",
+    "prompt": "Call list_items over POST /api/actions/list_items. For every item of type check or guideline report id, alignment and provenanceUnavailable.refusalCode.",
+    "expected": "Every check and guideline has alignment provenance-unavailable with refusalCode check-loosening-refused; no item has alignment aligned, not-loaded or deleted-in-file."
+  },
+  {
+    "id": "external-mcp-filter",
+    "title": "An external MCP client changes the filter of the shared state",
+    "profile": "primary",
+    "prompt": "Open GET /api/events. Over POST /mcp (Accept application/json and text/event-stream, MCP-Protocol-Version 2025-11-25) run initialize, then tools/call filter_items with arguments {\"reset\":true,\"guidelineKind\":\"business\"}. Report the protocolVersion of initialize, the filter of the state carried by the SSE state_changed event, and the item ids returned by the tool call.",
+    "expected": "protocolVersion is 2025-11-25; the state_changed state has lastActor mcp and filter.guidelineKind business; the returned items are guidelines of kind business only, including guidelines.business-rule."
+  },
+  {
+    "id": "highlight-shared-state",
+    "title": "A highlight is visible to the other entry points",
+    "profile": "primary",
+    "prompt": "Over POST /mcp call highlight_items with arguments {\"ids\":[\"checks.dirty-timeout\"],\"reason\":\"Check bloqueante\"}. Then call open_item over POST /api/actions/open_item with params {\"id\":\"checks.dirty-timeout\"} and GET /api/state. Report the stateVersion returned by highlight_items, highlightedIds, highlightReason and stateVersion of the state, and the stateVersion returned by open_item.",
+    "expected": "The state has highlightedIds [\"checks.dirty-timeout\"] and highlightReason \"Check bloqueante\"; open_item answers with the item checks.dirty-timeout and a stateVersion one above the stateVersion returned by highlight_items."
+  }
+]
