@@ -1,0 +1,3 @@
+# The design prototype embeds the owner's questions and answers from the database
+.impeccable/*
+!.impeccable/config.json
