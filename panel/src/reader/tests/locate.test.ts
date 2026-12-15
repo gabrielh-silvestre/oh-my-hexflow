@@ -128,6 +128,21 @@ describe('resolveLaunchInputs', () => {
     expect(error.message).toContain(invalid);
   });
 
+  it.each(['version = 1.0', 'version = 1e0'])(
+    'should refuse a marker whose version is a float written as %s',
+    (version) => {
+      const project = tempProject();
+      writeMarker(project.root, `${version}\ntenant = "alpha"\n`);
+      project.openDatabase();
+
+      const error = readerErrorOf(() =>
+        resolveLaunchInputs([], project.root, { HOME: project.home }),
+      );
+
+      expect(error.code).toBe('invalid-marker');
+    },
+  );
+
   it('should fail naming the database file when it is absent', () => {
     const project = tempProject();
     writeMarker(project.root);

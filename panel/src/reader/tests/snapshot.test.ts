@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import type { Snapshot } from '../../contract/snapshot.ts';
 import {
   check,
@@ -56,6 +57,29 @@ describe('readSnapshot on a live database', () => {
 
     expect(fileText(project.dbPath)).toBe(dbBefore);
     expect(fileText(walPath)).toBe(walBefore);
+  });
+
+  it('should refuse to write through the connection that readSnapshot opens', () => {
+    const project = tempProject();
+    project.openDatabase().add([check('alpha', 'checks.base', checkData('base'))]);
+    const opened: DatabaseSync[] = [];
+    // The reader closes its connection before returning, so it is kept open to be probed.
+    const close = vi.spyOn(DatabaseSync.prototype, 'close');
+    close.mockImplementation(function (this: DatabaseSync) {
+      opened.push(this);
+    });
+    onTestFinished(() => {
+      opened[0]?.close();
+      close.mockRestore();
+    });
+
+    readSnapshot(tenantConfig(project.dbPath));
+    const write = (): void => {
+      // The schema blocks DELETE and UPDATE by trigger, so this write reaches the file itself.
+      opened[0]?.exec('PRAGMA user_version = 2');
+    };
+
+    expect(write).toThrow('attempt to write a readonly database');
   });
 
   it('should read a record committed only to the WAL', () => {

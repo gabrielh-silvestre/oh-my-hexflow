@@ -6,6 +6,7 @@ import {
   expectSnapshotEqual,
   guideline,
   instantBeforeCall,
+  retiredRelationsOf,
   type ExpectedSnapshot,
   type JsonObject,
   type Json,
@@ -187,6 +188,44 @@ describe('readSnapshot projection', () => {
     expect(snapshot.guidelines.map((item) => item.name)).toStrictEqual(guidelineNames);
   });
 
+  it('should omit an after relation whose latest record is a retirement', () => {
+    const project = createTempProject();
+    onTestFinished(() => {
+      project.remove();
+    });
+    const kept = dependsOn('alpha', 'checks.aaa', 'checks.root');
+    const retired = dependsOn('alpha', 'checks.bbb', 'checks.root');
+    project
+      .openDatabase()
+      .add([
+        check('alpha', 'checks.root', checkData('root', 'before-commit')),
+        check('alpha', 'checks.aaa', checkData('aaa', 'before-commit')),
+        check('alpha', 'checks.bbb', checkData('bbb', 'before-commit')),
+        kept,
+        retired,
+        { ...retired, retired: true },
+      ]);
+    expect(retiredRelationsOf(project.dbPath)).toStrictEqual(['after|checks.bbb|checks.root']);
+    const before = instantBeforeCall();
+
+    const snapshot = readSnapshot({ tenant: 'alpha', dbPath: project.dbPath });
+
+    expectSnapshotEqual(
+      snapshot,
+      {
+        tenant: 'alpha',
+        guidelines: [],
+        checks: [
+          checkItem('root', 'before-commit'),
+          checkItem('aaa', 'before-commit', [{ name: 'checks.root', inPanel: true }]),
+          checkItem('bbb', 'before-commit'),
+        ],
+      },
+      before,
+      new Date().toISOString(),
+    );
+  });
+
   it('should list only the checks persisted in the tenant, without native checks', () => {
     const snapshot = readAlpha();
 
@@ -218,5 +257,43 @@ describe('readSnapshot check ordering', () => {
     const snapshot = readSnapshot({ tenant: 'gamma', dbPath: project.dbPath });
 
     expectSnapshotEqual(snapshot, expectedOrdered, before, new Date().toISOString());
+  });
+
+  it('should order by name two checks that both depend on the last placed check', () => {
+    const project = createTempProject();
+    onTestFinished(() => {
+      project.remove();
+    });
+    const name = (suffix: string): string => `checks.${suffix}`;
+    project
+      .openDatabase()
+      .add([
+        check('gamma', name('ccc'), checkData('ccc', 'before-push')),
+        dependsOn('gamma', name('ccc'), name('bbb')),
+        check('gamma', name('bbb'), checkData('bbb', 'before-push')),
+        dependsOn('gamma', name('bbb'), name('root')),
+        check('gamma', name('aaa'), checkData('aaa', 'before-push')),
+        dependsOn('gamma', name('aaa'), name('root')),
+        check('gamma', name('root'), checkData('root', 'before-push')),
+      ]);
+    const before = instantBeforeCall();
+
+    const snapshot = readSnapshot({ tenant: 'gamma', dbPath: project.dbPath });
+
+    expectSnapshotEqual(
+      snapshot,
+      {
+        tenant: 'gamma',
+        guidelines: [],
+        checks: [
+          checkItem('root', 'before-push'),
+          checkItem('aaa', 'before-push', [{ name: name('root'), inPanel: true }]),
+          checkItem('bbb', 'before-push', [{ name: name('root'), inPanel: true }]),
+          checkItem('ccc', 'before-push', [{ name: name('bbb'), inPanel: true }]),
+        ],
+      },
+      before,
+      new Date().toISOString(),
+    );
   });
 });

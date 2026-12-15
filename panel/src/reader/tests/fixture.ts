@@ -257,6 +257,19 @@ export function userVersionOf(path: string): number {
   return row.user_version;
 }
 
+export function retiredRelationsOf(path: string): string[] {
+  const db = new DatabaseSync(path, { readOnly: true });
+  const rows = db
+    .prepare(
+      `SELECT r.lineage_key FROM records r
+       WHERE r.lineage_kind = 'relation' AND r.retired = 1
+         AND NOT EXISTS (SELECT 1 FROM records s WHERE s.tenant = r.tenant AND s.revises = r.id)`,
+    )
+    .all() as { lineage_key: string }[];
+  db.close();
+  return rows.map((row) => row.lineage_key);
+}
+
 export function instantBeforeCall(): string {
   // A reader may round readAt down to the second, so the lower bound is floored too.
   return new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
