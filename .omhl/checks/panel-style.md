@@ -1,0 +1,1 @@
+Runs `panel/scripts/commit-check.sh`, which runs `npm run check` (ESLint, Stylelint, and Prettier) in `panel/` when the commit touches `panel/`. To fix a failure, run `npm --prefix panel run lint`, `npm --prefix panel run lint:css`, or `npm --prefix panel run format` and stage the result.
