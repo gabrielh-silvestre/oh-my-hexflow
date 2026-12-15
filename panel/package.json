@@ -12,9 +12,9 @@
     "format": "prettier --write \"**/*.{ts,html,css,json,mjs,js}\"",
     "build": "ng build --configuration production",
     "typecheck": "npm run typecheck:contract && npm run typecheck:reader && npm run typecheck:server",
-    "typecheck:contract": "tsc -p tsconfig.contract.json --noEmit",
-    "typecheck:reader": "tsc -p tsconfig.reader.json --noEmit",
-    "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
+    "typecheck:contract": "tsc -p tsconfig/contract.json --noEmit",
+    "typecheck:reader": "tsc -p tsconfig/reader.json --noEmit",
+    "typecheck:server": "tsc -p tsconfig/server.json --noEmit",
     "test": "vitest run",
     "check": "npm run lint && npm run lint:css && npm run format:check"
   },

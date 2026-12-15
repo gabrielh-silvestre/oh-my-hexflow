@@ -14,11 +14,6 @@
     "verbatimModuleSyntax": true,
     "importHelpers": true,
     "types": ["vitest/globals"],
-    "noEmit": true,
-    "ignoreDeprecations": "6.0",
-    "baseUrl": ".",
-    "paths": {
-      "#contract/*": ["src/contract/*"]
-    }
+    "noEmit": true
   }
 }

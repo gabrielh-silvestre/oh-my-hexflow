@@ -18,7 +18,7 @@
             "outputPath": "dist/browser",
             "index": "src/browser/index.html",
             "browser": "src/browser/main.ts",
-            "tsConfig": "tsconfig.browser.json",
+            "tsConfig": "tsconfig/browser.json",
             "styles": ["design/tokens.css", "design/components.css", "design/layout.css"],
             "assets": [
               {
