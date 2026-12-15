@@ -2181,6 +2181,59 @@ fn it_should_refuse_a_check_id_without_the_checks_prefix_as_spec_stale() {
     );
 }
 
+/// Soma `fix` ao arquivo do check já carregado, como a edição de um TOML que ainda não passou pelo `load`.
+fn add_fix_to_the_check_file(fx: &Fixture, slug: &str) {
+    let path = fx.root.path().join(format!(".omhl/checks/{slug}.toml"));
+    let loaded = fs::read_to_string(&path).expect("the loaded check has a file");
+
+    assert!(
+        loaded.contains("run = ") && !loaded.contains("fix = "),
+        "the loaded file declares run and no fix: {loaded}"
+    );
+    fs::write(&path, format!("{loaded}fix = [\"cargo\", \"fmt\"]\n"))
+        .expect("fix is added to the file");
+}
+
+fn run_commit(app: &mut App<'_>) -> Result<Value, AppError> {
+    app.dispatch(&Caller::cli(), &on_event("before-commit"))
+}
+
+#[test]
+fn it_should_refuse_a_check_run_as_spec_stale_when_fix_is_added_until_the_load_runs() {
+    let fx = Fixture::new();
+    let data = run_data("before-commit", true, LINT);
+    fx.seed_check("checks.lint", data.clone());
+    let (runner, specs) = FakeRunner::new(vec![ok(LINT)]);
+    let probe = wi_probe()
+        .with_tree(TreeSource::Index, Ok(ProbeOutcome::Reproducible(tree('c'))))
+        .with_tree_dirty(false);
+    let mut app = fx.app(&probe, &runner);
+    assert_eq!(get(&mut app, "checks.lint")["data"], data);
+
+    add_fix_to_the_check_file(&fx, "lint");
+    let stale = run_commit(&mut app).expect_err("the edited definition is not loaded yet");
+    app.dispatch(&Caller::cli(), &Action::Load { dry_run: false })
+        .expect("the load accepts fix on a before-commit check");
+    let reloaded = run_commit(&mut app).expect("the loaded definition runs");
+
+    assert_eq!(
+        (
+            json!(stale.code()),
+            details(&stale)[0]["code"].clone(),
+            details(&stale)[0]["context"]["check"].clone(),
+            reloaded["blocked"].clone(),
+            received(&specs),
+        ),
+        (
+            json!("check-not-run"),
+            json!("spec-stale"),
+            json!("checks.lint"),
+            json!([]),
+            vec![argv(LINT)],
+        )
+    );
+}
+
 #[test]
 fn it_should_not_warn_check_orphaned_for_a_check_id_without_the_checks_prefix() {
     let fx = Fixture::new();

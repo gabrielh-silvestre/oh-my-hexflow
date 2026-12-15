@@ -906,6 +906,134 @@ fn it_should_reject_a_run_with_an_empty_argv() {
     assert_eq!(found[0].message, "run-empty at /run");
 }
 
+const FIX: &str = "[\"cargo\", \"fmt\", \"--all\"]";
+
+fn toml_argv(items: &[String]) -> String {
+    let quoted: Vec<String> = items.iter().map(|item| format!("\"{item}\"")).collect();
+
+    format!("[{}]", quoted.join(", "))
+}
+
+// A última entrada completa o tamanho exato pedido; as cinco primeiras são as maiores aceitas.
+fn fix_near_units(last_item_chars: usize) -> String {
+    let full = "f".repeat(1_000);
+    let mut items = vec![full; 5];
+
+    items.push("s".repeat(last_item_chars));
+    toml_argv(&items)
+}
+
+#[test]
+fn it_should_parse_fix_on_a_before_commit_check_into_node_data() {
+    let extension = parsed(&mech_raw(&[
+        ("event", Some("\"before-commit\"")),
+        ("fix", Some(FIX)),
+    ]));
+
+    assert_eq!(extension.data["fix"], json!(["cargo", "fmt", "--all"]));
+}
+
+#[test]
+fn it_should_accept_fix_at_the_argv_limits_of_run() {
+    let accepted: Vec<bool> = [
+        toml_argv(&vec!["f".to_owned(); 64]),
+        toml_argv(&["f".repeat(1_000)]),
+        fix_near_units(981),
+    ]
+    .into_iter()
+    .map(|fix| {
+        let over = [
+            ("event", Some("\"before-commit\"")),
+            ("fix", Some(fix.as_str())),
+        ];
+
+        parse(&mech_raw(&over)).is_ok()
+    })
+    .collect();
+
+    assert_eq!(accepted, [true, true, true]);
+}
+
+struct RefusedFix<'a> {
+    over: Vec<(&'static str, Option<&'a str>)>,
+    code: &'static str,
+    message: String,
+}
+
+#[test]
+fn it_should_refuse_fix_where_the_check_cannot_declare_it() {
+    let before_commit = ("event", Some("\"before-commit\""));
+    let too_many = toml_argv(&vec!["f".to_owned(); 65]);
+    let long_item = toml_argv(&["f".repeat(1_001)]);
+    let too_large = fix_near_units(982);
+    let refusals = vec![
+        RefusedFix {
+            over: vec![("run", None), ("fix", Some(FIX))],
+            code: "fix-without-run",
+            message: "fix-without-run at /fix".to_owned(),
+        },
+        RefusedFix {
+            over: vec![("fix", Some(FIX))],
+            code: "fix-event-unsupported",
+            message: "fix-event-unsupported at /fix".to_owned(),
+        },
+        RefusedFix {
+            over: vec![("event", Some("\"before-merge\"")), ("fix", Some(FIX))],
+            code: "fix-event-unsupported",
+            message: "fix-event-unsupported at /fix".to_owned(),
+        },
+        RefusedFix {
+            over: vec![
+                ("event", Some("\"before-publishing-review-comments\"")),
+                ("fix", Some(FIX)),
+            ],
+            code: "event-not-runnable",
+            message: "`event` before-publishing-review-comments is an instruction event and does \
+                       not run a command"
+                .to_owned(),
+        },
+        RefusedFix {
+            over: vec![before_commit, ("fix", Some("[]"))],
+            code: "fix-empty",
+            message: "fix-empty at /fix".to_owned(),
+        },
+        RefusedFix {
+            over: vec![before_commit, ("fix", Some(too_many.as_str()))],
+            code: "fix-too-many-items",
+            message: "fix-too-many-items at /fix".to_owned(),
+        },
+        RefusedFix {
+            over: vec![before_commit, ("fix", Some(long_item.as_str()))],
+            code: "fix-item-too-long",
+            message: "fix-item-too-long at /fix/0".to_owned(),
+        },
+        RefusedFix {
+            over: vec![before_commit, ("fix", Some(too_large.as_str()))],
+            code: "fix-too-large",
+            message: "fix-too-large at /fix".to_owned(),
+        },
+    ];
+
+    for refusal in &refusals {
+        let found = issues(&mech_raw(&refusal.over));
+
+        assert_eq!(
+            (
+                code_list(&found),
+                found[0].path.clone(),
+                found[0].message.clone()
+            ),
+            (
+                vec![refusal.code],
+                CHECK_TOML_PATH.to_owned(),
+                refusal.message.clone()
+            ),
+            "{:?}",
+            refusal.over
+        );
+    }
+}
+
 #[test]
 fn it_should_reject_a_timeout_of_zero() {
     let found = issues(&mech_raw(&[("timeout_secs", Some("0"))]));
@@ -1232,7 +1360,7 @@ mod loosening_criteria {
         "[worktree]",
         "worktree.dir",
     ];
-    const CHECK_FIELDS: [&str; 9] = [
+    const CHECK_FIELDS: [&str; 10] = [
         "blocking",
         "how",
         "after",
@@ -1240,6 +1368,7 @@ mod loosening_criteria {
         "concern",
         "variant",
         "run",
+        "fix",
         "timeout_secs",
         "expect",
     ];
@@ -1347,6 +1476,7 @@ mod loosening_criteria {
             concern: _,
             variant: _,
             run: _,
+            fix: _,
             timeout_secs: _,
             expect: _,
         } = check;

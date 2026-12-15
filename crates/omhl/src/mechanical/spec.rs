@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 
 use hexlog::chain::{canonical, sha256hex};
 use regex::{Regex, RegexBuilder};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -27,6 +27,7 @@ pub struct Rule {
 #[derive(Debug, Clone)]
 pub struct CheckSpec {
     pub run: Vec<String>,
+    pub fix: Option<Vec<String>>,
     pub timeout_secs: u32,
     pub expect: Vec<Rule>,
 }
@@ -55,18 +56,47 @@ const RUN_ITEM_MAX_CHARS: usize = 1_000;
 const TIMEOUT_SECS_RANGE: RangeInclusive<u32> = 1..=7_200;
 const EXPECT_MAX_RULES: usize = 16;
 
+#[derive(Clone, Copy)]
+struct ArgvCodes {
+    too_large: &'static str,
+    empty: &'static str,
+    too_many_items: &'static str,
+    item_too_long: &'static str,
+}
+
+const RUN_ARGV_CODES: ArgvCodes = ArgvCodes {
+    too_large: "run-too-large",
+    empty: "run-empty",
+    too_many_items: "run-too-many-items",
+    item_too_long: "run-item-too-long",
+};
+
+const FIX_ARGV_CODES: ArgvCodes = ArgvCodes {
+    too_large: "fix-too-large",
+    empty: "fix-empty",
+    too_many_items: "fix-too-many-items",
+    item_too_long: "fix-item-too-long",
+};
+
 impl CheckSpec {
     pub fn from_data(data: &Value) -> Result<Option<CheckSpec>, SpecError> {
         if !is_mechanical(data) {
+            if data.get("fix").is_some() {
+                return Err(spec_error("/fix", "fix-without-run"));
+            }
             return Ok(None);
         }
         let run = &data["run"];
         check_event(data)?;
+        check_fix_event(data)?;
         check_size(data, "", CHECK_DATA_MAX_UNITS, "data-too-large")?;
-        check_size(run, "/run", RUN_MAX_UNITS, "run-too-large")?;
 
         Ok(Some(CheckSpec {
-            run: decode_run(run)?,
+            run: decode_argv(run, "/run", RUN_ARGV_CODES)?,
+            fix: data
+                .get("fix")
+                .map(|fix| decode_argv(fix, "/fix", FIX_ARGV_CODES))
+                .transpose()?,
             timeout_secs: decode_timeout(data.get("timeout_secs"))?,
             expect: decode_expect(data.get("expect"))?,
         }))
@@ -89,6 +119,17 @@ fn check_event(data: &Value) -> Result<(), SpecError> {
     }
 }
 
+fn check_fix_event(data: &Value) -> Result<(), SpecError> {
+    if data.get("fix").is_none() {
+        return Ok(());
+    }
+    if data.pointer("/when/event").and_then(Value::as_str) == Some(EVENTS[0]) {
+        Ok(())
+    } else {
+        Err(spec_error("/fix", "fix-event-unsupported"))
+    }
+}
+
 /// A mesma régua do hexlog.
 fn check_size(
     value: &Value,
@@ -104,30 +145,34 @@ fn check_size(
     }
 }
 
-fn decode_run(run: &Value) -> Result<Vec<String>, SpecError> {
-    let items = run
+fn decode_argv(value: &Value, pointer: &str, codes: ArgvCodes) -> Result<Vec<String>, SpecError> {
+    check_size(value, pointer, RUN_MAX_UNITS, codes.too_large)?;
+    let items = value
         .as_array()
-        .ok_or_else(|| spec_error("/run", "shape-invalid"))?;
+        .ok_or_else(|| spec_error(pointer, "shape-invalid"))?;
     let argv = items
         .iter()
         .enumerate()
         .map(|(index, item)| {
             item.as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| spec_error(format!("/run/{index}"), "shape-invalid"))
+                .ok_or_else(|| spec_error(format!("{pointer}/{index}"), "shape-invalid"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     if argv.is_empty() {
-        return Err(spec_error("/run", "run-empty"));
+        return Err(spec_error(pointer, codes.empty));
     }
     if argv.len() > RUN_MAX_ITEMS {
-        return Err(spec_error("/run", "run-too-many-items"));
+        return Err(spec_error(pointer, codes.too_many_items));
     }
     if let Some(index) = argv
         .iter()
         .position(|item| item.chars().count() > RUN_ITEM_MAX_CHARS)
     {
-        return Err(spec_error(format!("/run/{index}"), "run-item-too-long"));
+        return Err(spec_error(
+            format!("{pointer}/{index}"),
+            codes.item_too_long,
+        ));
     }
 
     Ok(argv)
@@ -263,11 +308,24 @@ pub fn snapshot_for(data: &Value) -> hexlog::SnapshotKind {
 }
 
 pub fn spec_digest(data: &Value) -> String {
-    let definition = json!({
-        "run": data.get("run"),
-        "timeout_secs": data.get("timeout_secs"),
-        "expect": data.get("expect"),
-    });
+    let mut definition = Map::from_iter([
+        (
+            "run".to_owned(),
+            data.get("run").cloned().unwrap_or(Value::Null),
+        ),
+        (
+            "timeout_secs".to_owned(),
+            data.get("timeout_secs").cloned().unwrap_or(Value::Null),
+        ),
+        (
+            "expect".to_owned(),
+            data.get("expect").cloned().unwrap_or(Value::Null),
+        ),
+    ]);
+    if let Some(fix) = data.get("fix") {
+        definition.insert("fix".to_owned(), fix.clone());
+    }
+    let definition = Value::Object(definition);
     // o `data` do banco já passou pela régua do hexlog, então `canonical` não falha aqui
     sha256hex(&canonical(&definition).unwrap_or_default())
         .as_str()
