@@ -61,19 +61,19 @@ O plugin foi testado só no Linux e no WSL.
 
    O marketplace instala só o plugin, não o `omhl`: o plugin lê o `omhl` do `PATH` (passo 1).
 
-3. Opcional: instale o `omhl-panel`, que mostra no navegador as diretivas e os checks de um projeto, só para leitura (Linux x86_64 com glibc 2.28 ou mais nova):
+3. Opcional: instale o `omhl-panel`, que mostra no navegador as diretivas e os checks de um projeto, só para leitura (Linux x86_64 com glibc 2.28 ou mais nova e kernel 4.18 ou mais novo):
 
    ```bash
    [ "$(uname -sm)" = "Linux x86_64" ] && mkdir -p ~/.local/bin && (cd "$(mktemp -d)" && curl -fsSLO https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/latest/download/omhl-panel-x86_64-unknown-linux-gnu.tar.gz && curl -fsSLO https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/latest/download/omhl-panel-x86_64-unknown-linux-gnu.tar.gz.sha256 && sha256sum -c omhl-panel-x86_64-unknown-linux-gnu.tar.gz.sha256 && tar -xzf omhl-panel-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/bin omhl-panel)
    ```
 
-   Depois, dentro de um projeto com `.omhl.toml`, rode:
+   Com o `~/.local/bin` no `PATH` do terminal, rode dentro de um projeto com `.omhl.toml` que já tenha registros do `omhl`:
 
    ```bash
    omhl-panel
    ```
 
-   Ele imprime o endereço e abre o navegador; `Ctrl+C` encerra. Para atualizar, rode o comando de instalação de novo.
+   Ele imprime o endereço e tenta abrir o navegador; se não abrir, use o endereço do terminal. `Ctrl+C` encerra. Para atualizar, rode o comando de instalação de novo.
 
 ### Avisos de início de sessão
 
