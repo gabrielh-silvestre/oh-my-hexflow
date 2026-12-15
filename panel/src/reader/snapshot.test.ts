@@ -6,6 +6,7 @@ import {
   expectSnapshotEqual,
   fileText,
   instantBeforeCall,
+  PAIR_HUB,
   readerErrorOf,
   startPairWriter,
   userVersionOf,
@@ -29,6 +30,8 @@ const checkItem = (name: string): Snapshot['checks'][number] => ({
   after: [],
 });
 const tenantConfig = (dbPath: string, tenant = 'alpha') => ({ tenant, dbPath });
+const byName = (left: { name: string }, right: { name: string }): number =>
+  left.name < right.name ? -1 : 1;
 const empty: ExpectedSnapshot = { tenant: 'alpha', guidelines: [], checks: [] };
 
 function tempProject(): ReturnType<typeof createTempProject> {
@@ -78,7 +81,7 @@ describe('readSnapshot on a live database', () => {
 describe('readSnapshot against a concurrent writer', () => {
   it('should return complete pairs while a writer commits during the reads', async () => {
     const project = createTempProject();
-    project.openDatabase();
+    project.openDatabase().add([check('alpha', PAIR_HUB, checkData('hub'))]);
     const config = tenantConfig(project.dbPath);
     const done = new Int32Array(new SharedArrayBuffer(4));
     const worker = startPairWriter({ dbPath: project.dbPath, pairs: 200, done: done.buffer });
@@ -103,10 +106,11 @@ describe('readSnapshot against a concurrent writer', () => {
     expect(exitCode).toBe(0);
     const sizes = new Set(snapshots.map((snapshot) => snapshot.checks.length));
     expect(sizes.size).toBeGreaterThan(1);
-    for (const snapshot of snapshots) {
-      const suffix = (name: string): string => name.slice(name.indexOf('.') + 1);
-      expect(snapshot.guidelines.map((item) => suffix(item.name))).toStrictEqual(
-        snapshot.checks.map((item) => suffix(item.name)),
+    for (const { checks } of snapshots) {
+      const hub = checks.find((item) => item.name === PAIR_HUB);
+      const added = checks.filter((item) => item.name !== PAIR_HUB);
+      expect(hub?.after).toStrictEqual(
+        added.map((item) => ({ name: item.name, inPanel: true })).sort(byName),
       );
     }
   });

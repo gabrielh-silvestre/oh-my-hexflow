@@ -183,6 +183,8 @@ export function openDatabase(
 function connect(path: string, setup: readonly string[]): FixtureDatabase {
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
+  // A temporary database needs no durability, and waiting for a slow disk would time the tests out.
+  db.exec('PRAGMA synchronous = OFF');
   for (const statement of setup) {
     db.exec(statement);
   }
@@ -288,24 +290,22 @@ export function readerErrorOf(action: () => unknown): ReaderError {
   throw new Error('expected a ReaderError, but nothing was thrown');
 }
 
+export const PAIR_HUB = 'checks.hub';
+
 function writePairsInWorker(input: PairWriterInput): void {
   const done = new Int32Array(input.done);
   const pairs = connect(input.dbPath, []);
   try {
     for (let n = 1; n <= input.pairs; n += 1) {
       const name = `pair-${String(n)}`;
-      // One guideline and one check per commit: a read that splits the lists shows one without the other.
+      // The check and the dependency on it share a commit: a split read shows one without the other.
       pairs.commit([
-        guideline('alpha', `guidelines.${name}`, {
-          force: 'in-force',
-          kind: 'business',
-          text: name,
-        }),
         check('alpha', `checks.${name}`, {
           blocking: true,
           how: `npm run ${name}`,
           when: { event: 'before-push', vocabulary: 'closed' },
         }),
+        dependsOn('alpha', PAIR_HUB, `checks.${name}`),
       ]);
     }
   } finally {
