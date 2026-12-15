@@ -438,7 +438,8 @@ enum LexState {
 struct LexedLine {
     starts_in_code: bool,
     code: String,
-    comment: String,
+    // Um segmento por comentário: dois comentários na mesma linha não formam um texto só.
+    comments: Vec<String>,
     brace_depth: isize,
 }
 
@@ -468,6 +469,10 @@ fn lex_lines(source: &str) -> Vec<LexedLine> {
                 ..LexedLine::default()
             });
             i += 1;
+            let open = lines.last_mut().expect("there is always an open line");
+            if matches!(state, LexState::LineComment | LexState::BlockComment(_)) {
+                open.comments.push(String::new());
+            }
             continue;
         }
 
@@ -477,22 +482,27 @@ fn lex_lines(source: &str) -> Vec<LexedLine> {
             LexState::Code => match (current, next) {
                 ('/', Some('/')) => {
                     state = LexState::LineComment;
+                    line.comments.push(String::new());
                     i += 2;
                 }
                 ('/', Some('*')) => {
                     state = LexState::BlockComment(1);
+                    line.comments.push(String::new());
                     i += 2;
                 }
                 ('"', _) => {
                     state = LexState::Str;
                     i += 1;
                 }
-                ('r', _) => match raw_string_hashes(&chars, i) {
-                    Some(hashes) => {
+                ('r', _) | ('b' | 'c', Some('r')) => match raw_string_hashes(&chars, i) {
+                    Some((prefix, hashes)) => {
                         state = LexState::RawStr(hashes);
-                        i += 2 + hashes;
+                        i += prefix + 1 + hashes;
                     }
-                    None => i += 1,
+                    None => {
+                        line.code.push(current);
+                        i += 1;
+                    }
                 },
                 ('\'', Some('\\')) => i = skip_escaped_char_literal(&chars, i),
                 ('\'', _) if chars.get(i + 2) == Some(&'\'') => i += 3,
@@ -507,7 +517,10 @@ fn lex_lines(source: &str) -> Vec<LexedLine> {
                 }
             },
             LexState::LineComment => {
-                line.comment.push(current);
+                line.comments
+                    .last_mut()
+                    .expect("a comment is open")
+                    .push(current);
                 i += 1;
             }
             LexState::Str => match current {
@@ -542,7 +555,10 @@ fn lex_lines(source: &str) -> Vec<LexedLine> {
                     i += 2;
                 }
                 _ => {
-                    line.comment.push(current);
+                    line.comments
+                        .last_mut()
+                        .expect("a comment is open")
+                        .push(current);
                     i += 1;
                 }
             },
@@ -563,38 +579,60 @@ fn production_comments(source: &str) -> Vec<(usize, String)> {
     // Profundidade em que o item abriu e se o corpo com `{` já abriu; sem corpo, o item acaba no `;`.
     let mut skipped: Option<(isize, bool)> = None;
     let mut comments = Vec::new();
+    let mut depth_before = 0;
 
     for (index, line) in lexed.iter().enumerate() {
-        if let Some((depth, opened)) = skipped {
-            let opened = opened || line.brace_depth > depth;
-            let ended = line.brace_depth == depth && (opened || line.code.contains(';'));
+        let depth_at_start = depth_before;
+        depth_before = line.brace_depth;
 
-            if !ended {
-                skipped = Some((depth, opened));
-                continue;
-            }
-            skipped = None;
+        let starts_test_item = is_test_attribute(&line.code);
+
+        if starts_test_item {
+            skipped = Some((depth_at_start, false));
         }
 
-        if line.code.trim_start().starts_with("#[cfg(test)]") {
-            skipped = Some((line.brace_depth, false));
-        } else if !line.comment.is_empty() {
-            comments.push((index + 1, line.comment.clone()));
+        if let Some((depth, opened)) = skipped {
+            let opened = opened || line.code.contains('{');
+            let ended = line.brace_depth == depth && (opened || line.code.contains(';'));
+
+            skipped = (!ended).then_some((depth, opened));
+            if !ended || starts_test_item {
+                continue;
+            }
+        } else {
+            comments.extend(
+                line.comments
+                    .iter()
+                    .map(|comment| (index + 1, comment.clone())),
+            );
         }
     }
 
     comments
 }
 
-fn raw_string_hashes(chars: &[char], at: usize) -> Option<usize> {
-    let after_identifier = at > 0 && (chars[at - 1].is_alphanumeric() || chars[at - 1] == '_');
-    if after_identifier && chars[at - 1] != 'b' {
-        return None;
-    }
+/// `#[cfg( test )]` é o mesmo atributo.
+fn is_test_attribute(code: &str) -> bool {
+    let trimmed = code.trim_start();
 
-    let hashes = chars[at + 1..].iter().take_while(|c| **c == '#').count();
+    trimmed.find(']').is_some_and(|end| {
+        trimmed[..=end]
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .eq("#[cfg(test)]".chars())
+    })
+}
 
-    (chars.get(at + 1 + hashes) == Some(&'"')).then_some(hashes)
+/// Devolve o tamanho do prefixo (`r`, `br`, `cr`) e os hashes.
+fn raw_string_hashes(chars: &[char], at: usize) -> Option<(usize, usize)> {
+    let prefix = usize::from(chars[at] != 'r');
+    let starts_token = at == 0 || !(chars[at - 1].is_alphanumeric() || chars[at - 1] == '_');
+    let hashes = chars[at + prefix + 1..]
+        .iter()
+        .take_while(|c| **c == '#')
+        .count();
+
+    (starts_token && chars.get(at + prefix + 1 + hashes) == Some(&'"')).then_some((prefix, hashes))
 }
 
 /// `'\n'`, `'\''`, `'\u{..}'`.

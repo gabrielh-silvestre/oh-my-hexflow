@@ -104,10 +104,13 @@ fn folder_ids(folder: &str) -> Vec<String> {
     folder_files(folder).into_iter().map(|(id, _)| id).collect()
 }
 
-fn check_ids_of_event(event: &str) -> Vec<String> {
+/// Só entram no plano os checks do evento que têm `run`.
+fn runnable_check_ids_of_event(event: &str) -> Vec<String> {
     folder_files("checks")
         .into_iter()
-        .filter(|(_, check)| check["when"]["event"].as_str() == Some(event))
+        .filter(|(_, check)| {
+            check["when"]["event"].as_str() == Some(event) && check.contains_key("run")
+        })
         .map(|(id, _)| id)
         .collect()
 }
@@ -225,7 +228,7 @@ fn it_should_order_lint_after_fmt_in_the_repository_plan() {
     let plan = plan_run("before-commit", &nodes, &after);
 
     let planned: Vec<_> = plan.iter().map(|check| check.id.clone()).collect();
-    let mut before_commit = check_ids_of_event("before-commit");
+    let mut before_commit = runnable_check_ids_of_event("before-commit");
     before_commit.sort_unstable();
     let expected: Vec<_> = before_commit.iter().map(|id| sid(id)).collect();
     let position = |id: &str| {
@@ -244,6 +247,37 @@ fn it_should_order_lint_after_fmt_in_the_repository_plan() {
         position("checks.fmt") < position("checks.lint"),
         "{planned:?}"
     );
+}
+
+#[test]
+fn it_should_store_the_event_that_each_check_file_declares() {
+    let (_, items) = loaded_repo();
+
+    let mut stored: Vec<(String, String)> = items
+        .iter()
+        .map(|item| {
+            let event = item["data"]["when"]["event"]
+                .as_str()
+                .expect("the stored check has an event");
+
+            (item_id(item).to_owned(), event.to_owned())
+        })
+        .collect();
+    stored.sort();
+
+    let mut declared: Vec<(String, String)> = folder_files("checks")
+        .into_iter()
+        .map(|(id, check)| {
+            let event = check["when"]["event"]
+                .as_str()
+                .expect("the check file declares an event");
+
+            (id, event.to_owned())
+        })
+        .collect();
+    declared.sort();
+
+    assert_eq!(stored, declared);
 }
 
 #[test]

@@ -493,6 +493,60 @@ fn it_should_ignore_a_spec_id_inside_a_cfg_test_item() {
 }
 
 #[test]
+fn it_should_reject_a_spec_id_in_the_second_comment_of_a_line() {
+    let source = "/*note*/ let _n = 1; // CA-043\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, [(1, Rule::SpecId)]);
+}
+
+#[test]
+fn it_should_accept_two_comment_halves_that_together_look_like_a_spec_id() {
+    let source = "/*CA-*/ let _n = 1; //043\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_ignore_a_spec_id_inside_a_c_raw_string_literal() {
+    let source = "const S: &CStr = cr#\"value \" // CA-043\"#;\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, []);
+}
+
+#[test]
+fn it_should_reject_a_production_comment_right_after_an_inline_cfg_test_item() {
+    let source = "#[cfg(test)] mod inline {}\n// CA-043\nfn production() {}\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, [(2, Rule::SpecId)]);
+}
+
+#[test]
+fn it_should_reject_a_production_comment_right_after_a_cfg_test_declaration() {
+    let source = "#[cfg(test)] mod inline;\n// CA-043\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, [(2, Rule::SpecId)]);
+}
+
+#[test]
+fn it_should_ignore_a_spec_id_inside_an_item_marked_with_spaces_in_the_attribute() {
+    let source = "#[cfg( test )]\nmod inline {\n    // CA-043\n}\n";
+
+    let found = spec_id_rules(source);
+
+    assert_eq!(found, []);
+}
+
+#[test]
 fn it_should_flag_a_measure_in_markdown_outside_fences_only() {
     let source = "Espera 30 segundos.\n\n```\nEspera 40 segundos.\n```\n";
 
