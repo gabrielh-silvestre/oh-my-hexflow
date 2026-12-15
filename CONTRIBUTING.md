@@ -76,17 +76,15 @@ As camadas que bloqueiam o merge estão na lista "O merge é bloqueado em camada
 Uma worktree nova nasce com o `target/` vazio, então o primeiro `before-commit` e o primeiro `before-push` dela são frios. Antes do primeiro `git push` numa worktree nova, rode:
 
 ```bash
-cargo check --workspace --all-targets --profile checks --locked
 cargo clippy --workspace --all-targets --profile checks --locked -- -D warnings
-cargo build --workspace --profile checks --locked
 cargo test --workspace --lib --profile checks --locked --no-run
 ```
 
-O `cargo test --no-run` sozinho não aquece os outros comandos.
+Os dois são necessários: o `cargo clippy` aquece o commit e o `cargo test --no-run` aquece o push.
 
 ### Testes unitários no gate, integração no CI
 
-O `checks.test-suite` (`.omhl/checks/test-suite.toml`) limita os testes simultâneos: sem o limite, o gate morno usava mais núcleos do que o pre-push comporta.
+O `checks.unit-test` (`.omhl/checks/unit-test.toml`) limita os testes simultâneos: sem o limite, o gate morno usava mais núcleos do que o pre-push comporta.
 
 Três perguntas e um critério de módulo, de cima para baixo, decidem o grupo de um teste; a primeira resposta "sim" vale:
 
@@ -107,9 +105,9 @@ O merge é bloqueado em camadas (decisão `perf2-bloqueio-camada-dupla`):
 
 Se o `proptest` gravar uma semente nova em `crates/hexlog/tests/proptest-regressions/chain_properties.txt` (arquivo rastreado) numa rodada local, restaure o arquivo antes do commit.
 
-### Reajustar o `timeout_secs` do `test-suite`
+### Reajustar o `timeout_secs` do `unit-test`
 
-O `test-suite` é exceção à regra fria (decisão `perf2-timeout-secs-incremental`): com o build frio proibido na máquina do dono, o prazo é `max(120, 2 x parede)` de uma rodada logo depois de `touch crates/hexlog/src/lib.rs`, que recompila `hexlog` e `omhl`, o pior caso incremental.
+O `unit-test` é exceção à regra fria (decisão `perf2-timeout-secs-incremental`): com o build frio proibido na máquina do dono, o prazo é `max(120, 2 x parede)` de uma rodada logo depois de `touch crates/hexlog/src/lib.rs`, que recompila `hexlog` e `omhl`, o pior caso incremental.
 
 ### O programa gravado na attestation
 
@@ -123,9 +121,16 @@ Crie a worktree de um work item de dentro do Claude Code, com o comando do [AGEN
 
 Quem instala o plugin sem fixar ref recebe a `develop`, então um hook novo chega no merge do PR na `develop`, antes do binário que o atende. Essa janela, do merge do PR até a release, é aceita pelo dono. Com o binário anterior, o `omhl-hook.sh` converte o subcomando desconhecido em saída 2 no `mcp-merge-guard` (o merge pelo MCP é negado) e em saída 1 nos outros hooks (erro de hook sem bloqueio). O wrapper não trata o subcomando desconhecido como sucesso, porque isso abriria a guarda de merge; um teste de `crates/omhl/tests/integration/plugin.rs` fixa essas saídas. A release segue esta ordem:
 
-1. O dono faz o merge da `develop` na `main` pela página do PR no GitHub, com merge commit. O `omhl merge` e o agente não fazem esse merge.
-2. Depois do merge na `main`, o `release.yml` espera o `ci` verde nesse merge commit; se a versão do `Cargo.toml` ainda não tem tag `v<versão>` no remoto, o workflow cria a tag e publica o binário e o `.sha256`. Se essa versão já tem tag e release publicada, o workflow não faz nada. Se a publicação falhou depois da tag, reexecute a execução falha do `release.yml` no mesmo commit.
-3. O dono confere a publicação em `https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/download/v<versão>/`, o endereço da versão exata. Nunca use `releases/latest/download/` como prova: se o `release.yml` falhar, o `latest` responde com a release anterior e a conferência passa sem o binário novo.
+1. Antes do merge que publica uma versão nova, quem prepara a release chama o agente `oh-my-hexflow:code-reviewer` sobre a documentação e os comentários que mudaram entre a tag da última release (`v<versão>`; tags de outros marcos, como `panel-ui-stock`, não contam) e a `develop`: `README.md`, `GLOSSARY.md`, `AGENTS.md`, `docs/*.md` e os `///` e `//!` de `crates/*/src`, sem `plugin/`, `docs/adr/` e `.omhl/`. O revisor não edita; ele aponta arquivo e linha do texto que:
+   - repete o que o código já diz;
+   - ficaria falso se só o código mudasse, sem que um teste acusasse;
+   - narra um fato em vez da razão, do contrato que o leitor segue ou do que um teste protege;
+   - repete um comportamento que um teste de integração já documenta (instrução ao leitor, como o manual de um comando, não conta).
+
+   Corrija cada achado na `develop` antes do merge: melhore o código até o texto sobrar, ou apague o texto, sem marcador de exceção.
+2. O dono faz o merge da `develop` na `main` pela página do PR no GitHub, com merge commit. O `omhl merge` e o agente não fazem esse merge.
+3. Depois do merge na `main`, o `release.yml` espera o `ci` verde nesse merge commit; se a versão do `Cargo.toml` ainda não tem tag `v<versão>` no remoto, o workflow cria a tag e publica o binário e o `.sha256`. Se essa versão já tem tag e release publicada, o workflow não faz nada. Se a publicação falhou depois da tag, reexecute a execução falha do `release.yml` no mesmo commit.
+4. O dono confere a publicação em `https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/download/v<versão>/`, o endereço da versão exata. Nunca use `releases/latest/download/` como prova: se o `release.yml` falhar, o `latest` responde com a release anterior e a conferência passa sem o binário novo.
 
 Quem segue a `main` aceita a janela entre o merge e a publicação do binário, a mesma que quem segue a `develop` já aceita.
 
