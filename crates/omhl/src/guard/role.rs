@@ -304,3 +304,6 @@ pub(super) fn contradicts_retirement_allowed(agent: &str, relation_author: Optio
         _ => true,
     }
 }
+
+#[cfg(test)]
+mod tests;

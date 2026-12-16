@@ -4,7 +4,7 @@ When to consult: in steps 2 and 3 of the [interview](../SKILL.md) skill, when re
 
 There are two `omhl append` batches, in this order (the guard refuses a premise without an open work item):
 
-- **Batch 1:** the work item (`work-items.<id>`, `title`, `status` `open`), recorded as `claude`.
+- **Batch 1:** the work item (`work-items.<id>`, `title`, `status` `open`, and optional `flow`: `"solo"` or `"roles"`), recorded as `claude`.
 - **Batch 2:** one business premise per item, all already confirmed in the rounds, with no new batch confirmation. Each one carries `status` `confirmed`, `kind` `business`, the `work_item` and the `confirmed_by`, with `by` = `person:<name>`, the `question` (the premise as you drafted it) and the `answer` (the owner's literal confirmation or correction, without summarizing, translating or correcting), each text up to 2000 characters. The round's full question and answer stay in the note.
 
 Each batch carries a `key`. If batch 2 fails, record only it again; batch 1 is already in the database.

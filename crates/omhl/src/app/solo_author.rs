@@ -36,13 +36,7 @@ impl Engine<'_> {
             authors.push(if is_solo { SOLO } else { CLAUDE });
         }
 
-        let first = authors[0];
-        if let Some(index) = authors.iter().position(|&author| author != first) {
-            return Err(
-                OmhlError::rule(RuleCode::MixedAuthors, &format!("/items/{index}/body")).into(),
-            );
-        }
-        parsed.author.agent = first.to_owned();
+        parsed.author.agent = batch_author(&authors)?.to_owned();
 
         Ok(())
     }
@@ -128,6 +122,18 @@ impl Engine<'_> {
     }
 }
 
+fn batch_author(authors: &[&'static str]) -> Result<&'static str, OmhlError> {
+    let first = authors[0];
+    if let Some(index) = authors.iter().position(|&author| author != first) {
+        return Err(OmhlError::rule(
+            RuleCode::MixedAuthors,
+            &format!("/items/{index}/body"),
+        ));
+    }
+
+    Ok(first)
+}
+
 fn is_planning_type(type_name: &str) -> bool {
     matches!(type_name, "premise" | "gap" | "decision" | "divergence")
 }
@@ -158,3 +164,6 @@ fn evidence_slice(data: &Value) -> &[Value] {
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
 }
+
+#[cfg(test)]
+mod tests;

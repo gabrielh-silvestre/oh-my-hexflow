@@ -19,7 +19,7 @@ O humano define diretivas e premissas. O agente escolhe os comportamentos e escr
 
 Ordem do protocolo, antes do código: em `feat` e `fix`, fazer a entrevista de negócio (skill `interview`, seção 12); escolher prefixo, id e slug; gravar o work item (`work-items.<id>`); sugerir as premissas; confirmar com o humano; criar e validar a spec; só então `git worktree add -b` (ou `git switch -c`).
 
-A tabela descreve o protocolo sem dizer quem o cumpre. Com os agentes do plugin, cada etapa tem um papel `oh-my-hexflow:<papel>` e há uma volta de consenso entre o architect e o critic antes da conferência final da spec: o ciclo passo a passo está na seção 12.
+A tabela descreve o protocolo sem dizer quem o cumpre. Com os agentes do plugin, cada etapa tem um papel `oh-my-hexflow:<papel>` e há uma volta de consenso entre o architect e o critic antes da conferência final da spec: o ciclo passo a passo está na seção 12. No fluxo autocontido (`flow: "solo"` no work item), a sessão principal executa sozinha as etapas do prefixo sem chamar subagentes e passa pela revisão única do `oh-my-hexflow:verifier`; o passo a passo está em [cycle.md](../plugin/skills/directives-flow/references/cycle.md#self-contained-flow).
 
 O work item nasce pelo `append` que já existia, sem comando novo.
 

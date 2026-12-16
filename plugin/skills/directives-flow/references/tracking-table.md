@@ -1,6 +1,6 @@
 # Template: tracking table
 
-When to consult: when building the PR table with the critic decisions and the reviewer decisions that still contradict something (skill [review](../../review/SKILL.md)) or any overview of items and the state of each one.
+When to consult: when building the PR table with the critic decisions and the reviewer decisions that still contradict something (or `omhl:solo` decisions/confirmations and `oh-my-hexflow:verifier` divergences in the self-contained flow, skill [review](../../review/SKILL.md)) or any overview of items and the state of each one.
 
 ## Which template applies
 
