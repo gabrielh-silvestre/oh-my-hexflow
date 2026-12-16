@@ -11,6 +11,8 @@ Each batch carries a `key`. If batch 2 fails, record only it again; batch 1 is a
 
 Show the premise to the owner in the language of the conversation; the recorded `text` is in English.
 
+This two-batch recipe and the rule that round answers stay only in the note apply to ordinary work items; for a parent or a child, see [nested-work-items.md](../../directives-flow/references/nested-work-items.md#freezing-and-interviewing-children).
+
 ```omhl-example fixture=project
 $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"work-items.i1","type":"work-item","data":{"title":"Export CSV","status":"open"}}}]}

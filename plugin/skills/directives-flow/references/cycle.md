@@ -17,6 +17,8 @@ The cycle has ten steps.
 9. **Review.** `oh-my-hexflow:code-reviewer`, `oh-my-hexflow:security-reviewer` and `oh-my-hexflow:verifier` review the delivery.
 10. **PR and closing.** The PR body carries the table of the critic decisions ([tracking-table.md](tracking-table.md)); then comes `omhl gate-delivery`. With `[provider]` on, `omhl merge` merges the PR and closes the work item; without it, a person merges the PR and the closing is `omhl close`. Both go through the skill [review](../../review/SKILL.md), step 8.
 
+For a parent or a child, read [nested-work-items.md](nested-work-items.md) for the opening, recording, amendment, and closing order across the division.
+
 The roles of each step, as data: the `role-<role>` skills of the agents and the tests read this block; the numbered list above is the prose.
 
 ```yaml omhl-cycle

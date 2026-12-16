@@ -1073,4 +1073,17 @@ fn it_should_describe_the_child_and_aggregator_pr_flow_in_contributing() {
 
     assert!(section.contains("gate-delivery"));
     assert!(section.contains("close"));
+    assert!(section.contains("intermediário"));
+    assert!(section.contains("divisão aninhada"));
+    assert!(section.contains("archify-pr"));
+}
+
+#[test]
+fn it_should_distinguish_ordinary_and_nested_flows_in_interview() {
+    let text = read("interview/SKILL.md");
+
+    assert!(
+        text.contains("except for a parent or a child") && text.contains("nested-work-items.md"),
+        "interview/SKILL.md points parent/child exceptions to nested-work-items.md"
+    );
 }

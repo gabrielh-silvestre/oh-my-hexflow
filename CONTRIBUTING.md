@@ -63,7 +63,7 @@ O projeto não escreve mais ADRs. Os arquivos de `docs/adr/` são histórico con
 
 ## Fluxo de PR filho e agregadora
 
-Abra um PR filho quando o work item se divide em entregas revisadas em separado. O PR filho para depois de colar a tabela no corpo. Só o PR agregador recebe o `gate-delivery`, o merge e o `close`.
+Abra um PR filho intermediário quando o mesmo work item se divide em entregas revisadas em separado; esse PR intermediário para depois de colar a tabela no corpo, e só o PR agregador do mesmo work item recebe o `gate-delivery`, o merge e o `close`. Já o PR que entrega um work item filho de uma divisão aninhada corre o próprio `gate-delivery`, o merge na branch de agregação do pai e o `close`. Na entrega do work item pai, o PR do pai é apresentado ao dono com os desenhos da skill `archify-pr` antes da aprovação para o merge.
 
 ## Gate local, CI e merge
 
