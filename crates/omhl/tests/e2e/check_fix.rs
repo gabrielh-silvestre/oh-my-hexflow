@@ -427,42 +427,93 @@ fn it_should_restart_and_commit_when_fixer_stages_its_own_edits_including_from_n
 
 #[test]
 fn it_should_restore_index_tree_when_self_staging_fixer_is_interrupted() {
-    let repo = FixRepo::new();
-    repo.seed_work_item();
-    let check_sh = repo.scratch().join("check.sh");
-    write_executable(
-        &check_sh,
-        "#!/bin/sh\nif grep -q BAD a.txt; then exit 1; fi\nexit 0\n",
-    );
-    let slow_fix = repo.scratch().join("slow-self-stage.sh");
-    write_executable(
-        &slow_fix,
-        "#!/bin/sh\nprintf 'TIMED_OUT\\n' > a.txt\ngit add a.txt\nsleep 30\n",
-    );
-    let toml = format!(
-        "blocking = true\nhow = \"Slow\"\nrun = [\"{}\"]\nfix = [\"{}\"]\ntimeout_secs = 1\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n\n[when]\nevent = \"before-commit\"\n",
-        check_sh.display(),
-        slow_fix.display()
-    );
-    ExtTree::at(repo.dir()).check("fmt", &toml);
-    fs::write(repo.dir().join("a.txt"), "clean\n").expect("a.txt written");
-    repo.git(&["add", "-A"]);
-    repo.git(&["commit", "-m", "init"]);
-    repo.omhl(&["load"]);
-    repo.omhl(&["hooks", "install"]);
-    repo.git(&["switch", "-c", W1]);
-    fs::write(repo.dir().join("a.txt"), "BAD\n").expect("a.txt dirty");
-    repo.git(&["add", "a.txt"]);
-    let tree_before = repo.git(&["write-tree"]);
+    #[derive(Clone, Copy)]
+    enum IndexMutationCase {
+        SelfStageInterrupted,
+        ConflictEndsNormally,
+        ConflictInterrupted,
+    }
 
-    let commit = repo.git_hooked_at(repo.dir(), &["commit", "-m", "aborted"]);
+    for case in [
+        IndexMutationCase::SelfStageInterrupted,
+        IndexMutationCase::ConflictEndsNormally,
+        IndexMutationCase::ConflictInterrupted,
+    ] {
+        let repo = FixRepo::new();
+        repo.seed_work_item();
+        let check_sh = repo.scratch().join("check.sh");
+        write_executable(
+            &check_sh,
+            "#!/bin/sh\nif grep -q BAD a.txt; then exit 1; fi\nexit 0\n",
+        );
+        let conflicts_seen = repo.scratch().join("conflicts-seen.txt");
+        let fix_sh = repo.scratch().join("index-mutating-fix.sh");
+        let fix_body = match case {
+            IndexMutationCase::SelfStageInterrupted => {
+                "#!/bin/sh\nprintf 'TIMED_OUT\\n' > a.txt\ngit add a.txt\nsleep 30\n".to_owned()
+            }
+            IndexMutationCase::ConflictEndsNormally => format!(
+                "#!/bin/sh\noid=$(git rev-parse :a.txt)\nprintf '100644 %s 1\\ta.txt\\n100644 %s 2\\ta.txt\\n100644 %s 3\\ta.txt\\n' \"$oid\" \"$oid\" \"$oid\" | git update-index --index-info\ngit ls-files -u > \"{}\"\nprintf 'GOOD\\n' > a.txt\n",
+                conflicts_seen.display()
+            ),
+            IndexMutationCase::ConflictInterrupted => format!(
+                "#!/bin/sh\noid=$(git rev-parse :a.txt)\nprintf '100644 %s 1\\ta.txt\\n100644 %s 2\\ta.txt\\n100644 %s 3\\ta.txt\\n' \"$oid\" \"$oid\" \"$oid\" | git update-index --index-info\ngit ls-files -u > \"{}\"\nprintf 'TIMED_OUT\\n' > a.txt\nsleep 30\n",
+                conflicts_seen.display()
+            ),
+        };
+        write_executable(&fix_sh, &fix_body);
+        let toml = format!(
+            "blocking = true\nhow = \"Slow\"\nrun = [\"{}\"]\nfix = [\"{}\"]\ntimeout_secs = 1\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n\n[when]\nevent = \"before-commit\"\n",
+            check_sh.display(),
+            fix_sh.display()
+        );
+        ExtTree::at(repo.dir()).check("fmt", &toml);
+        fs::write(repo.dir().join("a.txt"), "clean\n").expect("a.txt written");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-m", "init"]);
+        repo.omhl(&["load"]);
+        repo.omhl(&["hooks", "install"]);
+        repo.git(&["switch", "-c", W1]);
+        fs::write(repo.dir().join("a.txt"), "BAD\n").expect("a.txt dirty");
+        repo.git(&["add", "a.txt"]);
+        let tree_before = repo.git(&["write-tree"]);
 
-    assert_ne!(commit.status.code(), Some(0));
-    assert_eq!(repo.git(&["write-tree"]), tree_before);
-    assert_eq!(
-        fs::read_to_string(repo.dir().join("a.txt")).expect("a.txt read"),
-        "TIMED_OUT\n"
-    );
+        let commit = repo.git_hooked_at(repo.dir(), &["commit", "-m", "aborted"]);
+
+        match case {
+            IndexMutationCase::SelfStageInterrupted => {
+                assert_ne!(commit.status.code(), Some(0));
+                assert_eq!(repo.git(&["write-tree"]), tree_before);
+                assert_eq!(
+                    fs::read_to_string(repo.dir().join("a.txt")).expect("a.txt read"),
+                    "TIMED_OUT\n"
+                );
+            }
+            IndexMutationCase::ConflictEndsNormally => {
+                assert_eq!(
+                    commit.status.code(),
+                    Some(0),
+                    "stderr: {}",
+                    String::from_utf8_lossy(&commit.stderr)
+                );
+                let seen = fs::read_to_string(&conflicts_seen).expect("conflicts-seen.txt");
+                assert!(!seen.trim().is_empty(), "expected unmerged entries");
+                assert_eq!(repo.git(&["ls-files", "-u"]), "");
+                assert_eq!(repo.git(&["show", "HEAD:a.txt"]), "GOOD\n");
+            }
+            IndexMutationCase::ConflictInterrupted => {
+                assert_ne!(commit.status.code(), Some(0));
+                let seen = fs::read_to_string(&conflicts_seen).expect("conflicts-seen.txt");
+                assert!(!seen.trim().is_empty(), "expected unmerged entries");
+                assert_eq!(repo.git(&["ls-files", "-u"]), "");
+                assert_eq!(repo.git(&["write-tree"]), tree_before);
+                assert_eq!(
+                    fs::read_to_string(repo.dir().join("a.txt")).expect("a.txt read"),
+                    "TIMED_OUT\n"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -704,12 +755,14 @@ fn it_should_report_corrections_through_cli_in_agent_human_and_json_formats() {
     enum CliCase {
         Success,
         LastPassRefusal,
+        PostCorrectionIndexDirty,
         AbortedFix,
     }
 
     for case in [
         CliCase::Success,
         CliCase::LastPassRefusal,
+        CliCase::PostCorrectionIndexDirty,
         CliCase::AbortedFix,
     ] {
         for format in ["agent", "human", "json"] {
@@ -728,6 +781,13 @@ fn it_should_report_corrections_through_cli_in_agent_human_and_json_formats() {
                     abort_sh.display()
                 );
                 ExtTree::at(repo.dir()).check("01-fmt", &toml);
+            } else if matches!(case, CliCase::PostCorrectionIndexDirty) {
+                let untracked_fix = repo.scratch().join("untracked-fix.sh");
+                write_executable(
+                    &untracked_fix,
+                    "#!/bin/sh\nprintf 'GOOD\\n' > a.txt\nprintf 'extra\\n' > extra.txt\n",
+                );
+                repo.write_fmt_check("01-fmt", &check_sh, &untracked_fix);
             } else {
                 repo.write_fmt_check("01-fmt", &check_sh, &fix_sh);
             }
@@ -757,6 +817,18 @@ fn it_should_report_corrections_through_cli_in_agent_human_and_json_formats() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .run();
 
+            let expected_block = match (case, format) {
+                (CliCase::AbortedFix, "agent") => {
+                    "  ✘ corrected checks.01-fmt\n    file: a.txt\n    error: fix command timed out after 1s\n"
+                }
+                (CliCase::AbortedFix, "human") => {
+                    "  ✘ corrected  checks.01-fmt\n    file:  a.txt\n    error: fix command timed out after 1s\n"
+                }
+                (_, "agent") => "  ✔ corrected checks.01-fmt\n    file: a.txt\n",
+                (_, "human") => "  ✔ corrected  checks.01-fmt\n    file: a.txt\n",
+                _ => "",
+            };
+
             match case {
                 CliCase::Success => {
                     assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
@@ -769,9 +841,11 @@ fn it_should_report_corrections_through_cli_in_agent_human_and_json_formats() {
                             json!([{ "check": "checks.01-fmt", "files": ["a.txt"] }])
                         );
                     } else {
-                        assert!(output.stdout.contains("checks.01-fmt"), "{}", output.stdout);
-                        assert!(output.stdout.contains("a.txt"), "{}", output.stdout);
-                        assert!(output.stdout.contains("corrected"), "{}", output.stdout);
+                        assert!(
+                            output.stdout.contains(expected_block),
+                            "expected block:\n{expected_block}\nstdout:\n{}",
+                            output.stdout
+                        );
                     }
                 }
                 CliCase::LastPassRefusal => {
@@ -790,12 +864,41 @@ fn it_should_report_corrections_through_cli_in_agent_human_and_json_formats() {
                             json!("checks.02-lint")
                         );
                     } else {
-                        assert!(output.stderr.contains("checks.01-fmt"), "{}", output.stderr);
-                        assert!(output.stderr.contains("a.txt"), "{}", output.stderr);
-                        assert!(output.stderr.contains("corrected"), "{}", output.stderr);
+                        assert!(
+                            output.stderr.contains(expected_block),
+                            "expected block:\n{expected_block}\nstderr:\n{}",
+                            output.stderr
+                        );
                         assert!(
                             output.stderr.contains("checks.02-lint"),
                             "{}",
+                            output.stderr
+                        );
+                    }
+                }
+                CliCase::PostCorrectionIndexDirty => {
+                    assert_eq!(output.code, Some(1));
+                    assert_eq!(output.stdout, "");
+                    if format == "json" {
+                        let parsed: Value =
+                            serde_json::from_str(output.stderr.trim_end()).expect("json");
+                        assert_eq!(
+                            parsed["error"]["code"],
+                            json!("worktree-differs-from-index")
+                        );
+                        assert_eq!(
+                            parsed["error"]["corrections"],
+                            json!([{ "check": "checks.01-fmt", "files": ["a.txt"] }])
+                        );
+                    } else {
+                        assert!(
+                            output.stderr.contains("worktree-differs-from-index"),
+                            "{}",
+                            output.stderr
+                        );
+                        assert!(
+                            output.stderr.contains(expected_block),
+                            "expected block:\n{expected_block}\nstderr:\n{}",
                             output.stderr
                         );
                     }
@@ -815,11 +918,9 @@ fn it_should_report_corrections_through_cli_in_agent_human_and_json_formats() {
                             }])
                         );
                     } else {
-                        assert!(output.stderr.contains("checks.01-fmt"), "{}", output.stderr);
-                        assert!(output.stderr.contains("a.txt"), "{}", output.stderr);
                         assert!(
-                            output.stderr.contains("fix command timed out after 1s"),
-                            "{}",
+                            output.stderr.contains(expected_block),
+                            "expected block:\n{expected_block}\nstderr:\n{}",
                             output.stderr
                         );
                     }

@@ -205,17 +205,15 @@ pub(super) fn try_fix(request: &FixRequest<'_>, corrections: &mut Corrections) -
 
     let files = match request.probe.changed_tracked_files() {
         Ok(files) => files,
-        Err(probe_err) => {
-            let os_error = redact_text(request.redactor, &probe_err.message);
+        Err(_) => {
             return fix_failed(
                 request.check,
                 corrections,
                 Vec::new(),
-                format!("git could not inspect worktree after fix: {os_error}"),
+                "git could not inspect worktree after fix".to_owned(),
                 json!({
                     "kind": "probe-failed",
                     "check": request.check.id,
-                    "os_error": os_error,
                 }),
             );
         }
@@ -226,20 +224,22 @@ pub(super) fn try_fix(request: &FixRequest<'_>, corrections: &mut Corrections) -
         return FixOutcome::NoChanges;
     }
 
-    if let Err(stage_err) = request.probe.stage_tracked() {
-        let os_error = redact_text(request.redactor, &stage_err.message);
-        if let Err(restore_err) = request.probe.restore_index_tree(request.checked_tree) {
-            return index_restore_failed(request, corrections, files, &restore_err.message);
+    if request.probe.stage_tracked().is_err() {
+        if request
+            .probe
+            .restore_index_tree(request.checked_tree)
+            .is_err()
+        {
+            return index_restore_failed(request, corrections, files);
         }
         return fix_failed(
             request.check,
             corrections,
             files,
-            format!("git could not stage corrected files: {os_error}"),
+            "git could not stage corrected files; run git add -u to see why".to_owned(),
             json!({
                 "kind": "stage-failed",
                 "check": request.check.id,
-                "os_error": os_error,
             }),
         );
     }
@@ -252,40 +252,19 @@ fn ensure_index_at_checked_tree(
     request: &FixRequest<'_>,
     corrections: &mut Corrections,
 ) -> Result<(), FixOutcome> {
-    let current = match request.probe.index_tree_snapshot() {
-        Ok(Some(tree)) => tree,
+    match request.probe.index_tree_snapshot() {
         Ok(None) => return Ok(()),
-        Err(err) => {
-            let os_error = redact_text(request.redactor, &err.message);
-            let files = request.probe.changed_tracked_files().unwrap_or_default();
-            return Err(fix_failed(
-                request.check,
-                corrections,
-                files,
-                format!(
-                    "git could not read the index after fix; the index may hold changes from the correction: {os_error}"
-                ),
-                json!({
-                    "kind": "index-read-failed",
-                    "check": request.check.id,
-                    "os_error": os_error,
-                }),
-            ));
-        }
-    };
-
-    if &current == request.checked_tree {
-        return Ok(());
+        Ok(Some(tree)) if &tree == request.checked_tree => return Ok(()),
+        Ok(Some(_)) | Err(_) => {}
     }
 
-    if let Err(err) = request.probe.restore_index_tree(request.checked_tree) {
+    if request
+        .probe
+        .restore_index_tree(request.checked_tree)
+        .is_err()
+    {
         let files = request.probe.changed_tracked_files().unwrap_or_default();
-        return Err(index_restore_failed(
-            request,
-            corrections,
-            files,
-            &err.message,
-        ));
+        return Err(index_restore_failed(request, corrections, files));
     }
 
     Ok(())
@@ -295,20 +274,16 @@ fn index_restore_failed(
     request: &FixRequest<'_>,
     corrections: &mut Corrections,
     files: Vec<String>,
-    raw_error: &str,
 ) -> FixOutcome {
-    let os_error = redact_text(request.redactor, raw_error);
     fix_failed(
         request.check,
         corrections,
         files,
-        format!(
-            "git could not restore the index after fix; the index may hold changes from the correction: {os_error}"
-        ),
+        "git could not restore the index after fix; the index may hold changes from the correction"
+            .to_owned(),
         json!({
             "kind": "index-restore-failed",
             "check": request.check.id,
-            "os_error": os_error,
         }),
     )
 }

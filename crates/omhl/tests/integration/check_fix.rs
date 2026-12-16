@@ -56,6 +56,8 @@ struct ProbeConfig {
     trees: Vec<Result<ProbeOutcome, ProbeError>>,
     allows_correction: Result<bool, ProbeError>,
     stage_error: Option<ProbeError>,
+    index_snapshot_override: Option<Result<Option<Snapshot>, ProbeError>>,
+    restore_error: Option<ProbeError>,
 }
 
 impl ProbeConfig {
@@ -65,6 +67,8 @@ impl ProbeConfig {
             trees: Vec::new(),
             allows_correction: Ok(true),
             stage_error: None,
+            index_snapshot_override: None,
+            restore_error: None,
         }
     }
 }
@@ -115,6 +119,8 @@ enum Req {
     AllowsCorrection(mpsc::Sender<Result<bool, ProbeError>>),
     ChangedTracked(mpsc::Sender<Result<Vec<String>, ProbeError>>),
     StageTracked(mpsc::Sender<Result<(), ProbeError>>),
+    IndexTreeSnapshot(mpsc::Sender<Result<Option<Snapshot>, ProbeError>>),
+    RestoreIndexTree(mpsc::Sender<Result<(), ProbeError>>),
     Run(Vec<String>, mpsc::Sender<Result<RunReport, RunError>>),
     GetLog(mpsc::Sender<Vec<String>>),
     GetStageCalls(mpsc::Sender<usize>),
@@ -180,6 +186,23 @@ impl ScriptedEnv {
                         changed_files.clear();
                         log.push(format!("stage:{before}->{after}"));
                         let _ = reply.send(Ok(()));
+                    }
+                    Req::IndexTreeSnapshot(reply) => {
+                        let resp = match &config.index_snapshot_override {
+                            Some(over) => over.clone(),
+                            None => Ok(match &current_tree {
+                                Ok(ProbeOutcome::Reproducible(snap)) => Some(snap.clone()),
+                                _ => None,
+                            }),
+                        };
+                        let _ = reply.send(resp);
+                    }
+                    Req::RestoreIndexTree(reply) => {
+                        let resp = match &config.restore_error {
+                            Some(err) => Err(err.clone()),
+                            None => Ok(()),
+                        };
+                        let _ = reply.send(resp);
                     }
                     Req::Run(argv, reply) => {
                         let mut step = steps
@@ -277,6 +300,22 @@ impl SnapshotProbe for ScriptedProbe {
     fn stage_tracked(&self) -> Result<(), ProbeError> {
         let (reply, rx) = mpsc::channel();
         self.tx.send(Req::StageTracked(reply)).expect("actor alive");
+        rx.recv().expect("reply")
+    }
+
+    fn index_tree_snapshot(&self) -> Result<Option<Snapshot>, ProbeError> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Req::IndexTreeSnapshot(reply))
+            .expect("actor alive");
+        rx.recv().expect("reply")
+    }
+
+    fn restore_index_tree(&self, _tree: &Snapshot) -> Result<(), ProbeError> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .send(Req::RestoreIndexTree(reply))
+            .expect("actor alive");
         rx.recv().expect("reply")
     }
 }
@@ -839,6 +878,7 @@ fn it_should_refuse_with_error_and_edited_files_without_staging_when_fix_or_stag
         TimedOut,
         Signaled,
         StageFailed,
+        IndexRestoreFailed,
     }
 
     for kind in [
@@ -846,12 +886,24 @@ fn it_should_refuse_with_error_and_edited_files_without_staging_when_fix_or_stag
         FixFailure::TimedOut,
         FixFailure::Signaled,
         FixFailure::StageFailed,
+        FixFailure::IndexRestoreFailed,
     ] {
         let h = Harness::new();
         let mut cfg = ProbeConfig::new(tree('a'));
         if matches!(kind, FixFailure::StageFailed) {
+            let synthetic_url = format!(
+                "https://user:{}{}@example.com/repo.git",
+                "fakesecret", "0001"
+            );
             cfg.stage_error = Some(ProbeError {
-                message: "lock".to_owned(),
+                message: synthetic_url,
+            });
+        } else if matches!(kind, FixFailure::IndexRestoreFailed) {
+            cfg.index_snapshot_override = Some(Err(ProbeError {
+                message: "unmerged".to_owned(),
+            }));
+            cfg.restore_error = Some(ProbeError {
+                message: "restore lock".to_owned(),
             });
         }
         let fix_step = match kind {
@@ -880,7 +932,9 @@ fn it_should_refuse_with_error_and_edited_files_without_staging_when_fix_or_stag
                 }),
                 &["a.txt"],
             ),
-            FixFailure::StageFailed => step_editing(&["fix-fmt"], Ok(ok_report(0)), &["a.txt"]),
+            FixFailure::StageFailed | FixFailure::IndexRestoreFailed => {
+                step_editing(&["fix-fmt"], Ok(ok_report(0)), &["a.txt"])
+            }
         };
         let (env, probe, runner) =
             ScriptedEnv::start(cfg, vec![step(&["run-fmt"], Ok(ok_report(1))), fix_step]);
@@ -901,14 +955,35 @@ fn it_should_refuse_with_error_and_edited_files_without_staging_when_fix_or_stag
             FixFailure::CannotStart => ("fix-failed", "fix command was not found"),
             FixFailure::TimedOut => ("fix-timed-out", "fix command timed out after 60s"),
             FixFailure::Signaled => ("fix-signaled", "fix command terminated by signal"),
-            FixFailure::StageFailed => {
-                ("stage-failed", "git could not stage corrected files: lock")
-            }
+            FixFailure::StageFailed => (
+                "stage-failed",
+                "git could not stage corrected files; run git add -u to see why",
+            ),
+            FixFailure::IndexRestoreFailed => (
+                "index-restore-failed",
+                "git could not restore the index after fix; the index may hold changes from the correction",
+            ),
         };
         assert_eq!(
             json["error"]["details"][0]["context"]["kind"],
             json!(expected_kind)
         );
+        if matches!(
+            kind,
+            FixFailure::StageFailed | FixFailure::IndexRestoreFailed
+        ) {
+            assert!(
+                json["error"]["details"][0]["context"]
+                    .get("os_error")
+                    .is_none()
+            );
+            assert!(!json.to_string().contains("fakesecret"), "{json}");
+            for layout in [Layout::Agent, Layout::Human] {
+                let text = render_failure(CommandKey::CheckRun, &json, layout);
+                assert!(!text.contains("fakesecret"), "{text}");
+                assert!(text.contains(expected_msg), "{text}");
+            }
+        }
         let expected_files = if matches!(kind, FixFailure::CannotStart) {
             json!([])
         } else {
