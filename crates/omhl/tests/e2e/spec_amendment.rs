@@ -788,6 +788,37 @@ fn it_should_store_as_claude_the_spec_stale_approval_of_a_solo_divergence() {
 }
 
 #[test]
+fn it_should_store_as_claude_the_spec_stale_approval_after_switching_from_roles_to_solo() {
+    let mut roles_work_item = work_item_data("t");
+    roles_work_item["flow"] = json!("roles");
+    let mut fixture = Fixture::with_work_item(roles_work_item).with_spec_files();
+    let mut solo_work_item = work_item_data("t");
+    solo_work_item["flow"] = json!("solo");
+    let mut switch = node(W1, "work-item", solo_work_item);
+    switch["base"] = fixture.current_record(W1);
+    fixture.append(vec![switch]);
+    fixture.main_session = true;
+    let second_amendment: Vec<String> = amendment_for(OTHER_DIVERGENCE, "CMP-001")
+        .into_iter()
+        .map(|line| line.replace("EMD-001", "EMD-002"))
+        .collect();
+    fixture.write("emenda-02.md", &second_amendment);
+    fixture.append(vec![node(
+        OTHER_DIVERGENCE,
+        "divergence",
+        divergence_data("open"),
+    )]);
+
+    let output = fixture.try_append(vec![fixture.approval_of(OTHER_DIVERGENCE, "emenda-02")]);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    let approved = fixture.node_of(OTHER_DIVERGENCE);
+    assert_eq!(approved["author"]["agent"], json!("claude"));
+    assert_eq!(approved["data"]["resolution"], json!("spec-stale"));
+    assert_eq!(approved["data"]["amendment"], json!("emenda-02"));
+}
+
+#[test]
 fn it_should_keep_the_refusals_of_a_spec_stale_approval_of_a_solo_divergence() {
     let cases: Vec<(&str, SoloApproval, &str)> = vec![
         (

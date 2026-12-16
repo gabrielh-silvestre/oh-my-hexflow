@@ -1220,3 +1220,88 @@ fn it_should_report_the_person_when_a_solo_answer_is_followed_by_a_person_confir
     assert_eq!(entry["answerer"], json!("human"));
     assert_eq!(entry["answered_by"], json!("premises.p2"));
 }
+
+#[test]
+fn it_should_report_the_older_answer_between_critic_and_solo_answers() {
+    let cases = [
+        (
+            "solo then critic",
+            (None, "solo", PREMISE),
+            (Some("omhl:critic"), "critic", "premises.p2"),
+            "solo",
+        ),
+        (
+            "critic then solo",
+            (Some("omhl:critic"), "critic", PREMISE),
+            (None, "solo", "premises.p2"),
+            "critic",
+        ),
+    ];
+
+    for (name, first, second, expected_answerer) in cases {
+        let project = Project::new("acme");
+        forge(
+            &project,
+            agent_author(),
+            vec![
+                node_item(W1, "work-item", work_item(Some("solo"))),
+                node_item(GAP, "gap", gap(Some("technical"), W1)),
+            ],
+        );
+        for (role, by, premise_id) in [first, second] {
+            let env = Env {
+                role: role.map(str::to_owned),
+                ..base_env(project.xdg(), true)
+            };
+            let answer = vec![
+                node(
+                    premise_id,
+                    "premise",
+                    &confirmed_by(premise("technical", Some(W1)), by),
+                ),
+                relation("answers", premise_id, GAP),
+            ];
+            let (code, _, stderr) = run_cli_with_env(
+                project.dir(),
+                &env,
+                &["append", "--format", "json"],
+                &request(answer).to_string(),
+            );
+            assert_eq!(code, ExitCode::SUCCESS, "{name} ({by}): stderr: {stderr}");
+        }
+
+        let text = run_cli_at(
+            project.dir(),
+            project.xdg(),
+            true,
+            &["report", "answers", "--work-item", W1],
+            "",
+        );
+        let json_run = run_cli_at(
+            project.dir(),
+            project.xdg(),
+            true,
+            &["report", "answers", "--work-item", W1, "--format", "json"],
+            "",
+        );
+
+        assert_eq!(text.0, ExitCode::SUCCESS, "{name}: {}", text.2);
+        assert!(
+            text.1.contains(&format!(
+                "{GAP} · answered · by {PREMISE} · {expected_answerer} answer ·"
+            )),
+            "{name}: {}",
+            text.1
+        );
+        assert_eq!(json_run.0, ExitCode::SUCCESS, "{name}: {}", json_run.2);
+        let report: Value = serde_json::from_str(json_run.1.trim_end()).expect("the line is JSON");
+        let entry = report["gaps"]
+            .as_array()
+            .expect("the report lists the gaps")
+            .iter()
+            .find(|entry| entry["id"] == json!(GAP))
+            .unwrap_or_else(|| panic!("{name}: the gap is reported: {report}"));
+        assert_eq!(entry["answerer"], json!(expected_answerer), "{name}");
+        assert_eq!(entry["answered_by"], json!(PREMISE), "{name}");
+    }
+}
