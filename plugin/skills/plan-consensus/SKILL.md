@@ -5,7 +5,7 @@ description: Protocol of the plan consensus with the plugin agents. Use after re
 
 # Plan consensus
 
-This skill requires `directives-flow`. If it is not loaded, load it. It carries the cycle ([cycle.md](../directives-flow/references/cycle.md)), the roles and what to pass to each agent ([roles.md](../directives-flow/references/roles.md)) and the recording rules. Here are only the consensus steps, from step 2 to step 8 of the cycle. The list below is numbered only for reading: the numbers cited in the text are always those of cycle.md.
+This skill requires `directives-flow`. If it is not loaded, load it. It carries the cycle ([cycle.md](../directives-flow/references/cycle.md)), the roles and what to pass to each agent ([roles.md](../directives-flow/references/roles.md)) and the recording rules. This skill is for the **flow with roles**; in the **self-contained flow**, follow [cycle.md](../directives-flow/references/cycle.md#self-contained-flow) instead. Here are only the consensus steps, from step 2 to step 8 of the cycle. The list below is numbered only for reading: the numbers cited in the text are always those of cycle.md.
 
 You are the main session: you call each agent as `oh-my-hexflow:<role>`, one at a time, and you run what is outside its matrix.
 

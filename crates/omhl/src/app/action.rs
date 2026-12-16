@@ -2,7 +2,7 @@ use hexlog::{Author, SemanticId};
 use serde_json::Value;
 
 use crate::error::{OmhlError, RuleCode};
-use crate::guard::{GUIDELINE_RETIRE_CLIENT, known_role};
+use crate::guard::{GUIDELINE_RETIRE_CLIENT, known_agent_role};
 use crate::provider::Strategy;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,7 +141,7 @@ impl Caller {
         match (claude_code, role) {
             (true, None) => Ok(Caller::cli_under_claude_code()),
             (false, None) => Ok(Caller::cli()),
-            (true, Some(role)) => known_role(role)
+            (true, Some(role)) => known_agent_role(role)
                 .map(|agent| Caller {
                     agent,
                     ..Caller::cli()

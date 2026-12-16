@@ -36,7 +36,25 @@ fn chore_fixture() -> AppFixture {
     fx
 }
 
+/// O work item `W1` de chore aberto no fluxo `solo`.
+fn solo_chore_data() -> Value {
+    let mut data = chore_work_item_data("Chore");
+    data["flow"] = json!("solo");
+
+    data
+}
+
 fn failed_delivery_project(workflow: Option<&str>, branch: &str, merged: bool) -> Project {
+    failed_delivery_project_with(chore_work_item_data("Chore"), workflow, branch, merged)
+}
+
+/// `failed_delivery_project` com os dados dados no work item `W1`.
+fn failed_delivery_project_with(
+    data: Value,
+    workflow: Option<&str>,
+    branch: &str,
+    merged: bool,
+) -> Project {
     let project = Project::with_workflow(workflow);
     if merged {
         git_ok(project.dir(), &["switch", "-q", "-c", W1_BRANCH]);
@@ -54,7 +72,7 @@ fn failed_delivery_project(workflow: Option<&str>, branch: &str, merged: bool) -
     forge(
         &project,
         agent_author(),
-        vec![node_item(W1, "work-item", chore_work_item_data("Chore"))],
+        vec![node_item(W1, "work-item", data)],
     );
 
     project
@@ -452,6 +470,93 @@ fn it_should_refuse_abandon_with_501_char_note_with_invalid_input() {
 
     assert_eq!(error["error"]["code"], json!("INVALID_INPUT"));
     assert_eq!(error["error"]["details"][0]["path"], json!("/note"));
+}
+
+#[test]
+fn it_should_keep_the_solo_flow_of_the_abandoned_work_item() {
+    let project = failed_delivery_project_with(
+        solo_chore_data(),
+        Some(INTEGRATION_WORKFLOW),
+        W1_BRANCH,
+        true,
+    );
+    let get = || {
+        dispatch_with_git(
+            &project,
+            project.dir(),
+            &Action::Get { id: W1.to_owned() },
+            None,
+        )
+        .expect("get the work item")
+    };
+    let open = get();
+    assert_eq!(open["node"]["data"]["status"], json!("open"));
+    assert_eq!(open["node"]["data"]["flow"], json!("solo"));
+
+    let (code, stdout, stderr) = run_cli(
+        project.dir(),
+        project.xdg(),
+        &[
+            "close",
+            W1,
+            "--abandon",
+            "--reason",
+            "superseded",
+            "--note",
+            "replaced",
+        ],
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    assert!(
+        stdout.contains("- abandoned · superseded · replaced\n"),
+        "{stdout}"
+    );
+    let abandoned = get();
+    assert_eq!(abandoned["node"]["data"]["status"], json!("closed"));
+    assert_eq!(
+        abandoned["node"]["data"]["abandonment"],
+        json!({ "reason": "superseded", "note": "replaced" })
+    );
+    assert_eq!(abandoned["node"]["data"]["flow"], json!("solo"));
+}
+
+#[test]
+fn it_should_keep_the_solo_flow_of_the_work_item_closed_with_failed_delivery() {
+    let project = failed_delivery_project_with(
+        solo_chore_data(),
+        Some(INTEGRATION_REFUSE_WORKFLOW),
+        W1_BRANCH,
+        true,
+    );
+    let get = || {
+        dispatch_with_git(
+            &project,
+            project.dir(),
+            &Action::Get { id: W1.to_owned() },
+            None,
+        )
+        .expect("get the work item")
+    };
+    let open = get();
+    assert_eq!(open["node"]["data"]["status"], json!("open"));
+    assert_eq!(open["node"]["data"]["flow"], json!("solo"));
+
+    let (code, stdout, stderr) = run_cli(
+        project.dir(),
+        project.xdg(),
+        &["close", W1, "--failed-delivery", "--note", "hotfix merged"],
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert!(
+        stdout.contains("- delivery failure · hotfix merged\n"),
+        "{stdout}"
+    );
+    let closed = get();
+    assert_eq!(closed["node"]["data"]["status"], json!("closed"));
+    assert_eq!(closed["node"]["data"]["flow"], json!("solo"));
 }
 
 #[test]

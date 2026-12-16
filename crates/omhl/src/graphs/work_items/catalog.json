@@ -10,6 +10,7 @@
           "title": {"type": "string", "minLength": 1, "maxLength": 200},
           "type": {"type": "string", "minLength": 1, "maxLength": 64},
           "status": {"enum": ["open", "closed"]},
+          "flow": {"enum": ["solo", "roles"]},
           "abandonment": {
             "type": "object",
             "additionalProperties": false,

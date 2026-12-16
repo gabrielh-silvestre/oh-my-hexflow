@@ -1978,6 +1978,49 @@ fn it_should_render_an_engine_error_with_its_wire_name_and_details() {
 }
 
 #[test]
+fn it_should_accept_a_work_item_whose_flow_is_absent_roles_or_solo_and_refuse_any_other_value() {
+    let rows: [(Option<Value>, bool); 5] = [
+        (None, true),
+        (Some(json!("roles")), true),
+        (Some(json!("solo")), true),
+        (Some(Value::Null), false),
+        (Some(json!("other")), false),
+    ];
+
+    for (flow, accepted) in rows {
+        let fixture = Fixture::clean();
+        let mut app = fixture.open();
+        let mut data = work_item_data("Ship it");
+        if let Some(flow) = &flow {
+            data["flow"] = flow.clone();
+        }
+        let item = node_wire(W1, "work-item", &data);
+
+        let outcome = app.dispatch(&Caller::cli(), &append_action(vec![item]));
+
+        if accepted {
+            assert_eq!(
+                outcome.map(|response| response["records"].as_array().map(Vec::len)),
+                Ok(Some(1)),
+                "{flow:?}"
+            );
+        } else {
+            let error = outcome.expect_err("the flow is refused");
+            assert_eq!(
+                error.to_json()["error"]["code"],
+                json!("INVALID_RECORD"),
+                "{flow:?}"
+            );
+            assert_eq!(
+                detail_paths(&error),
+                ["/items/0/body/data/flow"],
+                "{flow:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn it_should_refuse_a_pull_request_with_an_unknown_strategy() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();

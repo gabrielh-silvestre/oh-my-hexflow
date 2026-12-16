@@ -69,6 +69,11 @@ pub fn chore_work_item_data(title: &str) -> Value {
     json!({ "title": title, "status": "open", "type": "chore" })
 }
 
+/// Os dados do work item aberto de `MergeCase`, do tipo dado.
+fn chore_work_item_data_of(work_type: &str) -> Value {
+    json!({ "title": "t", "status": "open", "type": work_type })
+}
+
 /// Opens `App` with `GitProbe` at `root` (and optional `CommandRunner`) and dispatches `action` as CLI.
 pub fn dispatch_with_git(
     project: &Project,
@@ -115,17 +120,27 @@ impl MergeCase {
     }
 
     pub fn with_origin(workflow: Option<&str>, origin: &str, work_type: &str) -> MergeCase {
-        MergeCase::build(workflow, origin, work_type, Vec::new())
+        MergeCase::build(
+            workflow,
+            origin,
+            chore_work_item_data_of(work_type),
+            Vec::new(),
+        )
     }
 
     pub fn with_items(workflow: Option<&str>, extra: Vec<AppendItem>) -> MergeCase {
-        MergeCase::build(workflow, ORIGIN, "chore", extra)
+        MergeCase::build(workflow, ORIGIN, chore_work_item_data_of("chore"), extra)
+    }
+
+    /// `new` com os dados dados no work item `W1`.
+    pub fn with_work_item_data(workflow: Option<&str>, data: Value) -> MergeCase {
+        MergeCase::build(workflow, ORIGIN, data, Vec::new())
     }
 
     fn build(
         workflow: Option<&str>,
         origin: &str,
-        work_type: &str,
+        data: Value,
         extra: Vec<AppendItem>,
     ) -> MergeCase {
         let project = project_with_origin(workflow, origin);
@@ -138,11 +153,7 @@ impl MergeCase {
         let head = git_ok(project.dir(), &["rev-parse", "HEAD"])
             .trim()
             .to_owned();
-        let mut items = vec![node_item(
-            W1,
-            "work-item",
-            json!({ "title": "t", "status": "open", "type": work_type }),
-        )];
+        let mut items = vec![node_item(W1, "work-item", data)];
         items.extend(extra);
         forge(&project, agent_author(), items);
         let (gh, received) = GhMock::new(&head);

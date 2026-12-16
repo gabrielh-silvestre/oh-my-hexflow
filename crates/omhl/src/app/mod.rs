@@ -19,6 +19,7 @@ mod merge;
 mod read;
 mod report;
 mod report_sessions;
+mod solo_author;
 mod spec;
 mod spec_facts;
 mod test_rules;

@@ -182,6 +182,58 @@ fn it_should_describe_the_light_path_for_chore_and_docs_without_planner_or_round
 }
 
 #[test]
+fn it_should_find_each_point_of_the_self_contained_flow_in_its_section_of_cycle_md() {
+    let text = read("directives-flow/references/cycle.md");
+    let flow = section(&text, "Self-contained flow").join("\n");
+
+    for needle in [
+        "whether the delivery follows",
+        "recommendation and its reason",
+        "in the `flow` field",
+        "before the premises",
+        "**no subagent** before the review",
+        "project-relative rule file",
+        "`\"native\"`",
+        "set to `\"off\"`",
+        "in the solo `verifier` request",
+        "Write the tests before the production code",
+        "business decision the owner has not made",
+        "contradicts a confirmed guideline or confirmed decision",
+        "outside the request",
+        "Size alone is never a reason to stop",
+        "Call `oh-my-hexflow:verifier` once with",
+        "once more to check only the fixes",
+        "there is no third call",
+        "stop and take them to the owner",
+    ] {
+        assert!(
+            flow.contains(needle),
+            "the self-contained flow cites {needle}"
+        );
+    }
+
+    assert!(
+        line_with(
+            &flow.to_lowercase(),
+            &["before writing code", "critique your own plan"]
+        )
+        .is_some(),
+        "self-critique is placed before writing code in the same step"
+    );
+    assert!(
+        line_with(
+            &flow,
+            &[
+                "Call `oh-my-hexflow:security-reviewer` separately",
+                "touches a credential",
+            ]
+        )
+        .is_some(),
+        "the separate security-reviewer call is tied to touching a credential in the same step"
+    );
+}
+
+#[test]
 fn it_should_offer_the_challenge_modes_only_when_the_owner_asks() {
     let text = read("interview/SKILL.md");
 

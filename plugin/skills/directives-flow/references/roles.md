@@ -4,7 +4,7 @@ When to consult: before calling a plugin agent (what to pass it), when reading i
 
 ## The matrix
 
-The matrix of commands, node types, relations and retirements of each role is in a single table, in the section "A matriz por papel" of [directives-flow.md](https://github.com/gabrielh-silvestre/oh-my-hexflow/blob/main/docs/directives-flow.md#a-matriz-por-papel). This page does not copy it. The matrix of the installed version is in the frontmatter (`omhl-allow`) of each agent in `plugin/agents/`, for example [critic.md](../../../agents/critic.md). Reading (`omhl list`, `omhl get` and the others) holds for the seven roles; `attest`, `load`, `close`, `gate-delivery` and `gate-worktree` hold for none.
+The matrix of commands, node types, relations and retirements of each role is in a single table, in the section "A matriz por papel" of [directives-flow.md](https://github.com/gabrielh-silvestre/oh-my-hexflow/blob/main/docs/directives-flow.md#a-matriz-por-papel). This page does not copy it. The matrix of the installed version is in the frontmatter (`omhl-allow`) of each agent in `plugin/agents/`, for example [critic.md](../../../agents/critic.md). Reading (`omhl list`, `omhl get` and the others) holds for the seven roles; `attest`, `load`, `close`, `gate-delivery` and `gate-worktree` hold for none. The eighth graph role, `omhl:solo`, is not selectable via `OMHL_ROLE`: `omhl append` resolves to it for planning records of `flow: "solo"` work items, and it never confirms a business premise, never closes a divergence, and never retires a node or relation ([cycle.md](cycle.md#self-contained-flow)).
 
 ## What the main session passes to each agent
 

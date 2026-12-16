@@ -38,6 +38,7 @@
 | session | review 2 | `omhl list` |
 | session | plan-consensus 5, review 6 | `omhl list --type decision --where work_item=work-items.<id>` |
 | session | review 6 | `omhl list --type decision --where work_item=work-items.<id> --format json` |
+| session | review 6 | `omhl list --type divergence --where work_item=work-items.<id> --format json` |
 | session | review 1, review 2, review 3, review 5 | `omhl list --type divergence --where work_item=work-items.<id> --where resolution=open` |
 | session | plan-consensus 1 | `omhl list --type gap --where work_item=work-items.<id>` |
 | session | review 6 | `omhl list --type premise --where work_item=work-items.<id> --format json` |
