@@ -215,9 +215,9 @@ fn it_should_classify_all_five_child_states_including_forced_gate() {
         &mut omhl,
         loader_author(),
         vec![node_item(
-            "checks.warn-only",
+            "checks.lint-block",
             "check",
-            check_data("before-push", "warn check", false),
+            check_data("before-push", "Blocking check.", true),
         )],
     );
     omhl.close_work_item(
@@ -242,6 +242,11 @@ fn it_should_classify_all_five_child_states_including_forced_gate() {
         nesting.state("work-items.c-delivered"),
         ChildState::Delivered
     );
+    let forced = omhl
+        .get(&acme(), &sid("work-items.c-forced"))
+        .expect("the forced node is read")
+        .expect("the forced node exists");
+    assert_eq!(forced.data["gate"]["forced"], json!(true));
     assert_eq!(nesting.state("work-items.c-forced"), ChildState::Delivered);
     assert_eq!(
         nesting.state("work-items.c-failed"),

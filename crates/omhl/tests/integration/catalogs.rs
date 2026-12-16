@@ -365,13 +365,7 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
             "strategy",
             "merge_commit",
         ],
-        &[
-            "abandonment",
-            "delivery_failure",
-            "division",
-            "gate",
-            "number",
-        ],
+        &["abandonment", "delivery_failure", "gate", "number"],
     ),
 ];
 

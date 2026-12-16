@@ -218,15 +218,35 @@ fn it_should_allow_adding_missing_approval_once_after_freeze_on_unchanged_plan()
     assert_eq!(code, ExitCode::SUCCESS, "{body}");
 }
 
+fn open_child_payload() -> Value {
+    json!({
+        "items": [{
+            "body": {
+                "kind": "node",
+                "id": "work-items.c1",
+                "type": "work-item",
+                "data": work_item_data("Child 1"),
+            }
+        }]
+    })
+}
+
 #[test]
 fn it_should_refuse_opening_a_child_when_parent_is_not_eligible_and_allow_when_eligible() {
     let cases = [
-        ("unapproved division", false, true, true),
-        ("missing parent branch", true, false, true),
-        ("missing parent spec", true, true, false),
+        ("unapproved division", false, true, true, "approved=false"),
+        (
+            "missing parent branch",
+            true,
+            false,
+            true,
+            "branch_exists=false",
+        ),
+        ("missing parent spec", true, true, false, "spec_valid=false"),
+        ("closed parent", true, true, true, "open=false"),
     ];
 
-    for (label, with_approval, with_branch, with_spec) in cases {
+    for (label, with_approval, with_branch, with_spec, unmet_flag) in cases {
         let project = Project::with_workflow(None);
         confirmed_premise(&project);
         let parent = division_payload(
@@ -244,16 +264,26 @@ fn it_should_refuse_opening_a_child_when_parent_is_not_eligible_and_allow_when_e
         if with_spec {
             write_valid_spec(&project, "wi-parent__epic");
         }
-        let open_child = json!({
-            "items": [{
-                "body": {
-                    "kind": "node",
-                    "id": "work-items.c1",
-                    "type": "work-item",
-                    "data": work_item_data("Child 1"),
-                }
-            }]
-        });
+        if unmet_flag == "open=false" {
+            // O fechamento exige a árvore limpa, e a spec recém-gravada ainda não tem commit.
+            git_ok(project.dir(), &["add", "."]);
+            git_ok(project.dir(), &["commit", "-m", "add the parent spec"]);
+            let (close_code, _, close_err) = run_cli_at(
+                project.dir(),
+                project.xdg(),
+                false,
+                &[
+                    "close",
+                    "work-items.parent",
+                    "--force",
+                    "--note",
+                    "parent closed",
+                ],
+                "",
+            );
+            assert_eq!(close_code, ExitCode::SUCCESS, "case: {label}: {close_err}");
+        }
+        let open_child = open_child_payload();
 
         let (code, body) = append_json(&project, &open_child);
 
@@ -261,6 +291,13 @@ fn it_should_refuse_opening_a_child_when_parent_is_not_eligible_and_allow_when_e
         assert_eq!(
             body["error"]["code"], "parent-not-eligible",
             "case: {label}"
+        );
+        let message = body["error"]["message"]
+            .as_str()
+            .expect("the error message");
+        assert!(
+            message.contains(unmet_flag),
+            "case: {label}: {unmet_flag} is not in {message:?}"
         );
     }
 
@@ -277,18 +314,8 @@ fn it_should_refuse_opening_a_child_when_parent_is_not_eligible_and_allow_when_e
     assert_eq!(p_code, ExitCode::SUCCESS);
     git_ok(ok_project.dir(), &["branch", "feat/wi-parent__epic"]);
     write_valid_spec(&ok_project, "wi-parent__epic");
-    let open_child = json!({
-        "items": [{
-            "body": {
-                "kind": "node",
-                "id": "work-items.c1",
-                "type": "work-item",
-                "data": work_item_data("Child 1"),
-            }
-        }]
-    });
 
-    let (ok_code, ok_body) = append_json(&ok_project, &open_child);
+    let (ok_code, ok_body) = append_json(&ok_project, &open_child_payload());
 
     assert_eq!(ok_code, ExitCode::SUCCESS, "{ok_body}");
 }
