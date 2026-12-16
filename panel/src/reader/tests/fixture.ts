@@ -30,7 +30,9 @@ export interface RecordSpec {
   readonly retired?: boolean;
   readonly from?: string;
   readonly to?: string;
+  readonly fromOrigin?: 'tenant' | 'native';
   readonly toOrigin?: 'tenant' | 'native';
+  readonly at?: string;
 }
 
 export interface FixtureDatabase {
@@ -72,7 +74,7 @@ function lineageOf(spec: RecordSpec): Json {
     relation_type: spec.name,
     from: spec.from,
     to: spec.to ?? null,
-    from_origin: 'tenant',
+    from_origin: spec.fromOrigin ?? 'tenant',
     to_origin: spec.toOrigin ?? 'tenant',
   };
 }
@@ -112,8 +114,9 @@ function insertRecord(db: DatabaseSync, spec: RecordSpec): void {
   const relation = spec.from !== undefined;
   const id = `${spec.tenant}:${hex(4)}-${hex(2)}-7${hex(2).slice(0, 3)}-8${hex(2).slice(0, 3)}-${hex(6)}`;
   const defHash = hex(32);
+  const at = spec.at ?? AT;
   const body: Record<string, Json> = {
-    at: AT,
+    at,
     author: { agent: 'omhl:tests', client: 'test' },
     def_hash: defHash,
     id,
@@ -137,7 +140,7 @@ function insertRecord(db: DatabaseSync, spec: RecordSpec): void {
     latest?.hash ?? ANCHOR,
     hex(32),
     JSON.stringify(body),
-    AT,
+    at,
     spec.type,
     lineageKindOf(spec),
     lineageKey,
@@ -146,7 +149,7 @@ function insertRecord(db: DatabaseSync, spec: RecordSpec): void {
     relation ? spec.name : null,
     relation ? (spec.from ?? null) : null,
     relation ? (spec.to ?? null) : null,
-    relation ? 'tenant' : null,
+    relation ? (spec.fromOrigin ?? 'tenant') : null,
     relation ? (spec.toOrigin ?? 'tenant') : null,
     defHash,
   );
@@ -167,6 +170,15 @@ export function dependsOn(
   toOrigin: 'tenant' | 'native' = 'tenant',
 ): RecordSpec {
   return { tenant, type: 'after', name: 'after', from, to, toOrigin };
+}
+
+export function supersedes(
+  tenant: string,
+  from: string,
+  to: string,
+  fromOrigin: 'tenant' | 'native' = 'tenant',
+): RecordSpec {
+  return { tenant, type: 'supersedes', name: 'supersedes', from, to, fromOrigin };
 }
 
 export function openDatabase(

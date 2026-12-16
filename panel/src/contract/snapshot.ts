@@ -23,6 +23,22 @@ export interface GuidelineItem {
   confirmation: Confirmation | null;
 }
 
+export interface Successor {
+  name: string;
+  retired: boolean;
+  inPanel: boolean;
+}
+
+export interface Retirement {
+  reason: string | null;
+  at: string;
+  successors: Successor[];
+}
+
+export interface RetiredGuidelineItem extends GuidelineItem {
+  retirement: Retirement;
+}
+
 export interface CheckItem {
   name: string;
   how: string;
@@ -37,6 +53,7 @@ export interface Snapshot {
   tenant: string;
   readAt: string;
   guidelines: GuidelineItem[];
+  retiredGuidelines: RetiredGuidelineItem[];
   checks: CheckItem[];
 }
 
