@@ -12,6 +12,7 @@ use omhl::app::App;
 use omhl::app::action::{Action, Caller, CheckTarget};
 use omhl::app::error::AppError;
 use omhl::app::retry::RetryPolicy;
+use omhl::byproduct::{ByproductHash, ByproductStore, decode};
 use omhl::facade::OmhlDeps;
 use omhl::ports::blob::BlobStore;
 use omhl::probe::{HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
@@ -22,7 +23,7 @@ use support::ext::ExtTree;
 use support::git::git_ok;
 use support::omhl::{acme, work_item_data};
 use support::raw::RawHarness;
-use support::{FakeNative, wi_head_facts};
+use support::{FakeNative, FakeProbe, FixedClock, SeqIds, wi_head_facts};
 use tempfile::TempDir;
 
 const W1: &str = "work-items.w1";
@@ -36,9 +37,13 @@ fn tree_label(snapshot: &Snapshot) -> String {
 }
 
 fn ok_report(exit_code: i32) -> RunReport {
+    ok_report_with_stdout(exit_code, b"")
+}
+
+fn ok_report_with_stdout(exit_code: i32, stdout: &[u8]) -> RunReport {
     RunReport {
         exit_code: Some(exit_code),
-        stdout: Vec::new(),
+        stdout: stdout.to_vec(),
         stderr: Vec::new(),
         duration: Duration::from_millis(2),
         timed_out: false,
@@ -68,6 +73,7 @@ struct RunnerStep {
     expected_argv: Vec<String>,
     result: Result<RunReport, RunError>,
     edited_files: Vec<String>,
+    on_run: Option<Box<dyn FnOnce() + Send>>,
 }
 
 fn step(argv: &[&str], result: Result<RunReport, RunError>) -> RunnerStep {
@@ -75,6 +81,7 @@ fn step(argv: &[&str], result: Result<RunReport, RunError>) -> RunnerStep {
         expected_argv: argv.iter().map(|s| (*s).to_owned()).collect(),
         result,
         edited_files: Vec::new(),
+        on_run: None,
     }
 }
 
@@ -83,6 +90,21 @@ fn step_editing(argv: &[&str], result: Result<RunReport, RunError>, files: &[&st
         expected_argv: argv.iter().map(|s| (*s).to_owned()).collect(),
         result,
         edited_files: files.iter().map(|s| (*s).to_owned()).collect(),
+        on_run: None,
+    }
+}
+
+fn step_editing_with_check(
+    argv: &[&str],
+    result: Result<RunReport, RunError>,
+    files: &[&str],
+    on_run: impl FnOnce() + Send + 'static,
+) -> RunnerStep {
+    RunnerStep {
+        expected_argv: argv.iter().map(|s| (*s).to_owned()).collect(),
+        result,
+        edited_files: files.iter().map(|s| (*s).to_owned()).collect(),
+        on_run: Some(Box::new(on_run)),
     }
 }
 
@@ -160,11 +182,14 @@ impl ScriptedEnv {
                         let _ = reply.send(Ok(()));
                     }
                     Req::Run(argv, reply) => {
-                        let step = steps
+                        let mut step = steps
                             .pop_front()
                             .unwrap_or_else(|| panic!("unexpected runner call: {argv:?}"));
                         assert_eq!(argv, step.expected_argv, "unexpected argv order");
                         log.push(format!("run:{}", argv.join(" ")));
+                        if let Some(on_run) = step.on_run.take() {
+                            on_run();
+                        }
                         if !step.edited_files.is_empty() {
                             changed_files = step.edited_files;
                         }
@@ -389,9 +414,36 @@ fn list_attestations(app: &mut App<'_>) -> Vec<Value> {
     out["items"].as_array().expect("items array").clone()
 }
 
+fn assert_attestation_exists_in_db(db_path: &Path, check: &str, snap_prefix: &str, outcome: &str) {
+    let clock = FixedClock::default();
+    let ids = SeqIds::new();
+    let probe = FakeProbe::clean(tree('a'));
+    let deps = OmhlDeps {
+        clock: &clock,
+        ids: &ids,
+        probe: &probe,
+        session: &crate::support::NO_SESSION,
+    };
+    let mut reader =
+        App::open(db_path, &acme(), deps, &RetryPolicy::default()).expect("reader opens");
+    let found = list_attestations(&mut reader).into_iter().any(|item| {
+        item["data"]["check"] == json!(check)
+            && item["snapshot"]["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with(snap_prefix))
+            && item["data"]["outcome"] == json!(outcome)
+    });
+    assert!(
+        found,
+        "expected attestation ({check}, {snap_prefix}, {outcome}) before fix"
+    );
+}
+
 #[test]
 fn it_should_restart_the_plan_record_each_verdict_against_its_tree_and_never_attest_fix() {
     let h = Harness::new();
+    let db_for_second = h.raw.db_path();
+    let db_for_first = h.raw.db_path();
     let mut cfg = ProbeConfig::new(tree('a'));
     cfg.trees = vec![
         Ok(ProbeOutcome::Reproducible(tree('b'))),
@@ -400,13 +452,22 @@ fn it_should_restart_the_plan_record_each_verdict_against_its_tree_and_never_att
     let (env, probe, runner) = ScriptedEnv::start(
         cfg,
         vec![
-            step(&["run-first"], Ok(ok_report(0))),
-            step(&["run-second"], Ok(ok_report(1))),
-            step_editing(&["fix-second"], Ok(ok_report(0)), &["b.txt"]),
-            step(&["run-first"], Ok(ok_report(1))),
-            step_editing(&["fix-first"], Ok(ok_report(0)), &["a.txt"]),
-            step(&["run-first"], Ok(ok_report(0))),
-            step(&["run-second"], Ok(ok_report(0))),
+            step(&["run-first"], Ok(ok_report_with_stdout(0, b"run1-t1\n"))),
+            step(&["run-second"], Ok(ok_report_with_stdout(1, b"run2-t1\n"))),
+            step_editing_with_check(&["fix-second"], Ok(ok_report(0)), &["b.txt"], move || {
+                assert_attestation_exists_in_db(
+                    &db_for_second,
+                    "checks.02-second",
+                    "aaaa",
+                    "failed",
+                );
+            }),
+            step(&["run-first"], Ok(ok_report_with_stdout(1, b"run1-t2\n"))),
+            step_editing_with_check(&["fix-first"], Ok(ok_report(0)), &["a.txt"], move || {
+                assert_attestation_exists_in_db(&db_for_first, "checks.01-first", "bbbb", "failed");
+            }),
+            step(&["run-first"], Ok(ok_report_with_stdout(0, b"run1-t3\n"))),
+            step(&["run-second"], Ok(ok_report_with_stdout(0, b"run2-t3\n"))),
         ],
     );
     let mut app = h.app(&probe, &runner);
@@ -457,9 +518,16 @@ fn it_should_restart_the_plan_record_each_verdict_against_its_tree_and_never_att
         "tree:cccc",
     ];
     assert_eq!(env.log(), expected_log);
-    let attestations: Vec<(String, String, String)> = list_attestations(&mut app)
+    let attestations: Vec<(String, String, String, String)> = list_attestations(&mut app)
         .iter()
         .map(|item| {
+            let hash = item["data"]["byproduct"].as_str().expect("byproduct hash");
+            let raw = h
+                .blobs
+                .get(&ByproductHash::parse(hash).expect("valid hash"))
+                .expect("blob read")
+                .expect("blob exists");
+            let decoded = decode(&raw).expect("valid byproduct");
             (
                 item["data"]["check"].as_str().expect("check").to_owned(),
                 item["snapshot"]["id"].as_str().expect("snap")[..4].to_owned(),
@@ -467,6 +535,7 @@ fn it_should_restart_the_plan_record_each_verdict_against_its_tree_and_never_att
                     .as_str()
                     .expect("outcome")
                     .to_owned(),
+                String::from_utf8_lossy(decoded.0).into_owned(),
             )
         })
         .collect();
@@ -476,27 +545,32 @@ fn it_should_restart_the_plan_record_each_verdict_against_its_tree_and_never_att
             (
                 "checks.01-first".to_owned(),
                 "aaaa".to_owned(),
-                "passed".to_owned()
+                "passed".to_owned(),
+                "run1-t1\n".to_owned()
             ),
             (
                 "checks.02-second".to_owned(),
                 "aaaa".to_owned(),
-                "failed".to_owned()
+                "failed".to_owned(),
+                "run2-t1\n".to_owned()
             ),
             (
                 "checks.01-first".to_owned(),
                 "bbbb".to_owned(),
-                "failed".to_owned()
+                "failed".to_owned(),
+                "run1-t2\n".to_owned()
             ),
             (
                 "checks.01-first".to_owned(),
                 "cccc".to_owned(),
-                "passed".to_owned()
+                "passed".to_owned(),
+                "run1-t3\n".to_owned()
             ),
             (
                 "checks.02-second".to_owned(),
                 "cccc".to_owned(),
-                "passed".to_owned()
+                "passed".to_owned(),
+                "run2-t3\n".to_owned()
             ),
         ]
     );
@@ -781,13 +855,12 @@ fn it_should_refuse_with_error_and_edited_files_without_staging_when_fix_or_stag
             });
         }
         let fix_step = match kind {
-            FixFailure::CannotStart => step_editing(
+            FixFailure::CannotStart => step(
                 &["fix-fmt"],
                 Err(RunError {
                     kind: RunErrorKind::NotFound,
                     message: "not found".to_owned(),
                 }),
-                &["a.txt"],
             ),
             FixFailure::TimedOut => step_editing(
                 &["fix-fmt"],
@@ -836,15 +909,22 @@ fn it_should_refuse_with_error_and_edited_files_without_staging_when_fix_or_stag
             json["error"]["details"][0]["context"]["kind"],
             json!(expected_kind)
         );
+        let expected_files = if matches!(kind, FixFailure::CannotStart) {
+            json!([])
+        } else {
+            json!(["a.txt"])
+        };
         assert_eq!(
             json["error"]["corrections"],
             json!([{
                 "check": "checks.01-fmt",
-                "files": ["a.txt"],
+                "files": expected_files,
                 "error": expected_msg,
             }])
         );
-        if !matches!(kind, FixFailure::StageFailed) {
+        if matches!(kind, FixFailure::StageFailed) {
+            assert_eq!(env.stage_calls(), 1);
+        } else {
             assert_eq!(env.stage_calls(), 0);
         }
     }
@@ -925,22 +1005,31 @@ fn it_should_include_corrections_in_json_agent_and_human_outputs_across_outcomes
     enum OutcomeCase {
         Success,
         LastPassRefusal,
-        PostCorrectionIndexError,
-        AbortedFixWithError,
+        PostCorrectionIndexDirty,
+        PostCorrectionIndexProbeFailed,
+        AbortedSecondFixAfterFirstCorrected,
     }
 
     for case in [
         OutcomeCase::Success,
         OutcomeCase::LastPassRefusal,
-        OutcomeCase::PostCorrectionIndexError,
-        OutcomeCase::AbortedFixWithError,
+        OutcomeCase::PostCorrectionIndexDirty,
+        OutcomeCase::PostCorrectionIndexProbeFailed,
+        OutcomeCase::AbortedSecondFixAfterFirstCorrected,
     ] {
         let h = Harness::new();
         let mut cfg = ProbeConfig::new(tree('a'));
-        cfg.trees = vec![match case {
-            OutcomeCase::PostCorrectionIndexError => Ok(ProbeOutcome::Dirty),
-            _ => Ok(ProbeOutcome::Reproducible(tree('b'))),
-        }];
+        cfg.trees = match case {
+            OutcomeCase::PostCorrectionIndexDirty => vec![Ok(ProbeOutcome::Dirty)],
+            OutcomeCase::PostCorrectionIndexProbeFailed => vec![Err(ProbeError {
+                message: "git failed".to_owned(),
+            })],
+            OutcomeCase::AbortedSecondFixAfterFirstCorrected => vec![
+                Ok(ProbeOutcome::Reproducible(tree('b'))),
+                Ok(ProbeOutcome::Reproducible(tree('c'))),
+            ],
+            _ => vec![Ok(ProbeOutcome::Reproducible(tree('b')))],
+        };
         let steps = match case {
             OutcomeCase::Success => vec![
                 step(&["run-fmt"], Ok(ok_report(1))),
@@ -953,21 +1042,26 @@ fn it_should_include_corrections_in_json_agent_and_human_outputs_across_outcomes
                 step(&["run-fmt"], Ok(ok_report(0))),
                 step(&["run-lint"], Ok(ok_report(1))),
             ],
-            OutcomeCase::PostCorrectionIndexError => vec![
+            OutcomeCase::PostCorrectionIndexDirty | OutcomeCase::PostCorrectionIndexProbeFailed => {
+                vec![
+                    step(&["run-fmt"], Ok(ok_report(1))),
+                    step_editing(&["fix-fmt"], Ok(ok_report(0)), &["a.txt"]),
+                    step(&["run-fmt"], Ok(ok_report(0))),
+                ]
+            }
+            OutcomeCase::AbortedSecondFixAfterFirstCorrected => vec![
                 step(&["run-fmt"], Ok(ok_report(1))),
                 step_editing(&["fix-fmt"], Ok(ok_report(0)), &["a.txt"]),
                 step(&["run-fmt"], Ok(ok_report(0))),
-            ],
-            OutcomeCase::AbortedFixWithError => vec![
-                step(&["run-fmt"], Ok(ok_report(1))),
+                step(&["run-lint"], Ok(ok_report(1))),
                 step_editing(
-                    &["fix-fmt"],
+                    &["fix-lint"],
                     Ok(RunReport {
                         exit_code: None,
                         timed_out: true,
                         ..ok_report(0)
                     }),
-                    &["a.txt"],
+                    &["b.txt"],
                 ),
             ],
         };
@@ -983,6 +1077,14 @@ fn it_should_include_corrections_in_json_agent_and_human_outputs_across_outcomes
         );
         if matches!(case, OutcomeCase::LastPassRefusal) {
             h.add_check(&mut app, "checks.02-lint", &["run-lint"], None, true);
+        } else if matches!(case, OutcomeCase::AbortedSecondFixAfterFirstCorrected) {
+            h.add_check(
+                &mut app,
+                "checks.02-lint",
+                &["run-lint"],
+                Some(&["fix-lint"]),
+                true,
+            );
         }
 
         let result = run_pre_commit(&mut app, true);
@@ -1002,16 +1104,33 @@ fn it_should_include_corrections_in_json_agent_and_human_outputs_across_outcomes
                 }
             }
             OutcomeCase::LastPassRefusal
-            | OutcomeCase::PostCorrectionIndexError
-            | OutcomeCase::AbortedFixWithError => {
+            | OutcomeCase::PostCorrectionIndexDirty
+            | OutcomeCase::PostCorrectionIndexProbeFailed
+            | OutcomeCase::AbortedSecondFixAfterFirstCorrected => {
                 let err = result.expect_err("refusal");
                 let json = err.to_json();
-                let expected = if matches!(case, OutcomeCase::AbortedFixWithError) {
-                    json!([{
-                        "check": "checks.01-fmt",
-                        "files": ["a.txt"],
-                        "error": "fix command timed out after 60s"
-                    }])
+                match case {
+                    OutcomeCase::PostCorrectionIndexDirty => {
+                        assert_eq!(json["error"]["code"], json!("worktree-differs-from-index"));
+                    }
+                    OutcomeCase::PostCorrectionIndexProbeFailed => {
+                        assert_eq!(json["error"]["code"], json!("check-not-run"));
+                        assert_eq!(
+                            json["error"]["details"][0]["context"]["kind"],
+                            json!("probe-failed")
+                        );
+                    }
+                    _ => {}
+                }
+                let expected = if matches!(case, OutcomeCase::AbortedSecondFixAfterFirstCorrected) {
+                    json!([
+                        { "check": "checks.01-fmt", "files": ["a.txt"] },
+                        {
+                            "check": "checks.02-lint",
+                            "files": ["b.txt"],
+                            "error": "fix command timed out after 60s"
+                        }
+                    ])
                 } else {
                     json!([{ "check": "checks.01-fmt", "files": ["a.txt"] }])
                 };
@@ -1021,7 +1140,9 @@ fn it_should_include_corrections_in_json_agent_and_human_outputs_across_outcomes
                     assert!(text.contains("checks.01-fmt"), "{text}");
                     assert!(text.contains("a.txt"), "{text}");
                     assert!(text.contains("corrected"), "{text}");
-                    if matches!(case, OutcomeCase::AbortedFixWithError) {
+                    if matches!(case, OutcomeCase::AbortedSecondFixAfterFirstCorrected) {
+                        assert!(text.contains("checks.02-lint"), "{text}");
+                        assert!(text.contains("b.txt"), "{text}");
                         assert!(text.contains("fix command timed out after 60s"), "{text}");
                     }
                     if matches!(case, OutcomeCase::LastPassRefusal) {
@@ -1030,5 +1151,52 @@ fn it_should_include_corrections_in_json_agent_and_human_outputs_across_outcomes
                 }
             }
         }
+    }
+}
+
+#[test]
+fn it_should_redact_secrets_from_aborted_fix_output_in_json_and_text() {
+    let h = Harness::new();
+    let secret = format!("db_token={}{}", "fakesecret", "000000001");
+    let (_env, probe, runner) = ScriptedEnv::start(
+        ProbeConfig::new(tree('a')),
+        vec![
+            step(&["run-fmt"], Ok(ok_report(1))),
+            step_editing(
+                &["fix-fmt"],
+                Ok(RunReport {
+                    exit_code: None,
+                    stdout: format!("{secret}\n").into_bytes(),
+                    stderr: format!("{secret}\n").into_bytes(),
+                    timed_out: true,
+                    ..ok_report(0)
+                }),
+                &["a.txt"],
+            ),
+        ],
+    );
+    let mut app = h.app(&probe, &runner);
+    h.seed_work_item(&mut app);
+    h.add_check(
+        &mut app,
+        "checks.01-fmt",
+        &["run-fmt"],
+        Some(&["fix-fmt"]),
+        true,
+    );
+
+    let err = run_pre_commit(&mut app, true).expect_err("timed-out fix refuses");
+
+    let json = err.to_json();
+    let json_text = json.to_string();
+    assert!(!json_text.contains("fakesecret"), "{json_text}");
+    assert_eq!(
+        json["error"]["details"][0]["context"]["output_tail"]["stdout"],
+        json!(["db_token=[REDACTED]"])
+    );
+    for layout in [Layout::Agent, Layout::Human] {
+        let text = render_failure(CommandKey::CheckRun, &json, layout);
+        assert!(!text.contains("fakesecret"), "{text}");
+        assert!(text.contains("db_token=[REDACTED]"), "{text}");
     }
 }

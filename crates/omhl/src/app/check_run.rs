@@ -106,9 +106,14 @@ enum Step {
         result: CheckResult,
         output: Value,
         failed: Option<CheckDetail>,
-        fix: Option<Vec<String>>,
+        fix: Option<PendingFix>,
     },
     Miss(Miss),
+}
+
+struct PendingFix {
+    argv: Vec<String>,
+    checked_tree: Snapshot,
 }
 
 enum Recording {
@@ -351,7 +356,7 @@ impl Engine<'_> {
                         fix,
                     } => {
                         if can_fix
-                            && let Some(argv) = fix
+                            && let Some(pending) = fix
                             && corrections.attempts(check.id.as_str()) < MAX_FIX_ATTEMPTS
                         {
                             let timeout_secs = check
@@ -363,13 +368,15 @@ impl Engine<'_> {
                                 runner,
                                 probe: self.probe,
                                 check,
-                                argv: &argv,
+                                argv: &pending.argv,
+                                checked_tree: &pending.checked_tree,
                                 timeout_secs,
                                 cwd: scope.cwd,
                                 project_root: scope.project_root,
                                 env_remove: &HOOK_GIT_ENV,
                                 max_stream_bytes: MAX_STREAM_BYTES,
-                                output_tail_fn: output_tail,
+                                redactor: &scope.redactor,
+                                tail_fn: tail,
                             };
                             match try_fix(&request, corrections) {
                                 FixOutcome::Staged => continue 'passes,
@@ -537,7 +544,7 @@ impl Engine<'_> {
                 context.extend(fields);
             }
             let message = "output in context.output_tail".to_owned();
-            return Ok(judged.verdict(judged.failed(&message, Some(context))));
+            return Ok(judged.verdict(judged.failed(&message, Some(context)), snapshot));
         };
 
         self.store_and_record(scope, &judged, program, work_item, snapshot)
@@ -586,7 +593,7 @@ impl Engine<'_> {
         let Some(miss) = miss_from_recording(check, report, recording, context) else {
             let message = byproduct::read_command(check.id.as_str(), work_item.as_str());
             let fields = failure_fields(check, spec, report);
-            return Ok(judged.verdict(judged.failed(&message, Some(fields))));
+            return Ok(judged.verdict(judged.failed(&message, Some(fields)), snapshot));
         };
 
         Ok(Step::Miss(miss))
@@ -833,7 +840,7 @@ impl Judged<'_> {
         })
     }
 
-    fn verdict(&self, failed: Option<CheckDetail>) -> Step {
+    fn verdict(&self, failed: Option<CheckDetail>, checked_tree: &Snapshot) -> Step {
         let (check, outcome) = (self.check, self.evaluation.outcome);
         let mut output = with_run_fields(
             json!({
@@ -847,7 +854,10 @@ impl Judged<'_> {
         with_concern_and_variant(&mut output, check);
 
         let fix = if is_conclusive_failure(&self.evaluation, self.report) {
-            self.spec.fix.clone()
+            self.spec.fix.clone().map(|argv| PendingFix {
+                argv,
+                checked_tree: checked_tree.clone(),
+            })
         } else {
             None
         };

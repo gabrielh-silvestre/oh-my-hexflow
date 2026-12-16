@@ -262,7 +262,24 @@ impl GitProbe {
     }
 
     pub fn stage_tracked(&self) -> Result<(), ProbeError> {
-        self.run_ok(self.tree_git(&["add", "-u"]))?;
+        self.run_ok(self.tree_git(&["-c", "add.ignoreErrors=false", "add", "-u"]))?;
+        Ok(())
+    }
+
+    pub fn index_tree_snapshot(&self) -> Result<Snapshot, ProbeError> {
+        if let Some(index_file) = &self.index_file
+            && !index_file.exists()
+        {
+            return Err(error("the git index file does not exist"));
+        }
+        match self.tree_snapshot(self.tree_git(&["write-tree"]))? {
+            ProbeOutcome::Reproducible(snapshot) => Ok(snapshot),
+            ProbeOutcome::Dirty => Err(error("unexpected git output")),
+        }
+    }
+
+    pub fn restore_index_tree(&self, tree: &Snapshot) -> Result<(), ProbeError> {
+        self.run_ok(self.tree_git(&["read-tree", tree.id()]))?;
         Ok(())
     }
 
@@ -559,6 +576,14 @@ impl SnapshotProbe for GitProbe {
 
     fn stage_tracked(&self) -> Result<(), ProbeError> {
         GitProbe::stage_tracked(self)
+    }
+
+    fn index_tree_snapshot(&self) -> Result<Option<Snapshot>, ProbeError> {
+        GitProbe::index_tree_snapshot(self).map(Some)
+    }
+
+    fn restore_index_tree(&self, tree: &Snapshot) -> Result<(), ProbeError> {
+        GitProbe::restore_index_tree(self, tree)
     }
 }
 

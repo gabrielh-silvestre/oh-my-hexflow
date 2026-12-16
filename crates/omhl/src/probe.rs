@@ -26,6 +26,12 @@ pub trait SnapshotProbe: Send + Sync {
     fn stage_tracked(&self) -> Result<(), ProbeError> {
         Ok(())
     }
+    fn index_tree_snapshot(&self) -> Result<Option<Snapshot>, ProbeError> {
+        Ok(None)
+    }
+    fn restore_index_tree(&self, _tree: &Snapshot) -> Result<(), ProbeError> {
+        Ok(())
+    }
 }
 
 /// Porta própria da marca de commit: a sonda de leitura não escreve.

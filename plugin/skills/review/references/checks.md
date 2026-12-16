@@ -6,7 +6,7 @@ A check with the `run` field is mechanical: `omhl check run` runs the command, c
 
 - **One command per check.** Do not join commands in a `run` (`sh -c "a && b"`, `;`, `2>&1`). Order several checks with the `after` field.
 - **The outcome is immutable.** The same snapshot, check and work item do not change outcome. Only a new tree (a new commit) releases a new verdict.
-- **A read-only check.** If the command changes the tree, `check run` stops with `check-not-run`. Put what it generates in `.gitignore`. A `before-commit` check may also declare an optional `fix` command, which runs only when the installed `pre-commit` hook passes `--pre-commit` on a normal worktree index ([check-run.md](check-run.md)).
+- **A read-only check.** If the command changes the tree, `check run` stops with `check-not-run`. Put what it generates in `.gitignore`. A `before-commit` check may also declare an optional `fix` command ([check-run.md](check-run.md), [mechanical-gates.md](https://github.com/gabrielh-silvestre/oh-my-hexflow/blob/main/docs/mechanical-gates.md)).
 - **`main` receives no direct commit or push.** The working branch follows `type/wi-<id>__<slug>`.
 
 ## The cycle

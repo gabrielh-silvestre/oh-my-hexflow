@@ -925,15 +925,38 @@ fn it_should_say_git_hooks_outdated_when_a_script_has_other_content() {
 #[test]
 fn it_should_say_git_hooks_outdated_for_a_pre_commit_script_installed_without_the_fix_flag() {
     let edge = Edge::new();
-    edge.workflow(GIT_HOOKS_ON);
+    edge.workflow(GIT_HOOKS_ON).work_item(None);
+    fs::create_dir_all(edge.main.join(".omhl/checks")).expect("checks dir");
+    fs::write(
+        edge.main.join(".omhl/checks/fmt.toml"),
+        "blocking = true\nhow = \"Format\"\nrun = [\"sh\", \"-c\", \"! grep -q BAD a.txt\"]\nfix = [\"sh\", \"-c\", \"printf 'GOOD\\\\n' > a.txt\"]\ntimeout_secs = 10\nexpect = [{ exit = 0, outcome = \"passed\" }]\nwhen = { event = \"before-commit\" }\n",
+    )
+    .expect("check written");
+    fs::write(edge.main.join("a.txt"), "clean\n").expect("a.txt written");
+    edge.git(&["add", "-A"]);
+    edge.git(&["commit", "-q", "-m", "check"]);
+    let loaded = omhl_json(&["load"])
+        .cwd(&edge.main)
+        .xdg(edge.project.xdg())
+        .run();
+    assert_eq!(loaded.code, Some(0), "load stderr: {}", loaded.stderr);
     edge.install_hooks();
     let path = edge.hooks_dir().join("pre-commit");
     let current = fs::read_to_string(&path).expect("the script is readable");
     let previous = current.replace(" --pre-commit\n", "\n");
     assert_ne!(previous, current, "pre-commit: {current}");
     write_executable(&path, &previous);
+    edge.git(&["switch", "-q", "-c", "feat/wi-w1__x"]);
+    fs::write(edge.main.join("a.txt"), "BAD\n").expect("a.txt dirty");
+    edge.git(&["add", "a.txt"]);
 
     let output = edge.session_start();
+    let old_commit = support::git::git_with_env(
+        &edge.main,
+        edge.project.xdg(),
+        edge.scratch.path(),
+        &["commit", "-m", "old"],
+    );
 
     assert_hooks_warning(&output, "git-hooks-outdated");
     assert!(
@@ -941,6 +964,27 @@ fn it_should_say_git_hooks_outdated_for_a_pre_commit_script_installed_without_th
         "systemMessage: {}",
         system_message(&output)
     );
+    assert_ne!(old_commit.status.code(), Some(0));
+    assert_eq!(
+        fs::read_to_string(edge.main.join("a.txt")).expect("a.txt read"),
+        "BAD\n"
+    );
+
+    edge.install_hooks();
+    let fixed_commit = support::git::git_with_env(
+        &edge.main,
+        edge.project.xdg(),
+        edge.scratch.path(),
+        &["commit", "-m", "fixed"],
+    );
+
+    assert_eq!(
+        fixed_commit.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&fixed_commit.stderr)
+    );
+    assert_eq!(edge.git(&["show", "HEAD:a.txt"]), "GOOD\n");
 }
 
 #[test]

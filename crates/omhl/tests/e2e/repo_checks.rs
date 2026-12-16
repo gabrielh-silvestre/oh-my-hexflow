@@ -444,7 +444,9 @@ fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
     #[derive(Clone, Copy)]
     enum Case {
         FixWithPanelChange,
+        FixFirstFails,
         FixSecondFails,
+        FixThirdFails,
         FixNoPanelChange,
         DefaultCheckMode,
         UnknownArgument,
@@ -453,7 +455,9 @@ fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
     let script_path = repo_root().join("panel/scripts/commit-check.sh");
     for case in [
         Case::FixWithPanelChange,
+        Case::FixFirstFails,
         Case::FixSecondFails,
+        Case::FixThirdFails,
         Case::FixNoPanelChange,
         Case::DefaultCheckMode,
         Case::UnknownArgument,
@@ -470,11 +474,15 @@ fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
         );
         write_executable(
             &bin_dir.path().join("npm"),
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\nif [ -n \"${FAKE_FAIL_ON:-}\" ] && printf '%s' \"$*\" | grep -q -- \"$FAKE_FAIL_ON\"; then exit 1; fi\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\nif [ -n \"${FAKE_FAIL_ON:-}\" ] && printf '%s' \"$*\" | grep -q -- \"$FAKE_FAIL_ON\"; then\n  printf 'edited-before-fail\\n' > panel/src/app.ts\n  exit 1\nfi\nexit 0\n",
         );
         let log_path = bin_dir.path().join("npm.log");
         match case {
-            Case::FixWithPanelChange | Case::FixSecondFails | Case::DefaultCheckMode => {
+            Case::FixWithPanelChange
+            | Case::FixFirstFails
+            | Case::FixSecondFails
+            | Case::FixThirdFails
+            | Case::DefaultCheckMode => {
                 repo.write("panel/src/app.ts", "export const x = 1;\n");
             }
             Case::FixNoPanelChange => {
@@ -496,8 +504,14 @@ fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
             Case::FixWithPanelChange | Case::FixNoPanelChange => {
                 cmd.arg("--fix");
             }
+            Case::FixFirstFails => {
+                cmd.arg("--fix").env("FAKE_FAIL_ON", "run lint -- --fix");
+            }
             Case::FixSecondFails => {
                 cmd.arg("--fix").env("FAKE_FAIL_ON", "lint:css");
+            }
+            Case::FixThirdFails => {
+                cmd.arg("--fix").env("FAKE_FAIL_ON", "run format");
             }
             Case::DefaultCheckMode => {}
             Case::UnknownArgument => {
@@ -526,6 +540,14 @@ fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
                     ]
                 );
             }
+            Case::FixFirstFails => {
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(lines, vec!["--prefix panel run lint -- --fix"]);
+                assert_eq!(
+                    fs::read_to_string(repo.path().join("panel/src/app.ts")).expect("app.ts read"),
+                    "edited-before-fail\n"
+                );
+            }
             Case::FixSecondFails => {
                 assert_eq!(output.status.code(), Some(1));
                 assert_eq!(
@@ -534,6 +556,25 @@ fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
                         "--prefix panel run lint -- --fix",
                         "--prefix panel run lint:css -- --fix",
                     ]
+                );
+                assert_eq!(
+                    fs::read_to_string(repo.path().join("panel/src/app.ts")).expect("app.ts read"),
+                    "edited-before-fail\n"
+                );
+            }
+            Case::FixThirdFails => {
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(
+                    lines,
+                    vec![
+                        "--prefix panel run lint -- --fix",
+                        "--prefix panel run lint:css -- --fix",
+                        "--prefix panel run format",
+                    ]
+                );
+                assert_eq!(
+                    fs::read_to_string(repo.path().join("panel/src/app.ts")).expect("app.ts read"),
+                    "edited-before-fail\n"
                 );
             }
             Case::FixNoPanelChange => {
