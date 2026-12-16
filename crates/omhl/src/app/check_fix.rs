@@ -5,7 +5,7 @@ use std::time::Duration;
 use hexlog::Snapshot;
 use serde_json::{Value, json};
 
-use super::error::{AppError, CheckDetail};
+use super::error::CheckDetail;
 use crate::mechanical::evaluate::Evaluation;
 use crate::mechanical::plan::PlannedCheck;
 use crate::mechanical::redact::Redactor;
@@ -71,17 +71,18 @@ impl Corrections {
     }
 
     fn entry_mut(&mut self, check: &str) -> &mut CorrectionEntry {
-        if let Some(position) = self.entries.iter().position(|entry| entry.check == check) {
-            return &mut self.entries[position];
-        }
-        self.entries.push(CorrectionEntry {
-            check: check.to_owned(),
-            files: Vec::new(),
-            error: None,
-        });
-        self.entries
-            .last_mut()
-            .expect("entry was just pushed to corrections")
+        let index = match self.entries.iter().position(|entry| entry.check == check) {
+            Some(position) => position,
+            None => {
+                self.entries.push(CorrectionEntry {
+                    check: check.to_owned(),
+                    files: Vec::new(),
+                    error: None,
+                });
+                self.entries.len() - 1
+            }
+        };
+        &mut self.entries[index]
     }
 }
 
@@ -103,10 +104,7 @@ pub(super) fn is_conclusive_failure(evaluation: &Evaluation, report: &RunReport)
 pub(super) enum FixOutcome {
     Staged,
     NoChanges,
-    Failed {
-        error: fn(Vec<CheckDetail>) -> AppError,
-        detail: CheckDetail,
-    },
+    Failed(CheckDetail),
 }
 
 pub(super) struct FixRequest<'a> {
@@ -337,13 +335,10 @@ fn fix_failed(
     context: Value,
 ) -> FixOutcome {
     corrections.record_failure(check.id.as_str(), files, message.clone());
-    FixOutcome::Failed {
-        error: AppError::check_not_run,
-        detail: CheckDetail {
-            check: check.id.as_str().to_owned(),
-            code: "fix-failed",
-            message,
-            context: Some(context),
-        },
-    }
+    FixOutcome::Failed(CheckDetail {
+        check: check.id.as_str().to_owned(),
+        code: "fix-failed",
+        message,
+        context: Some(context),
+    })
 }

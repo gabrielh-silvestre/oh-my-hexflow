@@ -113,6 +113,7 @@ enum Step {
 
 struct PendingFix {
     argv: Vec<String>,
+    timeout_secs: u32,
     checked_tree: Snapshot,
 }
 
@@ -359,18 +360,13 @@ impl Engine<'_> {
                             && let Some(pending) = fix
                             && corrections.attempts(check.id.as_str()) < MAX_FIX_ATTEMPTS
                         {
-                            let timeout_secs = check
-                                .spec
-                                .as_ref()
-                                .map(|spec| spec.timeout_secs)
-                                .unwrap_or(1);
                             let request = FixRequest {
                                 runner,
                                 probe: self.probe,
                                 check,
                                 argv: &pending.argv,
                                 checked_tree: &pending.checked_tree,
-                                timeout_secs,
+                                timeout_secs: pending.timeout_secs,
                                 cwd: scope.cwd,
                                 project_root: scope.project_root,
                                 env_remove: &HOOK_GIT_ENV,
@@ -381,8 +377,8 @@ impl Engine<'_> {
                             match try_fix(&request, corrections) {
                                 FixOutcome::Staged => continue 'passes,
                                 FixOutcome::NoChanges => {}
-                                FixOutcome::Failed { error, detail } => {
-                                    tally.error.get_or_insert(error);
+                                FixOutcome::Failed(detail) => {
+                                    tally.error.get_or_insert(AppError::check_not_run);
                                     tally.details.push(detail);
                                     let rest = &planned[index + 1..];
                                     tally
@@ -856,6 +852,7 @@ impl Judged<'_> {
         let fix = if is_conclusive_failure(&self.evaluation, self.report) {
             self.spec.fix.clone().map(|argv| PendingFix {
                 argv,
+                timeout_secs: self.spec.timeout_secs,
                 checked_tree: checked_tree.clone(),
             })
         } else {
