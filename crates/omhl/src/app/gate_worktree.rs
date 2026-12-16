@@ -102,24 +102,68 @@ pub(super) fn finish(app: &mut App<'_>, pending: PendingLookup) -> Result<Value,
         return Err(OmhlError::rule(RuleCode::WorkItemTypeUnknown, BRANCH_POINTER).into());
     };
     let required = &prefixes[&name];
-    let premises = app.premise_facts(&work_item)?;
-    let spec_valid = !required.contains(&RequireAtom::Spec) || app.spec_is_valid(&work_item)?;
+    let nesting = app.nesting()?;
+    let mut blockers = Vec::new();
+    let mut parent_spec_valid = None;
+    if let Some(division) = nesting.division(work_item.as_str()) {
+        if branch != division.branch {
+            blockers.push(json!({
+                "reason": "division-branch-mismatch",
+                "expected": division.branch,
+                "next_step": format!("create or pass the recorded branch {}", division.branch),
+            }));
+        }
+        if !division.approved {
+            blockers.push(json!({
+                "reason": "division-not-approved",
+                "next_step": format!("record division.confirmed_by on {}", work_item.as_str()),
+            }));
+        }
+        match app.spec_is_valid_with_nesting(&work_item, &nesting) {
+            Ok(true) => parent_spec_valid = Some(true),
+            Ok(false) => {
+                parent_spec_valid = Some(false);
+                blockers.push(json!({
+                    "reason": "parent-spec-invalid",
+                    "next_step": format!("fix omhl spec validate {}", work_item.as_str()),
+                }));
+            }
+            Err(_) => {
+                parent_spec_valid = Some(false);
+                blockers.push(json!({
+                    "reason": "parent-spec-unreadable",
+                    "next_step": format!("fix the unreadable spec folder or workflow for {}", work_item.as_str()),
+                }));
+            }
+        }
+    }
+
+    let premises = app.premise_facts_with_nesting(&work_item, &nesting)?;
+    let spec_valid = match parent_spec_valid {
+        Some(valid) => valid,
+        None => {
+            !required.contains(&RequireAtom::Spec)
+                || app.spec_is_valid_with_nesting(&work_item, &nesting)?
+        }
+    };
     let missing = unsatisfied_atoms(required, &premises, spec_valid);
-    if missing.is_empty() {
+    if missing.is_empty() && blockers.is_empty() {
         return Ok(allowed(&branch, "matrix-satisfied"));
     }
 
-    Err(AppError::worktree_gate_refused(
-        BRANCH_POINTER,
-        json!({
-            "kind": "worktree-gate-refused",
-            "branch": branch,
-            "prefix": name,
-            "work_item": work_item,
-            "missing": missing.iter().map(|atom| atom.as_str()).collect::<Vec<_>>(),
-            "main_dir": main_dir.to_string_lossy(),
-        }),
-    ))
+    let mut context = json!({
+        "kind": "worktree-gate-refused",
+        "branch": branch,
+        "prefix": name,
+        "work_item": work_item,
+        "missing": missing.iter().map(|atom| atom.as_str()).collect::<Vec<_>>(),
+        "main_dir": main_dir.to_string_lossy(),
+    });
+    if !blockers.is_empty() {
+        context["blockers"] = Value::Array(blockers);
+    }
+
+    Err(AppError::worktree_gate_refused(BRANCH_POINTER, context))
 }
 
 fn allowed(branch: &str, reason: &str) -> Value {

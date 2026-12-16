@@ -1302,3 +1302,106 @@ fn it_should_refuse_spec_validate_when_workflow_tests_table_has_an_unknown_key()
         })
     );
 }
+
+fn division_work_item(title: &str, branch: &str, child_id: &str) -> serde_json::Value {
+    let mut data = work_item_data(title);
+    data["division"] = json!({
+        "branch": branch,
+        "children": [{
+            "id": child_id,
+            "title": "Child",
+            "depends_on": [],
+        }],
+        "confirmed_by": {
+            "by": "person:gabriel",
+            "question": "Approve?",
+            "answer": "ok",
+        },
+    });
+    data
+}
+
+#[test]
+fn it_should_satisfy_child_spec_validation_from_confirmed_grandparent_business_premise() {
+    let fixture = SpecValidateFixture::with_workflow_and_items(
+        None,
+        vec![
+            node_item(
+                "work-items.gp",
+                "work-item",
+                division_work_item("Grandparent", "feat/wi-gp__root", "work-items.p"),
+            ),
+            node_item(
+                "work-items.p",
+                "work-item",
+                division_work_item("Parent", "feat/wi-p__mid", WORK_ITEM),
+            ),
+            node_item(WORK_ITEM, "work-item", work_item_data("Child")),
+            confirmed_premise(PREMISE, "work-items.gp", false),
+        ],
+    );
+    fixture.write("part-01.md", VALID_PART);
+
+    let (code, stdout, stderr) = fixture.validate_json();
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(json_line(&stdout)["ok"], json!(true), "{stdout}");
+}
+
+#[test]
+fn it_should_reject_outside_chain_assumed_or_late_ancestor_premises_for_child_spec() {
+    let cases = [
+        ("outside chain", OTHER_WORK_ITEM, true, false),
+        ("assumed on grandparent", "work-items.gp", false, false),
+        ("late on grandparent", "work-items.gp", true, true),
+    ];
+
+    for (label, owner, confirmed, late) in cases {
+        let mut premise_data = json!({
+            "text": "Users have accounts",
+            "kind": "business",
+            "work_item": owner,
+            "status": if confirmed { "confirmed" } else { "assumed" },
+        });
+        if confirmed {
+            premise_data["confirmed_by"] = json!({
+                "by": "person:gabriel",
+                "question": "Confirmed?",
+                "answer": "yes",
+            });
+        }
+        if late {
+            premise_data["origin"] = json!("late");
+        }
+        let fixture = SpecValidateFixture::with_workflow_and_items(
+            None,
+            vec![
+                node_item(
+                    "work-items.gp",
+                    "work-item",
+                    division_work_item("Grandparent", "feat/wi-gp__root", "work-items.p"),
+                ),
+                node_item(
+                    "work-items.p",
+                    "work-item",
+                    division_work_item("Parent", "feat/wi-p__mid", WORK_ITEM),
+                ),
+                node_item(WORK_ITEM, "work-item", work_item_data("Child")),
+                node_item(OTHER_WORK_ITEM, "work-item", work_item_data("Other")),
+                node_item(PREMISE, "premise", premise_data),
+            ],
+        );
+        fixture.write("part-01.md", VALID_PART);
+
+        let (code, stdout, stderr) = fixture.validate_json();
+
+        assert_eq!(code, ExitCode::from(1), "case: {label}");
+        assert_eq!(stdout, "", "case: {label}");
+        assert_eq!(
+            json_line(&stderr)["error"]["code"],
+            json!("spec-invalid"),
+            "case: {label}: {stderr}"
+        );
+    }
+}

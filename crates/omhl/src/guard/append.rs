@@ -56,6 +56,10 @@ impl<'i> NodeItem<'i> {
         OmhlError::rule(code, &format!("/items/{}/{suffix}", self.index))
     }
 
+    pub(super) fn error_with_id(&self, code: RuleCode, suffix: &str, id: &str) -> OmhlError {
+        OmhlError::rule_with_id(code, &format!("/items/{}/{suffix}", self.index), id)
+    }
+
     pub(super) fn field(&self, key: &str) -> Option<&'i str> {
         self.data.get(key).and_then(Value::as_str)
     }
@@ -92,6 +96,7 @@ pub(crate) fn check_append(
     req: &AppendRequest,
     owner_override: bool,
 ) -> Result<(), OmhlError> {
+    super::division::check_batch_collisions(req)?;
     let mut guard = Guard {
         hexlog,
         tenant: &req.tenant,
@@ -192,7 +197,14 @@ impl Guard<'_, '_> {
         match node.type_name {
             name if WORK_ITEM_TYPES.contains(&name) => {
                 self.check_work_item_status(node)?;
-                self.check_reactivation(node)
+                self.check_reactivation(node)?;
+                match node.type_name {
+                    "work-item" => super::division::check_work_item_division(self, node),
+                    "pull-request" if node.base.is_none() => {
+                        super::division::check_reserved_not_pull_request(self, node)
+                    }
+                    _ => Ok(()),
+                }
             }
             "premise" => {
                 self.check_work_item(node)?;

@@ -1218,3 +1218,68 @@ fn it_should_still_refuse_feat_with_an_empty_require_list_without_a_business_pre
 
     assert_refused(&output, "worktree-gate-refused");
 }
+
+#[test]
+fn it_should_complete_the_division_approval_parent_branch_and_child_open_journey() {
+    let fixture = Fixture::new();
+    let mut proposal = work_item_data("Epic");
+    proposal["division"] = json!({
+        "branch": "feat/wi-w2__login",
+        "children": [{
+            "id": "work-items.c1",
+            "title": "Child 1",
+            "depends_on": [],
+        }],
+    });
+    fixture.append(&[node_item(W2, "work-item", &proposal)]);
+    fixture.premise("premises.b1", W2, "business", true);
+    fixture.write_valid_spec(W2, "premises.b1");
+
+    let unapproved = fixture.gate("feat/wi-w2__login");
+    assert_refused(&unapproved, "worktree-gate-refused");
+    assert_eq!(
+        error_context(&unapproved)["blockers"][0]["reason"],
+        json!("division-not-approved")
+    );
+
+    let got = fixture.run_in(fixture.project.dir(), &["--format", "json", "get", W2]);
+    assert_eq!(got.code, Some(0), "stderr: {}", got.stderr);
+    let record_id = json_line(&got.stdout)["node"]["record_id"]
+        .as_str()
+        .expect("record_id")
+        .to_owned();
+    let mut approved = proposal;
+    approved["division"]["confirmed_by"] = json!({
+        "by": "person:gabriel",
+        "question": "Approve this division?",
+        "answer": "ok",
+    });
+    fixture.append(&[json!({
+        "base": record_id,
+        "body": {
+            "kind": "node",
+            "id": W2,
+            "type": "work-item",
+            "data": approved,
+        }
+    })]);
+
+    let allowed = fixture.gate("feat/wi-w2__login");
+    assert_allowed(&allowed, "matrix-satisfied");
+
+    git_ok(fixture.project.dir(), &["branch", "feat/wi-w2__login"]);
+    fixture.append(&[node_item(
+        "work-items.c1",
+        "work-item",
+        &work_item_data("Child 1"),
+    )]);
+    let child_got = fixture.run_in(
+        fixture.project.dir(),
+        &["--format", "json", "get", "work-items.c1"],
+    );
+    assert_eq!(child_got.code, Some(0), "stderr: {}", child_got.stderr);
+    assert_eq!(
+        json_line(&child_got.stdout)["ancestor_chain"],
+        json!(["work-items.c1", W2])
+    );
+}

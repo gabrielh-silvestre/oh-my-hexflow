@@ -30,6 +30,7 @@ use crate::native::{CI_GREEN_ID, NativeBase};
 use crate::probe::{SnapshotProbe, TreeSource};
 use crate::projection::ProjectionState;
 use crate::workflow::config::{NativeConfig, RequireAtom};
+use crate::workflow::division::Nesting;
 use crate::workflow::nesting::{OwnerAnswerFacts, OwnerRelease};
 use crate::workflow::retro::FailedQuestion;
 use crate::{graphs, guard};
@@ -88,12 +89,14 @@ pub struct OmhlDeps<'d> {
 }
 
 /// O que o tipo do work item exige, lido uma vez pelo Engine sob a cabeça `head`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkRequirements {
     pub head: Option<ChainHead>,
     pub atoms: Vec<(RequireAtom, bool)>,
     /// Declaração nativa do `HEAD`, lida antes de o gate abrir a leitura consistente.
     pub evaluated: NativeConfig,
+    pub amendment_notices: Vec<GateQuestion>,
+    pub nesting_blocks: Vec<GateQuestion>,
 }
 
 impl WorkRequirements {
@@ -102,6 +105,8 @@ impl WorkRequirements {
             head: None,
             atoms: Vec::new(),
             evaluated: NativeConfig::default(),
+            amendment_notices: Vec::new(),
+            nesting_blocks: Vec::new(),
         }
     }
 }
@@ -256,6 +261,20 @@ impl<'d> Omhl<'d> {
         Ok(self.hexlog.relations(tenant, query)?)
     }
 
+    pub fn nesting(&mut self, tenant: &TenantId) -> Result<Nesting, OmhlError> {
+        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let filter = ListFilter {
+            type_name: Some(TypeName::parse("work-item")?),
+            id_prefix: None,
+            snapshot: None,
+            where_eq: Vec::new(),
+        };
+        let (head, nodes) =
+            read_consistent(&mut source, tenant, |source| source.nodes(tenant, &filter))?;
+
+        Ok(Nesting::from_nodes(head, nodes))
+    }
+
     pub fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, OmhlError> {
         Ok(self.hexlog.chain_head(tenant)?)
     }
@@ -408,6 +427,8 @@ impl<'d> Omhl<'d> {
             let mut questions = delivery_gate_questions(&required, work_item, snapshots, &digests);
             questions.extend(anchor_questions(work_item));
             questions.extend(requirement_questions(&requirements.atoms));
+            questions.extend(requirements.amendment_notices.iter().cloned());
+            questions.extend(requirements.nesting_blocks.iter().cloned());
 
             gate::evaluate(source, tenant, &questions)
         })?;

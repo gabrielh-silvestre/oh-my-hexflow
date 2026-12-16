@@ -350,7 +350,7 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 12] = [
     (
         "work-item",
         &["flow", "title", "status", "type"],
-        &["abandonment", "delivery_failure", "gate"],
+        &["abandonment", "delivery_failure", "division", "gate"],
     ),
     (
         "pull-request",

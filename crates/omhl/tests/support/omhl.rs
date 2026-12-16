@@ -292,7 +292,7 @@ pub fn append_ok_as(omhl: &mut Omhl<'_>, author: Author, items: Vec<AppendItem>)
 /// Compara-se por texto para os testes compilarem antes de o código existir no `RuleCode`.
 pub fn rule_code(error: &OmhlError) -> &'static str {
     match error {
-        OmhlError::Rule { code, .. } => code.as_str(),
+        OmhlError::Rule { code, .. } | OmhlError::RuleWithId { code, .. } => code.as_str(),
         OmhlError::Hexlog(other) => panic!("expected a rule refusal, got a hexlog error: {other}"),
     }
 }

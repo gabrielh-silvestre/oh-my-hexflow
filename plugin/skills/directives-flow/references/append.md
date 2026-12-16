@@ -33,7 +33,7 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 
 | Type | Required | Optional |
 |---|---|---|
-| `work-item` | `title`, `status` (`open`; `closed` only through `omhl close`) | `type`, `flow` (`solo`, `roles`) |
+| `work-item` | `title`, `status` (`open`; `closed` only through `omhl close`) | `type`, `flow` (`solo`, `roles`), `division` |
 | `premise` | `text`, `status` (`assumed` or `confirmed`) | `kind` (`technical`, `business`), `origin` (`late`, only in `business`), `work_item`, `confirmed_by` |
 | `guideline` | `text` | `kind` (`business`, `architecture`), `confirmed_by` |
 | `gap` | `question`, `context` | `kind` (`technical`, `business`), `work_item` |
@@ -45,6 +45,13 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 Record the `type` when creating the work item, in `data.type`; it picks what the prefix requires.
 
 `evidence` is a list of 1 to 20 items `{"source": "...", "summary": "..."}`. `confirmed_by` is `{"by": "person:<name>", "question": "...", "answer": "..."}`.
+
+`division` on a `work-item` is `{"branch": "<parent-branch>", "children": [{"id": "work-items.<name>", "title": "...", "depends_on": ["work-items.<sibling>"]}], "confirmed_by": {...}}` (`amendment` is reserved and refused). Rules for `division`:
+
+- **Separate appends**: record the parent's `division` and `confirmed_by` in an earlier `append` before the request that opens any listed child. Reserving and opening the same id in one request, or two parents reserving the same id, is refused.
+- **Owner approval and plan comparison**: the plan is `{branch, children}`. A proposed `division` may be recorded without `confirmed_by`. On an unchanged plan, a stored `confirmed_by` must come back identical, and a missing `confirmed_by` may be added once (even after freeze). On a changed plan before freeze, omit `confirmed_by` (proposal) or provide `confirmed_by` (`by: person:<name>`) with a new `(question, answer)` pair.
+- **Freeze**: adding a first `division`, changing `{branch, children}`, or removing `division` is refused once a local branch classifies as the parent, a spec `.frozen` mark exists, or any listed child is already recorded. Before freeze, removing `division` is allowed so the item continues as an ordinary work item.
+- **Opening a listed child**: the reserved id must open as a `work-item` whose parent is open, has an approved `division`, has that exact `division.branch` in local git branches, and passes `omhl spec validate`.
 
 `interview-answer` (id `interview-answers.<name>`) and `answer-release` (id `answer-releases.<name>`) require an open `work_item` persisted by an earlier append and `confirmed_by` with `by` as `person:<name>` (plugin roles are refused; only the main session transcribes them). In `answer-release`, `confirmed_by.question` is the literal release request, `confirmed_by.answer` is the owner's literal phrase, `answers` is an integer `0..4294967295`, `min_owner_answers` is `1..4294967295`, and `ambiguity` and `ambiguity_limit` are percent integers `0..100` (the session derives `ambiguity_limit` as `interview.threshold * 100` rounded to the nearest integer). Correct either record by revision (`base` = current `record_id`), keeping the original `work_item` (even if that item is now closed), never by appending a second node for the same question; to withdraw a release or move a misfiled record, retire the record and append to the correct open work item.
 
@@ -105,6 +112,13 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `input-unreadable` (exit 1): stdin could not be read. Check what is piped to the command.
 - `id-namespace` (exit 1): the node id is outside the namespace of its type (e.g. `premises.` for a premise). Fix the id prefix.
 - `reactivation-unsupported` (exit 1): the `base` points to a retired node; a retired node cannot be revived. Record a new node with a new id.
+- `division-invalid` (exit 1): the `division.children` list has an invalid id, duplicate id, dependency cycle, unknown or self dependency, or collides with an existing item or another parent. Fix the child list, or abandon the existing item and use a new child id.
+- `division-confirmation-reused` (exit 1): `division.confirmed_by` reuses the same `(question, answer)` pair as the stored approval on a changed plan. Ask the owner a new question with `person:<name>`.
+- `division-approval-immutable` (exit 1): the division plan did not change, so the stored `confirmed_by` cannot be dropped or altered. Copy the stored `division.confirmed_by` into the revision.
+- `division-amendment-reserved` (exit 1): the `division.amendment` field is reserved and not yet enabled. Omit `amendment` until amendment support lands.
+- `division-branch-mismatch` (exit 1): `division.branch` does not match the project branch format for the parent work item. Use the parent's formatted branch.
+- `division-frozen` (exit 1): the work item already has a local branch, a spec `.frozen` mark, or a recorded child, so a late first division, plan change, or removal is refused. Finish as an ordinary item or abandon and restart a new parent for late division, or record a divergence and approved amendment for a frozen plan.
+- `parent-not-eligible` (exit 1): the parent is not yet eligible to open a reserved child. Record `division.confirmed_by`, create the parent branch, or fix `omhl spec validate` on the parent.
 
 ## Examples
 

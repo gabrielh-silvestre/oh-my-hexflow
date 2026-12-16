@@ -660,6 +660,9 @@ pub trait SpecFacts {
     fn gap_state(&self, gap: &str) -> GapState;
     fn divergence(&self, id: &str) -> Option<DivergenceFact>;
     fn amendment_approved(&self, work_item: &str, amendment: &str) -> bool;
+    fn in_ancestor_chain(&self, work_item: &str, owner_work_item: &str) -> bool {
+        work_item == owner_work_item
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -889,7 +892,9 @@ fn cited_business_premises<'a>(
         .filter(|id| {
             facts.confirmed(id)
                 && facts.kind(id).as_deref() == Some(BUSINESS_KIND)
-                && facts.work_item(id).as_deref() == Some(work_item)
+                && facts
+                    .work_item(id)
+                    .is_some_and(|owner| facts.in_ancestor_chain(work_item, &owner))
         })
         .collect()
 }

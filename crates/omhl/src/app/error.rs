@@ -551,6 +551,24 @@ impl AppError {
         }
     }
 
+    pub(crate) fn refusal_with_detail(
+        code: &str,
+        pointer: &str,
+        guidance: Guidance,
+        detail: &str,
+    ) -> AppError {
+        let message = format!("{} ({detail})", guidance.cause);
+        AppError {
+            code: code.to_owned(),
+            context: None,
+            message: message.clone(),
+            details: vec![Detail {
+                next_step: Some(guidance.next_step.to_owned()),
+                ..Detail::new(pointer, code, &message)
+            }],
+        }
+    }
+
     pub(crate) fn failed_delivery_unneeded(only_warn: bool) -> AppError {
         let next_step = match only_warn {
             true => {
@@ -611,6 +629,34 @@ impl AppError {
                 next_step: "pin a commit of this delivery, or close with --abandon",
             },
         )
+    }
+
+    pub(crate) fn division_branch_mismatch(pointer: &str, expected_format: &str) -> AppError {
+        let code = RuleCode::DivisionBranchMismatch;
+        let message = format!(
+            "the division branch does not match the project parent format ({expected_format})"
+        );
+        let mut detail = Detail::new(pointer, code.as_str(), &message);
+        detail.next_step = code.guidance().map(|g| g.next_step.to_owned());
+        AppError {
+            code: code.as_str().to_owned(),
+            message,
+            details: vec![detail],
+            context: None,
+        }
+    }
+
+    pub(crate) fn parent_not_eligible(pointer: &str, unmet: &str) -> AppError {
+        let code = RuleCode::ParentNotEligible;
+        let message = format!("the parent work item is not eligible to open children ({unmet})");
+        let mut detail = Detail::new(pointer, code.as_str(), &message);
+        detail.next_step = code.guidance().map(|g| g.next_step.to_owned());
+        AppError {
+            code: code.as_str().to_owned(),
+            message,
+            details: vec![detail],
+            context: None,
+        }
     }
 
     pub(crate) fn delivery_integration_undeclared() -> AppError {
@@ -896,12 +942,20 @@ impl AppError {
     }
 
     pub(crate) fn worktree_gate_refused(path: &str, context: Value) -> AppError {
-        AppError::at_pointer(
-            "worktree-gate-refused",
-            path,
-            "the premises the branch prefix requires are missing",
-        )
-        .with_context(context)
+        let has_missing = context["missing"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
+        let has_blockers = context["blockers"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
+        let message = match (has_missing, has_blockers) {
+            (true, true) => {
+                "the work item has missing matrix requirements and parent division blockers"
+            }
+            (false, true) => "the parent division has blockers before its branch can be created",
+            _ => "the premises the branch prefix requires are missing",
+        };
+        AppError::at_pointer("worktree-gate-refused", path, message).with_context(context)
     }
 
     pub(crate) fn spec_invalid(violations: &[Violation]) -> AppError {
@@ -1079,6 +1133,12 @@ impl From<OmhlError> for AppError {
             OmhlError::Hexlog(error) => AppError::from(error),
             OmhlError::Rule { code, pointer } => match code.guidance() {
                 Some(guidance) => AppError::refusal(code.as_str(), &pointer, guidance),
+                None => AppError::unguided_rule(code.as_str(), &pointer),
+            },
+            OmhlError::RuleWithId { code, pointer, id } => match code.guidance() {
+                Some(guidance) => {
+                    AppError::refusal_with_detail(code.as_str(), &pointer, guidance, &id)
+                }
                 None => AppError::unguided_rule(code.as_str(), &pointer),
             },
         }

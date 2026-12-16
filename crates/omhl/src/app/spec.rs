@@ -85,16 +85,41 @@ impl Engine<'_> {
     }
 
     pub(super) fn spec_is_valid(&mut self, id: &SemanticId) -> Result<bool, AppError> {
-        Ok(matches!(self.check_spec(id)?, SpecCheck::Valid(_)))
+        Ok(matches!(
+            self.check_spec_with_nesting(id, None)?,
+            SpecCheck::Valid(_)
+        ))
+    }
+
+    pub(super) fn spec_is_valid_with_nesting(
+        &mut self,
+        id: &SemanticId,
+        nesting: &crate::workflow::division::Nesting,
+    ) -> Result<bool, AppError> {
+        Ok(matches!(
+            self.check_spec_with_nesting(id, Some(nesting))?,
+            SpecCheck::Valid(_)
+        ))
     }
 
     fn check_spec(&mut self, id: &SemanticId) -> Result<SpecCheck, AppError> {
+        self.check_spec_with_nesting(id, None)
+    }
+
+    fn check_spec_with_nesting(
+        &mut self,
+        id: &SemanticId,
+        nesting: Option<&crate::workflow::division::Nesting>,
+    ) -> Result<SpecCheck, AppError> {
         let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
         let (config, folder) = read_spec_folder(&root, id.as_str())?;
         let Some(folder) = folder.filter(|folder| !folder.parts.is_empty()) else {
             return Ok(SpecCheck::Missing);
         };
-        let facts = self.load_spec_facts()?;
+        let facts = match nesting {
+            Some(nesting) => self.load_spec_facts_with_nesting(nesting.clone())?,
+            None => self.load_spec_facts()?,
+        };
         let violations = folder_violations(id.as_str(), &folder, &config.specs, &facts);
 
         let approved: Vec<&str> = folder
