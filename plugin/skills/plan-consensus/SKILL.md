@@ -15,6 +15,7 @@ You are the main session: you call each agent as `oh-my-hexflow:<role>`, one at 
 - Call each `oh-my-hexflow:*` **without** `name`. With `name`, the agent runs without the `omhl-allow` matrix and without the preloaded view (its skill does not arrive), and, by the design of the `agent-role` hook, what it records must come out as `claude`.
 - Each call carries the id of the work item. Whoever reads the spec also gets the **absolute** path of its folder, in the main checkout: the `dir` of `spec init`, which the planner repeats in "Spec written to". A relative path does not exist inside the worktree.
 - Each call also names the language of the conversation with the person (for example "Conversation language: pt-BR"), as a fallback to the `SubagentStart` hook, never as the only channel.
+- After each report of the gaps of the work item, read [nested-work-items.md](../directives-flow/references/nested-work-items.md#dividing-work) for when to propose a division. For a parent or a child, read the same page for where to resume.
 
 ## The steps
 
