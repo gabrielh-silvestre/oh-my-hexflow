@@ -16,7 +16,7 @@ const AMENDMENT: &str = "body/data/amendment";
 pub(super) fn check_confirmation(node: &NodeItem<'_>, author: &str) -> Result<(), OmhlError> {
     match node.type_name {
         "premise" => check_premise(node, author),
-        "guideline" => require_confirmation(node, false),
+        "guideline" | "interview-answer" | "answer-release" => require_confirmation(node, false),
         "divergence" => check_divergence(node),
         _ => Ok(()),
     }

@@ -151,6 +151,61 @@
           "amendment": {"type": "string", "minLength": 1, "maxLength": 100}
         }
       }
+    },
+    {
+      "name": "interview-answer",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["work_item", "confirmed_by"],
+        "properties": {
+          "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
+          "confirmed_by": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["by", "question", "answer"],
+            "properties": {
+              "by": {"type": "string", "minLength": 1, "maxLength": 100},
+              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "answer-release",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work_item",
+          "confirmed_by",
+          "reason",
+          "answers",
+          "min_owner_answers",
+          "ambiguity",
+          "ambiguity_limit"
+        ],
+        "properties": {
+          "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
+          "confirmed_by": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["by", "question", "answer"],
+            "properties": {
+              "by": {"type": "string", "minLength": 1, "maxLength": 100},
+              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
+            }
+          },
+          "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "answers": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+          "min_owner_answers": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+          "ambiguity": {"type": "integer", "minimum": 0, "maximum": 100},
+          "ambiguity_limit": {"type": "integer", "minimum": 0, "maximum": 100}
+        }
+      }
     }
   ],
   "relations": [
