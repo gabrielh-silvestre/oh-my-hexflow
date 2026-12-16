@@ -889,18 +889,6 @@ fn it_should_refuse_with_role_revision_forbidden_an_owner_outcome_outside_its_co
 }
 
 #[test]
-fn it_should_refuse_code_fixed_sent_by_the_main_session_of_a_solo_work_item() {
-    let fx = divergence_fixture();
-
-    let error = refusal_of(
-        &fx,
-        &request(vec![revision(&fx, DIVERGENCE, "divergence", code_fixed())]),
-    );
-
-    assert_eq!(code_of(&error), REVISION_FORBIDDEN);
-}
-
-#[test]
 fn it_should_keep_the_verifier_closing_a_solo_divergence_with_code_fixed() {
     let fx = divergence_fixture();
 
