@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::error::{OWNER_OVERRIDE_CODE, OWNER_OVERRIDE_REFUSAL};
-use crate::guard::{ROLE_PREFIX, ROLE_VARIABLE, known_role};
+use crate::guard::{ROLE_PREFIX, ROLE_VARIABLE, known_agent_role};
 use crate::ports::files::read_regular_utf8;
 use crate::workflow::omhl_leaf::{Group, resolve_leaf};
 use crate::workflow::role_allow::{RoleAllow, parse_role_allow};
@@ -334,7 +334,7 @@ fn ported_agent_verdict(
     if reaching.is_empty() {
         return RoleVerdict::Pass;
     }
-    if known_role(&agent_name(role)).is_none() {
+    if known_agent_role(&agent_name(role)).is_none() {
         return deny(
             "role-unknown",
             "this plugin agent has no omhl role matrix; it cannot run omhl",

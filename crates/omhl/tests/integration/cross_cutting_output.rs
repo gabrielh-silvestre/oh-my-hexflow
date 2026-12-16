@@ -279,13 +279,13 @@ fn it_should_report_an_invalid_omhl_role_before_a_missing_project_dir() {
         json!({
             "error": {
                 "code": "role-unknown",
-                "message": "OMHL_ROLE must be one of the seven omhl roles and is only accepted under Claude Code",
+                "message": "OMHL_ROLE accepts only the seven hook-managed agent roles and is only accepted under Claude Code",
                 "details": [
                     {
                         "path": "",
                         "code": "role-unknown",
-                        "message": "OMHL_ROLE must be one of the seven omhl roles and is only accepted under Claude Code",
-                        "next_step": "unset OMHL_ROLE, or set it to a valid omhl role while running under Claude Code",
+                        "message": "OMHL_ROLE accepts only the seven hook-managed agent roles and is only accepted under Claude Code",
+                        "next_step": "unset OMHL_ROLE, or set it to one of the seven hook-managed agent roles while running under Claude Code",
                     }
                 ],
             }

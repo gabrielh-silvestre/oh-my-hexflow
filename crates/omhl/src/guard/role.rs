@@ -2,14 +2,17 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use crate::workflow::gap::{CRITIC_CONFIRMATION, confirmer, is_confirmed_premise};
+use crate::workflow::gap::{
+    CRITIC_CONFIRMATION, SOLO_CONFIRMATION, confirmer, is_confirmed_premise, is_person_confirmer,
+};
 
 /// O papel gravado em `OMHL_ROLE` e no `agent` dos records é `omhl:<papel>`.
 pub const ROLE_PREFIX: &str = "omhl:";
 pub const ROLE_VARIABLE: &str = "OMHL_ROLE";
-pub(super) const CLAUDE: &str = "claude";
+pub(crate) const CLAUDE: &str = "claude";
 pub(super) const USER: &str = "user";
 pub(super) const CRITIC: &str = "omhl:critic";
+pub(crate) const SOLO: &str = "omhl:solo";
 const ANALYST: &str = "omhl:analyst";
 const VERIFIER: &str = "omhl:verifier";
 
@@ -20,7 +23,7 @@ pub(super) struct Matrix {
     pub(super) retire: &'static [&'static str],
 }
 
-const MATRICES: [Matrix; 7] = [
+const MATRICES: [Matrix; 8] = [
     Matrix {
         role: ANALYST,
         nodes: &["premise", "gap"],
@@ -63,6 +66,12 @@ const MATRICES: [Matrix; 7] = [
         relations: &[],
         retire: &["contradicts"],
     },
+    Matrix {
+        role: SOLO,
+        nodes: &["premise", "gap", "decision", "divergence"],
+        relations: &["rests-on", "answers"],
+        retire: &[],
+    },
 ];
 
 macro_rules! commands {
@@ -94,6 +103,10 @@ pub(crate) fn known_role(value: &str) -> Option<&'static str> {
         .find(|role| *role == value)
 }
 
+pub(crate) fn known_agent_role(value: &str) -> Option<&'static str> {
+    known_role(value).filter(|&role| role != SOLO)
+}
+
 fn matrix_of(role: &str) -> Option<&'static Matrix> {
     MATRICES.iter().find(|matrix| matrix.role == role)
 }
@@ -107,8 +120,8 @@ type RoleMatrixRow = (
 
 /// Lida de `MATRICES`, a mesma fonte da guarda; só para os testes (paridade com a doc).
 #[doc(hidden)]
-pub const ROLE_REFERENCE_MATRIX: [RoleMatrixRow; 7] = {
-    let mut table: [RoleMatrixRow; 7] = [("", &[], &[], &[]); 7];
+pub const ROLE_REFERENCE_MATRIX: [RoleMatrixRow; MATRICES.len()] = {
+    let mut table: [RoleMatrixRow; MATRICES.len()] = [("", &[], &[], &[]); MATRICES.len()];
     let mut index = 0;
     while index < MATRICES.len() {
         let matrix = &MATRICES[index];
@@ -134,6 +147,7 @@ pub(super) fn node_allowed(role: &str, type_name: &str, data: &Value) -> bool {
         (ANALYST, "gap") => data.get("kind").is_some(),
         // O `kind: technical` fica com a guarda da confirmação, que responde `confirmation-invalid`.
         (CRITIC, "premise") => confirmed_by_critic(data),
+        (SOLO, "premise" | "gap") => data.get("kind").is_some(),
         _ => true,
     };
 
@@ -155,6 +169,14 @@ fn confirmed_by_critic(data: &Value) -> bool {
     is_confirmed_premise(data) && confirmer(data) == Some(CRITIC_CONFIRMATION)
 }
 
+fn confirmed_by_solo(data: &Value) -> bool {
+    is_confirmed_premise(data) && confirmer(data) == Some(SOLO_CONFIRMATION)
+}
+
+fn confirmed_by_person(data: &Value) -> bool {
+    is_confirmed_premise(data) && confirmer(data).is_some_and(is_person_confirmer)
+}
+
 pub(super) struct Revision<'a> {
     pub(super) role: &'a str,
     pub(super) type_name: &'a str,
@@ -174,6 +196,7 @@ pub(super) fn revision_allowed(revision: &Revision<'_>) -> bool {
     revision.current_author == revision.role
         || verifier_closes_divergence(revision)
         || critic_confirms_premise(revision)
+        || solo_confirms_premise(revision)
 }
 
 fn changes_kind_or_origin(revision: &Revision<'_>) -> bool {
@@ -230,6 +253,30 @@ fn critic_confirms_premise(revision: &Revision<'_>) -> bool {
         && revision.type_name == "premise"
         && current.get("kind").and_then(Value::as_str) == Some("technical")
         && confirmed_by_critic(revision.revised)
+        && fields_except(current, &confirmation_fields)
+            == fields_except(revised, &confirmation_fields)
+}
+
+fn solo_confirms_premise(revision: &Revision<'_>) -> bool {
+    let (Some(current), Some(revised)) =
+        (revision.current.as_object(), revision.revised.as_object())
+    else {
+        return false;
+    };
+    let confirmation_fields = ["status", "confirmed_by"];
+    let kind = current.get("kind").and_then(Value::as_str);
+    let confirmation_ok = match kind {
+        Some("technical") => {
+            confirmed_by_solo(revision.revised) || confirmed_by_person(revision.revised)
+        }
+        Some("business") => confirmed_by_person(revision.revised),
+        _ => false,
+    };
+
+    revision.role == SOLO
+        && revision.type_name == "premise"
+        && current.get("status").and_then(Value::as_str) == Some("assumed")
+        && confirmation_ok
         && fields_except(current, &confirmation_fields)
             == fields_except(revised, &confirmation_fields)
 }

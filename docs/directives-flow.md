@@ -167,8 +167,9 @@ omhl report answers --work-item work-items.w1 --format json
 | `omhl:code-reviewer` | `append`, `list`, `get`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence`, `decision` | `contradicts`, `rests-on` | |
 | `omhl:security-reviewer` | `append`, `list`, `get`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence`, `decision` | `contradicts`, `rests-on` | |
 | `omhl:verifier` | `append`, `spec validate`, `list`, `get`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence` | | `contradicts` |
+| `omhl:solo` | | `premise`, `gap`, `decision`, `divergence` | `rests-on`, `answers` | |
 
-Um teste mantém esta tabela igual à matriz compilada no `omhl`.
+Um teste mantém esta tabela igual à matriz compilada no `omhl`. O papel `omhl:solo` não tem lista própria de comandos nem é selecionável por `OMHL_ROLE`: os comandos normais da sessão principal continuam disponíveis, e o `omhl append` resolve o autor para `omhl:solo` nos registros de planejamento de um work item com `flow: "solo"`.
 
 **Como o papel chega.** O dono retira um `contradicts` (abaixo) só num terminal fora do Claude Code: `! omhl ...` dentro dele grava `claude`.
 

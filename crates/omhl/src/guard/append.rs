@@ -16,6 +16,7 @@ use crate::guideline_axes::{FORCE_RETIRED, force_of};
 use crate::loader_guideline::only_axis_fields_changed;
 use crate::mechanical::is_mechanical;
 use crate::probe::{ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
+use crate::workflow::gap::{confirmer, is_confirmed_premise};
 
 pub(crate) const LOADER_CLIENT: &str = "loader";
 
@@ -70,6 +71,7 @@ pub(super) struct Endpoint {
     pub(super) kind: Option<String>,
     pub(super) work_item: Option<String>,
     pub(super) force: Option<String>,
+    pub(super) confirmer: Option<String>,
 }
 
 pub(super) struct Guard<'a, 'd> {
@@ -179,6 +181,9 @@ impl Guard<'_, '_> {
                 kind: node.field("kind").map(str::to_owned),
                 work_item: node.field("work_item").map(str::to_owned),
                 force: (node.type_name == "guideline").then(|| force_of(node.data).to_owned()),
+                confirmer: (node.type_name == "premise" && is_confirmed_premise(node.data))
+                    .then(|| confirmer(node.data).map(str::to_owned))
+                    .flatten(),
             },
         );
         if node.type_name == "decision"
@@ -382,6 +387,9 @@ impl Guard<'_, '_> {
                 .map(str::to_owned),
             force: (view.type_name.as_str() == "guideline")
                 .then(|| force_of(&view.data).to_owned()),
+            confirmer: (view.type_name.as_str() == "premise" && is_confirmed_premise(&view.data))
+                .then(|| confirmer(&view.data).map(str::to_owned))
+                .flatten(),
         }))
     }
 

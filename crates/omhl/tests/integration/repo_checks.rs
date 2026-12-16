@@ -86,19 +86,22 @@ fn set_of(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| item.to_string()).collect()
 }
 
-fn compiled_role_matrix() -> BTreeMap<String, RoleColumns> {
+/// Os comandos do papel; `omhl:solo` não é um agente e não tem nenhum.
+fn commands_of(role: &str) -> &[&str] {
     ROLE_REFERENCE_COMMANDS
         .iter()
-        .map(|(role, commands)| {
-            let (_, nodes, relations, retire) = ROLE_REFERENCE_MATRIX
-                .iter()
-                .find(|(matrix_role, ..)| matrix_role == role)
-                .expect("the matrix covers the role");
+        .find(|(command_role, _)| *command_role == role)
+        .map_or(&[], |(_, commands)| *commands)
+}
 
+fn compiled_role_matrix() -> BTreeMap<String, RoleColumns> {
+    ROLE_REFERENCE_MATRIX
+        .iter()
+        .map(|(role, nodes, relations, retire)| {
             (
                 role.to_string(),
                 vec![
-                    set_of(commands),
+                    set_of(commands_of(role)),
                     set_of(nodes),
                     set_of(relations),
                     set_of(retire),
@@ -106,6 +109,22 @@ fn compiled_role_matrix() -> BTreeMap<String, RoleColumns> {
             )
         })
         .collect()
+}
+
+#[test]
+fn it_should_keep_the_commands_of_the_seven_agents_and_give_omhl_solo_none() {
+    let agents: BTreeSet<&str> = ROLE_REFERENCE_COMMANDS
+        .iter()
+        .map(|(role, _)| *role)
+        .collect();
+    let graph_roles: BTreeSet<&str> = ROLE_REFERENCE_MATRIX
+        .iter()
+        .map(|(role, ..)| *role)
+        .collect();
+
+    assert_eq!(agents.len(), 7);
+    assert!(graph_roles.is_superset(&agents));
+    assert!(commands_of("omhl:solo").is_empty());
 }
 
 // Documentação
