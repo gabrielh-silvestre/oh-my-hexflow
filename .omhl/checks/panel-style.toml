@@ -2,6 +2,7 @@ concern = "style"
 variant = "panel"
 blocking = true
 run = ["bash", "panel/scripts/commit-check.sh"]
+fix = ["bash", "panel/scripts/commit-check.sh", "--fix"]
 timeout_secs = 30
 expect = [{ exit = 0, outcome = "passed" }]
 when = { event = "before-commit" }
