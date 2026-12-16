@@ -9,6 +9,7 @@ fn it_should_render_each_rule_code_as_its_contract_string() {
         (RuleCode::InvalidTransition, "invalid-transition"),
         (RuleCode::WorkItemNotFound, "work-item-not-found"),
         (RuleCode::WorkItemClosed, "work-item-closed"),
+        (RuleCode::WorkItemImmutable, "work-item-immutable"),
         (RuleCode::WorkItemTypeUnknown, "work-item-type-unknown"),
         (RuleCode::TypeChangeLoosens, "type-change-loosens"),
         (RuleCode::CheckNotFound, "check-not-found"),
@@ -143,6 +144,7 @@ fn it_should_give_every_new_rule_code_a_cause_and_a_next_step() {
         RuleCode::DivisionBranchMismatch,
         RuleCode::DivisionFrozen,
         RuleCode::ParentNotEligible,
+        RuleCode::WorkItemImmutable,
     ];
 
     let incomplete: Vec<&str> = new_codes

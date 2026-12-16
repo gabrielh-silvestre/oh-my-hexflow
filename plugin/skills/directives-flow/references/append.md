@@ -39,6 +39,8 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 | `gap` | `question`, `context` | `kind` (`technical`, `business`), `work_item` |
 | `divergence` | `source_ref`, `kind` (`missing`, `partial`, `contradicts`, `unrequested`), `text`, `evidence`, `resolution` (`open`, `spec-stale`, `code-fixed`, `accepted`), `work_item` | `confirmed_by`, `amendment` |
 | `decision` | `text`, `evidence` | `work_item` |
+| `interview-answer` | `work_item`, `confirmed_by` | — |
+| `answer-release` | `work_item`, `confirmed_by`, `reason`, `answers`, `min_owner_answers`, `ambiguity`, `ambiguity_limit` | — |
 
 Record the `type` when creating the work item, in `data.type`; it picks what the prefix requires.
 
@@ -50,6 +52,8 @@ Record the `type` when creating the work item, in `data.type`; it picks what the
 - **Owner approval and plan comparison**: the plan is `{branch, children}`. A proposed `division` may be recorded without `confirmed_by`. On an unchanged plan, a stored `confirmed_by` must come back identical, and a missing `confirmed_by` may be added once (even after freeze). On a changed plan before freeze, omit `confirmed_by` (proposal) or provide `confirmed_by` (`by: person:<name>`) with a new `(question, answer)` pair.
 - **Freeze**: adding a first `division`, changing `{branch, children}`, or removing `division` is refused once a local branch classifies as the parent, a spec `.frozen` mark exists, or any listed child is already recorded. Before freeze, removing `division` is allowed so the item continues as an ordinary work item.
 - **Opening a listed child**: the reserved id must open as a `work-item` whose parent is open, has an approved `division`, has that exact `division.branch` in local git branches, and passes `omhl spec validate`.
+
+`interview-answer` (id `interview-answers.<name>`) and `answer-release` (id `answer-releases.<name>`) require an open `work_item` persisted by an earlier append and `confirmed_by` with `by` as `person:<name>` (plugin roles are refused; only the main session transcribes them). In `answer-release`, `confirmed_by.question` is the literal release request, `confirmed_by.answer` is the owner's literal phrase, `answers` is an integer `0..4294967295`, `min_owner_answers` is `1..4294967295`, and `ambiguity` and `ambiguity_limit` are percent integers `0..100` (the session derives `ambiguity_limit` as `interview.threshold * 100` rounded to the nearest integer). Correct either record by revision (`base` = current `record_id`), keeping the original `work_item` (even if that item is now closed), never by appending a second node for the same question; to withdraw a release or move a misfiled record, retire the record and append to the correct open work item.
 
 ## Output
 
@@ -72,7 +76,8 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `origin-invalid` (exit 1): `origin` on a premise that is not a business one (technical or without `kind`). Remove the `origin`, or mark the premise as `business`.
 - `origin-immutable` (exit 1): the revision adds, changes or removes the `origin` of the premise. Keep what it already has, or record a new premise.
 - `origin-required` (exit 1): the work item already has a `decision` and the new business premise does not carry `origin: late`. On creation, add `origin: late` and record again; on a revision that makes the premise a business one, record a new premise with `origin: late`, because adding `origin` in a revision gives `origin-immutable`.
-- `work-item-not-found` (exit 1): the `work_item` of the premise, gap or divergence does not exist. Record the work item first.
+- `work-item-not-found` (exit 1): the `work_item` of the premise, gap, divergence, interview answer or answer release does not exist. Record the work item first.
+- `work-item-immutable` (exit 1): a revision changes the `work_item` of an `interview-answer` or `answer-release`. Keep the original `work_item`, or retire the record and append the exchange to the correct open work item.
 - `type-change-loosens` (exit 1): the new work item type asks for less than the current one. Keep the current type, or ask the owner to change it with `--owner-override`, outside Claude Code.
 - `check-loosening-refused` (exit 1): the revised check loosens a check already stored. Keep it blocking, with its run and on a required event, or ask the owner to retire it and declare a new one.
 - `owner-override` (exit 1): `--owner-override` was passed inside Claude Code (`CLAUDECODE=1`). Nothing is read from stdin and nothing is recorded. The owner runs it in a terminal outside Claude Code.

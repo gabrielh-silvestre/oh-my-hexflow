@@ -1,12 +1,14 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use hexlog::{
     AppendOutcome, AppendRequest, Author, Catalog, ChainHead, ChainReport, Clock, Config, Deps,
-    Hash, Hexlog, IdGenerator, Lineage, ListFilter, NodeView, Page, PageRequest, RelationQuery,
-    RelationTypeName, RelationView, RevisionView, ScannedRecord, SemanticId, SessionLabel,
-    Snapshot, TenantId, TenantInfo, TypeName,
+    FieldName, Hash, Hexlog, IdGenerator, Lineage, ListFilter, NodeView, Page, PageRequest,
+    RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar, ScannedRecord, SemanticId,
+    SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
 };
+use serde_json::Value;
 
 use crate::close_adjustments::{
     CloseAdjustmentError, CloseAdjustmentRefusal, ClosingTransposition,
@@ -29,6 +31,7 @@ use crate::probe::{SnapshotProbe, TreeSource};
 use crate::projection::ProjectionState;
 use crate::workflow::config::{NativeConfig, RequireAtom};
 use crate::workflow::division::Nesting;
+use crate::workflow::nesting::{OwnerAnswerFacts, OwnerRelease};
 use crate::workflow::retro::FailedQuestion;
 use crate::{graphs, guard};
 
@@ -696,4 +699,82 @@ impl<'d> Omhl<'d> {
             _ => Err(OmhlError::rule(RuleCode::WorkItemNotFound, "/work_item")),
         }
     }
+
+    pub fn owner_answer_facts(
+        &mut self,
+        tenant: &TenantId,
+        work_item: &SemanticId,
+    ) -> Result<OwnerAnswerFacts, OmhlError> {
+        self.find_work_item(tenant, work_item)?;
+        let work_item_eq = vec![(
+            FieldName::parse("work_item")?,
+            Scalar::Str(work_item.as_str().to_owned()),
+        )];
+        let answer_filter = ListFilter {
+            type_name: Some(TypeName::parse("interview-answer")?),
+            id_prefix: None,
+            snapshot: None,
+            where_eq: work_item_eq.clone(),
+        };
+        let release_filter = ListFilter {
+            type_name: Some(TypeName::parse("answer-release")?),
+            id_prefix: None,
+            snapshot: None,
+            where_eq: work_item_eq,
+        };
+        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let (_, facts) = read_consistent(&mut source, tenant, |source| {
+            let answers = source.nodes(tenant, &answer_filter)?;
+            let mut pairs = HashSet::new();
+            for view in &answers {
+                if let (Some(question), Some(answer)) = (
+                    view.data
+                        .pointer("/confirmed_by/question")
+                        .and_then(Value::as_str),
+                    view.data
+                        .pointer("/confirmed_by/answer")
+                        .and_then(Value::as_str),
+                ) {
+                    pairs.insert((question.to_owned(), answer.to_owned()));
+                }
+            }
+            let releases = source.nodes(tenant, &release_filter)?;
+            let release = releases
+                .into_iter()
+                .max_by_key(|view| view.seq)
+                .and_then(|view| parse_owner_release(&view));
+
+            Ok(OwnerAnswerFacts {
+                count: pairs.len(),
+                release,
+            })
+        })?;
+
+        Ok(facts)
+    }
+}
+
+fn parse_owner_release(view: &NodeView) -> Option<OwnerRelease> {
+    Some(OwnerRelease {
+        id: view.id.as_str().to_owned(),
+        by: view
+            .data
+            .pointer("/confirmed_by/by")
+            .and_then(Value::as_str)?
+            .to_owned(),
+        phrase: view
+            .data
+            .pointer("/confirmed_by/answer")
+            .and_then(Value::as_str)?
+            .to_owned(),
+        reason: view.data.get("reason").and_then(Value::as_str)?.to_owned(),
+        answers: u32::try_from(view.data.get("answers").and_then(Value::as_u64)?).ok()?,
+        min_owner_answers: u32::try_from(
+            view.data.get("min_owner_answers").and_then(Value::as_u64)?,
+        )
+        .ok()?,
+        ambiguity: u32::try_from(view.data.get("ambiguity").and_then(Value::as_u64)?).ok()?,
+        ambiguity_limit: u32::try_from(view.data.get("ambiguity_limit").and_then(Value::as_u64)?)
+            .ok()?,
+    })
 }

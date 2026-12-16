@@ -217,6 +217,12 @@ impl Guard<'_, '_> {
                 self.check_reactivation(node)?;
                 self.check_human_confirmation(node)
             }
+            "interview-answer" | "answer-release" => {
+                self.check_work_item(node)?;
+                self.check_work_item_immutable(node)?;
+                self.check_reactivation(node)?;
+                self.check_human_confirmation(node)
+            }
             "guideline" => {
                 let retire_revision = self.guideline_retire_axis_only_revision(node);
                 if !retire_revision {
@@ -258,12 +264,29 @@ impl Guard<'_, '_> {
     }
 
     fn check_work_item(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
-        let needs_open =
-            node.base.is_none() && matches!(node.type_name, "premise" | "gap" | "divergence");
+        let needs_open = node.base.is_none()
+            && matches!(
+                node.type_name,
+                "premise" | "gap" | "divergence" | "interview-answer" | "answer-release"
+            );
         if needs_open {
             self.find_open_work_item(node)?;
         } else {
             self.find_work_item(node)?;
+        }
+
+        Ok(())
+    }
+
+    fn check_work_item_immutable(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
+        if node.base.is_none() {
+            return Ok(());
+        }
+        let Some(current) = self.hexlog.get(self.tenant, node.id)? else {
+            return Ok(());
+        };
+        if current.data.get("work_item") != node.data.get("work_item") {
+            return Err(node.error(RuleCode::WorkItemImmutable, "body/data/work_item"));
         }
 
         Ok(())
