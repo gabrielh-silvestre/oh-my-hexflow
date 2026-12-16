@@ -1,3 +1,5 @@
+use std::process::ExitCode;
+
 use crate::support;
 
 use hexlog::{
@@ -14,17 +16,21 @@ use omhl::ports::git::GitProbe;
 use omhl::probe::{ProbeOutcome, TreeSource};
 use serde_json::{Value, json};
 use support::delivery_gate::{attest_required, close, snapshots};
+use support::forge::forge;
 use support::git::GitRepo;
+use support::hook::json_line;
+use support::inproc::run_cli_at;
 use support::omhl::{
     LINT_DOCS, OmhlHarness, PR_7, RUN_TESTS, acme, append_as, append_ok, attestation_data,
     attestation_id_for, attestation_item, check_data, closed_with_gate, decision_data,
     evaluated_attestation_id_for, node_item, premise_data, pull_request_data, refusal, request,
     retirement_item, revision_item, seed_pull_request, with_snapshot, work_item_data,
 };
+use support::project::Project;
 use support::raw::RawHarness;
 use support::{
     FakeProbe, agent_author, cli_author, executor_attestation_data, executor_author, loader_author,
-    sid, snap, snap64, tname,
+    role_author, sid, snap, snap64, tname,
 };
 
 const ITEM_ID_POINTER: &str = "/items/0/body/id";
@@ -2894,4 +2900,334 @@ fn it_should_accept_an_evaluated_id_of_180_characters_for_a_sha256_tree_and_a_63
     let result = appended(&mut omhl, executor_author(), vec![attestation]);
 
     assert_eq!(result, Ok(1));
+}
+
+fn interview_answer_data(work_item: &str) -> Value {
+    json!({
+        "work_item": work_item,
+        "confirmed_by": {
+            "by": "person:gabriel",
+            "question": "Who owns this step?",
+            "answer": "The main session.",
+        },
+    })
+}
+
+fn cli_append_ok(project: &Project, items: &[Value]) {
+    let batch = json!({ "items": items }).to_string();
+    let (code, _, stderr) = run_cli_at(project.dir(), project.xdg(), false, &["append"], &batch);
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+}
+
+fn cli_append_refusal(project: &Project, items: &[Value]) -> (String, Value) {
+    let batch = json!({ "items": items }).to_string();
+    let (text_code, text_stdout, text_stderr) =
+        run_cli_at(project.dir(), project.xdg(), false, &["append"], &batch);
+    assert_eq!(text_code, ExitCode::FAILURE, "{text_stderr}");
+    assert_eq!(text_stdout, "");
+
+    let (json_code, json_stdout, json_stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["append", "--format", "json"],
+        &batch,
+    );
+    assert_eq!(json_code, ExitCode::FAILURE, "{json_stderr}");
+    assert_eq!(json_stdout, "");
+
+    (text_stderr, json_line(&json_stderr))
+}
+
+fn cli_node(id: &str, type_name: &str, data: &Value) -> Value {
+    json!({ "body": { "kind": "node", "id": id, "type": type_name, "data": data } })
+}
+
+fn cli_revision(id: &str, type_name: &str, data: &Value, base: &str) -> Value {
+    json!({ "base": base, "body": { "kind": "node", "id": id, "type": type_name, "data": data } })
+}
+
+fn assert_refusal_code_and_pointer(text: &str, json_err: &Value, code: &str, pointer: &str) {
+    assert!(text.contains(code), "text missing `{code}`:\n{text}");
+    assert!(text.contains(pointer), "text missing `{pointer}`:\n{text}");
+    assert_eq!(json_err["error"]["code"], json!(code));
+    assert_eq!(json_err["error"]["details"][0]["code"], json!(code));
+    assert_eq!(json_err["error"]["details"][0]["path"], json!(pointer));
+}
+
+fn record_id(omhl: &mut Omhl<'_>, id: &str) -> RecordId {
+    omhl.get(&acme(), &sid(id))
+        .expect("read node")
+        .expect("node exists")
+        .record_id
+}
+
+#[test]
+fn it_should_allow_the_main_session_to_create_an_interview_answer_for_an_open_work_item() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    append_ok(
+        &mut omhl,
+        vec![node_item(W1, "work-item", work_item_data("Open item"))],
+    );
+    let item = node_item(
+        "interview-answers.a1",
+        "interview-answer",
+        interview_answer_data(W1),
+    );
+
+    let result = appended(&mut omhl, cli_author(), vec![item]);
+
+    assert_eq!(result, Ok(1));
+}
+
+#[test]
+fn it_should_allow_the_main_session_to_revise_an_interview_answer_on_a_closed_work_item() {
+    let harness = closable_harness();
+    let mut omhl = harness.open();
+    seed_pull_request(&mut omhl);
+    append_ok(
+        &mut omhl,
+        vec![node_item(
+            "interview-answers.a1",
+            "interview-answer",
+            interview_answer_data(PR_7),
+        )],
+    );
+    close_pull_request(&mut omhl);
+    let a1_base = record_id(&mut omhl, "interview-answers.a1");
+    let mut updated = interview_answer_data(PR_7);
+    updated["confirmed_by"]["answer"] = json!("Revised answer.");
+
+    let result = appended(
+        &mut omhl,
+        cli_author(),
+        vec![revision_item(
+            "interview-answers.a1",
+            "interview-answer",
+            updated,
+            &a1_base,
+        )],
+    );
+
+    assert_eq!(result, Ok(1));
+}
+
+#[test]
+fn it_should_allow_the_main_session_to_retire_an_interview_answer_on_a_closed_work_item() {
+    let harness = closable_harness();
+    let mut omhl = harness.open();
+    seed_pull_request(&mut omhl);
+    append_ok(
+        &mut omhl,
+        vec![node_item(
+            "interview-answers.a1",
+            "interview-answer",
+            interview_answer_data(PR_7),
+        )],
+    );
+    close_pull_request(&mut omhl);
+    let a1_base = record_id(&mut omhl, "interview-answers.a1");
+
+    let result = appended(
+        &mut omhl,
+        cli_author(),
+        vec![retirement_item("interview-answers.a1", &a1_base)],
+    );
+
+    assert_eq!(result, Ok(1));
+}
+
+#[test]
+fn it_should_refuse_creating_an_interview_answer_when_work_item_is_missing_batch_local_or_closed() {
+    let cases = [
+        (
+            false,
+            vec![cli_node(
+                "interview-answers.a1",
+                "interview-answer",
+                &interview_answer_data(W1),
+            )],
+            "work-item-not-found",
+            WORK_ITEM_POINTER,
+        ),
+        (
+            false,
+            vec![
+                cli_node(W1, "work-item", &work_item_data("Batch local")),
+                cli_node(
+                    "interview-answers.a1",
+                    "interview-answer",
+                    &interview_answer_data(W1),
+                ),
+            ],
+            "work-item-not-found",
+            "/items/1/body/data/work_item",
+        ),
+        (
+            true,
+            vec![cli_node(
+                "interview-answers.a1",
+                "interview-answer",
+                &interview_answer_data(W1),
+            )],
+            "work-item-closed",
+            WORK_ITEM_POINTER,
+        ),
+    ];
+
+    for (seed_closed, items, code, pointer) in cases {
+        let project = Project::new("acme");
+        if seed_closed {
+            forge(
+                &project,
+                agent_author(),
+                vec![node_item(
+                    W1,
+                    "work-item",
+                    closed_with_gate(work_item_data("Closed")),
+                )],
+            );
+        }
+
+        let (text, json_err) = cli_append_refusal(&project, &items);
+
+        assert_refusal_code_and_pointer(&text, &json_err, code, pointer);
+    }
+}
+
+#[test]
+fn it_should_refuse_an_interview_answer_revision_that_changes_work_item_in_text_and_json() {
+    let project = Project::new("acme");
+    cli_append_ok(
+        &project,
+        &[
+            cli_node(W1, "work-item", &work_item_data("First")),
+            cli_node("work-items.w2", "work-item", &work_item_data("Second")),
+        ],
+    );
+    cli_append_ok(
+        &project,
+        &[cli_node(
+            "interview-answers.a1",
+            "interview-answer",
+            &interview_answer_data(W1),
+        )],
+    );
+
+    let (get_code, get_stdout, get_stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "list", "--type", "interview-answer"],
+        "",
+    );
+    assert_eq!(get_code, ExitCode::SUCCESS, "{get_stderr}");
+    let base = json_line(&get_stdout)["items"][0]["record_id"]
+        .as_str()
+        .expect("record_id")
+        .to_owned();
+
+    let (text, json_err) = cli_append_refusal(
+        &project,
+        &[cli_revision(
+            "interview-answers.a1",
+            "interview-answer",
+            &interview_answer_data("work-items.w2"),
+            &base,
+        )],
+    );
+
+    assert_refusal_code_and_pointer(&text, &json_err, "work-item-immutable", WORK_ITEM_POINTER);
+    assert!(
+        text.contains(
+            "keep the original work_item, or retire the record and append the exchange to the correct open work item"
+        ),
+        "text missing next step:\n{text}"
+    );
+}
+
+#[test]
+fn it_should_refuse_an_interview_answer_with_missing_or_non_person_confirmation() {
+    let mut missing = interview_answer_data(W1);
+    missing
+        .as_object_mut()
+        .expect("object")
+        .remove("confirmed_by");
+    let mut non_person = interview_answer_data(W1);
+    non_person["confirmed_by"]["by"] = json!("critic");
+
+    let cases = [
+        (missing, "confirmation-required", CONFIRMED_BY_POINTER),
+        (
+            non_person,
+            "confirmation-invalid",
+            "/items/0/body/data/confirmed_by/by",
+        ),
+    ];
+
+    for (data, code, pointer) in cases {
+        let project = Project::new("acme");
+        cli_append_ok(
+            &project,
+            &[cli_node(W1, "work-item", &work_item_data("Open"))],
+        );
+
+        let (text, json_err) = cli_append_refusal(
+            &project,
+            &[cli_node("interview-answers.a1", "interview-answer", &data)],
+        );
+
+        assert_refusal_code_and_pointer(&text, &json_err, code, pointer);
+    }
+}
+
+#[test]
+fn it_should_refuse_a_plugin_role_creating_revising_or_retiring_an_interview_answer() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    append_ok(
+        &mut omhl,
+        vec![node_item(W1, "work-item", work_item_data("Open item"))],
+    );
+    let create_item = node_item(
+        "interview-answers.a1",
+        "interview-answer",
+        interview_answer_data(W1),
+    );
+    let reviewer = role_author("omhl:code-reviewer");
+    let create_err = append_as(&mut omhl, reviewer.clone(), vec![create_item.clone()])
+        .expect_err("role creation refused");
+    append_ok(&mut omhl, vec![create_item]);
+    let base = record_id(&mut omhl, "interview-answers.a1");
+    let revise_err = append_as(
+        &mut omhl,
+        reviewer.clone(),
+        vec![revision_item(
+            "interview-answers.a1",
+            "interview-answer",
+            interview_answer_data(W1),
+            &base,
+        )],
+    )
+    .expect_err("role revision refused");
+    let retire_err = append_as(
+        &mut omhl,
+        reviewer,
+        vec![retirement_item("interview-answers.a1", &base)],
+    )
+    .expect_err("role retirement refused");
+
+    assert_eq!(
+        create_err,
+        rule(RuleCode::RoleRecordForbidden, "/items/0/body/type")
+    );
+    assert_eq!(
+        revise_err,
+        rule(RuleCode::RoleRecordForbidden, "/items/0/body/type")
+    );
+    assert_eq!(
+        retire_err,
+        rule(RuleCode::RoleRetirementForbidden, "/items/0/base")
+    );
 }

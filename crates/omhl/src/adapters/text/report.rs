@@ -27,6 +27,54 @@ pub static ANSWERS_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "no_criterion", Shape::Derived)
             .under("gaps")
             .optional(),
+        Entry::new(Region::Data, "count", Shape::Literal)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "max_gaps", Shape::Literal)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "enabled", Shape::Derived)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "exceeded", Shape::Derived)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "count", Shape::Literal)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "min_owner_answers", Shape::Literal)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "enabled", Shape::Derived)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "release", Shape::Literal)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "id", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "by", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "phrase", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "reason", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "answers", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "min_owner_answers", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "ambiguity", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "ambiguity_limit", Shape::Literal)
+            .under("release")
+            .optional(),
         // Quem gravou a resposta não muda a decisão de quem lê o relatório.
         Entry::new(Region::Data, "agent", Shape::Noise)
             .under("author")
@@ -133,13 +181,66 @@ impl Specialization for Answers {
     }
 
     fn detail_lines(&self, value: &Value) -> Vec<Line> {
-        items(value, "gaps")
-            .map(|gap| Line::Node {
+        let mut lines = Vec::new();
+        if let (Some(gap_limit), Some(owner_answers)) = (
+            value.get("gap_limit").filter(|v| v.is_object()),
+            value.get("owner_answers").filter(|v| v.is_object()),
+        ) {
+            lines.push(Line::Raw {
                 depth: 0,
-                id: text(gap, "id"),
-                facts: gap_facts(gap),
-            })
-            .collect()
+                text: format_gap_limit_line(gap_limit),
+            });
+            lines.push(Line::Raw {
+                depth: 0,
+                text: format_owner_answers_line(owner_answers),
+            });
+        }
+        lines.extend(items(value, "gaps").map(|gap| Line::Node {
+            depth: 0,
+            id: text(gap, "id"),
+            facts: gap_facts(gap),
+        }));
+        lines
+    }
+}
+
+fn format_gap_limit_line(gap_limit: &Value) -> String {
+    let count = gap_limit["count"].as_u64().unwrap_or_default();
+    let max_gaps = gap_limit["max_gaps"].as_u64().unwrap_or_default();
+    let enabled = gap_limit["enabled"].as_bool().unwrap_or(false);
+    let exceeded = gap_limit["exceeded"].as_bool().unwrap_or(false);
+    if !enabled {
+        format!("{count} gaps, limit off")
+    } else if exceeded {
+        format!("{count} gaps, over the limit of {max_gaps}")
+    } else {
+        format!("{count} of {max_gaps} gaps")
+    }
+}
+
+fn format_owner_answers_line(owner_answers: &Value) -> String {
+    let count = owner_answers["count"].as_u64().unwrap_or_default();
+    let min_owner_answers = owner_answers["min_owner_answers"]
+        .as_u64()
+        .unwrap_or_default();
+    let enabled = owner_answers["enabled"].as_bool().unwrap_or(false);
+    let release = owner_answers.get("release").filter(|v| v.is_object());
+    if let Some(rel) = release {
+        let answers = rel["answers"].as_u64().unwrap_or_default();
+        let rel_min = rel["min_owner_answers"].as_u64().unwrap_or_default();
+        let ambiguity = rel["ambiguity"].as_u64().unwrap_or_default();
+        let ambiguity_limit = rel["ambiguity_limit"].as_u64().unwrap_or_default();
+        let mut line = format!(
+            "{answers} of {rel_min}, released by the owner, ambiguity {ambiguity}% (limit {ambiguity_limit}%)"
+        );
+        if !enabled {
+            line.push_str(" \u{b7} current minimum off");
+        }
+        line
+    } else if enabled {
+        format!("{count} owner answers (minimum per child: {min_owner_answers})")
+    } else {
+        format!("{count} owner answers, minimum off")
     }
 }
 

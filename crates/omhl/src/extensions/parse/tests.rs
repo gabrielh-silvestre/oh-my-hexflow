@@ -1323,15 +1323,18 @@ mod loosening_criteria {
     use crate::native::NativeBase;
     use crate::workflow::branch_policy::{BranchConfig, ExceptionMode, ExceptionRule};
     use crate::workflow::config::{
-        CreationGateConfig, GitConfig, InterviewConfig, InterviewWeights, PromotionConfig,
-        ProviderConfig, ProviderName, RequireAtom, SpecsConfig, WorkflowConfig, WorktreeConfig,
+        CreationGateConfig, GitConfig, InterviewConfig, InterviewWeights, NestingConfig,
+        PromotionConfig, ProviderConfig, ProviderName, RequireAtom, SpecsConfig, WorkflowConfig,
+        WorktreeConfig,
     };
 
     const REFERENCE: &str = "skills/review/references/config-loosening-review.md";
     const SECTIONS: [&str; 4] = ["Criteria", "Scope", "Input", "What the reviewer returns"];
-    const WORKFLOW_KEYS: [&str; 29] = [
+    const WORKFLOW_KEYS: [&str; 31] = [
         "[native.run]",
         "[interview]",
+        "nesting.min_owner_answers",
+        "nesting.max_gaps",
         "specs.dir",
         "specs.max_lines",
         "specs.placeholders",
@@ -1453,8 +1456,13 @@ mod loosening_criteria {
             creation_gate,
             provider: _,
             worktree,
+            nesting,
             tests: _,
         } = WorkflowConfig::default();
+        let NestingConfig {
+            min_owner_answers: _,
+            max_gaps: _,
+        } = nesting;
         let GitConfig { hooks: _ } = git;
         let CreationGateConfig { enabled: _ } = creation_gate;
         let ProviderConfig {

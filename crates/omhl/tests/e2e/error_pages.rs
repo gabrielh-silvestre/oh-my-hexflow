@@ -125,6 +125,7 @@ const CATALOG: &[Command] = &[
             "use-close-work-item",
             "work-item-closed",
             "work-item-not-found",
+            "work-item-immutable",
             "id-namespace",
             "reactivation-unsupported",
             "owner-override",

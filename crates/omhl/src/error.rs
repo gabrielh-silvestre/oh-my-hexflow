@@ -99,6 +99,7 @@ pub enum RuleCode {
     MixedAuthors,
     InvalidSessionId,
     ReviewBaseInvalid,
+    WorkItemImmutable,
 }
 
 impl RuleCode {
@@ -150,6 +151,7 @@ impl RuleCode {
             RuleCode::MixedAuthors => "mixed-authors",
             RuleCode::InvalidSessionId => "invalid-session-id",
             RuleCode::ReviewBaseInvalid => "review-base-invalid",
+            RuleCode::WorkItemImmutable => "work-item-immutable",
         }
     }
 
@@ -178,6 +180,10 @@ impl RuleCode {
             RuleCode::OriginImmutable => Some(Guidance {
                 cause: "a revision cannot add, change or drop the origin of a premise",
                 next_step: "keep the origin the premise already has, or append a new premise with the origin you need",
+            }),
+            RuleCode::WorkItemImmutable => Some(Guidance {
+                cause: "a revision cannot move an interview record to another work item",
+                next_step: "keep the original work_item, or retire the record and append the exchange to the correct open work item",
             }),
             RuleCode::OriginRequired => Some(Guidance {
                 cause: "the work item already has a decision, so a new business premise is late and must carry origin late",

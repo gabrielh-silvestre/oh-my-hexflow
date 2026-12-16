@@ -29,12 +29,18 @@ Text on stdout, exit 0: `✔ report answers · N gaps` and one line per live gap
 
 An answer is the `answers` relation from a premise to the gap, recorded with `omhl append`. To support the answer, record the `supports` relation from a confirmed guideline to the premise.
 
+When `--work-item <id>` is passed, the report also reads `[nesting]` from `.omhl/workflow.toml` (defaults `min_owner_answers = 5`, `max_gaps = 15`; `0` disables that limit) and adds two summary objects in JSON and two lines immediately after the header in text (including when both counts are zero):
+
+- `gap_limit`: `{count, max_gaps, enabled, exceeded}`, where `enabled` is `max_gaps > 0` and `exceeded` is `enabled && count > max_gaps`. Text line: `<count> of <max_gaps> gaps`, `<count> gaps, over the limit of <max_gaps>`, or `<count> gaps, limit off`.
+- `owner_answers`: `{count, min_owner_answers, enabled, release}`, where `enabled` is `min_owner_answers > 0` and `release` is `null` or `{id, by, phrase, reason, answers, min_owner_answers, ambiguity, ambiguity_limit}` from the latest live `answer-release` (`phrase` is `confirmed_by.answer`). Text line: `<count> owner answers (minimum per child: <min_owner_answers>)`, `<count> owner answers, minimum off`, or with a release `<answers> of <min_owner_answers>, released by the owner, ambiguity <ambiguity>% (limit <ambiguity_limit>%)` (with ` · current minimum off` appended when the current minimum is `0`).
+
 ## Errors
 
 An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--format json`, as a JSON line). An unknown option is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](errors.md).
 
 - `work-item-not-found` (exit 1): `--work-item` does not exist. The pointer is `/work_item`. Check the id with `omhl get <id>`.
 - `INVALID_INPUT` (exit 1): `--work-item` has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
+- `invalid-workflow-config` (exit 1): `--work-item` was passed and `[nesting]` in `.omhl/workflow.toml` has an unknown key or an invalid limit. Fix or remove the offending key.
 
 ## Examples
 
@@ -61,6 +67,8 @@ gaps.limit · answered · by premises.p1 · human answer · no criterion · of w
 gaps.fmt · open · of work-items.w1
 $ omhl report answers --work-item work-items.w1
 ✔ report answers · 2 gaps
+2 of 15 gaps
+0 owner answers (minimum per child: 5)
 gaps.limit · answered · by premises.p1 · human answer · no criterion · of work-items.w1
 gaps.fmt · open · of work-items.w1
 $ omhl report answers --format json
