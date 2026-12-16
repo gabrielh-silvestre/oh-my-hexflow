@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};
 use super::attest::{attestation_data, derived_id};
+use super::check_fix::{
+    Corrections, FixOutcome, FixRequest, MAX_FIX_ATTEMPTS, is_conclusive_failure, try_fix,
+};
 use super::engine::{
     Engine, invalid_workflow_warning, read_evaluated_native, require_project_root, run_warnings,
 };
@@ -103,6 +106,7 @@ enum Step {
         result: CheckResult,
         output: Value,
         failed: Option<CheckDetail>,
+        fix: Option<Vec<String>>,
     },
     Miss(Miss),
 }
@@ -133,7 +137,6 @@ impl Engine<'_> {
         pre_commit: bool,
         pre_push: Option<&str>,
     ) -> Result<Value, AppError> {
-        let _ = pre_commit;
         let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
         let runner = self.exec.ok_or_else(AppError::runner_unavailable)?.runner;
         self.prune_quietly();
@@ -188,15 +191,23 @@ impl Engine<'_> {
             tree_digests: tree_digests(&root),
             redactor: Redactor::new(),
         };
-        let tally = self.run_planned(runner, &scope, &planned)?;
+        let can_fix = pre_commit
+            && event == "before-commit"
+            && self.probe.allows_index_correction() == Ok(true);
+        let mut corrections = Corrections::default();
+        let result = self
+            .run_planned(runner, &scope, &planned, can_fix, &mut corrections)
+            .and_then(|tally| {
+                finish(
+                    &scope,
+                    tally,
+                    checks_planned,
+                    &orphans,
+                    self.native_run_warnings(),
+                )
+            });
 
-        finish(
-            &scope,
-            tally,
-            checks_planned,
-            &orphans,
-            self.native_run_warnings(),
-        )
+        attach_corrections(result, &corrections)
     }
 
     /// Principal inválido some com os nativos, mas o aviso diz por quê; tabela de nativo desligado no próprio arquivo é ignorada.
@@ -325,35 +336,75 @@ impl Engine<'_> {
         runner: &dyn CommandRunner,
         scope: &Scope<'_>,
         planned: &[PlannedCheck],
+        can_fix: bool,
+        corrections: &mut Corrections,
     ) -> Result<Tally, AppError> {
-        let mut tally = Tally::default();
-        for (index, check) in planned.iter().enumerate() {
-            let step = self.run_check(runner, scope, check, &mut tally.snapshot)?;
-            match step {
-                Step::Verdict {
-                    result,
-                    output,
-                    failed,
-                } => {
-                    tally.results.push(result);
-                    tally.outputs.push(output);
-                    tally.details.extend(failed);
-                }
-                Step::Miss(miss) => {
-                    tally.error.get_or_insert(miss.error);
-                    tally.details.push(miss.detail);
-                    if miss.stops {
-                        let rest = &planned[index + 1..];
-                        tally
-                            .details
-                            .extend(rest.iter().map(|check| not_run(scope, check)));
-                        break;
+        'passes: loop {
+            let mut tally = Tally::default();
+            for (index, check) in planned.iter().enumerate() {
+                let step = self.run_check(runner, scope, check, &mut tally.snapshot)?;
+                match step {
+                    Step::Verdict {
+                        result,
+                        output,
+                        failed,
+                        fix,
+                    } => {
+                        if can_fix
+                            && let Some(argv) = fix
+                            && corrections.attempts(check.id.as_str()) < MAX_FIX_ATTEMPTS
+                        {
+                            let timeout_secs = check
+                                .spec
+                                .as_ref()
+                                .map(|spec| spec.timeout_secs)
+                                .unwrap_or(1);
+                            let request = FixRequest {
+                                runner,
+                                probe: self.probe,
+                                check,
+                                argv: &argv,
+                                timeout_secs,
+                                cwd: scope.cwd,
+                                project_root: scope.project_root,
+                                env_remove: &HOOK_GIT_ENV,
+                                max_stream_bytes: MAX_STREAM_BYTES,
+                                output_tail_fn: output_tail,
+                            };
+                            match try_fix(&request, corrections) {
+                                FixOutcome::Staged => continue 'passes,
+                                FixOutcome::NoChanges => {}
+                                FixOutcome::Failed { error, detail } => {
+                                    tally.error.get_or_insert(error);
+                                    tally.details.push(detail);
+                                    let rest = &planned[index + 1..];
+                                    tally
+                                        .details
+                                        .extend(rest.iter().map(|check| not_run(scope, check)));
+                                    return Ok(tally);
+                                }
+                            }
+                        }
+                        tally.results.push(result);
+                        tally.outputs.push(output);
+                        tally.details.extend(failed);
+                    }
+                    Step::Miss(miss) => {
+                        tally.error.get_or_insert(miss.error);
+                        tally.details.push(miss.detail);
+                        if miss.stops {
+                            let rest = &planned[index + 1..];
+                            tally
+                                .details
+                                .extend(rest.iter().map(|check| not_run(scope, check)));
+                            break;
+                        }
                     }
                 }
             }
-        }
 
-        Ok(tally)
+            return Ok(tally);
+        }
     }
 
     /// `taken` é o snapshot do check anterior; o deste só o substitui se o comando chegou a rodar.
@@ -795,6 +846,12 @@ impl Judged<'_> {
         );
         with_concern_and_variant(&mut output, check);
 
+        let fix = if is_conclusive_failure(&self.evaluation, self.report) {
+            self.spec.fix.clone()
+        } else {
+            None
+        };
+
         Step::Verdict {
             result: CheckResult {
                 id: check.id.clone(),
@@ -803,6 +860,7 @@ impl Judged<'_> {
             },
             output,
             failed,
+            fix,
         }
     }
 }
@@ -985,6 +1043,23 @@ fn not_run(scope: &Scope<'_>, check: &PlannedCheck) -> CheckDetail {
     let context = scope.context("not-run", &check.id, argv);
 
     check_detail(check, "not-run", "the check did not run", context)
+}
+
+fn attach_corrections(
+    result: Result<Value, AppError>,
+    corrections: &Corrections,
+) -> Result<Value, AppError> {
+    if corrections.is_empty() {
+        return result;
+    }
+    let json_corrections = corrections.to_json();
+    match result {
+        Ok(mut output) => {
+            output["corrections"] = json_corrections;
+            Ok(output)
+        }
+        Err(error) => Err(error.with_error_context(json!({ "corrections": json_corrections }))),
+    }
 }
 
 fn check_detail(

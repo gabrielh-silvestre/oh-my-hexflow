@@ -114,7 +114,17 @@ impl AppError {
 
         let mut error = json!({ "code": self.code, "message": self.message, "details": details });
         if let Some(context) = &self.context {
-            error["context"] = context.clone();
+            if let Some(map) = context.as_object() {
+                let mut rest = map.clone();
+                if let Some(corrections) = rest.remove("corrections") {
+                    error["corrections"] = corrections;
+                }
+                if !rest.is_empty() {
+                    error["context"] = Value::Object(rest);
+                }
+            } else {
+                error["context"] = context.clone();
+            }
         }
 
         json!({ "error": error })

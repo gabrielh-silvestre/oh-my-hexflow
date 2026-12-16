@@ -175,7 +175,7 @@ fn script(binary: &str, name: &str, command: &str) -> String {
         "#!/bin/sh\n[ -x \"{p}\" ] || {{ printf '%s\n' \"omhl: binary not found at {p}; run omhl hooks install again\" >&2; exit 1; }}; "
     );
     if name == "pre-merge-commit" {
-        // Keep `omhl` in the foreground so PR_SET_PDEATHSIG and signal termination still apply without `exec`.
+        // Keep `omhl` in the foreground so terminal signals reach it and its exit status is preserved.
         return format!(
             "{prefix}\"{p}\" {command}; status=$?; if [ \"$status\" -ne 0 ]; then printf '%s\\n' \"{PRE_MERGE_REFUSAL_HINT}\" >&2; fi; exit \"$status\"\n"
         );

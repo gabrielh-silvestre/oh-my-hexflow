@@ -266,6 +266,26 @@ impl GitProbe {
         Ok(())
     }
 
+    pub fn changed_tracked_files(&self) -> Result<Vec<String>, ProbeError> {
+        let stdout = self.run_ok(self.tree_git(&[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-ext-diff",
+            "--ignore-submodules=none",
+        ]))?;
+        let mut files = Vec::new();
+        for record in stdout.split(|byte| *byte == 0) {
+            if record.is_empty() {
+                continue;
+            }
+            let path =
+                std::str::from_utf8(record).map_err(|_| error("git output is not valid UTF-8"))?;
+            files.push(path.to_owned());
+        }
+        Ok(files)
+    }
+
     fn line(&self, args: &[&str]) -> Result<String, ProbeError> {
         text_line(self.run_ok(self.git(args))?)
     }
@@ -527,6 +547,18 @@ impl SnapshotProbe for GitProbe {
             containing,
             head,
         })
+    }
+
+    fn allows_index_correction(&self) -> Result<bool, ProbeError> {
+        GitProbe::allows_index_correction(self)
+    }
+
+    fn changed_tracked_files(&self) -> Result<Vec<String>, ProbeError> {
+        GitProbe::changed_tracked_files(self)
+    }
+
+    fn stage_tracked(&self) -> Result<(), ProbeError> {
+        GitProbe::stage_tracked(self)
     }
 }
 
