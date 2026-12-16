@@ -9,6 +9,7 @@ const PERSON_PREFIX: &str = "person:";
 /// Menor nome de pessoa, em caracteres visíveis, que vale como confirmação humana.
 const MIN_VISIBLE_NAME_CHARS: usize = 3;
 pub const CRITIC_CONFIRMATION: &str = "critic";
+pub const SOLO_CONFIRMATION: &str = "solo";
 
 #[derive(Debug, Clone)]
 pub struct Fact {
@@ -33,12 +34,28 @@ pub struct GapFacts {
     pub edges: Vec<Edge>,
 }
 
-/// Em ordem de preferência: com várias respostas, vale a de quem vem primeiro aqui.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answerer {
     Human,
     Critic,
+    Solo,
     Autonomous,
+}
+
+/// Separate from Answerer so critic and solo share a rank and break ties chronologically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AnswererRank {
+    Human,
+    Reviewed,
+    Autonomous,
+}
+
+fn answerer_rank(answerer: Answerer) -> AnswererRank {
+    match answerer {
+        Answerer::Human => AnswererRank::Human,
+        Answerer::Critic | Answerer::Solo => AnswererRank::Reviewed,
+        Answerer::Autonomous => AnswererRank::Autonomous,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +91,7 @@ fn answering_premise<'a>(facts: &'a GapFacts, gap: &str) -> Option<&'a Fact> {
         .filter(|edge| edge.relation == ANSWERS && edge.to == gap)
         .filter_map(|edge| node(facts, &edge.from))
         .filter(|fact| fact.type_name == PREMISE)
-        .min_by_key(|fact| answerer_of(&fact.data))
+        .min_by_key(|fact| answerer_rank(answerer_of(&fact.data)))
 }
 
 fn answerer_of(data: &Value) -> Answerer {
@@ -84,6 +101,7 @@ fn answerer_of(data: &Value) -> Answerer {
     match by {
         Some(by) if is_person_confirmer(by) => Answerer::Human,
         Some(CRITIC_CONFIRMATION) => Answerer::Critic,
+        Some(SOLO_CONFIRMATION) => Answerer::Solo,
         _ => Answerer::Autonomous,
     }
 }

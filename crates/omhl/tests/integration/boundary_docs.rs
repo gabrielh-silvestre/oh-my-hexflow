@@ -435,6 +435,15 @@ fn it_should_describe_the_close_refusal_in_a_row_of_the_boundary_table_without_a
 }
 
 #[test]
+fn it_should_classify_the_self_contained_flow_as_method_in_a_row_of_the_boundary_table() {
+    let row = boundary_row("The self-contained flow and `omhl:solo` author resolution");
+
+    let row = row.expect("the table has the self-contained flow row");
+    assert!(row.contains("| Method |"), "{row}");
+    assert!(row.contains("omhl:solo"), "{row}");
+}
+
+#[test]
 fn it_should_say_the_native_checks_in_native_checks_md_without_a_count() {
     let page = read_repo_file(NATIVE_CHECKS_PAGE);
 

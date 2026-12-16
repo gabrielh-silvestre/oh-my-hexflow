@@ -99,6 +99,7 @@ mod review_base_command;
 mod review_base_probe;
 mod session;
 mod session_start_hook;
+mod solo_flow;
 mod spec_init;
 mod spec_lock_hook;
 mod spec_lock_specs_dir;

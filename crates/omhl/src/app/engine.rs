@@ -267,8 +267,9 @@ impl Engine<'_> {
     }
 
     fn append(&mut self, caller: &Caller, request: &Value) -> Result<Value, AppError> {
-        let parsed = append_request(request, &self.tenant, caller)?;
+        let mut parsed = append_request(request, &self.tenant, caller)?;
         self.check_amendment_approvals(request)?;
+        self.resolve_solo_author(caller, &mut parsed)?;
         self.check_division_proofs(&parsed)?;
         if !caller.owner_override {
             self.check_type_changes(&parsed)?;

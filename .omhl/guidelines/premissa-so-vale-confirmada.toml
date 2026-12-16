@@ -1,2 +1,2 @@
 kind = "business"
-text = "A business premise binds only after a human confirms it, with the literal question and answer recorded; the critic may also confirm a technical premise. When a confirmation is missing, the agent asks for it and never records one that nobody gave."
+text = "A business premise binds only after a human confirms it, with the literal question and answer recorded; the critic or solo may also confirm a technical premise. When a confirmation is missing, the agent asks for it and never records one that nobody gave."
