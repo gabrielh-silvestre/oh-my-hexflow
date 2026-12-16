@@ -45,6 +45,13 @@ fn fill_and_rename(
     fs::rename(temp, target)
 }
 
+/// Os hooks compartilhados guardam o caminho de um binário só; o instalado só em alguns projetos tem a própria pasta.
+pub fn own_hooks_dir() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("git-hooks");
+
+    dir.is_dir().then_some(dir)
+}
+
 pub struct GitHooks {
     root: PathBuf,
 }

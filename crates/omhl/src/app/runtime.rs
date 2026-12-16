@@ -15,6 +15,7 @@ use crate::facade::{OmhlDeps, SessionSource};
 use crate::ports::blob::BlobStore;
 use crate::ports::clock::SystemClock;
 use crate::ports::git::GitProbe;
+use crate::ports::hooks::own_hooks_dir;
 use crate::ports::ids::V7Ids;
 use crate::ports::paths::resolve_physical;
 use crate::ports::process::{
@@ -85,10 +86,11 @@ impl Runtime {
             probe: &self.probe,
             session: &self.session,
         };
-        let hooks_dir = self
-            .data_root
-            .as_ref()
-            .map(|dir| dir.join("omhl").join("hooks"));
+        let hooks_dir = own_hooks_dir().or_else(|| {
+            self.data_root
+                .as_ref()
+                .map(|dir| dir.join("omhl").join("hooks"))
+        });
 
         Ok(App::open(&self.db_path, &self.tenant, deps, &self.retry)?
             .with_project_root(&self.root)
