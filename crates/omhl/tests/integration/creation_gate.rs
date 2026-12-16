@@ -379,3 +379,84 @@ fn it_should_deny_with_worktree_gate_refused_first_when_line_has_creation_and_pr
         })
     );
 }
+
+#[test]
+fn it_should_show_parent_blockers_and_missing_atoms_in_creation_hook_text() {
+    let project = Project::with_workflow(Some(GATE_ON));
+    let mut parent = work_item_data("Login");
+    parent["division"] = json!({
+        "branch": "feat/wi-w1__other",
+        "children": [{
+            "id": "work-items.c1",
+            "title": "Child 1",
+            "depends_on": [],
+        }],
+    });
+    forge(
+        &project,
+        agent_author(),
+        vec![node_item(WORK_ITEM, "work-item", parent)],
+    );
+
+    let (code, stdout, stderr) = run_command_guard(
+        project.dir(),
+        project.xdg(),
+        &format!("git switch -c {BRANCH}"),
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    let parsed = json_line(&stdout);
+    let reason = parsed["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .expect("permissionDecisionReason");
+    assert!(reason.contains("worktree-gate-refused"), "{reason}");
+    assert!(reason.contains("business-premise"), "{reason}");
+    assert!(reason.contains("division-branch-mismatch"), "{reason}");
+    assert!(reason.contains("feat/wi-w1__other"), "{reason}");
+    assert!(reason.contains("division-not-approved"), "{reason}");
+    assert!(reason.contains("parent-spec-invalid"), "{reason}");
+}
+
+#[test]
+fn it_should_block_creation_hook_when_known_parent_spec_is_unreadable() {
+    let project = Project::with_workflow(Some(GATE_ON));
+    let mut parent = work_item_data("Login");
+    parent["type"] = json!("chore");
+    parent["division"] = json!({
+        "branch": BRANCH,
+        "children": [{
+            "id": "work-items.c1",
+            "title": "Child 1",
+            "depends_on": [],
+        }],
+        "confirmed_by": {
+            "by": "person:ana",
+            "question": "Approve?",
+            "answer": "yes",
+        },
+    });
+    forge(
+        &project,
+        agent_author(),
+        vec![node_item(WORK_ITEM, "work-item", parent)],
+    );
+    write_valid_spec(&project, "wi-w1__login");
+    let _guard = Unreadable::new(&project.dir().join(".omhl/specs/wi-w1__login"));
+
+    let (code, stdout, stderr) = run_command_guard(
+        project.dir(),
+        project.xdg(),
+        &format!("git switch -c {BRANCH}"),
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    let parsed = json_line(&stdout);
+    assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
+    let reason = parsed["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .expect("permissionDecisionReason");
+    assert!(reason.contains("worktree-gate-refused"), "{reason}");
+    assert!(reason.contains("parent-spec-unreadable"), "{reason}");
+}

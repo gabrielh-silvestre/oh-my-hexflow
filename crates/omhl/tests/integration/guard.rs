@@ -2895,3 +2895,559 @@ fn it_should_accept_an_evaluated_id_of_180_characters_for_a_sha256_tree_and_a_63
 
     assert_eq!(result, Ok(1));
 }
+
+fn division_confirmation(by: &str, question: &str, answer: &str) -> Value {
+    json!({ "by": by, "question": question, "answer": answer })
+}
+
+fn division_child(id: &str, title: &str, depends_on: &[&str]) -> Value {
+    json!({
+        "id": id,
+        "title": title,
+        "depends_on": depends_on,
+    })
+}
+
+fn division_data(branch: &str, children: &[Value], confirmed_by: Option<Value>) -> Value {
+    let mut div = json!({
+        "branch": branch,
+        "children": children,
+    });
+    if let Some(cb) = confirmed_by {
+        div["confirmed_by"] = cb;
+    }
+    let mut data = work_item_data("Parent");
+    data["division"] = div;
+    data
+}
+
+#[test]
+fn it_should_accept_valid_division_proposals_approvals_removals_and_open_child_revision() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let proposal = division_data(
+        "feat/wi-p1__epic",
+        &[division_child("work-items.c1", "Child 1", &[])],
+        None,
+    );
+    let r1 = appended_record(
+        &mut omhl,
+        agent_author(),
+        vec![node_item("work-items.p1", "work-item", proposal)],
+    );
+    let approved = division_data(
+        "feat/wi-p1__epic",
+        &[division_child("work-items.c1", "Child 1", &[])],
+        Some(division_confirmation(
+            "person:gabriel",
+            "Approve division?",
+            "ok",
+        )),
+    );
+    let r2 = appended_record(
+        &mut omhl,
+        agent_author(),
+        vec![revision_item("work-items.p1", "work-item", approved, &r1)],
+    );
+
+    let removed = appended(
+        &mut omhl,
+        agent_author(),
+        vec![revision_item(
+            "work-items.p1",
+            "work-item",
+            work_item_data("Parent"),
+            &r2,
+        )],
+    );
+    let p2 = division_data(
+        "feat/wi-p2__epic",
+        &[division_child("work-items.c2", "Child 2", &[])],
+        Some(division_confirmation(
+            "person:gabriel",
+            "Approve p2?",
+            "yes",
+        )),
+    );
+    let p2_rec = appended_record(
+        &mut omhl,
+        agent_author(),
+        vec![node_item("work-items.p2", "work-item", p2.clone())],
+    );
+    let c2_rec = appended_record(
+        &mut omhl,
+        agent_author(),
+        vec![node_item(
+            "work-items.c2",
+            "work-item",
+            work_item_data("Child 2"),
+        )],
+    );
+    let same_batch_revisions = appended(
+        &mut omhl,
+        agent_author(),
+        vec![
+            revision_item("work-items.p2", "work-item", p2, &p2_rec),
+            revision_item(
+                "work-items.c2",
+                "work-item",
+                work_item_data("Child 2 updated"),
+                &c2_rec,
+            ),
+        ],
+    );
+
+    assert_eq!(removed, Ok(1));
+    assert_eq!(same_batch_revisions, Ok(2));
+}
+
+#[test]
+fn it_should_refuse_structurally_invalid_divisions() {
+    let cases: [(&str, &[Value], &str); 7] = [
+        (
+            "non-work-item prefix",
+            &[division_child("premises.bad", "Bad", &[])],
+            "premises.bad",
+        ),
+        (
+            "invalid work-item name",
+            &[division_child("work-items.BadName", "Bad", &[])],
+            "work-items.BadName",
+        ),
+        (
+            "duplicate child id",
+            &[
+                division_child("work-items.c1", "First", &[]),
+                division_child("work-items.c1", "Dup", &[]),
+            ],
+            "work-items.c1",
+        ),
+        (
+            "self dependency",
+            &[division_child("work-items.c1", "Self", &["work-items.c1"])],
+            "work-items.c1",
+        ),
+        (
+            "unknown dependency",
+            &[division_child(
+                "work-items.c1",
+                "Missing dep",
+                &["work-items.ghost"],
+            )],
+            "work-items.ghost",
+        ),
+        (
+            "dependency cycle",
+            &[
+                division_child("work-items.c1", "First", &["work-items.c2"]),
+                division_child("work-items.c2", "Second", &["work-items.c1"]),
+            ],
+            "work-items.c1",
+        ),
+        (
+            "already existing work item",
+            &[division_child("work-items.existing", "Existing", &[])],
+            "work-items.existing",
+        ),
+    ];
+
+    for (label, children, offending_id) in cases {
+        let harness = OmhlHarness::new(FakeProbe::failing());
+        let mut omhl = harness.open();
+        append_ok(
+            &mut omhl,
+            vec![node_item(
+                "work-items.existing",
+                "work-item",
+                work_item_data("Existing"),
+            )],
+        );
+        let data = division_data("feat/wi-p1__epic", children, None);
+
+        let err = refusal(
+            &mut omhl,
+            vec![node_item("work-items.p1", "work-item", data)],
+        );
+
+        assert_eq!(
+            err,
+            OmhlError::rule_with_id(
+                RuleCode::DivisionInvalid,
+                "/items/0/body/data/division/children",
+                offending_id,
+            ),
+            "case: {label}"
+        );
+    }
+
+    let project = support::project::Project::with_workflow(None);
+    let payload = json!({
+        "items": [{
+            "body": {
+                "kind": "node",
+                "id": "work-items.p1",
+                "type": "work-item",
+                "data": division_data(
+                    "feat/wi-p1__epic",
+                    &[division_child("work-items.c1", "Self", &["work-items.c1"])],
+                    None,
+                ),
+            }
+        }]
+    });
+    let cli = support::inproc::run_inproc(&project, &["append"], &payload.to_string());
+    assert!(
+        cli.stderr.contains("division-invalid") && cli.stderr.contains("Next:"),
+        "{}",
+        cli.stderr
+    );
+}
+
+#[test]
+fn it_should_refuse_cross_parent_and_same_batch_division_collisions() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let p1 = division_data(
+        "feat/wi-p1__epic",
+        &[division_child("work-items.c1", "Child 1", &[])],
+        None,
+    );
+    append_ok(&mut omhl, vec![node_item("work-items.p1", "work-item", p1)]);
+
+    let cross_parent = refusal(
+        &mut omhl,
+        vec![node_item(
+            "work-items.p2",
+            "work-item",
+            division_data(
+                "feat/wi-p2__epic",
+                &[division_child("work-items.c1", "Child 1", &[])],
+                None,
+            ),
+        )],
+    );
+    let two_parents_same_batch = refusal(
+        &mut omhl,
+        vec![
+            node_item(
+                "work-items.p2",
+                "work-item",
+                division_data(
+                    "feat/wi-p2__epic",
+                    &[division_child("work-items.c2", "Child 2", &[])],
+                    None,
+                ),
+            ),
+            node_item(
+                "work-items.p3",
+                "work-item",
+                division_data(
+                    "feat/wi-p3__epic",
+                    &[division_child("work-items.c2", "Child 2", &[])],
+                    None,
+                ),
+            ),
+        ],
+    );
+    let reserve_then_open = refusal(
+        &mut omhl,
+        vec![
+            node_item(
+                "work-items.p2",
+                "work-item",
+                division_data(
+                    "feat/wi-p2__epic",
+                    &[division_child("work-items.c2", "Child 2", &[])],
+                    None,
+                ),
+            ),
+            node_item("work-items.c2", "work-item", work_item_data("Child 2")),
+        ],
+    );
+    let open_then_reserve = refusal(
+        &mut omhl,
+        vec![
+            node_item("work-items.c2", "work-item", work_item_data("Child 2")),
+            node_item(
+                "work-items.p2",
+                "work-item",
+                division_data(
+                    "feat/wi-p2__epic",
+                    &[division_child("work-items.c2", "Child 2", &[])],
+                    None,
+                ),
+            ),
+        ],
+    );
+    let open_as_pr = refusal(
+        &mut omhl,
+        vec![node_item(
+            "work-items.c1",
+            "pull-request",
+            pull_request_data("PR for reserved child"),
+        )],
+    );
+
+    assert_eq!(
+        cross_parent,
+        OmhlError::rule_with_id(
+            RuleCode::DivisionInvalid,
+            "/items/0/body/data/division/children",
+            "work-items.c1",
+        )
+    );
+    assert_eq!(
+        two_parents_same_batch,
+        OmhlError::rule_with_id(
+            RuleCode::DivisionInvalid,
+            "/items/1/body/data/division/children",
+            "work-items.c2",
+        )
+    );
+    assert_eq!(
+        reserve_then_open,
+        OmhlError::rule_with_id(
+            RuleCode::DivisionInvalid,
+            "/items/0/body/data/division/children",
+            "work-items.c2",
+        )
+    );
+    assert_eq!(
+        open_then_reserve,
+        OmhlError::rule_with_id(
+            RuleCode::DivisionInvalid,
+            "/items/1/body/data/division/children",
+            "work-items.c2",
+        )
+    );
+    assert_eq!(
+        open_as_pr,
+        OmhlError::rule_with_id(
+            RuleCode::DivisionInvalid,
+            "/items/0/body/id",
+            "work-items.c1"
+        )
+    );
+}
+
+#[test]
+fn it_should_refuse_invalid_or_reused_division_approvals() {
+    let cases = [
+        (
+            "invalid confirmer",
+            division_confirmation("agent:claude", "Approve?", "ok"),
+            RuleCode::ConfirmationInvalid,
+            "/items/0/body/data/division/confirmed_by/by",
+            false,
+        ),
+        (
+            "reused question and answer on changed plan",
+            division_confirmation("person:gabriel", "Approve division?", "ok"),
+            RuleCode::DivisionConfirmationReused,
+            "/items/0/body/data/division/confirmed_by",
+            true,
+        ),
+    ];
+
+    for (label, cb, code, pointer, is_revision) in cases {
+        let harness = OmhlHarness::new(FakeProbe::failing());
+        let mut omhl = harness.open();
+        let err = if is_revision {
+            let initial = division_data(
+                "feat/wi-p1__epic",
+                &[division_child("work-items.c1", "Child 1", &[])],
+                Some(division_confirmation(
+                    "person:gabriel",
+                    "Approve division?",
+                    "ok",
+                )),
+            );
+            let rec = appended_record(
+                &mut omhl,
+                agent_author(),
+                vec![node_item("work-items.p1", "work-item", initial)],
+            );
+            let changed = division_data(
+                "feat/wi-p1__epic",
+                &[
+                    division_child("work-items.c1", "Child 1", &[]),
+                    division_child("work-items.c2", "Child 2", &[]),
+                ],
+                Some(cb),
+            );
+            refusal(
+                &mut omhl,
+                vec![revision_item("work-items.p1", "work-item", changed, &rec)],
+            )
+        } else {
+            let data = division_data(
+                "feat/wi-p1__epic",
+                &[division_child("work-items.c1", "Child 1", &[])],
+                Some(cb),
+            );
+            refusal(
+                &mut omhl,
+                vec![node_item("work-items.p1", "work-item", data)],
+            )
+        };
+
+        assert_eq!(err, rule(code, pointer), "case: {label}");
+    }
+}
+
+#[test]
+fn it_should_accept_new_approval_or_proposal_when_division_plan_changes() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let initial = division_data(
+        "feat/wi-p1__epic",
+        &[division_child("work-items.c1", "Child 1", &[])],
+        Some(division_confirmation("person:gabriel", "Approve v1?", "ok")),
+    );
+    let r1 = appended_record(
+        &mut omhl,
+        agent_author(),
+        vec![node_item("work-items.p1", "work-item", initial)],
+    );
+
+    let with_new_approval = division_data(
+        "feat/wi-p1__epic",
+        &[
+            division_child("work-items.c1", "Child 1", &[]),
+            division_child("work-items.c2", "Child 2", &[]),
+        ],
+        Some(division_confirmation(
+            "person:gabriel",
+            "Approve v2 with c2?",
+            "ok",
+        )),
+    );
+    let r2 = appended_record(
+        &mut omhl,
+        agent_author(),
+        vec![revision_item(
+            "work-items.p1",
+            "work-item",
+            with_new_approval,
+            &r1,
+        )],
+    );
+    let as_proposal = division_data(
+        "feat/wi-p1__epic",
+        &[
+            division_child("work-items.c1", "Child 1", &[]),
+            division_child("work-items.c2", "Child 2", &[]),
+            division_child("work-items.c3", "Child 3", &[]),
+        ],
+        None,
+    );
+    let proposal_res = appended(
+        &mut omhl,
+        agent_author(),
+        vec![revision_item(
+            "work-items.p1",
+            "work-item",
+            as_proposal,
+            &r2,
+        )],
+    );
+
+    assert_eq!(proposal_res, Ok(1));
+}
+
+#[test]
+fn it_should_keep_stored_approval_on_unchanged_plan_and_refuse_loss_or_change() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let approved = division_data(
+        "feat/wi-p1__epic",
+        &[division_child("work-items.c1", "Child 1", &[])],
+        Some(division_confirmation(
+            "person:gabriel",
+            "Approve division?",
+            "ok",
+        )),
+    );
+    let r1 = appended_record(
+        &mut omhl,
+        agent_author(),
+        vec![node_item("work-items.p1", "work-item", approved.clone())],
+    );
+
+    let dropped = refusal(
+        &mut omhl,
+        vec![revision_item(
+            "work-items.p1",
+            "work-item",
+            division_data(
+                "feat/wi-p1__epic",
+                &[division_child("work-items.c1", "Child 1", &[])],
+                None,
+            ),
+            &r1,
+        )],
+    );
+    let changed = refusal(
+        &mut omhl,
+        vec![revision_item(
+            "work-items.p1",
+            "work-item",
+            division_data(
+                "feat/wi-p1__epic",
+                &[division_child("work-items.c1", "Child 1", &[])],
+                Some(division_confirmation(
+                    "person:gabriel",
+                    "Different question?",
+                    "yes",
+                )),
+            ),
+            &r1,
+        )],
+    );
+    let kept = appended(
+        &mut omhl,
+        agent_author(),
+        vec![revision_item("work-items.p1", "work-item", approved, &r1)],
+    );
+
+    assert_eq!(
+        dropped,
+        rule(
+            RuleCode::DivisionApprovalImmutable,
+            "/items/0/body/data/division/confirmed_by",
+        )
+    );
+    assert_eq!(
+        changed,
+        rule(
+            RuleCode::DivisionApprovalImmutable,
+            "/items/0/body/data/division/confirmed_by",
+        )
+    );
+    assert_eq!(kept, Ok(1));
+}
+
+#[test]
+fn it_should_refuse_the_reserved_amendment_field_in_division() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let mut data = division_data(
+        "feat/wi-p1__epic",
+        &[division_child("work-items.c1", "Child 1", &[])],
+        None,
+    );
+    data["division"]["amendment"] = json!("amend-1");
+
+    let err = refusal(
+        &mut omhl,
+        vec![node_item("work-items.p1", "work-item", data)],
+    );
+
+    assert_eq!(
+        err,
+        rule(
+            RuleCode::DivisionAmendmentReserved,
+            "/items/0/body/data/division/amendment",
+        )
+    );
+}

@@ -981,3 +981,120 @@ fn it_should_fail_with_spec_store_unusable_when_specs_folder_is_unreadable() {
         })
     );
 }
+
+#[test]
+fn it_should_report_all_four_parent_blockers_and_missing_atoms_in_gate_worktree_json() {
+    let cases = [
+        (
+            "division-branch-mismatch",
+            "feat/wi-w1__other",
+            true,
+            true,
+            false,
+            Some("feat/wi-w1__other"),
+        ),
+        ("division-not-approved", BRANCH, false, true, false, None),
+        ("parent-spec-invalid", BRANCH, true, false, false, None),
+        ("parent-spec-unreadable", BRANCH, true, true, true, None),
+    ];
+
+    for (reason, recorded_branch, approved, valid_spec, unreadable_spec, expected_branch) in cases {
+        let project = Project::with_workflow(None);
+        let mut parent = work_item_data("Login");
+        parent["type"] = json!("chore");
+        let mut div = json!({
+            "branch": recorded_branch,
+            "children": [{
+                "id": "work-items.c1",
+                "title": "Child 1",
+                "depends_on": [],
+            }],
+        });
+        if approved {
+            div["confirmed_by"] = json!({
+                "by": CONFIRMED_BY.0,
+                "question": CONFIRMED_BY.1,
+                "answer": CONFIRMED_BY.2,
+            });
+        }
+        parent["division"] = div;
+        forge(
+            &project,
+            agent_author(),
+            vec![node_item(WORK_ITEM, "work-item", parent)],
+        );
+        if valid_spec {
+            write_valid_spec(&project, "wi-w1__login");
+        }
+        let _guard = if unreadable_spec {
+            Some(Unreadable::new(
+                &project.dir().join(".omhl/specs/wi-w1__login"),
+            ))
+        } else {
+            None
+        };
+
+        let (code, stdout, stderr) = run_gate(&project, BRANCH);
+
+        assert_eq!(code, ExitCode::from(1), "reason: {reason}");
+        assert_eq!(stdout, "");
+        let payload = json_line(&stderr);
+        assert_eq!(
+            payload["error"]["code"], "worktree-gate-refused",
+            "{payload}"
+        );
+        let blockers = payload["error"]["details"][0]["context"]["blockers"]
+            .as_array()
+            .expect("blockers array");
+        let blocker = blockers
+            .iter()
+            .find(|b| b["reason"] == reason)
+            .unwrap_or_else(|| panic!("missing blocker {reason} in {payload}"));
+        assert_eq!(
+            blocker.get("expected").and_then(|v| v.as_str()),
+            expected_branch,
+            "reason: {reason}"
+        );
+        assert!(
+            blocker["next_step"].as_str().is_some_and(|s| !s.is_empty()),
+            "reason: {reason}"
+        );
+    }
+
+    let combined_project = Project::with_workflow(None);
+    let mut parent = work_item_data("Login");
+    parent["division"] = json!({
+        "branch": "feat/wi-w1__other",
+        "children": [{
+            "id": "work-items.c1",
+            "title": "Child 1",
+            "depends_on": [],
+        }],
+    });
+    forge(
+        &combined_project,
+        agent_author(),
+        vec![node_item(WORK_ITEM, "work-item", parent)],
+    );
+
+    let (code, _, stderr) = run_gate(&combined_project, BRANCH);
+
+    assert_eq!(code, ExitCode::from(1));
+    let payload = json_line(&stderr);
+    let context = &payload["error"]["details"][0]["context"];
+    assert_eq!(context["missing"], json!(["business-premise", "spec"]));
+    let reasons: Vec<&str> = context["blockers"]
+        .as_array()
+        .expect("blockers array")
+        .iter()
+        .filter_map(|b| b["reason"].as_str())
+        .collect();
+    assert_eq!(
+        reasons,
+        vec![
+            "division-branch-mismatch",
+            "division-not-approved",
+            "parent-spec-invalid",
+        ]
+    );
+}

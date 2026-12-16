@@ -20,6 +20,12 @@ pub enum OmhlError {
         code: RuleCode,
         pointer: String,
     },
+    /// `Rule` com o identificador que causou a recusa para compor a mensagem.
+    RuleWithId {
+        code: RuleCode,
+        pointer: String,
+        id: String,
+    },
 }
 
 impl OmhlError {
@@ -27,6 +33,14 @@ impl OmhlError {
         OmhlError::Rule {
             code,
             pointer: pointer.to_owned(),
+        }
+    }
+
+    pub fn rule_with_id(code: RuleCode, pointer: &str, id: &str) -> OmhlError {
+        OmhlError::RuleWithId {
+            code,
+            pointer: pointer.to_owned(),
+            id: id.to_owned(),
         }
     }
 }
@@ -45,6 +59,12 @@ impl fmt::Display for OmhlError {
                 write!(f, "{}", code.as_str())
             }
             OmhlError::Rule { code, pointer } => write!(f, "{} at {pointer}", code.as_str()),
+            OmhlError::RuleWithId { code, pointer, id } if pointer.is_empty() => {
+                write!(f, "{} ({id})", code.as_str())
+            }
+            OmhlError::RuleWithId { code, pointer, id } => {
+                write!(f, "{} ({id}) at {pointer}", code.as_str())
+            }
         }
     }
 }
@@ -98,6 +118,13 @@ pub enum RuleCode {
     RoleRetirementForbidden,
     InvalidSessionId,
     ReviewBaseInvalid,
+    DivisionInvalid,
+    DivisionConfirmationReused,
+    DivisionApprovalImmutable,
+    DivisionAmendmentReserved,
+    DivisionBranchMismatch,
+    DivisionFrozen,
+    ParentNotEligible,
 }
 
 impl RuleCode {
@@ -148,6 +175,13 @@ impl RuleCode {
             RuleCode::RoleRetirementForbidden => "role-retirement-forbidden",
             RuleCode::InvalidSessionId => "invalid-session-id",
             RuleCode::ReviewBaseInvalid => "review-base-invalid",
+            RuleCode::DivisionInvalid => "division-invalid",
+            RuleCode::DivisionConfirmationReused => "division-confirmation-reused",
+            RuleCode::DivisionApprovalImmutable => "division-approval-immutable",
+            RuleCode::DivisionAmendmentReserved => "division-amendment-reserved",
+            RuleCode::DivisionBranchMismatch => "division-branch-mismatch",
+            RuleCode::DivisionFrozen => "division-frozen",
+            RuleCode::ParentNotEligible => "parent-not-eligible",
         }
     }
 
@@ -248,6 +282,34 @@ impl RuleCode {
             RuleCode::TypeChangeLoosens => Some(Guidance {
                 cause: "the new work item type asks for less than the current type, which loosens what the work item must deliver",
                 next_step: "keep the current type, or ask the owner to make the change with --owner-override, run outside Claude Code",
+            }),
+            RuleCode::DivisionInvalid => Some(Guidance {
+                cause: "the division child list has an invalid id, duplicate id, cycle, unknown dependency, or collides with an existing item or another parent",
+                next_step: "fix the child list or abandon the existing item and use a new child id",
+            }),
+            RuleCode::DivisionConfirmationReused => Some(Guidance {
+                cause: "the division confirmation reuses the same question and answer pair as the stored approval",
+                next_step: "ask the owner a new question with person:<name>",
+            }),
+            RuleCode::DivisionApprovalImmutable => Some(Guidance {
+                cause: "the division plan did not change, so the stored confirmed_by cannot be dropped or altered",
+                next_step: "copy the stored division.confirmed_by into the revision",
+            }),
+            RuleCode::DivisionAmendmentReserved => Some(Guidance {
+                cause: "the division amendment field is reserved and not yet enabled",
+                next_step: "omit amendment until amendment support lands",
+            }),
+            RuleCode::DivisionBranchMismatch => Some(Guidance {
+                cause: "the division branch does not match the project format for this parent work item",
+                next_step: "use the parent's formatted branch",
+            }),
+            RuleCode::DivisionFrozen => Some(Guidance {
+                cause: "the work item is already frozen, branched, or has recorded children, so its division cannot be added, changed, or removed directly",
+                next_step: "finish as an ordinary item or abandon and restart a new parent for late division, or record a divergence and approved amendment for a frozen plan",
+            }),
+            RuleCode::ParentNotEligible => Some(Guidance {
+                cause: "the parent work item is not eligible to open children yet",
+                next_step: "record division.confirmed_by, create the parent branch, or fix omhl spec validate",
             }),
             RuleCode::CheckLooseningRefused => Some(Guidance {
                 cause: "the revised check turns blocking off, removes its run or moves a blocking check out of the required events, which loosens a check already stored",

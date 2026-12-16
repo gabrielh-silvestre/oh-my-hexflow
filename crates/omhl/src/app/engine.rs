@@ -17,12 +17,14 @@ use crate::byproduct::{ByproductRetention, ByproductStore};
 use crate::delivery_gate::{Abandonment, FailedDelivery, Forcing, GateSnapshots, Integration};
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
+use crate::gate::GateQuestion;
 use crate::graphs::WORK_ITEM_TYPES;
 use crate::guideline_axes::{axis_where_fields, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
 use crate::native::{CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
 use crate::ports::git::{BlobReason, GitProbe, WorkflowSource, workflow_text};
-use crate::ports::workflow::check_test_rule_files;
+use crate::ports::specs::SpecStore;
+use crate::ports::workflow::{check_test_rule_files, read_workflow};
 use crate::probe::{
     CommitMark, NativeRefusal, NativeResolver, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource,
 };
@@ -34,7 +36,9 @@ use crate::workflow::branch_policy::BranchConfig;
 use crate::workflow::config::{
     NativeConfig, RequireAtom, parse_evaluated_workflow, parse_workflow,
 };
+use crate::workflow::division::{ChildState, Nesting, decode_division};
 use crate::workflow::matrix::unsatisfied_atoms;
+use crate::workflow::names::WORK_ITEM_ID_PREFIX;
 use crate::workflow::retro::{DeliveryFailure, Retro, RetroAbandonment, retro};
 use crate::workflow::work_type::{effective_type, loosens};
 
@@ -231,6 +235,22 @@ impl Engine<'_> {
     fn get(&mut self, id: &str) -> Result<Value, AppError> {
         let id = parse_at(SemanticId::parse, id, "/id")?;
         let node = self.omhl.get(&self.tenant, &id)?;
+        if node
+            .as_ref()
+            .is_some_and(|view| view.type_name.as_str() == "work-item")
+        {
+            let nesting = self.omhl.nesting(&self.tenant)?;
+            let current = nesting.node(id.as_str());
+            let mut value = json!({ "node": current.map(output::node) });
+            if current.is_some()
+                && (nesting.parent(id.as_str()).is_some()
+                    || nesting.division(id.as_str()).is_some())
+            {
+                value["ancestor_chain"] = json!(nesting.ancestor_chain(id.as_str()));
+            }
+            return Ok(value);
+        }
+
         let mut value = json!({ "node": node.as_ref().map(output::node) });
         if node
             .as_ref()
@@ -249,6 +269,7 @@ impl Engine<'_> {
     fn append(&mut self, caller: &Caller, request: &Value) -> Result<Value, AppError> {
         let parsed = append_request(request, &self.tenant, caller)?;
         self.check_amendment_approvals(request)?;
+        self.check_division_proofs(&parsed)?;
         if !caller.owner_override {
             self.check_type_changes(&parsed)?;
         }
@@ -665,28 +686,53 @@ impl Engine<'_> {
         enabled: &NativeConfig,
     ) -> Result<WorkRequirements, AppError> {
         let evaluated = self.evaluated_native();
+        let nesting = self.omhl.nesting(&self.tenant)?;
         let node = self.omhl.find_work_item(&self.tenant, work_item)?;
         let atoms = self.type_atoms(&node, enabled)?;
+        let is_nested = nesting.parent(work_item.as_str()).is_some()
+            || nesting.division(work_item.as_str()).is_some();
+        let amendment_notices = self.amendment_notices(&nesting, work_item)?;
+        let nesting_blocks = self.nesting_blocks(&nesting, work_item)?;
         if atoms.is_empty() {
             return Ok(WorkRequirements {
-                head: None,
+                head: is_nested.then_some(nesting.head),
                 atoms: Vec::new(),
                 evaluated,
+                amendment_notices,
+                nesting_blocks,
             });
         }
-        let head = self.omhl.chain_head(&self.tenant)?;
-        let facts = self.premise_facts(work_item)?;
-        let spec_valid = atoms.contains(&RequireAtom::Spec) && self.spec_is_valid(work_item)?;
+        let facts = self.premise_facts_with_nesting(work_item, &nesting)?;
+        let spec_valid = atoms.contains(&RequireAtom::Spec)
+            && self.spec_is_valid_with_nesting(work_item, &nesting)?;
         let unsatisfied = unsatisfied_atoms(&atoms, &facts, spec_valid);
 
         Ok(WorkRequirements {
-            head: Some(head),
+            head: Some(nesting.head),
             atoms: atoms
                 .into_iter()
                 .map(|atom| (atom, !unsatisfied.contains(&atom)))
                 .collect(),
             evaluated,
+            amendment_notices,
+            nesting_blocks,
         })
+    }
+
+    fn amendment_notices(
+        &self,
+        _nesting: &Nesting,
+        _work_item: &SemanticId,
+    ) -> Result<Vec<GateQuestion>, AppError> {
+        Ok(Vec::new())
+    }
+
+    fn nesting_blocks(
+        &self,
+        _nesting: &Nesting,
+        _work_item: &SemanticId,
+    ) -> Result<Vec<GateQuestion>, AppError> {
+        Ok(Vec::new())
     }
 
     /// O tipo vem do campo `type`; sem ele, do prefixo do branch do próprio item (nunca do `HEAD`).
@@ -828,6 +874,172 @@ impl Engine<'_> {
             head_commit: self.probe_snapshot()?,
             head_tree: reproducible(self.probe.probe_tree(TreeSource::Head))?,
         })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParentEligibility {
+    pub parent: String,
+    pub open: bool,
+    pub approved: bool,
+    pub branch: String,
+    pub branch_exists: bool,
+    pub spec_valid: bool,
+}
+
+impl ParentEligibility {
+    pub fn is_eligible(&self) -> bool {
+        self.open && self.approved && self.branch_exists && self.spec_valid
+    }
+}
+
+impl Engine<'_> {
+    pub(super) fn parent_eligibility(
+        &mut self,
+        nesting: &Nesting,
+        work_item: &SemanticId,
+    ) -> Result<Option<ParentEligibility>, AppError> {
+        let Some(parent_id) = nesting.parent(work_item.as_str()) else {
+            return Ok(None);
+        };
+        let parent_sem = parse_at(SemanticId::parse, parent_id, "/work_item")?;
+        let open = nesting.state(parent_id) == ChildState::Open;
+        let div = nesting
+            .division(parent_id)
+            .ok_or_else(|| OmhlError::rule(RuleCode::WorkItemNotFound, "/work_item"))?;
+        let approved = div.approved;
+        let branch = div.branch.clone();
+
+        let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
+        let branches = GitProbe::new(&root)
+            .local_branches()
+            .map_err(|error| AppError::probe_failed(&error.message))?;
+        let branch_exists = branches.iter().any(|name| name == &branch);
+        let spec_valid = self.spec_is_valid_with_nesting(&parent_sem, nesting)?;
+
+        Ok(Some(ParentEligibility {
+            parent: parent_id.to_owned(),
+            open,
+            approved,
+            branch,
+            branch_exists,
+            spec_valid,
+        }))
+    }
+
+    pub(super) fn check_division_proofs(&mut self, parsed: &AppendRequest) -> Result<(), AppError> {
+        let has_work_item = parsed.items.iter().any(|item| {
+            matches!(
+                &item.body,
+                ItemBody::Node { type_name, .. } if type_name.as_str() == "work-item"
+            )
+        });
+        if !has_work_item {
+            return Ok(());
+        }
+
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        for (index, item) in parsed.items.iter().enumerate() {
+            let ItemBody::Node {
+                id,
+                type_name,
+                data,
+            } = &item.body
+            else {
+                continue;
+            };
+            if type_name.as_str() != "work-item" {
+                continue;
+            }
+
+            let stored_div = nesting.division(id.as_str());
+            let incoming_div = decode_division(data);
+            if incoming_div.is_some() || stored_div.is_some() {
+                let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
+                let git = GitProbe::new(&root);
+                let main_dir = git
+                    .main_dir()
+                    .map_err(|error| AppError::probe_failed(&error.message))?;
+                let config = read_workflow(&main_dir).map_err(AppError::invalid_workflow)?;
+
+                if let Some(div) = &incoming_div {
+                    let matches_parent = matches!(
+                        classify(&config.branch, &div.branch),
+                        BranchKind::WorkItem { id: branch_id, .. } if branch_id == *id
+                    );
+                    if !matches_parent {
+                        return Err(AppError::division_branch_mismatch(
+                            &format!("/items/{index}/body/data/division/branch"),
+                            config.branch.format.template(),
+                        ));
+                    }
+                }
+
+                let plan_changed_or_removed = match (stored_div, &incoming_div) {
+                    (None, Some(_)) => true,
+                    (Some(_), None) => true,
+                    (Some(stored), Some(incoming)) => {
+                        stored.branch != incoming.branch || stored.children != incoming.children
+                    }
+                    (None, None) => false,
+                };
+                if plan_changed_or_removed {
+                    let branches = git
+                        .local_branches()
+                        .map_err(|error| AppError::probe_failed(&error.message))?;
+                    let has_local_branch = branches.iter().any(|branch| {
+                        matches!(
+                            classify(&config.branch, branch),
+                            BranchKind::WorkItem { id: branch_id, .. } if branch_id == *id
+                        )
+                    });
+                    let store = SpecStore::new(main_dir.join(&config.specs.dir));
+                    let has_mark = id
+                        .as_str()
+                        .strip_prefix(WORK_ITEM_ID_PREFIX)
+                        .is_some_and(|name| store.has_freeze_mark(name));
+                    let has_recorded_child = stored_div.is_some_and(|div| {
+                        div.children
+                            .iter()
+                            .any(|child| nesting.node(&child.id).is_some())
+                    });
+                    if has_local_branch || has_mark || has_recorded_child {
+                        let pointer = match incoming_div {
+                            Some(_) => format!("/items/{index}/body/data/division"),
+                            None => format!("/items/{index}/body/data"),
+                        };
+                        return Err(OmhlError::rule(RuleCode::DivisionFrozen, &pointer).into());
+                    }
+                }
+            }
+
+            if item.base.is_none()
+                && nesting.node(id.as_str()).is_none()
+                && nesting.parent(id.as_str()).is_some()
+                && let Some(elig) = self.parent_eligibility(&nesting, id)?
+                && !elig.is_eligible()
+            {
+                let mut unmet = Vec::new();
+                if !elig.open {
+                    unmet.push("open=false");
+                }
+                if !elig.approved {
+                    unmet.push("approved=false");
+                }
+                if !elig.branch_exists {
+                    unmet.push("branch_exists=false");
+                }
+                if !elig.spec_valid {
+                    unmet.push("spec_valid=false");
+                }
+                return Err(AppError::parent_not_eligible(
+                    &format!("/items/{index}/body/id"),
+                    &unmet.join(", "),
+                ));
+            }
+        }
+
+        Ok(())
     }
 }
 

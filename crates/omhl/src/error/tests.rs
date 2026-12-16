@@ -70,6 +70,22 @@ fn it_should_render_each_rule_code_as_its_contract_string() {
         (RuleCode::InvalidSessionId, "invalid-session-id"),
         (RuleCode::ReviewBaseInvalid, "review-base-invalid"),
         (RuleCode::CheckLooseningRefused, "check-loosening-refused"),
+        (RuleCode::DivisionInvalid, "division-invalid"),
+        (
+            RuleCode::DivisionConfirmationReused,
+            "division-confirmation-reused",
+        ),
+        (
+            RuleCode::DivisionApprovalImmutable,
+            "division-approval-immutable",
+        ),
+        (
+            RuleCode::DivisionAmendmentReserved,
+            "division-amendment-reserved",
+        ),
+        (RuleCode::DivisionBranchMismatch, "division-branch-mismatch"),
+        (RuleCode::DivisionFrozen, "division-frozen"),
+        (RuleCode::ParentNotEligible, "parent-not-eligible"),
     ];
 
     let rendered: Vec<(RuleCode, &str)> = expected
@@ -120,6 +136,13 @@ fn it_should_give_every_new_rule_code_a_cause_and_a_next_step() {
         RuleCode::RoleUnknown,
         RuleCode::InvalidSessionId,
         RuleCode::CheckLooseningRefused,
+        RuleCode::DivisionInvalid,
+        RuleCode::DivisionConfirmationReused,
+        RuleCode::DivisionApprovalImmutable,
+        RuleCode::DivisionAmendmentReserved,
+        RuleCode::DivisionBranchMismatch,
+        RuleCode::DivisionFrozen,
+        RuleCode::ParentNotEligible,
     ];
 
     let incomplete: Vec<&str> = new_codes

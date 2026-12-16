@@ -265,6 +265,25 @@ impl Specialization for Get {
             }
         }
 
+        if let Some(chain) = value["ancestor_chain"].as_array()
+            && !chain.is_empty()
+        {
+            lines.push(Line::Item {
+                depth: 0,
+                marker: Marker::None,
+                parts: vec!["ancestor_chain".to_owned()],
+                join: Join::Dot,
+            });
+            for entry in chain {
+                if let Some(id) = entry.as_str() {
+                    lines.push(Line::Raw {
+                        depth: 1,
+                        text: id.to_owned(),
+                    });
+                }
+            }
+        }
+
         lines
     }
 

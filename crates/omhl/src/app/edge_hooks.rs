@@ -292,19 +292,41 @@ fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<(), AppError>
 
 fn refusal_reason(branch: &str, error: &AppError) -> String {
     let refusal = error.to_json();
-    let missing: Vec<&str> = refusal["error"]["details"][0]["context"]["missing"]
+    let context = &refusal["error"]["details"][0]["context"];
+    let missing: Vec<&str> = context["missing"]
         .as_array()
         .map(|atoms| atoms.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let cause = if missing.is_empty() {
+    let blockers: Vec<String> = context["blockers"]
+        .as_array()
+        .map(|items| items.iter().filter_map(format_blocker).collect())
+        .unwrap_or_default();
+
+    let mut parts = Vec::new();
+    if !missing.is_empty() {
+        parts.push(format!("missing {}", missing.join(", ")));
+    }
+    if !blockers.is_empty() {
+        parts.push(format!("blockers: {}", blockers.join("; ")));
+    }
+    let cause = if parts.is_empty() {
         format!("{}: {}", error.code(), error.message())
     } else {
-        format!("missing {}", missing.join(", "))
+        parts.join("; ")
     };
 
     format!(
         "{GATE_REFUSED}: the branch {branch} cannot be created yet ({cause}); record what is missing for the work item (premise or spec), as omhl gate-worktree --branch {branch} lists, and run the command again"
     )
+}
+
+fn format_blocker(blocker: &Value) -> Option<String> {
+    let reason = blocker.get("reason").and_then(Value::as_str)?;
+    let next_step = blocker.get("next_step").and_then(Value::as_str)?;
+    match blocker.get("expected").and_then(Value::as_str) {
+        Some(expected) => Some(format!("{reason} (expected {expected}): {next_step}")),
+        None => Some(format!("{reason}: {next_step}")),
+    }
 }
 
 fn push_warning(

@@ -396,6 +396,7 @@ fn it_should_refuse_the_gate_when_the_head_changed_after_the_requirements_were_r
             head: Some(stale),
             atoms: Vec::new(),
             evaluated: NativeConfig::default(),
+            ..omhl::facade::WorkRequirements::none()
         },
         false,
         false,
@@ -1198,4 +1199,237 @@ fn it_should_refuse_closing_even_with_a_note_when_the_review_is_required_and_una
     ));
     assert_eq!(data_of(&mut omhl, PR_7)["status"], json!("open"));
     assert_eq!(head_seq(&mut omhl), head_before);
+}
+
+#[test]
+fn it_should_inherit_confirmed_grandparent_business_premise_and_keep_technical_premise_local() {
+    let project = support::project::Project::with_workflow(None);
+    let mut gp = work_item_data("Grandparent");
+    gp["type"] = json!("bugfix");
+    gp["division"] = json!({
+        "branch": "feat/wi-gp__root",
+        "children": [{ "id": "work-items.p", "title": "Parent", "depends_on": [] }],
+        "confirmed_by": { "by": "person:gabriel", "question": "Approve?", "answer": "ok" },
+    });
+    let mut p = work_item_data("Parent");
+    p["division"] = json!({
+        "branch": "feat/wi-p__mid",
+        "children": [{ "id": "work-items.child", "title": "Child", "depends_on": [] }],
+        "confirmed_by": { "by": "person:gabriel", "question": "Approve?", "answer": "ok" },
+    });
+    let mut child = work_item_data("Child");
+    child["type"] = json!("feat");
+    let gp_biz = json!({
+        "text": "Business rule",
+        "kind": "business",
+        "work_item": "work-items.gp",
+        "status": "confirmed",
+        "confirmed_by": { "by": "person:gabriel", "question": "Confirmed?", "answer": "yes" },
+    });
+    let gp_tech = json!({
+        "text": "Local technical rule",
+        "kind": "technical",
+        "work_item": "work-items.gp",
+        "status": "assumed",
+    });
+    support::forge::forge(
+        &project,
+        support::agent_author(),
+        vec![
+            node_item("work-items.gp", "work-item", gp),
+            node_item("work-items.p", "work-item", p),
+            node_item("work-items.child", "work-item", child),
+            node_item("premises.login-rule", "premise", gp_biz),
+            node_item("premises.gp-tech", "premise", gp_tech),
+        ],
+    );
+    support::spec::write_valid_spec(&project, "wi-child__sub");
+    support::git::git_ok(project.dir(), &["add", "-A"]);
+    support::git::git_ok(project.dir(), &["commit", "-m", "add spec"]);
+    let (gp_code, gp_stdout, gp_stderr) = support::inproc::run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "gate-delivery", "work-items.gp"],
+        "",
+    );
+    let (child_code, child_stdout, child_stderr) = support::inproc::run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "gate-delivery", "work-items.child"],
+        "",
+    );
+    let (child_wt_code, child_wt_stdout, child_wt_stderr) = support::inproc::run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["gate-worktree", "--branch", "feat/wi-child__sub"],
+        "",
+    );
+
+    assert_eq!(gp_code, std::process::ExitCode::SUCCESS, "{gp_stderr}");
+    let gp_json: serde_json::Value =
+        serde_json::from_str(&gp_stdout).expect("valid gp gate-delivery json");
+    assert!(
+        gp_json["questions"]
+            .as_array()
+            .expect("gp questions")
+            .iter()
+            .any(|q| q["label"] == "requires:agent-premise" && q["passed"] == true),
+        "{gp_json}"
+    );
+    assert_eq!(
+        child_code,
+        std::process::ExitCode::SUCCESS,
+        "{child_stderr}"
+    );
+    let child_json: serde_json::Value =
+        serde_json::from_str(&child_stdout).expect("valid child gate-delivery json");
+    assert_eq!(child_json["passed"], json!(true), "{child_json}");
+    assert_eq!(child_wt_code, std::process::ExitCode::SUCCESS);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&child_wt_stdout)
+            .expect("valid gate-worktree json"),
+        json!({
+            "allowed": true,
+            "branch": "feat/wi-child__sub",
+            "reason": "matrix-satisfied",
+        })
+    );
+    assert_eq!(child_wt_stderr, "");
+
+    let child_feat_project = support::project::Project::with_workflow(None);
+    let mut gp2 = work_item_data("Grandparent");
+    gp2["division"] = json!({
+        "branch": "feat/wi-gp__root",
+        "children": [{ "id": "work-items.child", "title": "Child", "depends_on": [] }],
+        "confirmed_by": { "by": "person:gabriel", "question": "Approve?", "answer": "ok" },
+    });
+    let mut child2 = work_item_data("Child");
+    child2["type"] = json!("bugfix");
+    support::forge::forge(
+        &child_feat_project,
+        support::agent_author(),
+        vec![
+            node_item("work-items.gp", "work-item", gp2),
+            node_item("work-items.child", "work-item", child2),
+            node_item(
+                "premises.gp-tech",
+                "premise",
+                json!({
+                    "text": "Local technical rule",
+                    "kind": "technical",
+                    "work_item": "work-items.gp",
+                    "status": "assumed",
+                }),
+            ),
+        ],
+    );
+    let (tech_code, tech_stdout, tech_stderr) = support::inproc::run_cli_at(
+        child_feat_project.dir(),
+        child_feat_project.xdg(),
+        false,
+        &["--format", "json", "gate-delivery", "work-items.child"],
+        "",
+    );
+    assert_eq!(tech_code, std::process::ExitCode::SUCCESS, "{tech_stderr}");
+    let tech_json: serde_json::Value =
+        serde_json::from_str(&tech_stdout).expect("valid child gate-delivery json");
+    assert_eq!(tech_json["passed"], json!(false), "{tech_json}");
+    let tech_questions = tech_json["questions"].as_array().expect("questions");
+    assert!(
+        tech_questions
+            .iter()
+            .any(|q| q["label"] == "requires:agent-premise" && q["passed"] == false),
+        "{tech_json}"
+    );
+}
+
+#[test]
+fn it_should_carry_head_for_zero_atom_nested_item_append_future_lists_and_refuse_stale_head() {
+    let harness = OmhlHarness::new(FakeProbe::clean(snap('a')));
+    let mut omhl = harness.open();
+    let mut parent = work_item_data("Parent");
+    parent["division"] = json!({
+        "branch": "feat/wi-parent__root",
+        "children": [{ "id": "work-items.child", "title": "Child", "depends_on": [] }],
+        "confirmed_by": { "by": "person:gabriel", "question": "Approve?", "answer": "ok" },
+    });
+    let mut child = work_item_data("Child");
+    child["type"] = json!("chore");
+    append_ok(
+        &mut omhl,
+        vec![node_item("work-items.parent", "work-item", parent)],
+    );
+    append_ok(
+        &mut omhl,
+        vec![node_item("work-items.child", "work-item", child)],
+    );
+    let nesting = omhl.nesting(&acme()).expect("nesting is read");
+    let notice_q = GateQuestion {
+        label: "amendment-notice".to_owned(),
+        question: Question::Requirement { holds: false },
+        class: QuestionClass::Refuse,
+        next_step: Some("answer the notice"),
+    };
+    let block_q = GateQuestion {
+        label: "nesting-block".to_owned(),
+        question: Question::Requirement { holds: false },
+        class: QuestionClass::Refuse,
+        next_step: Some("deliver sibling first"),
+    };
+    let reqs_with_lists = omhl::facade::WorkRequirements {
+        head: Some(nesting.head.clone()),
+        atoms: vec![(omhl::workflow::config::RequireAtom::BusinessPremise, true)],
+        evaluated: NativeConfig::default(),
+        amendment_notices: vec![notice_q],
+        nesting_blocks: vec![block_q],
+    };
+
+    let report = omhl
+        .evaluate_delivery_gate(
+            &acme(),
+            &sid("work-items.child"),
+            &at_head(),
+            &NativeConfig::default(),
+            &reqs_with_lists,
+            false,
+            false,
+        )
+        .expect("gate report evaluates");
+    let labels: Vec<&str> = report.questions.iter().map(|q| q.label.as_str()).collect();
+    assert!(labels.len() >= 3, "{labels:?}");
+    assert_eq!(
+        &labels[labels.len() - 2..],
+        &["amendment-notice", "nesting-block"]
+    );
+
+    append_ok(
+        &mut omhl,
+        vec![node_item(
+            "work-items.other",
+            "work-item",
+            work_item_data("Other"),
+        )],
+    );
+    let stale_reqs = omhl::facade::WorkRequirements {
+        head: Some(nesting.head),
+        atoms: Vec::new(),
+        evaluated: NativeConfig::default(),
+        ..omhl::facade::WorkRequirements::none()
+    };
+    let stale_err = omhl
+        .evaluate_delivery_gate(
+            &acme(),
+            &sid("work-items.child"),
+            &at_head(),
+            &NativeConfig::default(),
+            &stale_reqs,
+            false,
+            false,
+        )
+        .expect_err("stale head is refused");
+
+    assert_eq!(stale_err, rule(RuleCode::GateInconsistent, ""));
 }
