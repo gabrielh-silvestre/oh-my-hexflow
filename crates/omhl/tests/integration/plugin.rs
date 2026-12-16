@@ -778,6 +778,24 @@ fn it_should_warn_when_omhl_is_older_than_the_minimum() {
 }
 
 #[test]
+fn it_should_tell_the_person_and_the_agent_the_version_and_the_commit_of_an_experimental_omhl() {
+    let run = run_version_check(Some("0.5.0"), &says("0.5.0-e+ee40e10"));
+
+    let notice = "oh-my-hexflow experimental: omhl 0.5.0-e, develop commit ee40e10";
+    let output: Value = serde_json::from_str(&run.stdout).expect("stdout is one JSON object");
+    assert_eq!(
+        output,
+        json!({
+            "systemMessage": notice,
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": notice,
+            },
+        })
+    );
+}
+
+#[test]
 fn it_should_stay_silent_when_omhl_is_as_new_as_the_minimum() {
     let cases = [
         ("0.2.0", "0.2.0"),
@@ -1551,12 +1569,44 @@ fn it_should_grant_actions_read_next_to_contents_write() {
 }
 
 #[test]
-fn it_should_wait_for_green_ci_push_runs_on_the_merge_commit() {
-    let workflow = repo_text(".github/workflows/release.yml");
-    let ci_gate = workflow_job(&workflow, "ci-gate");
+fn it_should_let_both_publications_through_only_with_a_green_ci_run_of_the_commit() {
+    let run_with = |status: &str, conclusion: &str| {
+        format!(
+            "case \"$*\" in *'--event push --commit {HEAD_SHA}'*) echo '[{{\"createdAt\":\"1\",\"status\":\"{status}\",\"conclusion\":\"{conclusion}\"}}]' ;; *) exit 1 ;; esac\n"
+        )
+    };
+    let cases = [
+        (run_with("completed", "success"), Some(0)),
+        (run_with("completed", "failure"), Some(1)),
+        (run_with("completed", "cancelled"), Some(1)),
+        ("echo '{}'\n".to_owned(), Some(1)),
+        ("exit 1\n".to_owned(), Some(1)),
+    ];
+    for name in ["release.yml", "experimental.yml"] {
+        let workflow = repo_text(&format!(".github/workflows/{name}"));
+        assert!(
+            workflow_job(&workflow, "ci-gate").contains("wait-for-ci.sh"),
+            "{name}"
+        );
+    }
 
-    assert!(ci_gate.contains("--event push"));
-    assert!(ci_gate.contains("--commit"));
+    for (gh, expected) in cases {
+        let work = TempDir::new().expect("the work directory is created");
+        write_executable(&work.path().join("gh"), &format!("#!/bin/sh\n{gh}"));
+
+        let run = run_bash_script_with_env(
+            ".github/scripts/wait-for-ci.sh",
+            &[],
+            work.path(),
+            Some(work.path()),
+            &[
+                ("GITHUB_REPOSITORY", "owner/repo"),
+                ("COMMIT_SHA", HEAD_SHA),
+            ],
+        );
+
+        assert_eq!(run.code, expected, "{gh}");
+    }
 }
 
 #[test]
