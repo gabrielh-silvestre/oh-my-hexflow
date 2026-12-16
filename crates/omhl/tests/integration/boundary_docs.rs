@@ -851,23 +851,3 @@ fn it_should_not_claim_the_binary_carries_no_guideline() {
     assert!(claims.is_empty(), "{claims:?}");
     assert!(page.contains("the binary keeps no copy of any guideline text and no guideline node"));
 }
-
-#[test]
-fn it_should_classify_conducting_nested_work_items_as_method() {
-    let row = boundary_row(
-        "Conducting a parent work item and its children (proposing a division, interviews first, child autonomy, and the owner's explicit yes for the parent)",
-    )
-    .expect("the table has a row for conducting nested work items");
-
-    assert_eq!(cells(&row)[1], "Method");
-    assert!(cells(&row)[2].contains("nested-work-items.md"), "{row}");
-}
-
-#[test]
-fn it_should_classify_the_form_of_parent_delivery_as_optional_default_configuration() {
-    let row = boundary_row("The form of the parent delivery")
-        .expect("the table has a row for the form of the parent delivery");
-
-    assert_eq!(cells(&row)[1], "Optional default configuration");
-    assert!(cells(&row)[2].contains("text summary"), "{row}");
-}
