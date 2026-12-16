@@ -434,11 +434,17 @@ fn it_should_reject_a_pull_request_number_below_one() {
 }
 
 #[test]
-fn it_should_declare_every_work_item_property_and_required_name_in_the_pull_request_schema() {
+fn it_should_declare_every_work_item_property_but_flow_and_required_name_in_the_pull_request_schema()
+ {
     let catalog = catalog();
 
-    let base = (
-        property_names(&catalog, "work-item", "properties"),
+    // `flow` é escolha da entrega, e o nó do pull request já aponta para o seu work item.
+    let delivery_only = BTreeSet::from(["flow".to_owned()]);
+    let base: (BTreeSet<String>, BTreeSet<String>) = (
+        property_names(&catalog, "work-item", "properties")
+            .difference(&delivery_only)
+            .cloned()
+            .collect(),
         property_names(&catalog, "work-item", "required"),
     );
     let child = (

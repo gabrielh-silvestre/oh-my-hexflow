@@ -502,6 +502,21 @@ fn it_should_close_work_item_and_record_pull_request_node_atomically_when_merged
 }
 
 #[test]
+fn it_should_keep_the_solo_flow_of_the_work_item_closed_by_the_merge() {
+    let data = json!({ "title": "t", "status": "open", "type": "chore", "flow": "solo" });
+    let case = MergeCase::with_work_item_data(Some(PROVIDER_ON), data.clone());
+    let open = case.get(W1)["data"].clone();
+    assert_eq!(open, data);
+
+    case.merge(W1, Strategy::Merge, None)
+        .expect("merge succeeds");
+
+    let closed = case.get(W1)["data"].clone();
+    assert_eq!(closed["status"], json!("closed"));
+    assert_eq!(closed["flow"], json!("solo"));
+}
+
+#[test]
 fn it_should_refuse_with_base_mismatch_and_keep_item_open_and_attestation_when_merged_into_other_base()
  {
     let mut case = MergeCase::new(Some(PROVIDER_ON));

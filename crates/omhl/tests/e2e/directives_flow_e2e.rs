@@ -111,14 +111,7 @@ impl Flow {
     }
 
     fn confirm_business_premise(&self) {
-        let data = json!({
-            "text": "users must log in before using the app",
-            "kind": "business",
-            "work_item": W1,
-            "status": "confirmed",
-            "confirmed_by": confirmed_by("Is this premise right?", "Yes, it is."),
-        });
-        self.append(&[node(BUSINESS_PREMISE, "premise", data)]);
+        self.append(&[node(BUSINESS_PREMISE, "premise", business_premise_data())]);
     }
 
     fn write_valid_spec(&self) {
@@ -158,12 +151,7 @@ impl Flow {
 
     /// Decisão do work item sem `rests-on`.
     fn record_a_decision(&self) {
-        let data = json!({
-            "text": "keep the session in a cookie",
-            "work_item": W1,
-            "evidence": [{ "source": "docs", "summary": "the docs recommend cookies" }],
-        });
-        self.append(&[node(DECISION, "decision", data)]);
+        self.append(&[node(DECISION, "decision", decision_payload())]);
     }
 
     /// Apoia a decisão na premissa de negócio confirmada.
@@ -280,6 +268,24 @@ fn node(id: &str, type_name: &str, data: Value) -> Value {
 
 fn relation(relation_type: &str, from: &str, to: &str) -> Value {
     json!({ "body": { "kind": "relation", "relation_type": relation_type, "from": from, "to": to } })
+}
+
+fn business_premise_data() -> Value {
+    json!({
+        "text": "users must log in before using the app",
+        "kind": "business",
+        "work_item": W1,
+        "status": "confirmed",
+        "confirmed_by": confirmed_by("Is this premise right?", "Yes, it is."),
+    })
+}
+
+fn decision_payload() -> Value {
+    json!({
+        "text": "keep the session in a cookie",
+        "work_item": W1,
+        "evidence": [{ "source": "docs", "summary": "the docs recommend cookies" }],
+    })
 }
 
 fn confirmed_by(question: &str, answer: &str) -> Value {
@@ -418,6 +424,228 @@ fn it_should_allow_the_worktree_once_the_premise_is_confirmed_and_the_spec_is_va
     assert_eq!(
         allowed,
         json!({ "allowed": true, "branch": BRANCH, "reason": "matrix-satisfied" })
+    );
+}
+
+// A sessão principal sob o Claude Code e um papel do plugin, no mesmo repositório
+
+impl Flow {
+    /// O comando com `CLAUDECODE=1`; com `OMHL_ROLE` quando `role` é dado.
+    fn session_command(&self, role: Option<&str>, args: &[&str]) -> Cmd {
+        let command = self.command(args).env("CLAUDECODE", "1");
+
+        match role {
+            Some(role) => command.env("OMHL_ROLE", role),
+            None => command,
+        }
+    }
+
+    fn session_ok(&self, role: Option<&str>, args: &[&str]) -> Value {
+        let output = self.session_command(role, args).run();
+        assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+
+        json_line(&output.stdout)
+    }
+
+    fn session_append(&self, role: Option<&str>, items: &[Value]) -> Value {
+        let request = json!({ "items": items });
+        let output = self
+            .session_command(role, &["append"])
+            .stdin(request.to_string())
+            .run();
+        assert_eq!(
+            output.code,
+            Some(0),
+            "{items:?} as {role:?}: {}",
+            output.stderr
+        );
+
+        json_line(&output.stdout)
+    }
+}
+
+const TECHNICAL_PREMISE: &str = "premises.session-cookie";
+
+/// O `w1` `feat` no fluxo `solo` com a premissa de negócio do dono, a premissa técnica confirmada
+/// por `solo`, a decisão apoiada nela e a spec válida, tudo gravado pela sessão principal.
+fn solo_delivery() -> Flow {
+    let flow = Flow::new();
+    let work_item = json!({ "title": "login", "status": "open", "type": "feat", "flow": "solo" });
+    flow.session_append(None, &[node(W1, "work-item", work_item)]);
+    flow.session_append(
+        None,
+        &[node(BUSINESS_PREMISE, "premise", business_premise_data())],
+    );
+    let technical = json!({
+        "text": "the session is kept in a signed cookie",
+        "kind": "technical",
+        "work_item": W1,
+        "status": "confirmed",
+        "confirmed_by": {
+            "by": "solo",
+            "question": "Where is the session kept?",
+            "answer": "In a signed cookie, as src/login.rs does.",
+        },
+    });
+    flow.session_append(None, &[node(TECHNICAL_PREMISE, "premise", technical)]);
+    flow.session_append(None, &[node(DECISION, "decision", decision_payload())]);
+    flow.session_append(None, &[relation("rests-on", DECISION, TECHNICAL_PREMISE)]);
+    flow.write_valid_spec();
+    let technical = flow.run_ok(&["get", TECHNICAL_PREMISE]);
+    assert_eq!(technical["node"]["author"]["agent"], json!("omhl:solo"));
+
+    flow
+}
+
+#[test]
+fn it_should_deliver_a_solo_work_item_from_the_worktree_to_the_close_keeping_its_flow() {
+    let flow = solo_delivery();
+    let allowed = flow.gate_worktree();
+    assert_eq!(allowed.code, Some(0), "stderr: {}", allowed.stderr);
+    flow.create_branch();
+    let switched = git_in(&flow.repo, &["switch", "-q", BRANCH]);
+    assert!(switched.status.success(), "git switch failed");
+
+    let opened = flow.session_append(
+        Some("omhl:verifier"),
+        &[node(DIVERGENCE, "divergence", divergence_data())],
+    );
+    let open_divergence = flow.run_ok(&["get", DIVERGENCE]);
+    assert_eq!(open_divergence["node"]["data"]["resolution"], json!("open"));
+
+    let new_evidence = json!({ "source": "src/login.rs", "summary": "fixed in the last commit" });
+    let mut fixed = divergence_data();
+    fixed["resolution"] = json!("code-fixed");
+    fixed["evidence"]
+        .as_array_mut()
+        .expect("evidence is a list")
+        .push(new_evidence.clone());
+    let mut revision = node(DIVERGENCE, "divergence", fixed);
+    revision["base"] = opened["records"][0]["id"].clone();
+    flow.session_append(Some("omhl:verifier"), &[revision]);
+    let fixed_divergence = flow.run_ok(&["get", DIVERGENCE]);
+    assert_eq!(
+        fixed_divergence["node"]["data"]["resolution"],
+        json!("code-fixed")
+    );
+    assert_eq!(
+        fixed_divergence["node"]["author"]["agent"],
+        json!("omhl:verifier")
+    );
+    assert!(
+        fixed_divergence["node"]["data"]["evidence"]
+            .as_array()
+            .expect("evidence is a list")
+            .contains(&new_evidence),
+        "new evidence is stored: {}",
+        fixed_divergence["node"]["data"]["evidence"]
+    );
+
+    let gate = flow.session_command(None, &["gate-delivery", W1]).run();
+
+    assert_eq!(gate.code, Some(0), "stderr: {}", gate.stderr);
+    flow.session_ok(None, &["close", W1]);
+    let closed = flow.run_ok(&["get", W1]);
+    assert_eq!(closed["node"]["data"]["status"], json!("closed"));
+    assert_eq!(closed["node"]["data"]["flow"], json!("solo"));
+}
+
+#[test]
+fn it_should_follow_the_work_item_flow_through_the_cli_when_switching_roles_to_solo_and_back() {
+    let flow = Flow::new();
+    let roles_work_item = json!({ "title": "login", "status": "open", "flow": "roles" });
+    let created = flow.session_append(None, &[node(W1, "work-item", roles_work_item)]);
+    let assumed_business = flow.session_append(
+        Some("omhl:analyst"),
+        &[node(
+            BUSINESS_PREMISE,
+            "premise",
+            json!({
+                "text": "users must log in before using the app",
+                "kind": "business",
+                "origin": "late",
+                "work_item": W1,
+                "status": "assumed",
+            }),
+        )],
+    );
+    flow.session_append(
+        Some("omhl:architect"),
+        &[node(DECISION, "decision", decision_payload())],
+    );
+
+    let mut to_solo = node(
+        W1,
+        "work-item",
+        json!({ "title": "login", "status": "open", "flow": "solo" }),
+    );
+    to_solo["base"] = created["records"][0]["id"].clone();
+    let moved_to_solo = flow.session_append(None, &[to_solo]);
+    let mut confirmed_data = business_premise_data();
+    confirmed_data["origin"] = json!("late");
+    let mut confirmed_business = node(BUSINESS_PREMISE, "premise", confirmed_data);
+    confirmed_business["base"] = assumed_business["records"][0]["id"].clone();
+    flow.session_append(None, &[confirmed_business]);
+    let premise = json!({
+        "text": "the session is kept in a signed cookie",
+        "kind": "technical",
+        "work_item": W1,
+        "status": "assumed",
+    });
+    flow.session_append(None, &[node(TECHNICAL_PREMISE, "premise", premise)]);
+    let opened_divergence = flow.session_append(
+        Some("omhl:verifier"),
+        &[node(DIVERGENCE, "divergence", divergence_data())],
+    );
+    let mut accepted_data = divergence_data();
+    accepted_data["resolution"] = json!("accepted");
+    let new_evidence = json!({ "source": "docs/login.md", "summary": "accepted as intentional" });
+    accepted_data["evidence"]
+        .as_array_mut()
+        .expect("evidence is an array")
+        .push(new_evidence.clone());
+    let mut accepted_divergence = node(DIVERGENCE, "divergence", accepted_data);
+    accepted_divergence["base"] = opened_divergence["records"][0]["id"].clone();
+    flow.session_append(None, &[accepted_divergence]);
+
+    let mut back_to_roles = node(
+        W1,
+        "work-item",
+        json!({ "title": "login", "status": "open", "flow": "roles" }),
+    );
+    back_to_roles["base"] = moved_to_solo["records"][0]["id"].clone();
+    flow.session_append(None, &[back_to_roles]);
+    let next_decision = "decisions.next-cookie";
+    flow.session_append(None, &[node(next_decision, "decision", decision_payload())]);
+
+    let first_decision = flow.session_command(None, &["get", DECISION]).run();
+    assert_eq!(
+        first_decision.code,
+        Some(0),
+        "stderr: {}",
+        first_decision.stderr
+    );
+    assert_eq!(
+        json_line(&first_decision.stdout)["node"]["author"]["agent"],
+        json!("omhl:architect")
+    );
+    let confirmed = flow.session_ok(None, &["get", BUSINESS_PREMISE]);
+    assert_eq!(confirmed["node"]["author"]["agent"], json!("omhl:solo"));
+    assert_eq!(confirmed["node"]["data"]["status"], json!("confirmed"));
+    assert_eq!(
+        flow.session_ok(None, &["get", TECHNICAL_PREMISE])["node"]["author"]["agent"],
+        json!("omhl:solo")
+    );
+    let divergence = flow.session_ok(None, &["get", DIVERGENCE]);
+    assert_eq!(divergence["node"]["author"]["agent"], json!("claude"));
+    assert_eq!(divergence["node"]["data"]["resolution"], json!("accepted"));
+    assert_eq!(
+        divergence["node"]["data"]["evidence"],
+        json!([divergence_data()["evidence"][0], new_evidence])
+    );
+    assert_eq!(
+        flow.session_ok(None, &["get", next_decision])["node"]["author"]["agent"],
+        json!("claude")
     );
 }
 

@@ -172,6 +172,7 @@ fn it_should_describe_the_config_loosening_review_in_one_english_sentence() {
 
     assert!(how.is_ascii(), "{how}");
     assert!(how.contains("oh-my-hexflow:code-reviewer"), "{how}");
+    assert!(how.contains("oh-my-hexflow:verifier"), "{how}");
     assert!(!how.contains(". "), "{how}");
     assert!(!how.contains('\n'), "{how}");
 }

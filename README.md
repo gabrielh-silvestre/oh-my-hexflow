@@ -94,8 +94,9 @@ Skills de orquestração dos agentes, em `plugin/skills/`:
 
 As skills `role-*` não são chamadas pela sessão: são as vistas por papel, pré-carregadas pelos agentes do plugin.
 
-O ciclo passo a passo, com o diagrama, está em
-[docs/directives-flow.md](docs/directives-flow.md), seção 12.
+O ciclo passo a passo, com os dois fluxos (fluxo com papéis e fluxo autocontido) e o diagrama, está em
+[docs/directives-flow.md](docs/directives-flow.md), seção 12, e em
+[cycle.md](plugin/skills/directives-flow/references/cycle.md).
 
 ## Marcar um projeto
 
@@ -217,6 +218,12 @@ rode `omhl load`. Detalhes em
 ## Avisos de atualização
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
+
+### Fluxo autocontido (`flow` no work item)
+
+O work item passa a aceitar o campo opcional `flow` (`"solo"` ou `"roles"`), e o `omhl append` resolve o papel `omhl:solo` nos registros de planejamento de work items `"solo"`. O que muda para quem atualiza:
+
+1. Atualize o binário `omhl` antes de usar o fluxo autocontido: um binário anterior recusa o campo `flow` e recusa fechar um work item que tenha esse campo.
 
 ### v0.5.0: correção automática no commit e checks fora do contexto
 

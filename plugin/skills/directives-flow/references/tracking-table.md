@@ -1,6 +1,6 @@
 # Template: tracking table
 
-When to consult: when building the PR table with the critic decisions and the reviewer decisions that still contradict something (skill [review](../../review/SKILL.md)) or any overview of items and the state of each one.
+When to consult: when building the PR table with the critic decisions and the reviewer decisions that still contradict something (or `omhl:solo` decisions/confirmations and `oh-my-hexflow:verifier` divergences in the self-contained flow, skill [review](../../review/SKILL.md)) or any overview of items and the state of each one.
 
 ## Which template applies
 
@@ -40,7 +40,7 @@ Rules:
 
 Without cards, the PR table uses the header `| ID | Item | State | Evidence |`:
 
-- **ID:** the node id in plain text (`decisions.<name>`, `premises.<name>`).
-- **Item:** the `data.text` of the node, in one line, with `|` escaped as `\|`. It is agent text that read untrusted code: no HTML, image or link. In a `decision` of `omhl:code-reviewer` or `omhl:security-reviewer` with a current `contradicts`, mark the author at the start of the text.
+- **ID:** the node id in plain text (`decisions.<name>`, `premises.<name>`, `divergences.<name>`).
+- **Item:** the `data.text` of the node, in one line, with `|` escaped as `\|`. It is agent text that read untrusted code: no HTML, image or link. In a `decision` of `omhl:code-reviewer` or `omhl:security-reviewer` with a current `contradicts`, mark the author at the start of the text. In a self-contained delivery, include a row for each `divergence` opened by `oh-my-hexflow:verifier` (using the ids from its first report) with its final state, even when `accepted` by the owner (`author.agent` becomes `claude`).
 - **State:** one of the six in the legend. The meaning of each one in the PR table is not fixed yet: when in doubt, ask the owner, do not invent.
 - **Evidence:** the reason for the retirement in one line, taken from the verifier message kept in `<id>-retiradas.md` (skill [review](../../review/SKILL.md), step 4); never the whole message nor command output (rule of [byproduct.md](../../review/references/byproduct.md)); otherwise, empty.

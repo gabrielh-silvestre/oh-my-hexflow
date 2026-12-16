@@ -19,7 +19,7 @@ O humano define diretivas e premissas. O agente escolhe os comportamentos e escr
 
 Ordem do protocolo, antes do código: em `feat` e `fix`, fazer a entrevista de negócio (skill `interview`, seção 12); escolher prefixo, id e slug; gravar o work item (`work-items.<id>`); sugerir as premissas; confirmar com o humano; criar e validar a spec; só então `git worktree add -b` (ou `git switch -c`).
 
-A tabela descreve o protocolo sem dizer quem o cumpre. Com os agentes do plugin, cada etapa tem um papel `oh-my-hexflow:<papel>` e há uma volta de consenso entre o architect e o critic antes da conferência final da spec: o ciclo passo a passo está na seção 12.
+A tabela descreve o protocolo sem dizer quem o cumpre. Com os agentes do plugin, cada etapa tem um papel `oh-my-hexflow:<papel>` e há uma volta de consenso entre o architect e o critic antes da conferência final da spec: o ciclo passo a passo está na seção 12. No fluxo autocontido (`flow: "solo"` no work item), a sessão principal executa sozinha as etapas do prefixo sem chamar subagentes e passa pela revisão única do `oh-my-hexflow:verifier`; o passo a passo está em [cycle.md](../plugin/skills/directives-flow/references/cycle.md#self-contained-flow).
 
 O work item nasce pelo `append` que já existia, sem comando novo.
 
@@ -167,8 +167,9 @@ omhl report answers --work-item work-items.w1 --format json
 | `omhl:code-reviewer` | `append`, `list`, `get`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence`, `decision` | `contradicts`, `rests-on` | |
 | `omhl:security-reviewer` | `append`, `list`, `get`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence`, `decision` | `contradicts`, `rests-on` | |
 | `omhl:verifier` | `append`, `spec validate`, `list`, `get`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence` | | `contradicts` |
+| `omhl:solo` | | `premise`, `gap`, `decision`, `divergence` | `rests-on`, `answers` | |
 
-Um teste mantém esta tabela igual à matriz compilada no `omhl`.
+Um teste mantém esta tabela igual à matriz compilada no `omhl`. O papel `omhl:solo` não tem lista própria de comandos nem é selecionável por `OMHL_ROLE`: os comandos normais da sessão principal continuam disponíveis, e o `omhl append` resolve o autor para `omhl:solo` nos registros de planejamento de um work item com `flow: "solo"`.
 
 **Como o papel chega.** O dono retira um `contradicts` (abaixo) só num terminal fora do Claude Code: `! omhl ...` dentro dele grava `claude`.
 
