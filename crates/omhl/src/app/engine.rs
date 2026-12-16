@@ -148,7 +148,11 @@ impl Engine<'_> {
             }
             Action::Load { dry_run } => self.load(*dry_run, caller.owner_override),
             Action::Project => self.project(),
-            Action::CheckRun { target, pre_push } => self.check_run(target, pre_push.as_deref()),
+            Action::CheckRun {
+                target,
+                pre_commit,
+                pre_push,
+            } => self.check_run(target, *pre_commit, pre_push.as_deref()),
             Action::CheckRetire { check } => self.check_retire(check, caller.owner_override),
             Action::GuidelineRetire { id, by } => self.guideline_retire(caller, id, by.as_deref()),
             Action::Byproduct {

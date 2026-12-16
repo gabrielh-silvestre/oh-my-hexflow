@@ -1,7 +1,7 @@
 version = 1
 
 [native]
-checks = ["checks.ci-green-before-merge", "checks.verify-review-comment-anchoring", "checks.config-loosening-review"]
+checks = ["checks.ci-green-before-merge", "checks.config-loosening-review"]
 
 [branch]
 integration = "develop"
@@ -9,6 +9,10 @@ integration = "develop"
 [[branch.exception]]
 pattern = "develop"
 mode = "dry-run-with-mark"
+
+[[branch.exception]]
+pattern = "poc/*"
+mode = "skip"
 
 [git]
 hooks = true

@@ -10,10 +10,13 @@ use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};
 use super::attest::{attestation_data, derived_id};
+use super::check_fix::{
+    Corrections, FixOutcome, FixRequest, MAX_FIX_ATTEMPTS, is_conclusive_failure, try_fix,
+};
 use super::engine::{
     Engine, invalid_workflow_warning, read_evaluated_native, require_project_root, run_warnings,
 };
-use super::error::{AppError, CheckDetail};
+use super::error::{AppError, CheckDetail, check_detail_json};
 use super::retry::with_retry;
 use super::work_item::{WorkItemRoute, head_branch, resolve_work_item};
 use crate::byproduct::{self, ByproductHash};
@@ -103,8 +106,15 @@ enum Step {
         result: CheckResult,
         output: Value,
         failed: Option<CheckDetail>,
+        fix: Option<PendingFix>,
     },
     Miss(Miss),
+}
+
+struct PendingFix {
+    argv: Vec<String>,
+    timeout_secs: u32,
+    checked_tree: Snapshot,
 }
 
 enum Recording {
@@ -130,6 +140,7 @@ impl Engine<'_> {
     pub(super) fn check_run(
         &mut self,
         target: &CheckTarget,
+        pre_commit: bool,
         pre_push: Option<&str>,
     ) -> Result<Value, AppError> {
         let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
@@ -186,15 +197,23 @@ impl Engine<'_> {
             tree_digests: tree_digests(&root),
             redactor: Redactor::new(),
         };
-        let tally = self.run_planned(runner, &scope, &planned)?;
+        let can_fix = pre_commit
+            && event == "before-commit"
+            && self.probe.allows_index_correction() == Ok(true);
+        let mut corrections = Corrections::default();
+        let result = self
+            .run_planned(runner, &scope, &planned, can_fix, &mut corrections)
+            .and_then(|tally| {
+                finish(
+                    &scope,
+                    tally,
+                    checks_planned,
+                    &orphans,
+                    self.native_run_warnings(),
+                )
+            });
 
-        finish(
-            &scope,
-            tally,
-            checks_planned,
-            &orphans,
-            self.native_run_warnings(),
-        )
+        attach_corrections(result, &corrections)
     }
 
     /// Principal inválido some com os nativos, mas o aviso diz por quê; tabela de nativo desligado no próprio arquivo é ignorada.
@@ -323,35 +342,72 @@ impl Engine<'_> {
         runner: &dyn CommandRunner,
         scope: &Scope<'_>,
         planned: &[PlannedCheck],
+        can_fix: bool,
+        corrections: &mut Corrections,
     ) -> Result<Tally, AppError> {
-        let mut tally = Tally::default();
-        for (index, check) in planned.iter().enumerate() {
-            let step = self.run_check(runner, scope, check, &mut tally.snapshot)?;
-            match step {
-                Step::Verdict {
-                    result,
-                    output,
-                    failed,
-                } => {
-                    tally.results.push(result);
-                    tally.outputs.push(output);
-                    tally.details.extend(failed);
-                }
-                Step::Miss(miss) => {
-                    tally.error.get_or_insert(miss.error);
-                    tally.details.push(miss.detail);
-                    if miss.stops {
-                        let rest = &planned[index + 1..];
-                        tally
-                            .details
-                            .extend(rest.iter().map(|check| not_run(scope, check)));
-                        break;
+        'passes: loop {
+            let mut tally = Tally::default();
+            for (index, check) in planned.iter().enumerate() {
+                let step = self.run_check(runner, scope, check, &mut tally.snapshot)?;
+                match step {
+                    Step::Verdict {
+                        result,
+                        output,
+                        failed,
+                        fix,
+                    } => {
+                        if can_fix
+                            && let Some(pending) = fix
+                            && corrections.attempts(check.id.as_str()) < MAX_FIX_ATTEMPTS
+                        {
+                            let request = FixRequest {
+                                runner,
+                                probe: self.probe,
+                                check,
+                                argv: &pending.argv,
+                                checked_tree: &pending.checked_tree,
+                                timeout_secs: pending.timeout_secs,
+                                cwd: scope.cwd,
+                                project_root: scope.project_root,
+                                env_remove: &HOOK_GIT_ENV,
+                                max_stream_bytes: MAX_STREAM_BYTES,
+                                redactor: &scope.redactor,
+                                tail_fn: tail,
+                            };
+                            match try_fix(&request, corrections) {
+                                FixOutcome::Staged => continue 'passes,
+                                FixOutcome::NoChanges => {}
+                                FixOutcome::Failed(detail) => {
+                                    tally.error.get_or_insert(AppError::check_not_run);
+                                    tally.details.push(detail);
+                                    let rest = &planned[index + 1..];
+                                    tally
+                                        .details
+                                        .extend(rest.iter().map(|check| not_run(scope, check)));
+                                    return Ok(tally);
+                                }
+                            }
+                        }
+                        tally.results.push(result);
+                        tally.outputs.push(output);
+                        tally.details.extend(failed);
+                    }
+                    Step::Miss(miss) => {
+                        tally.error.get_or_insert(miss.error);
+                        tally.details.push(miss.detail);
+                        if miss.stops {
+                            let rest = &planned[index + 1..];
+                            tally
+                                .details
+                                .extend(rest.iter().map(|check| not_run(scope, check)));
+                            break;
+                        }
                     }
                 }
             }
-        }
 
-        Ok(tally)
+            return Ok(tally);
+        }
     }
 
     /// `taken` é o snapshot do check anterior; o deste só o substitui se o comando chegou a rodar.
@@ -484,7 +540,7 @@ impl Engine<'_> {
                 context.extend(fields);
             }
             let message = "output in context.output_tail".to_owned();
-            return Ok(judged.verdict(judged.failed(&message, Some(context))));
+            return Ok(judged.verdict(judged.failed(&message, Some(context)), snapshot));
         };
 
         self.store_and_record(scope, &judged, program, work_item, snapshot)
@@ -533,7 +589,7 @@ impl Engine<'_> {
         let Some(miss) = miss_from_recording(check, report, recording, context) else {
             let message = byproduct::read_command(check.id.as_str(), work_item.as_str());
             let fields = failure_fields(check, spec, report);
-            return Ok(judged.verdict(judged.failed(&message, Some(fields))));
+            return Ok(judged.verdict(judged.failed(&message, Some(fields)), snapshot));
         };
 
         Ok(Step::Miss(miss))
@@ -780,7 +836,7 @@ impl Judged<'_> {
         })
     }
 
-    fn verdict(&self, failed: Option<CheckDetail>) -> Step {
+    fn verdict(&self, failed: Option<CheckDetail>, checked_tree: &Snapshot) -> Step {
         let (check, outcome) = (self.check, self.evaluation.outcome);
         let mut output = with_run_fields(
             json!({
@@ -793,6 +849,16 @@ impl Judged<'_> {
         );
         with_concern_and_variant(&mut output, check);
 
+        let fix = if is_conclusive_failure(&self.evaluation, self.report) {
+            self.spec.fix.clone().map(|argv| PendingFix {
+                argv,
+                timeout_secs: self.spec.timeout_secs,
+                checked_tree: checked_tree.clone(),
+            })
+        } else {
+            None
+        };
+
         Step::Verdict {
             result: CheckResult {
                 id: check.id.clone(),
@@ -801,6 +867,7 @@ impl Judged<'_> {
             },
             output,
             failed,
+            fix,
         }
     }
 }
@@ -985,6 +1052,23 @@ fn not_run(scope: &Scope<'_>, check: &PlannedCheck) -> CheckDetail {
     check_detail(check, "not-run", "the check did not run", context)
 }
 
+fn attach_corrections(
+    result: Result<Value, AppError>,
+    corrections: &Corrections,
+) -> Result<Value, AppError> {
+    if corrections.is_empty() {
+        return result;
+    }
+    let json_corrections = corrections.to_json();
+    match result {
+        Ok(mut output) => {
+            output["corrections"] = json_corrections;
+            Ok(output)
+        }
+        Err(error) => Err(error.with_error_context(json!({ "corrections": json_corrections }))),
+    }
+}
+
 fn check_detail(
     check: &PlannedCheck,
     code: &'static str,
@@ -1056,6 +1140,21 @@ fn finish(
     ));
     if !warnings.is_empty() {
         output["warnings"] = json!(warnings);
+    }
+    let failures: Vec<Value> = tally
+        .details
+        .iter()
+        .filter(|detail| {
+            detail.code == "failed"
+                && detail
+                    .context
+                    .as_ref()
+                    .is_some_and(|context| context["blocking"] == false)
+        })
+        .map(check_detail_json)
+        .collect();
+    if !failures.is_empty() {
+        output["failures"] = json!(failures);
     }
 
     Ok(output)

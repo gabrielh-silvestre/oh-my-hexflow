@@ -242,6 +242,67 @@ impl GitProbe {
         self.line(&["rev-parse", "--show-prefix"])
     }
 
+    pub fn normal_index(&self) -> Result<PathBuf, ProbeError> {
+        self.line(&["rev-parse", "--path-format=absolute", "--git-path", "index"])
+            .map(PathBuf::from)
+    }
+
+    pub fn allows_index_correction(&self) -> Result<bool, ProbeError> {
+        let normal = self.normal_index()?;
+        let Some(effective) = &self.index_file else {
+            return Ok(true);
+        };
+        let Some(normal) = normalized_index_path(&normal) else {
+            return Ok(false);
+        };
+        let Some(effective) = normalized_index_path(effective) else {
+            return Ok(false);
+        };
+        Ok(effective == normal || effective == normal.with_file_name("index.lock"))
+    }
+
+    pub fn stage_tracked(&self) -> Result<(), ProbeError> {
+        self.run_ok(self.tree_git(&["-c", "add.ignoreErrors=false", "add", "-u"]))?;
+        Ok(())
+    }
+
+    pub fn index_tree_snapshot(&self) -> Result<Snapshot, ProbeError> {
+        if let Some(index_file) = &self.index_file
+            && !index_file.exists()
+        {
+            return Err(error("the git index file does not exist"));
+        }
+        match self.tree_snapshot(self.tree_git(&["write-tree"]))? {
+            ProbeOutcome::Reproducible(snapshot) => Ok(snapshot),
+            ProbeOutcome::Dirty => Err(error("unexpected git output")),
+        }
+    }
+
+    pub fn restore_index_tree(&self, tree: &Snapshot) -> Result<(), ProbeError> {
+        self.run_ok(self.tree_git(&["read-tree", tree.id()]))?;
+        Ok(())
+    }
+
+    pub fn changed_tracked_files(&self) -> Result<Vec<String>, ProbeError> {
+        let stdout = self.run_ok(self.tree_git(&[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-ext-diff",
+            "--ignore-submodules=none",
+        ]))?;
+        let mut files = Vec::new();
+        for record in stdout.split(|byte| *byte == 0) {
+            if record.is_empty() {
+                continue;
+            }
+            let path =
+                std::str::from_utf8(record).map_err(|_| error("git output is not valid UTF-8"))?;
+            files.push(path.to_owned());
+        }
+        Ok(files)
+    }
+
     fn line(&self, args: &[&str]) -> Result<String, ProbeError> {
         text_line(self.run_ok(self.git(args))?)
     }
@@ -504,6 +565,26 @@ impl SnapshotProbe for GitProbe {
             head,
         })
     }
+
+    fn allows_index_correction(&self) -> Result<bool, ProbeError> {
+        GitProbe::allows_index_correction(self)
+    }
+
+    fn changed_tracked_files(&self) -> Result<Vec<String>, ProbeError> {
+        GitProbe::changed_tracked_files(self)
+    }
+
+    fn stage_tracked(&self) -> Result<(), ProbeError> {
+        GitProbe::stage_tracked(self)
+    }
+
+    fn index_tree_snapshot(&self) -> Result<Option<Snapshot>, ProbeError> {
+        GitProbe::index_tree_snapshot(self).map(Some)
+    }
+
+    fn restore_index_tree(&self, tree: &Snapshot) -> Result<(), ProbeError> {
+        GitProbe::restore_index_tree(self, tree)
+    }
 }
 
 impl TidyGit for GitProbe {
@@ -716,6 +797,13 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Result<ExitStatus, ProbeE
             Err(io_error) => return Err(error(io_error.to_string())),
         }
     }
+}
+
+fn normalized_index_path(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    let name = path.file_name()?;
+    let canonical_parent = fs::canonicalize(parent).ok()?;
+    Some(canonical_parent.join(name))
 }
 
 fn parse_status(stdout: &[u8]) -> Result<ProbeOutcome, ProbeError> {

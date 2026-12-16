@@ -3,7 +3,8 @@ use crate::support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use support::appfx::AppFixture;
 use support::child::omhl_json;
 use support::git::{expect_git_success, git_in};
 use support::project::Project;
@@ -580,6 +581,82 @@ fn it_should_tell_the_reader_that_each_example_is_to_copy_and_adjust() {
     assert!(readme.to_lowercase().contains("copy and adjust"));
 }
 
+const OPT_IN_GUIDELINES: [&str; 3] = [
+    "guidelines/measure-before-performance-ceiling.toml",
+    "guidelines/one-decision-per-turn.toml",
+    "guidelines/commit-policy.toml",
+];
+
+#[test]
+fn it_should_ship_the_opt_in_guideline_examples() {
+    for relative in OPT_IN_GUIDELINES {
+        let path = repo_root().join(EXAMPLES_DIR).join(relative);
+        let text = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()));
+        let table: toml::Table = toml::from_str(&text).expect("valid TOML");
+
+        assert!(
+            table.get("kind").and_then(toml::Value::as_str).is_some(),
+            "{relative}: missing kind"
+        );
+        assert!(
+            table
+                .get("text")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty()),
+            "{relative}: missing non-empty text"
+        );
+    }
+}
+
+fn copy_opt_in_guideline(fx: &AppFixture, file: &str) {
+    let dir = fx.ext().root().join(".omhl/guidelines");
+    fs::create_dir_all(&dir).expect("guidelines directory is created");
+    let src = repo_root().join(EXAMPLES_DIR).join("guidelines").join(file);
+    fs::copy(&src, dir.join(file))
+        .unwrap_or_else(|error| panic!("copy {} failed: {error}", src.display()));
+}
+
+fn guideline_ids(fx: &AppFixture) -> Vec<String> {
+    fx.list("guideline")
+        .as_array()
+        .expect("guideline list is an array")
+        .iter()
+        .map(|node| node["id"].as_str().expect("node has id").to_owned())
+        .collect()
+}
+
+#[test]
+fn it_should_leave_the_opt_in_guidelines_off_until_copied() {
+    let empty = AppFixture::new();
+    fs::create_dir_all(empty.ext().root().join(".omhl/guidelines"))
+        .expect("guidelines directory is created");
+
+    empty.load(false).expect("empty guidelines load succeeds");
+
+    assert_eq!(guideline_ids(&empty), Vec::<String>::new());
+
+    for (file, copied_id) in [
+        (
+            "one-decision-per-turn.toml",
+            "guidelines.one-decision-per-turn",
+        ),
+        ("commit-policy.toml", "guidelines.commit-policy"),
+    ] {
+        let fx = AppFixture::new();
+        copy_opt_in_guideline(&fx, file);
+
+        fx.load(false).expect("copied guideline load succeeds");
+
+        assert_eq!(guideline_ids(&fx), vec![copied_id.to_owned()], "{file}");
+        assert_eq!(
+            fx.get(copied_id)["data"]["force"],
+            json!("in-force"),
+            "{file}"
+        );
+    }
+}
+
 #[test]
 fn it_should_list_every_new_example_in_the_readme() {
     let readme = fs::read_to_string(repo_root().join(EXAMPLES_DIR).join(EXAMPLES_README))
@@ -590,6 +667,7 @@ fn it_should_list_every_new_example_in_the_readme() {
         .chain(&NODE_CHECKS)
         .chain(&PYTHON_CHECKS)
         .chain(&[NATIVE_WORKFLOW_EXAMPLE])
+        .chain(&OPT_IN_GUIDELINES)
         .copied()
         .filter(|path| !readme.contains(path))
         .collect();

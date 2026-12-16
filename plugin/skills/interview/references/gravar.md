@@ -18,7 +18,7 @@ EOF
 ✔ append · 1 record
 - <record-id> · seq 3
 $ omhl append <<'EOF'
-{"items":[{"body":{"kind":"node","id":"premises.i1","type":"premise","data":{"text":"The export must include every column the user sees.","status":"confirmed","kind":"business","work_item":"work-items.i1","confirmed_by":{"by":"person:ana","question":"The export includes every column the user sees on the screen.","answer":"I confirm."}}}}]}
+{"items":[{"body":{"kind":"node","id":"premises.i1","type":"premise","data":{"text":"For the CSV export: every visible column is included (columns the user sees on the grid). For the PDF export: only the columns selected in the print dialog are included.","status":"confirmed","kind":"business","work_item":"work-items.i1","confirmed_by":{"by":"person:ana","question":"CSV export: all columns on the grid. PDF export: only the columns picked in the print dialog.","answer":"Yes, that is what I want."}}}}]}
 EOF
 ✔ append · 1 record
 - <record-id> · seq 4

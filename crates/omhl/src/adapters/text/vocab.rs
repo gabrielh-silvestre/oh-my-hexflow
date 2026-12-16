@@ -13,8 +13,20 @@ pub enum State {
     Error,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(clippy::non_ascii_literal, reason = "Status glyph for terminal output")
+)]
 pub const SYMBOL_OK: &str = "✔";
+#[cfg_attr(
+    not(test),
+    expect(clippy::non_ascii_literal, reason = "Status glyph for terminal output")
+)]
 pub const SYMBOL_WARNING: &str = "⚠";
+#[cfg_attr(
+    not(test),
+    expect(clippy::non_ascii_literal, reason = "Status glyph for terminal output")
+)]
 pub const SYMBOL_ERROR: &str = "✘";
 pub const NEXT_LABEL: &str = "Next:";
 pub const NOTHING_BLOCKED: &str = "Nothing blocked.";
@@ -66,6 +78,13 @@ pub trait Vocabulary {
         "- "
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::non_ascii_literal,
+            reason = "Middle-dot separator for terminal output"
+        )
+    )]
     fn separator(&self, join: Join) -> &'static str {
         match join {
             Join::Dot => " · ",

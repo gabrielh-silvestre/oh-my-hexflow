@@ -1,0 +1,25 @@
+@let view = vm();
+<div class="panes" [class.has-item]="view.hasItem">
+  <section #listPane class="list" aria-label="Lista">
+    <app-item-list
+      [group]="view.group"
+      [guidelines]="view.guidelines"
+      [checks]="view.checks"
+      [currentName]="view.currentName"
+      [loading]="view.loading"
+      [hasSnapshot]="view.hasSnapshot"
+      [error]="view.error"
+      (retry)="retry()"
+    />
+  </section>
+  <section #detailPane class="detail" aria-label="Detalhe" [class.is-empty]="view.isDetailEmpty">
+    <app-item-detail
+      [group]="view.group"
+      [guideline]="view.selectedGuideline"
+      [check]="view.selectedCheck"
+      [inactiveFullName]="view.inactiveFullName"
+      [showNothingOpen]="view.showNothingOpen"
+      (closeDetail)="closeDetail()"
+    />
+  </section>
+</div>

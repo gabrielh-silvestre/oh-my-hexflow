@@ -1,0 +1,3 @@
+@let view = vm();
+<!-- prettier-ignore -->
+@for (seg of view; track $index) {@if (seg.kind === 'code') {<code>{{ seg.value }}</code>}@else{{{ seg.value }}}}

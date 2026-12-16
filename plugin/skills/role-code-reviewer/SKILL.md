@@ -24,3 +24,5 @@ unused: [render, verify, byproduct, "report answers", "report recurrences", "rep
 ```
 
 For the test levels that are on (the `# Test rule: <level>` sections injected at start): judge only the tests the work item diff adds or touches inside their body, classify each by what it exercises, flag a missing test, a unit test outside a critical spot and a breach of the writing rules, and record each finding as an open `divergence` whose `source_ref` is the spec item or the native test rule.
+
+At delivery, check variant and critical-pair coverage against the rule in [role-planner](../role-planner/SKILL.md); a missing variant becomes a `divergence`. Resolve it by [directives-flow](../directives-flow/SKILL.md) under "Correcting the spec after approval": fix the code when the spec already asks for the behavior; an amendment only when the owner says the spec was wrong.

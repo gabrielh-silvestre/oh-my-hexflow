@@ -1,5 +1,9 @@
 # oh-my-hexflow
 
+oh-my-hexflow é um fluxo opinativo de desenvolvimento agentic multiagente construído sobre grafos.
+
+O que diferencia o oh-my-hexflow é registrar decisões, planos e execuções num grafo, para manter as entregas alinhadas — tecnicamente e com o negócio — no longuíssimo prazo.
+
 O vocabulário (record, tenant, node, gate, extension, projection) está em
 [GLOSSARY.md](GLOSSARY.md). Quem desenvolve o plugin encontra o que precisa em
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -14,7 +18,7 @@ O vocabulário (record, tenant, node, gate, extension, projection) está em
 - Claude Code 2.1.295 ou mais novo, para o plugin, porque o guarda do merge pelo MCP usa `onFailure: "block"`. Numa versão anterior o campo é ignorado, e uma falha ou um timeout desse hook deixa o merge passar.
   - O `command-guard` e o `branch-birth`, de matcher `Bash`, só veem os comandos da tool `Monitor` a partir do Claude Code 2.1.314. Numa versão anterior esses comandos passam por eles sem guarda; o `agent-role` cobre o `Monitor` em qualquer versão.
   - O `CLAUDE_CODE_SESSION_ID` só chega ao `Bash` a partir do Claude Code 2.1.132. Numa versão anterior, o `omhl` grava o marcador `outside-claude-code` no lugar do id da sessão.
-- Só Linux até a v0.4.0; o WSL conta como Linux, e o macOS e o Windows não são suportados. O binário pronto é só para Linux x86_64.
+- Só Linux; o WSL conta como Linux, e o macOS e o Windows não são suportados. O binário pronto é só para Linux x86_64.
 
 ### Só para compilar do fonte
 
@@ -38,7 +42,7 @@ O plugin foi testado só no Linux e no WSL.
 
    O `.sha256` prova que o arquivo chegou inteiro, não quem o gerou: ele vem do mesmo release.
 
-   Em outra plataforma, compile do fonte e copie o binário, fora de qualquer worktree:
+   Em outro ambiente Linux, compile do fonte e copie o binário, fora de qualquer worktree:
 
    ```bash
    cargo build --release
@@ -56,6 +60,20 @@ O plugin foi testado só no Linux e no WSL.
    ```
 
    O marketplace instala só o plugin, não o `omhl`: o plugin lê o `omhl` do `PATH` (passo 1).
+
+3. Opcional: instale o `omhl-panel`, que mostra no navegador as diretivas e os checks gravados de um projeto, só para leitura (Linux x86_64 com glibc 2.28 ou mais nova e kernel 4.18 ou mais novo):
+
+   ```bash
+   [ "$(uname -sm)" = "Linux x86_64" ] && mkdir -p ~/.local/bin && (cd "$(mktemp -d)" && curl -fsSLO https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/latest/download/omhl-panel-x86_64-unknown-linux-gnu.tar.gz && curl -fsSLO https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/latest/download/omhl-panel-x86_64-unknown-linux-gnu.tar.gz.sha256 && sha256sum -c omhl-panel-x86_64-unknown-linux-gnu.tar.gz.sha256 && tar -xzf omhl-panel-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/bin omhl-panel)
+   ```
+
+   Com o `~/.local/bin` no `PATH` do terminal, rode dentro de um projeto com `.omhl.toml`, depois que o `omhl` já gravou algo nesta máquina:
+
+   ```bash
+   omhl-panel
+   ```
+
+   Ele imprime o endereço e tenta abrir o navegador; se não abrir, use o endereço do terminal. `Ctrl+C` encerra. Para atualizar, rode o comando de instalação de novo.
 
 ### Avisos de início de sessão
 
@@ -200,6 +218,15 @@ rode `omhl load`. Detalhes em
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
 
+### v0.5.0: correção automática no commit e checks fora do contexto
+
+Checks mecânicos de `before-commit` passam a aceitar o campo opcional `fix`, e o hook `pre-commit` passa `--pre-commit`. Os checks mecânicos saem do contexto da sessão e do `omhl render`. O que muda para quem atualiza:
+
+1. Instale o binário v0.5.0 antes de reinstalar os hooks ou de declarar `fix` nos checks.
+2. Rode `omhl hooks install` para regenerar os scripts `pre-commit` e `pre-merge-commit` (veja [Instalar os hooks](#instalar-os-hooks)).
+3. Se você declarar `fix` num check, rode `omhl load` no checkout que tem o arquivo alterado, antes do próximo `check run`.
+4. Para ver os checks do projeto, use `omhl list --type check`; os nativos ligados estão em `[native]` do `.omhl/workflow.toml`.
+
 ### Integrações opcionais: hooks do git declarados e GitHub pelo `gh`
 
 O plugin ganha hooks novos e o `.omhl/workflow.toml` aceita as tabelas `[git]`, `[creation_gate]`, `[provider]` e `[worktree]`, todas opcionais. O que muda para quem atualiza:
@@ -245,7 +272,7 @@ O evento, o comando e o gate agora se chamam `before-push`, `gate-delivery` e `d
 5. O limiar e os pesos da entrevista vivem em `[interview]`.
 6. O comando do nativo `checks.run-tests` vive em `[native.run]`. Depois do merge de uma mudança desse comando, ou de uma ativação com comando, as outras worktrees abertas falham no `spec-digest-match` do nativo até o próximo commit ali rodar `check run`.
 7. O binário anterior recusa `[interview]`, `[native.run]` e `before-push`.
-8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.4.0`, igual à versão do workspace.
+8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.5.0`, igual à versão do workspace.
 
 ### O `close` recusa mais e o `require` acrescenta
 

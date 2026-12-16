@@ -58,7 +58,7 @@ version_check() {
   printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$warning" "$warning"
 }
 
-# Always exits 0: an omhl older than lang1 lacks the subcommand and exits 2, and Claude Code would show a hook error on every subagent.
+# Always exits 0: an older omhl lacks the subcommand and exits 2, which would make Claude Code show a hook error on every subagent.
 subagent_start() {
   output=$(omhl hook subagent-start 2>/dev/null) || return 0
   [ -z "$output" ] || printf '%s\n' "$output"

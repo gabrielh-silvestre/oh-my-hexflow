@@ -1,0 +1,49 @@
+@let view = vm();
+<article [class]="view.eventClass">
+  <p class="kind">{{ view.eventLabel }}</p>
+  <h2 class="title" tabindex="-1">{{ view.shortName }}</h2>
+  <ol class="stops">
+    <li class="stop">
+      <h3 class="stop-title">Instrução</h3>
+      <app-formatted-text class="prose" [text]="view.how" />
+    </li>
+    <li class="stop">
+      <h3 class="stop-title">Comando</h3>
+      @if (view.command !== null) {
+        <code class="command">{{ view.command }}</code>
+      } @else {
+        <div class="prose"><p>Este check não tem comando. O omhl não o executa.</p></div>
+      }
+    </li>
+    <li class="stop">
+      <h3 class="stop-title">Execução</h3>
+      <dl class="facts">
+        <dt>Bloqueia</dt>
+        <dd>{{ view.blockingLabel }}</dd>
+        @if (view.timeoutLabel !== null) {
+          <dt>Tempo máximo</dt>
+          <dd>{{ view.timeoutLabel }}</dd>
+        }
+        <dt>Depende de</dt>
+        <dd>
+          @if (view.deps.length === 0) {
+            Nenhum check
+          } @else {
+            <ul>
+              @for (dep of view.deps; track dep.name) {
+                <li>
+                  @if (dep.inPanel) {
+                    <!-- prettier-ignore -->
+                    <a [routerLink]="['/checks', dep.shortName]">{{ dep.shortName }}</a>
+                  } @else {
+                    {{ dep.shortName }} <span>(fora do painel)</span>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </dd>
+      </dl>
+    </li>
+  </ol>
+</article>

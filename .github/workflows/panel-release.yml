@@ -1,0 +1,94 @@
+name: panel-release
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: panel-release-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  panel-release:
+    name: panel-release
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Decide release tag
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash .github/scripts/panel-release-tag.sh
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ steps.decide.outputs.tag != '' }}
+        with:
+          node-version-file: panel/.node-version
+
+      - name: Install dependencies
+        if: ${{ steps.decide.outputs.tag != '' }}
+        working-directory: panel
+        run: npm ci
+
+      - name: Check
+        if: ${{ steps.decide.outputs.tag != '' }}
+        working-directory: panel
+        run: npm run check
+
+      - name: Typecheck
+        if: ${{ steps.decide.outputs.tag != '' }}
+        working-directory: panel
+        run: npm run typecheck
+
+      - name: Test
+        if: ${{ steps.decide.outputs.tag != '' }}
+        working-directory: panel
+        run: npm test
+
+      - name: Package
+        if: ${{ steps.decide.outputs.tag != '' }}
+        working-directory: panel
+        run: npm run package
+
+      - name: Smoke test
+        if: ${{ steps.decide.outputs.tag != '' }}
+        run: bash panel/scripts/smoke.sh panel/dist/omhl-panel
+
+      - name: Pack
+        if: ${{ steps.decide.outputs.tag != '' }}
+        run: |
+          set -euo pipefail
+          tar -czf omhl-panel-x86_64-unknown-linux-gnu.tar.gz -C panel/dist omhl-panel
+          sha256sum omhl-panel-x86_64-unknown-linux-gnu.tar.gz > omhl-panel-x86_64-unknown-linux-gnu.tar.gz.sha256
+
+      # Tenta até 3 vezes para absorver erro transitório da API do GitHub sem refazer o build.
+      - name: Upload release assets
+        if: ${{ steps.decide.outputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gh release upload "$RELEASE_TAG" --clobber \
+              omhl-panel-x86_64-unknown-linux-gnu.tar.gz \
+              omhl-panel-x86_64-unknown-linux-gnu.tar.gz.sha256; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 5
+            fi
+          done
+          echo "::error::gh release upload failed for ${RELEASE_TAG} after 3 attempts"
+          exit 1

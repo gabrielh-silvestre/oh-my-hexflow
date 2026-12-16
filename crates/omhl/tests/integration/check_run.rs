@@ -346,6 +346,7 @@ fn received(specs: &Receiver<RunSpec>) -> Vec<Vec<String>> {
 fn on_event(event: &str) -> Action {
     Action::CheckRun {
         target: CheckTarget::Event(event.to_owned()),
+        pre_commit: false,
         pre_push: None,
     }
 }
@@ -353,6 +354,7 @@ fn on_event(event: &str) -> Action {
 fn on_check(id: &str) -> Action {
     Action::CheckRun {
         target: CheckTarget::Check(id.to_owned()),
+        pre_commit: false,
         pre_push: None,
     }
 }
@@ -360,6 +362,7 @@ fn on_check(id: &str) -> Action {
 fn on_push(stdin: &str) -> Action {
     Action::CheckRun {
         target: CheckTarget::Event("before-push".to_owned()),
+        pre_commit: false,
         pre_push: Some(stdin.to_owned()),
     }
 }
@@ -2181,6 +2184,59 @@ fn it_should_refuse_a_check_id_without_the_checks_prefix_as_spec_stale() {
     );
 }
 
+/// Soma `fix` ao arquivo do check já carregado, como a edição de um TOML que ainda não passou pelo `load`.
+fn add_fix_to_the_check_file(fx: &Fixture, slug: &str) {
+    let path = fx.root.path().join(format!(".omhl/checks/{slug}.toml"));
+    let loaded = fs::read_to_string(&path).expect("the loaded check has a file");
+
+    assert!(
+        loaded.contains("run = ") && !loaded.contains("fix = "),
+        "the loaded file declares run and no fix: {loaded}"
+    );
+    fs::write(&path, format!("{loaded}fix = [\"cargo\", \"fmt\"]\n"))
+        .expect("fix is added to the file");
+}
+
+fn run_commit(app: &mut App<'_>) -> Result<Value, AppError> {
+    app.dispatch(&Caller::cli(), &on_event("before-commit"))
+}
+
+#[test]
+fn it_should_refuse_a_check_run_as_spec_stale_when_fix_is_added_until_the_load_runs() {
+    let fx = Fixture::new();
+    let data = run_data("before-commit", true, LINT);
+    fx.seed_check("checks.lint", data.clone());
+    let (runner, specs) = FakeRunner::new(vec![ok(LINT)]);
+    let probe = wi_probe()
+        .with_tree(TreeSource::Index, Ok(ProbeOutcome::Reproducible(tree('c'))))
+        .with_tree_dirty(false);
+    let mut app = fx.app(&probe, &runner);
+    assert_eq!(get(&mut app, "checks.lint")["data"], data);
+
+    add_fix_to_the_check_file(&fx, "lint");
+    let stale = run_commit(&mut app).expect_err("the edited definition is not loaded yet");
+    app.dispatch(&Caller::cli(), &Action::Load { dry_run: false })
+        .expect("the load accepts fix on a before-commit check");
+    let reloaded = run_commit(&mut app).expect("the loaded definition runs");
+
+    assert_eq!(
+        (
+            json!(stale.code()),
+            details(&stale)[0]["code"].clone(),
+            details(&stale)[0]["context"]["check"].clone(),
+            reloaded["blocked"].clone(),
+            received(&specs),
+        ),
+        (
+            json!("check-not-run"),
+            json!("spec-stale"),
+            json!("checks.lint"),
+            json!([]),
+            vec![argv(LINT)],
+        )
+    );
+}
+
 #[test]
 fn it_should_not_warn_check_orphaned_for_a_check_id_without_the_checks_prefix() {
     let fx = Fixture::new();
@@ -2229,5 +2285,239 @@ fn it_should_keep_a_timed_out_check_run_attestation_when_a_revision_without_spec
     assert_eq!(
         (refused.is_err(), stored_lint(&fx)["record_id"].clone()),
         (true, stored["record_id"].clone())
+    );
+}
+
+#[test]
+fn it_should_include_the_failure_detail_in_success_failures_for_a_non_blocking_failure_with_work_item()
+ {
+    let fx = Fixture::new();
+    fx.seed_check("checks.docs", run_data("before-push", false, DOCS));
+    let (runner, _specs) = FakeRunner::new(vec![exit(DOCS, 1)]);
+    let probe = wi_probe();
+    let mut app = fx.app(&probe, &runner);
+
+    let output = run_pr(&mut app).expect("the run succeeds");
+
+    assert_eq!(output["blocked"], json!([]));
+    assert_eq!(output["recorded"], json!(true));
+    assert_eq!(
+        output["failures"],
+        json!([{
+            "path": "checks.docs",
+            "code": "failed",
+            "message": "non-blocking: omhl byproduct checks.docs work-items.w1 --tail 40",
+            "context": {
+                "blocking": false,
+                "run": ["cargo", "doc"],
+                "timeout_secs": 60,
+                "exit_code": 1,
+                "duration_ms": 1500,
+                "timed_out": false,
+                "truncated": false,
+            }
+        }])
+    );
+}
+
+#[test]
+fn it_should_include_output_tail_in_success_failures_for_a_non_blocking_failure_without_work_item()
+{
+    let fx = Fixture::new();
+    fx.seed_check("checks.docs", run_data("before-push", false, DOCS));
+    let noisy = RunReport {
+        stdout: b"doc out\n".to_vec(),
+        stderr: b"doc err\n".to_vec(),
+        ..report(Some(1))
+    };
+    let (runner, _specs) = FakeRunner::new(vec![answer(DOCS, Ok(noisy))]);
+    let (probe, _consumed) = probe_on(develop(), false);
+    let native = develop_native();
+    let mut app = fx.app(&probe, &runner).with_native_resolver(&native);
+
+    let output = run_pr(&mut app).expect("the dry run succeeds");
+
+    assert_eq!(output["recorded"], json!(false));
+    assert_eq!(output["work_item"], Value::Null);
+    assert_eq!(output["blocked"], json!([]));
+    assert_eq!(
+        output["failures"],
+        json!([{
+            "path": "checks.docs",
+            "code": "failed",
+            "message": "non-blocking: output in context.output_tail",
+            "context": {
+                "kind": "failed",
+                "event": "before-push",
+                "check": "checks.docs",
+                "branch": "develop",
+                "cwd": fx.root(),
+                "argv": ["cargo", "doc"],
+                "snapshot": { "kind": "git-commit", "id": SHA },
+                "output_tail": { "stdout": ["doc out"], "stderr": ["doc err"] },
+                "blocking": false,
+                "run": ["cargo", "doc"],
+                "timeout_secs": 60,
+                "exit_code": 1,
+                "duration_ms": 1500,
+                "timed_out": false,
+                "truncated": false,
+            }
+        }])
+    );
+}
+
+#[test]
+fn it_should_report_two_non_blocking_failures_in_run_order_in_success_failures() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.docs", run_data("before-push", false, DOCS));
+    fx.seed_check("checks.lint", run_data("before-push", false, LINT));
+    fx.seed_after("checks.docs", "checks.lint");
+    let (runner, specs) = FakeRunner::new(vec![exit(LINT, 1), exit(DOCS, 1)]);
+    let probe = wi_probe();
+    let mut app = fx.app(&probe, &runner);
+
+    let output = run_pr(&mut app).expect("the run succeeds");
+
+    assert_eq!(received(&specs), vec![argv(LINT), argv(DOCS)]);
+    assert_eq!(
+        output["failures"],
+        json!([
+            {
+                "path": "checks.lint",
+                "code": "failed",
+                "message": "non-blocking: omhl byproduct checks.lint work-items.w1 --tail 40",
+                "context": {
+                    "blocking": false,
+                    "run": ["cargo", "clippy"],
+                    "timeout_secs": 60,
+                    "exit_code": 1,
+                    "duration_ms": 1500,
+                    "timed_out": false,
+                    "truncated": false,
+                }
+            },
+            {
+                "path": "checks.docs",
+                "code": "failed",
+                "message": "non-blocking: omhl byproduct checks.docs work-items.w1 --tail 40",
+                "context": {
+                    "blocking": false,
+                    "run": ["cargo", "doc"],
+                    "timeout_secs": 60,
+                    "exit_code": 1,
+                    "duration_ms": 1500,
+                    "timed_out": false,
+                    "truncated": false,
+                }
+            }
+        ])
+    );
+}
+
+#[test]
+fn it_should_omit_failures_key_from_success_output_when_a_non_blocking_check_passes() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.docs", run_data("before-push", false, DOCS));
+    let (runner, _specs) = FakeRunner::new(vec![ok(DOCS)]);
+    let probe = wi_probe();
+    let mut app = fx.app(&probe, &runner);
+
+    let output = run_pr(&mut app).expect("the run succeeds");
+
+    assert_eq!(output.get("failures"), None);
+}
+
+#[test]
+fn it_should_omit_failures_key_from_checks_failed_error_when_a_blocking_check_fails() {
+    let fx = Fixture::new();
+    fx.seed_check("checks.lint", run_data("before-push", true, LINT));
+    let (runner, _specs) = FakeRunner::new(vec![exit(LINT, 1)]);
+    let probe = wi_probe();
+    let mut app = fx.app(&probe, &runner);
+
+    let error = run_pr(&mut app).expect_err("the blocking check fails");
+
+    assert_eq!(error.code(), "checks-failed");
+    let json = error.to_json();
+    assert_eq!(json.get("failures"), None);
+    assert_eq!(json["error"].get("failures"), None);
+}
+
+#[test]
+fn it_should_prefix_cut_output_note_in_non_blocking_failure_message() {
+    let fx = Fixture::new();
+    let mut data = run_data("before-push", false, DOCS);
+    data["expect"] = json!([{ "exit": 0, "stdout": "ok", "outcome": "passed" }]);
+    fx.seed_check("checks.docs", data);
+    let cut = RunReport {
+        truncated: true,
+        ..report(Some(0))
+    };
+    let (runner, _specs) = FakeRunner::new(vec![answer(DOCS, Ok(cut))]);
+    let probe = wi_probe();
+    let mut app = fx.app(&probe, &runner);
+
+    let output = run_pr(&mut app).expect("the run succeeds");
+
+    assert_eq!(
+        output["failures"],
+        json!([{
+            "path": "checks.docs",
+            "code": "failed",
+            "message": "non-blocking: output was cut at 4 MiB; the rule could not be checked; omhl byproduct checks.docs work-items.w1 --tail 40",
+            "context": {
+                "blocking": false,
+                "run": ["cargo", "doc"],
+                "timeout_secs": 60,
+                "exit_code": 0,
+                "duration_ms": 1500,
+                "timed_out": false,
+                "truncated": true,
+            }
+        }])
+    );
+}
+
+#[test]
+fn it_should_render_non_blocking_failure_guidance_in_cli_text_output() {
+    let project = support::project::Project::with_git("acme");
+    git_ok(project.dir(), &["checkout", "-q", "-b", "feat/wi-w1__x"]);
+    let sha = git_ok(project.dir(), &["rev-parse", "--short=7", "HEAD"]);
+    let sha = sha.trim();
+    let data = run_data("before-push", false, &["false"]);
+    write_check_file(project.dir(), "checks.docs", &data);
+    support::forge::forge(
+        &project,
+        loader_author(),
+        vec![
+            node_item(W1, "work-item", work_item_data("Payroll")),
+            node_item("checks.docs", "check", data),
+        ],
+    );
+
+    let (code, stdout, stderr) = support::checks::run_check_with_parent(
+        project.dir(),
+        project.xdg(),
+        None,
+        None,
+        &["check", "run", "--event", "before-push"],
+    );
+
+    let normalized = regex::Regex::new(r"\b\d+(?:ms|\.\ds)\b")
+        .expect("valid duration regex")
+        .replace_all(&stdout, "<dur>");
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(
+        normalized,
+        format!(
+            "{} before-push · work-items.w1 · recorded (git-commit {sha}) · 1 planned\n  {} checks.docs failed <dur> (non-blocking, exit 1)\n  {} checks.docs · non-blocking · timeout 60s · exit 1 · <dur>\n    command: false\n    how to read the output: omhl byproduct checks.docs work-items.w1 --tail 40\n{} {} go on with the push.\n",
+            omhl::adapters::text::SYMBOL_OK,
+            omhl::adapters::text::SYMBOL_ERROR,
+            omhl::adapters::text::SYMBOL_ERROR,
+            omhl::adapters::text::NOTHING_BLOCKED,
+            omhl::adapters::text::NEXT_LABEL,
+        )
     );
 }

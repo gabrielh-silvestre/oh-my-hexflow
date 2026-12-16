@@ -744,7 +744,10 @@ fn it_should_enumerate_the_options_of_the_cli() {
         ("attest", vec!["--note", "--outcome"]),
         ("byproduct", vec!["--tail"]),
         ("check retire", vec!["--owner-override"]),
-        ("check run", vec!["--check", "--event", "--pre-push"]),
+        (
+            "check run",
+            vec!["--check", "--event", "--pre-commit", "--pre-push"],
+        ),
         (
             "close",
             vec![

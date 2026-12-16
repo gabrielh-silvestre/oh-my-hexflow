@@ -1,0 +1,16 @@
+@let view = vm();
+@if (view.collapsedText !== null) {
+  {{ view.collapsedText }}
+} @else {
+  @for (block of view.blocks; track $index) {
+    @if (block.kind === 'list') {
+      <ul>
+        @for (item of block.items; track $index) {
+          <li><app-formatted-inline [segments]="item" /></li>
+        }
+      </ul>
+    } @else {
+      <p><app-formatted-inline [segments]="block.segments" /></p>
+    }
+  }
+}

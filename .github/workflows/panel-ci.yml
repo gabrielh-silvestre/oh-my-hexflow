@@ -1,0 +1,65 @@
+name: panel-ci
+
+on:
+  pull_request:
+    paths:
+      - 'panel/**'
+      - '.github/workflows/panel-ci.yml'
+      - '.github/workflows/panel-release.yml'
+      - '.github/scripts/panel-release-tag.sh'
+      - 'crates/hexlog/src/store/sqlite/schema.sql'
+  push:
+    branches: [main, develop]
+    paths:
+      - 'panel/**'
+      - '.github/workflows/panel-ci.yml'
+      - '.github/workflows/panel-release.yml'
+      - '.github/scripts/panel-release-tag.sh'
+      - 'crates/hexlog/src/store/sqlite/schema.sql'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: panel-ci-${{ github.ref }}
+  # Em push para main ou develop o run em andamento não é cancelado.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  panel:
+    name: panel
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: panel/.node-version
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+
+      - name: Install dependencies
+        working-directory: panel
+        run: npm ci
+
+      - name: Check
+        working-directory: panel
+        run: npm run check
+
+      - name: Typecheck
+        working-directory: panel
+        run: npm run typecheck
+
+      - name: Test
+        working-directory: panel
+        run: npm test
+
+      - name: Package
+        working-directory: panel
+        run: npm run package
+
+      - name: Smoke test
+        run: bash panel/scripts/smoke.sh panel/dist/omhl-panel

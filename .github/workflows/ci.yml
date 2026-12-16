@@ -84,7 +84,7 @@ jobs:
         shell: bash
         run: cargo test --workspace --lib --bins --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
 
-      # Difere do gate de propósito (perfil dev): .omhl/checks/test-suite.md.
+      # Difere do gate de propósito (perfil dev): .omhl/checks/unit-test.md.
       - name: test-lib-shm
         run: TMPDIR=/dev/shm cargo test --workspace --lib --locked
 

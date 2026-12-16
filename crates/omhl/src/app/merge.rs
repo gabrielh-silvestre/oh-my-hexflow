@@ -350,7 +350,7 @@ impl Engine<'_> {
         if resume {
             progress.finish(json!({ "step": "checks", "result": "skipped" }));
         } else {
-            self.check_run(&CheckTarget::Event(BEFORE_MERGE.to_owned()), None)?;
+            self.check_run(&CheckTarget::Event(BEFORE_MERGE.to_owned()), false, None)?;
             progress.finish(json!({ "step": "checks", "result": "done" }));
         }
 
@@ -418,7 +418,7 @@ impl Engine<'_> {
             review_required,
             pending_ci.is_some(),
         )?;
-        // Só uma pergunta `warn` reprovada leva o `--force` ao fechamento do `dlv1`.
+        // Avalia o gate antes de pedir o merge ao provedor: o PR já integrado não volta se o fechamento for recusado.
         let forcing = close_verdict(&report, force_note)
             .map_err(|refused| AppError::close_refused(refused).with_review_base(&review_base))?;
         let (gate_note, overridden) = match &forcing {

@@ -1,2 +1,2 @@
 kind = "business"
-text = "No premise supports a decision, a spec or a delivery until a human confirms it, with the literal question and answer recorded. The code refuses what depends on an unconfirmed premise; faced with the refusal, the agent asks the human for confirmation and only then proceeds."
+text = "A business premise binds only after a human confirms it, with the literal question and answer recorded; the critic may also confirm a technical premise. When a confirmation is missing, the agent asks for it and never records one that nobody gave."

@@ -3,6 +3,7 @@ mod agent_role;
 mod attest;
 mod byproduct_prune;
 mod byproduct_tail;
+mod check_fix;
 mod check_retire;
 mod check_run;
 mod context;

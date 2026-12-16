@@ -203,6 +203,7 @@ fn run_before_push(
         &Caller::cli(),
         &Action::CheckRun {
             target: CheckTarget::Event("before-push".to_owned()),
+            pre_commit: false,
             pre_push: None,
         },
     )

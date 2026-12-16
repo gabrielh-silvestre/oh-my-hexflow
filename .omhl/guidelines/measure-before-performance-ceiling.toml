@@ -1,0 +1,2 @@
+kind = "architecture"
+text = "A performance ceiling enters a spec only when it is worth having and after a measurement taken during planning, in the same build the test runs in. Not everything can or needs to be measured: without a measurement, the spec sets no ceiling. When the request demanded performance, the spec says that this demand was left without a ceiling and why."

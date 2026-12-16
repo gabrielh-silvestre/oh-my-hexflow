@@ -744,3 +744,123 @@ fn it_should_keep_a_multiline_field_on_its_own_line() {
         assert!(!rendered.contains(forbidden), "{rendered:?}");
     }
 }
+
+fn non_blocking_failure(path: &str, message: &str) -> Value {
+    json!({
+        "code": "failed",
+        "message": message,
+        "path": path,
+        "context": {
+            "blocking": false,
+            "run": ["cargo", "doc"],
+            "timeout_secs": 60,
+            "exit_code": 1,
+            "duration_ms": 12,
+            "timed_out": false,
+            "truncated": false
+        }
+    })
+}
+
+fn non_blocking_failure_without_work_item(
+    path: &str,
+    run: &[&str],
+    stdout: &[&str],
+    stderr: &[&str],
+) -> Value {
+    json!({
+        "code": "failed",
+        "message": "non-blocking: output in context.output_tail",
+        "path": path,
+        "context": {
+            "kind": "failed",
+            "event": "before-push",
+            "check": path,
+            "branch": "develop",
+            "cwd": "/repo",
+            "argv": run,
+            "snapshot": { "id": COMMIT, "kind": "git-commit" },
+            "output_tail": { "stdout": stdout, "stderr": stderr },
+            "blocking": false,
+            "run": run,
+            "timeout_secs": 60,
+            "exit_code": 1,
+            "duration_ms": 12,
+            "timed_out": false,
+            "truncated": false
+        }
+    })
+}
+
+#[test]
+fn it_should_render_a_non_blocking_failure_with_output_tail_and_secret_warning_without_a_work_item()
+{
+    let mut value = success(
+        "before-push",
+        vec![result("checks.docs", "failed", false, 1, 12)],
+    );
+    value["work_item"] = Value::Null;
+    value["recorded"] = json!(false);
+    value["failures"] = json!([non_blocking_failure_without_work_item(
+        "checks.docs",
+        &["cargo", "doc"],
+        &["first"],
+        &["boom"],
+    )]);
+
+    let rendered = render_success(&value);
+
+    assert_eq!(
+        rendered,
+        format!(
+            "{SYMBOL_OK} before-push · no work item · not recorded (git-commit c43356d) · 1 planned\n  {SYMBOL_ERROR} checks.docs failed 12ms (non-blocking, exit 1)\n  {SYMBOL_ERROR} checks.docs · non-blocking · timeout 60s · exit 1 · 12ms\n    command: cargo doc\n    how to read the output: output in context.output_tail\n    check: checks.docs\n    output tail:\n      stdout | first\n      stderr | boom\n{SECRET_WARNING}\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the push."
+        )
+    );
+}
+
+#[test]
+fn it_should_leave_success_text_unchanged_without_secret_warning_when_failures_is_absent() {
+    let value = success(
+        "before-push",
+        vec![result("checks.docs", "passed", false, 0, 12)],
+    );
+
+    let rendered = render_success(&value);
+
+    assert_eq!(
+        rendered,
+        format!(
+            "{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d) · 1 planned\n  {SYMBOL_OK} checks.docs passed 12ms (non-blocking)\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the push."
+        )
+    );
+}
+
+#[test]
+fn it_should_render_non_blocking_failure_details_before_output_stored_warning() {
+    let mut value = success(
+        "before-push",
+        vec![
+            result("checks.docs", "failed", false, 1, 12),
+            result("checks.lint", "passed_with_warning", true, 2, 15),
+        ],
+    );
+    value["failures"] = json!([non_blocking_failure(
+        "checks.docs",
+        "non-blocking: omhl byproduct checks.docs work-items.w1 --tail 40",
+    )]);
+    value["warnings"] = json!([{
+        "code": "output-stored",
+        "check": "checks.lint",
+        "work_item": "work-items.w1",
+        "hint": "a check that passed with a warning keeps its output stored; read it with `omhl byproduct <check> <work-item> --tail 40`"
+    }]);
+
+    let rendered = render_success(&value);
+
+    assert_eq!(
+        rendered,
+        format!(
+            "{SYMBOL_OK} before-push · work-items.w1 · recorded (git-commit c43356d) · 2 planned\n  {SYMBOL_ERROR} checks.docs failed 12ms (non-blocking, exit 1)\n  {SYMBOL_WARNING} checks.lint passed_with_warning 15ms (exit 2)\n  {SYMBOL_ERROR} checks.docs · non-blocking · timeout 60s · exit 1 · 12ms\n    command: cargo doc\n    how to read the output: omhl byproduct checks.docs work-items.w1 --tail 40\n{SYMBOL_WARNING} output-stored: the output of checks.lint is stored. {NEXT_LABEL} omhl byproduct checks.lint work-items.w1 --tail 40\n{NOTHING_BLOCKED} {NEXT_LABEL} go on with the push."
+        )
+    );
+}

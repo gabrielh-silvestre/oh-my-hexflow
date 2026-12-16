@@ -301,7 +301,7 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
     (
         "check",
         &["how", "concern", "variant"],
-        &["when", "blocking", "run", "timeout_secs", "expect"],
+        &["when", "blocking", "run", "fix", "timeout_secs", "expect"],
     ),
     (
         "attestation",

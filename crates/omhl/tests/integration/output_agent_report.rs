@@ -447,7 +447,7 @@ fn it_should_skip_shadowed_nodes_in_render() {
 
     let text = context_text(&project);
 
-    assert!(text.contains("### checks.alpha-probe\n"), "{text}");
+    assert!(text.contains("### guidelines.bind-params\n"), "{text}");
     assert!(!text.contains("### checks.run-tests"), "{text}");
 }
 

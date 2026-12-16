@@ -340,6 +340,59 @@ fn it_should_change_the_spec_digest_when_expect_changes() {
 }
 
 #[test]
+fn it_should_decode_fix_of_a_before_commit_check() {
+    let base = run_data("before-commit", passed_on_zero());
+    let mut with_fix = base.clone();
+    with_fix["fix"] = json!(["cargo", "fmt", "--all"]);
+
+    let decoded = |data: &Value| {
+        CheckSpec::from_data(data)
+            .expect("decodes")
+            .expect("has run")
+            .fix
+    };
+
+    assert_eq!(
+        (decoded(&base), decoded(&with_fix)),
+        (
+            None,
+            Some(vec![
+                "cargo".to_owned(),
+                "fmt".to_owned(),
+                "--all".to_owned()
+            ])
+        )
+    );
+}
+
+// Valor calculado com o `spec_digest` anterior ao campo `fix`.
+const LINT_DIGEST_WITHOUT_FIX: &str =
+    "cea06269b575328d06aabbdeacf62255a19c0d1cd56013dc329641243aaac579";
+
+#[test]
+fn it_should_keep_the_spec_digest_of_a_check_without_fix() {
+    assert_eq!(spec_digest(&lint_data()), LINT_DIGEST_WITHOUT_FIX);
+}
+
+#[test]
+fn it_should_change_the_spec_digest_when_fix_is_added() {
+    let mut other = lint_data();
+    other["fix"] = json!(["cargo", "fmt", "--all"]);
+
+    assert_ne!(spec_digest(&other), LINT_DIGEST_WITHOUT_FIX);
+}
+
+#[test]
+fn it_should_change_the_spec_digest_when_fix_is_edited() {
+    let mut base = lint_data();
+    let mut other = lint_data();
+    base["fix"] = json!(["cargo", "fmt", "--all"]);
+    other["fix"] = json!(["cargo", "fmt", "--all", "--check"]);
+
+    assert_ne!(spec_digest(&other), spec_digest(&base));
+}
+
+#[test]
 fn it_should_treat_a_check_as_mechanical_when_run_is_present_whatever_its_value() {
     let values = [json!(["cargo", "test"]), json!([]), Value::Null];
 

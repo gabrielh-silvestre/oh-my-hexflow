@@ -450,3 +450,68 @@ fn it_should_fall_back_to_defaults_with_warning_when_workflow_toml_is_invalid_du
         })
     );
 }
+
+#[test]
+fn it_should_refuse_invalid_fix_declarations_in_load_dry_run_with_extensions_invalid() {
+    let too_many_items: Vec<String> = (0..65).map(|i| format!("\"arg{i}\"")).collect();
+    let too_many_items_toml = format!(
+        "{EVENT_COMMIT}how = \"Fix\"\nblocking = true\nrun = [\"true\"]\nfix = [{}]\ntimeout_secs = 10\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n",
+        too_many_items.join(", ")
+    );
+    let long_item = "a".repeat(1001);
+    let long_item_toml = format!(
+        "{EVENT_COMMIT}how = \"Fix\"\nblocking = true\nrun = [\"true\"]\nfix = [\"{long_item}\"]\ntimeout_secs = 10\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n"
+    );
+    // 7 items of 500 supplementary-plane chars = 3,500 chars (< 6,000), but > 6,000 UTF-16 units.
+    let utf16_item = "😀".repeat(500);
+    let utf16_items: Vec<String> = (0..7).map(|_| format!("\"{utf16_item}\"")).collect();
+    let utf16_limit_toml = format!(
+        "{EVENT_COMMIT}how = \"Fix\"\nblocking = true\nrun = [\"true\"]\nfix = [{}]\ntimeout_secs = 10\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n",
+        utf16_items.join(", ")
+    );
+    let cases = [
+        (
+            "before-push",
+            "when = { vocabulary = \"closed\", event = \"before-push\" }\nhow = \"Fix\"\nblocking = true\nrun = [\"true\"]\nfix = [\"true\"]\ntimeout_secs = 10\nexpect = [{ exit = 0, outcome = \"passed\" }]\n"
+                .to_owned(),
+        ),
+        (
+            "before-merge",
+            "when = { vocabulary = \"closed\", event = \"before-merge\" }\nhow = \"Fix\"\nblocking = true\nrun = [\"true\"]\nfix = [\"true\"]\ntimeout_secs = 10\nexpect = [{ exit = 0, outcome = \"passed\" }]\n"
+                .to_owned(),
+        ),
+        (
+            "before-publishing-review-comments",
+            "when = { vocabulary = \"closed\", event = \"before-publishing-review-comments\" }\nhow = \"Fix\"\nblocking = true\nrun = [\"true\"]\nfix = [\"true\"]\ntimeout_secs = 10\nexpect = [{ exit = 0, outcome = \"passed\" }]\n"
+                .to_owned(),
+        ),
+        (
+            "empty-fix",
+            format!(
+                "{EVENT_COMMIT}how = \"Fix\"\nblocking = true\nrun = [\"true\"]\nfix = []\ntimeout_secs = 10\nexpect = [{{ exit = 0, outcome = \"passed\" }}]\n"
+            ),
+        ),
+        (
+            "fix-without-run",
+            format!("{EVENT_COMMIT}how = \"Fix\"\nblocking = true\nfix = [\"true\"]\n"),
+        ),
+        ("too-many-items", too_many_items_toml),
+        ("item-too-long", long_item_toml),
+        ("utf16-canonical-limit", utf16_limit_toml),
+    ];
+
+    for (label, body) in cases {
+        let project = Project::new("acme");
+        write_check(&project, "bad-fix", &body);
+
+        let (code, stdout, stderr) = run_load(&project, true);
+
+        assert_eq!(code, ExitCode::from(1), "case {label}");
+        assert_eq!(stdout, "", "case {label}");
+        assert_eq!(
+            json_line(&stderr)["error"]["code"],
+            json!("extensions-invalid"),
+            "case {label}: {stderr}"
+        );
+    }
+}

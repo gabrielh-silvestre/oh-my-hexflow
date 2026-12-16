@@ -752,6 +752,104 @@ fn it_should_refuse_a_git_index_file_that_does_not_exist() {
     assert_eq!(results, (true, true));
 }
 
+// Índice em que a correção do `pre-commit` pode escrever
+
+fn normal_index_of(dir: &Path) -> PathBuf {
+    PathBuf::from(git_out(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ))
+}
+
+#[test]
+fn it_should_allow_index_correction_when_no_git_index_file_is_in_effect() {
+    let repo = base();
+    let probe = GitProbe::new(repo.path());
+
+    let allowed = probe.allows_index_correction();
+
+    assert_eq!(allowed, Ok(true));
+}
+
+#[test]
+fn it_should_allow_index_correction_for_the_normal_index_its_lock_file_and_a_linked_worktree() {
+    let repo = base();
+    let (_worktree_parent, worktree) = add_worktree(&repo);
+    let normal = normal_index_of(repo.path());
+    let worktree_index = normal_index_of(&worktree);
+    assert!(normal.ends_with(".git/index"), "{}", normal.display());
+    assert!(normal.is_file(), "{}", normal.display());
+    assert!(
+        worktree_index.ends_with(".git/worktrees/wt/index"),
+        "{}",
+        worktree_index.display()
+    );
+
+    let allowed = [
+        GitProbe::new(repo.path()).with_index_file(Some(&normal), repo.path()),
+        GitProbe::new(repo.path())
+            .with_index_file(Some(&normal.with_file_name("index.lock")), repo.path()),
+        GitProbe::new(&worktree).with_index_file(Some(&worktree_index), &worktree),
+    ]
+    .map(|probe| probe.allows_index_correction());
+
+    assert_eq!(allowed, [Ok(true), Ok(true), Ok(true)]);
+}
+
+#[test]
+fn it_should_refuse_index_correction_for_an_index_that_is_not_the_normal_one() {
+    let repo = base();
+    let (_worktree_parent, worktree) = add_worktree(&repo);
+    let normal = normal_index_of(repo.path());
+    let worktree_index = normal_index_of(&worktree);
+    let (_other_repo, altdir) = ignored_with_alt_index();
+    let alt_index = altdir.path().join("alt-index");
+
+    let refused = [
+        GitProbe::new(repo.path()).with_index_file(
+            Some(&normal.with_file_name("next-index-123456.lock")),
+            repo.path(),
+        ),
+        GitProbe::new(repo.path()).with_index_file(Some(&alt_index), repo.path()),
+        GitProbe::new(repo.path()).with_index_file(Some(&worktree_index), repo.path()),
+    ]
+    .map(|probe| probe.allows_index_correction());
+
+    assert_eq!(refused, [Ok(false), Ok(false), Ok(false)]);
+}
+
+#[test]
+fn it_should_allow_index_correction_for_a_relative_git_index_file_that_names_the_normal_index() {
+    let repo = base();
+    let probe =
+        GitProbe::new(repo.path()).with_index_file(Some(Path::new(".git/index")), repo.path());
+
+    let allowed = probe.allows_index_correction();
+
+    assert_eq!(allowed, Ok(true));
+}
+
+#[test]
+fn it_should_stage_a_tracked_change_outside_the_current_folder_and_no_untracked_file() {
+    let repo = base();
+    repo.write("sub/c.txt", "c\n");
+    repo.commit_all("sub");
+    let folder = repo.path().join("sub");
+    let probe = GitProbe::new(&folder);
+    assert_eq!(git_out(repo.path(), &["status", "--porcelain=v1"]), "");
+    repo.write("a.txt", "a2\n");
+    repo.write("sub/c.txt", "c2\n");
+    repo.write("new.txt", "new\n");
+
+    let staged = probe.stage_tracked();
+
+    assert_eq!(staged, Ok(()));
+    assert_eq!(
+        git_out(repo.path(), &["status", "--porcelain=v1"]),
+        "M  a.txt\nM  sub/c.txt\n?? new.txt"
+    );
+}
+
 // Árvore do índice e do HEAD
 
 #[test]

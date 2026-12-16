@@ -4,11 +4,12 @@ members = ["crates/hexlog", "crates/omhl"]
 
 [workspace.package]
 edition = "2024"
-version = "0.4.0"
+version = "0.5.0"
 publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+non_ascii_idents = "deny"
 
 # Regra do dono: borrow checker ao máximo e nenhuma exceção de memória sem registro (ver clippy.toml).
 [workspace.lints.clippy]

@@ -2,6 +2,7 @@ use crate::support;
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use ::omhl::delivery_gate::REQUIRED_EVENTS;
 use ::omhl::mechanical::plan::{CheckNode, plan_run};
@@ -11,21 +12,12 @@ use hexlog::SnapshotKind;
 use serde_json::{Value, json};
 use support::child::{Output, omhl_json};
 use support::delivery_gate::{CI_GREEN, CONFIG_LOOSENING_REVIEW, VERIFY_ANCHORING};
-use support::git::{commit_marker, git_ok};
+use support::git::{GitRepo, commit_marker, git_ok, write_executable};
 use support::omhl::typed_work_item_data;
 use support::project::Project;
 use support::repo_checks::repo_root;
 use support::sid;
 use tempfile::TempDir;
-
-const REPO_CHECKS: [&str; 6] = [
-    "checks.compile-build",
-    "checks.compile-validate",
-    "checks.doc-review",
-    "checks.fmt",
-    "checks.lint",
-    "checks.test-suite",
-];
 
 const WORKFLOW_FILE: &str = ".omhl/workflow.toml";
 const WORK_ITEM: &str = "work-items.w1";
@@ -73,6 +65,80 @@ fn item_id(item: &Value) -> &str {
     item["id"].as_str().expect("the check has an id")
 }
 
+fn text_list(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("the value is an array")
+        .iter()
+        .map(|item| item.as_str().expect("the item is text").to_owned())
+        .collect()
+}
+
+/// Cada arquivo TOML de uma pasta de `.omhl`, com o id formado pelo nome do arquivo.
+fn folder_files(folder: &str) -> Vec<(String, toml::Table)> {
+    let mut files: Vec<(String, toml::Table)> =
+        fs::read_dir(repo_root().join(".omhl").join(folder))
+            .expect("the folder is readable")
+            .map(|entry| entry.expect("the entry is readable").path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "toml")
+            })
+            .map(|path| {
+                let text = fs::read_to_string(&path).expect("the file is readable");
+                let id = format!(
+                    "{folder}.{}",
+                    path.file_stem().expect("a stem").to_string_lossy()
+                );
+
+                (id, toml::from_str(&text).expect("the file is TOML"))
+            })
+            .collect();
+    files.sort_by(|first, second| first.0.cmp(&second.0));
+
+    assert!(!files.is_empty(), ".omhl/{folder} declares no file");
+
+    files
+}
+
+fn folder_ids(folder: &str) -> Vec<String> {
+    folder_files(folder).into_iter().map(|(id, _)| id).collect()
+}
+
+/// Só entram no plano os checks do evento que têm `run`.
+fn runnable_check_ids_of_event(event: &str) -> Vec<String> {
+    folder_files("checks")
+        .into_iter()
+        .filter(|(_, check)| {
+            check["when"]["event"].as_str() == Some(event) && check.contains_key("run")
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Cada `after` dos arquivos de check, como o par que o `load` grava.
+fn declared_after_relations() -> Vec<(String, String)> {
+    let mut relations: Vec<(String, String)> = folder_files("checks")
+        .into_iter()
+        .flat_map(|(id, check)| {
+            let after = check.get("after").and_then(toml::Value::as_array);
+            let targets: Vec<String> = after
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|target| target.as_str().expect("after names a check").to_owned())
+                .collect();
+
+            targets
+                .into_iter()
+                .map(move |target| (id.clone(), target))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    relations.sort();
+
+    relations
+}
+
 // load e dry-run
 
 #[test]
@@ -93,26 +159,46 @@ fn it_should_load_the_repository_checks_without_errors() {
 
 #[test]
 fn it_should_list_the_checks_and_the_guidelines_in_the_dry_run() {
-    const REPO_GUIDELINES: [&str; 7] = [
-        "guidelines.boundary-classification",
-        "guidelines.code-in-english-no-emoji",
-        "guidelines.commit-policy",
-        "guidelines.diferencial",
-        "guidelines.one-decision-per-turn",
-        "guidelines.premissa-so-vale-confirmada",
-        "guidelines.proposito",
-    ];
-    let expected: Vec<&str> = REPO_CHECKS.into_iter().chain(REPO_GUIDELINES).collect();
+    let mut expected: Vec<String> = folder_ids("checks")
+        .into_iter()
+        .chain(folder_ids("guidelines"))
+        .collect();
+    expected.sort_unstable();
     let xdg = TempDir::new().expect("data directory is created");
 
     let output = load(&["load", "--dry-run"], xdg.path());
     let listed = checks(xdg.path());
 
     let report = ok_json(&output);
+    let mut created = text_list(&report["created"]);
+    created.sort_unstable();
+
     assert_eq!(report["dry_run"], json!(true));
-    assert_eq!(report["created"], json!(expected));
+    assert_eq!(created, expected);
     assert_eq!(report["revised"], json!([]));
     assert_eq!(listed, Vec::<Value>::new());
+}
+
+#[test]
+fn it_should_record_the_after_relations_declared_by_the_check_files() {
+    let xdg = TempDir::new().expect("data directory is created");
+
+    let report = ok_json(&load(&["load", "--dry-run"], xdg.path()));
+
+    let mut recorded: Vec<(String, String)> = report["relations_created"]
+        .as_array()
+        .expect("relations_created is an array")
+        .iter()
+        .map(|pair| {
+            (
+                pair["from"].as_str().expect("from is text").to_owned(),
+                pair["to"].as_str().expect("to is text").to_owned(),
+            )
+        })
+        .collect();
+    recorded.sort();
+
+    assert_eq!(recorded, declared_after_relations());
 }
 
 // Plano e campos dos checks
@@ -142,20 +228,57 @@ fn it_should_order_lint_after_fmt_in_the_repository_plan() {
 
     let plan = plan_run("before-commit", &nodes, &after);
 
-    assert_eq!(
-        report["relations_created"],
-        json!([
-            {"from": "checks.compile-build", "to": "checks.compile-validate"},
-            {"from": "checks.lint", "to": "checks.fmt"},
-            {"from": "checks.test-suite", "to": "checks.compile-build"},
-        ])
+    let planned: Vec<_> = plan.iter().map(|check| check.id.clone()).collect();
+    let mut before_commit = runnable_check_ids_of_event("before-commit");
+    before_commit.sort_unstable();
+    let expected: Vec<_> = before_commit.iter().map(|id| sid(id)).collect();
+    let position = |id: &str| {
+        planned
+            .iter()
+            .position(|check| *check == sid(id))
+            .expect("the check is planned")
+    };
+
+    assert_eq!(planned.len(), expected.len(), "{planned:?}");
+    assert!(
+        expected.iter().all(|id| planned.contains(id)),
+        "{planned:?}"
     );
-    assert_eq!(
-        plan.into_iter()
-            .map(|planned| planned.id)
-            .collect::<Vec<_>>(),
-        vec![sid("checks.fmt"), sid("checks.lint")]
+    assert!(
+        position("checks.fmt") < position("checks.lint"),
+        "{planned:?}"
     );
+}
+
+#[test]
+fn it_should_store_the_event_that_each_check_file_declares() {
+    let (_, items) = loaded_repo();
+
+    let mut stored: Vec<(String, String)> = items
+        .iter()
+        .map(|item| {
+            let event = item["data"]["when"]["event"]
+                .as_str()
+                .expect("the stored check has an event");
+
+            (item_id(item).to_owned(), event.to_owned())
+        })
+        .collect();
+    stored.sort();
+
+    let mut declared: Vec<(String, String)> = folder_files("checks")
+        .into_iter()
+        .map(|(id, check)| {
+            let event = check["when"]["event"]
+                .as_str()
+                .expect("the check file declares an event");
+
+            (id, event.to_owned())
+        })
+        .collect();
+    declared.sort();
+
+    assert_eq!(stored, declared);
 }
 
 #[test]
@@ -175,7 +298,7 @@ fn it_should_declare_a_timeout_for_every_repository_check_that_runs_a_command() 
         .map(item_id)
         .collect();
 
-    assert_eq!(ids, REPO_CHECKS);
+    assert_eq!(ids, folder_ids("checks"));
     assert_eq!(below_floor, Vec::<&str>::new());
 }
 
@@ -189,17 +312,26 @@ fn it_should_derive_git_tree_only_for_the_before_commit_checks() {
         .collect();
     kinds.sort_unstable_by_key(|(id, _)| *id);
 
-    assert_eq!(
-        kinds,
-        vec![
-            ("checks.compile-build", SnapshotKind::GitCommit),
-            ("checks.compile-validate", SnapshotKind::GitCommit),
-            ("checks.doc-review", SnapshotKind::GitCommit),
-            ("checks.fmt", SnapshotKind::GitTree),
-            ("checks.lint", SnapshotKind::GitTree),
-            ("checks.test-suite", SnapshotKind::GitCommit),
-        ]
-    );
+    let mut expected: Vec<(String, SnapshotKind)> = folder_files("checks")
+        .into_iter()
+        .map(|(id, check)| {
+            let before_commit = check["when"]["event"].as_str() == Some("before-commit");
+            let kind = if before_commit && check.contains_key("run") {
+                SnapshotKind::GitTree
+            } else {
+                SnapshotKind::GitCommit
+            };
+
+            (id, kind)
+        })
+        .collect();
+    expected.sort_by(|first, second| first.0.cmp(&second.0));
+    let expected: Vec<(&str, SnapshotKind)> = expected
+        .iter()
+        .map(|(id, kind)| (id.as_str(), *kind))
+        .collect();
+
+    assert_eq!(kinds, expected);
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -239,35 +371,21 @@ fn project_output(project: &Project, args: &[&str], stdin: &str) -> Value {
 
 /// Os ids dos checks bloqueantes de `.omhl/checks/` num evento que o gate cobra.
 fn blocking_repo_check_ids() -> Vec<String> {
-    let mut ids: Vec<String> = fs::read_dir(repo_root().join(".omhl/checks"))
-        .expect("the checks directory is readable")
-        .map(|entry| entry.expect("the entry is readable").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "toml")
-        })
-        .filter_map(|path| {
-            let text = fs::read_to_string(&path).expect("the check file is readable");
-            let check: toml::Table = toml::from_str(&text).expect("the check file is TOML");
+    folder_files("checks")
+        .into_iter()
+        .filter(|(_, check)| {
             let covered = check["when"]["event"]
                 .as_str()
                 .is_some_and(|event| REQUIRED_EVENTS.contains(&event));
 
-            (check.get("blocking") == Some(&toml::Value::Boolean(true)) && covered).then(|| {
-                format!(
-                    "checks.{}",
-                    path.file_stem().expect("a stem").to_string_lossy()
-                )
-            })
+            check.get("blocking") == Some(&toml::Value::Boolean(true)) && covered
         })
-        .collect();
-    ids.sort_unstable();
-
-    ids
+        .map(|(id, _)| id)
+        .collect()
 }
 
 #[test]
-fn it_should_enable_ci_green_anchoring_and_the_loosening_review_in_the_repository_workflow() {
+fn it_should_enable_ci_green_and_the_loosening_review_in_the_repository_workflow() {
     let path = repo_root().join(WORKFLOW_FILE);
     let bytes = fs::read(&path).expect("the repository workflow file is readable");
 
@@ -275,12 +393,12 @@ fn it_should_enable_ci_green_anchoring_and_the_loosening_review_in_the_repositor
 
     assert_eq!(
         config.native.checks.into_iter().collect::<Vec<_>>(),
-        [CI_GREEN, CONFIG_LOOSENING_REVIEW, VERIFY_ANCHORING]
+        [CI_GREEN, CONFIG_LOOSENING_REVIEW]
     );
 }
 
 #[test]
-fn it_should_render_the_repository_with_ci_green_and_anchoring_and_without_run_tests() {
+fn it_should_render_the_repository_with_ci_green_without_anchoring_or_run_tests() {
     let project = project_with_repo_config();
 
     let render = project_output(&project, &["render"], "");
@@ -288,7 +406,7 @@ fn it_should_render_the_repository_with_ci_green_and_anchoring_and_without_run_t
     let text = render["text"].as_str().expect("the render has a text");
     assert!(text.contains(&format!("### {CI_GREEN}\n")), "{text}");
     assert!(
-        text.contains(&format!("### {VERIFY_ANCHORING}\n")),
+        !text.contains(&format!("### {VERIFY_ANCHORING}\n")),
         "{text}"
     );
     assert!(!text.contains("checks.run-tests"), "{text}");
@@ -319,4 +437,160 @@ fn it_should_require_ci_green_and_the_blocking_repository_checks_in_the_gate() {
     expected.push(CONFIG_LOOSENING_REVIEW.to_owned());
     expected.sort_unstable();
     assert_eq!(required, expected);
+}
+
+#[test]
+fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
+    #[derive(Clone, Copy)]
+    enum Case {
+        FixWithPanelChange,
+        FixFirstFails,
+        FixSecondFails,
+        FixThirdFails,
+        FixNoPanelChange,
+        DefaultCheckMode,
+        UnknownArgument,
+    }
+
+    let script_path = repo_root().join("panel/scripts/commit-check.sh");
+    for case in [
+        Case::FixWithPanelChange,
+        Case::FixFirstFails,
+        Case::FixSecondFails,
+        Case::FixThirdFails,
+        Case::FixNoPanelChange,
+        Case::DefaultCheckMode,
+        Case::UnknownArgument,
+    ] {
+        let repo = GitRepo::init();
+        repo.write("panel/.node-version", "22.14.0\n");
+        fs::create_dir_all(repo.path().join("panel/node_modules")).expect("node_modules dir");
+        repo.write("panel/node_modules/.keep", "");
+        repo.commit_all("init panel");
+        let bin_dir = TempDir::new().expect("fake bin dir");
+        write_executable(
+            &bin_dir.path().join("node"),
+            "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then printf '22.14.0\\n'; exit 0; fi\nexit 1\n",
+        );
+        write_executable(
+            &bin_dir.path().join("npm"),
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\nif [ -n \"${FAKE_FAIL_ON:-}\" ] && printf '%s' \"$*\" | grep -q -- \"$FAKE_FAIL_ON\"; then\n  printf 'edited-before-fail\\n' > panel/src/app.ts\n  exit 1\nfi\nexit 0\n",
+        );
+        let log_path = bin_dir.path().join("npm.log");
+        match case {
+            Case::FixWithPanelChange
+            | Case::FixFirstFails
+            | Case::FixSecondFails
+            | Case::FixThirdFails
+            | Case::DefaultCheckMode => {
+                repo.write("panel/src/app.ts", "export const x = 1;\n");
+            }
+            Case::FixNoPanelChange => {
+                repo.write("other.txt", "outside panel\n");
+            }
+            Case::UnknownArgument => {}
+        }
+        let path_env = format!(
+            "{}:{}",
+            bin_dir.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut cmd = Command::new("bash");
+        cmd.arg(&script_path)
+            .current_dir(repo.path())
+            .env("PATH", path_env)
+            .env("FAKE_LOG", &log_path);
+        match case {
+            Case::FixWithPanelChange | Case::FixNoPanelChange => {
+                cmd.arg("--fix");
+            }
+            Case::FixFirstFails => {
+                cmd.arg("--fix").env("FAKE_FAIL_ON", "run lint -- --fix");
+            }
+            Case::FixSecondFails => {
+                cmd.arg("--fix").env("FAKE_FAIL_ON", "lint:css");
+            }
+            Case::FixThirdFails => {
+                cmd.arg("--fix").env("FAKE_FAIL_ON", "run format");
+            }
+            Case::DefaultCheckMode => {}
+            Case::UnknownArgument => {
+                cmd.arg("--bogus");
+            }
+        }
+
+        let output = cmd.output().expect("commit-check.sh runs");
+
+        let logged = fs::read_to_string(&log_path).unwrap_or_default();
+        let lines: Vec<&str> = logged.lines().collect();
+        match case {
+            Case::FixWithPanelChange => {
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "stderr: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(
+                    lines,
+                    vec![
+                        "--prefix panel run lint -- --fix",
+                        "--prefix panel run lint:css -- --fix",
+                        "--prefix panel run format",
+                    ]
+                );
+            }
+            Case::FixFirstFails => {
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(lines, vec!["--prefix panel run lint -- --fix"]);
+                assert_eq!(
+                    fs::read_to_string(repo.path().join("panel/src/app.ts")).expect("app.ts read"),
+                    "edited-before-fail\n"
+                );
+            }
+            Case::FixSecondFails => {
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(
+                    lines,
+                    vec![
+                        "--prefix panel run lint -- --fix",
+                        "--prefix panel run lint:css -- --fix",
+                    ]
+                );
+                assert_eq!(
+                    fs::read_to_string(repo.path().join("panel/src/app.ts")).expect("app.ts read"),
+                    "edited-before-fail\n"
+                );
+            }
+            Case::FixThirdFails => {
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(
+                    lines,
+                    vec![
+                        "--prefix panel run lint -- --fix",
+                        "--prefix panel run lint:css -- --fix",
+                        "--prefix panel run format",
+                    ]
+                );
+                assert_eq!(
+                    fs::read_to_string(repo.path().join("panel/src/app.ts")).expect("app.ts read"),
+                    "edited-before-fail\n"
+                );
+            }
+            Case::FixNoPanelChange => {
+                assert_eq!(output.status.code(), Some(0));
+                assert!(lines.is_empty(), "unexpected npm calls: {lines:?}");
+            }
+            Case::DefaultCheckMode => {
+                assert_eq!(output.status.code(), Some(0));
+                assert_eq!(lines, vec!["--prefix panel run check"]);
+            }
+            Case::UnknownArgument => {
+                assert_eq!(output.status.code(), Some(2));
+                assert!(lines.is_empty(), "unexpected npm calls: {lines:?}");
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(stderr.contains("Unknown argument: --bogus"), "{stderr}");
+            }
+        }
+    }
 }

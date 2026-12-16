@@ -86,6 +86,78 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Data, "message", Shape::Literal)
             .under("warnings")
             .optional(),
+        Entry::new(Region::Data, "path", Shape::Literal)
+            .under("failures")
+            .optional(),
+        Entry::new(Region::Data, "code", Shape::Closed)
+            .under("failures")
+            .optional(),
+        Entry::new(Region::Data, "message", Shape::Derived)
+            .under("failures")
+            .optional(),
+        Entry::new(Region::Data, "kind", Shape::Closed)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "event", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "check", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "branch", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "cwd", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "argv", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "snapshot", Shape::Noise)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "blocking", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "run", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "timeout_secs", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "concern", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "variant", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "exit_code", Shape::Literal)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "duration_ms", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "timed_out", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "truncated", Shape::Derived)
+            .under("context")
+            .optional(),
+        Entry::new(Region::Data, "stdout", Shape::Literal)
+            .under("output_tail")
+            .optional(),
+        Entry::new(Region::Data, "stderr", Shape::Literal)
+            .under("output_tail")
+            .optional(),
+        Entry::new(Region::Data, "check", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "files", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "error", Shape::Literal)
+            .under("corrections")
+            .optional(),
     ],
     failure: &[
         Entry::new(Region::Root, "code", Shape::Derived),
@@ -204,6 +276,15 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Data, "id", Shape::Noise)
             .under("snapshot")
             .optional(),
+        Entry::new(Region::Data, "check", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "files", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "error", Shape::Literal)
+            .under("corrections")
+            .optional(),
     ],
 };
 
@@ -242,8 +323,23 @@ impl Specialization for CheckRun {
 
         items(value, "results")
             .map(result_line)
+            .chain(items(value, "failures").flat_map(detail_lines))
             .chain(items(value, "warnings").map(|warning| warning_line(warning, &event)))
+            .chain(correction_lines(value))
             .collect()
+    }
+
+    fn extras(&self, value: &Value) -> Vec<Line> {
+        let shows_output =
+            items(value, "failures").any(|detail| !detail["context"]["output_tail"].is_null());
+
+        match shows_output {
+            true => vec![Line::Output {
+                depth: 0,
+                text: SECRET_WARNING.to_owned(),
+            }],
+            false => Vec::new(),
+        }
     }
 
     fn closing(&self, value: &Value) -> Closing {
@@ -267,21 +363,52 @@ impl Specialization for CheckRun {
     }
 
     fn failure_extras(&self, error: &Value, facts: &ErrorFacts) -> Vec<Line> {
+        let mut lines = correction_lines(error);
         let shows_output = facts.code == "checks-failed"
             || items(error, "details").any(|detail| !detail["context"]["output_tail"].is_null());
 
-        match shows_output {
-            true => vec![Line::Output {
+        if shows_output {
+            lines.push(Line::Output {
                 depth: 0,
                 text: SECRET_WARNING.to_owned(),
-            }],
-            false => Vec::new(),
+            });
         }
+
+        lines
     }
 
     fn failure_closing(&self, facts: &ErrorFacts) -> Closing {
         Closing::Next(next_step_after_error(&facts.code).to_owned())
     }
+}
+
+fn correction_lines(root: &Value) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for entry in items(root, "corrections") {
+        let check = text(entry, "check");
+        let error = opt_text(entry, "error");
+        let state = if error.is_some() {
+            State::Error
+        } else {
+            State::Ok
+        };
+        lines.push(Line::Item {
+            depth: 1,
+            marker: Marker::Symbol(state),
+            parts: vec!["corrected".to_owned(), check],
+            join: Join::Gap,
+        });
+        if let Some(files) = entry["files"].as_array() {
+            for file in files.iter().filter_map(Value::as_str) {
+                lines.push(field(2, "file", one_line(file)));
+            }
+        }
+        if let Some(error) = error {
+            lines.push(field(2, "error", one_line(&error)));
+        }
+    }
+
+    lines
 }
 
 fn nothing_to_attest(value: &Value) -> bool {
