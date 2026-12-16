@@ -39,6 +39,20 @@ is_older() {
 
 # Any read that fails leaves the warning out: without a readable version there is nothing to compare.
 version_check() {
+  found=$(omhl --version 2>/dev/null) || return 0
+  case $found in
+    "omhl "*) found=${found#omhl } ;;
+    *) return 0 ;;
+  esac
+  parse_version "$found" || return 0
+  found_major=$major found_minor=$minor found_patch=$patch
+  case $found in
+    *-e+*)
+      notice="oh-my-hexflow experimental: omhl ${found%%+*}, develop commit ${found#*+}"
+      printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$notice" "$notice"
+      return 0
+      ;;
+  esac
   case $0 in
     */*) min_file=${0%/*}/min-omhl-version ;;
     *) min_file=./min-omhl-version ;;
@@ -46,14 +60,7 @@ version_check() {
   [ -r "$min_file" ] || return 0
   IFS= read -r min < "$min_file" || [ -n "$min" ]
   parse_version "$min" || return 0
-  min_major=$major min_minor=$minor min_patch=$patch
-  found=$(omhl --version 2>/dev/null) || return 0
-  case $found in
-    "omhl "*) found=${found#omhl } ;;
-    *) return 0 ;;
-  esac
-  parse_version "$found" || return 0
-  is_older "$major" "$minor" "$patch" "$min_major" "$min_minor" "$min_patch" || return 0
+  is_older "$found_major" "$found_minor" "$found_patch" "$major" "$minor" "$patch" || return 0
   warning="oh-my-hexflow: the omhl binary is version $found, older than the minimum $min the plugin requires. Update it with:\\n$INSTALL_CMD\\n$INSTALL_HELP"
   printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$warning" "$warning"
 }

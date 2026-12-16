@@ -75,6 +75,8 @@ O plugin foi testado só no Linux e no WSL.
 
    Ele imprime o endereço e tenta abrir o navegador; se não abrir, use o endereço do terminal. `Ctrl+C` encerra. Para atualizar, rode o comando de instalação de novo.
 
+Para usar num projeto o que já está na `develop` e ainda não virou versão, veja [Instalação experimental](docs/experimental-install.md).
+
 ### Avisos de início de sessão
 
 O plugin avisa no início da sessão, com o comando para corrigir, nos casos abaixo:

@@ -1,0 +1,82 @@
+name: experimental
+
+on:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experimental
+  cancel-in-progress: false
+
+jobs:
+  ci-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ci is green on the pushed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: bash .github/scripts/wait-for-ci.sh
+
+  publish:
+    needs: ci-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+          rustup show active-toolchain
+
+      - name: musl-tools
+        run: sudo apt-get install -y musl-tools
+
+      - name: Experimental version
+        id: stamp
+        run: |
+          set -euo pipefail
+          version=$(bash .github/scripts/stamp-experimental.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p omhl --bin omhl
+
+      - name: Binary is static and reports the experimental version
+        env:
+          EXPECTED_VERSION: ${{ steps.stamp.outputs.version }}
+        run: |
+          set -euo pipefail
+          binary=target/x86_64-unknown-linux-musl/release/omhl
+          file "$binary" | grep -E 'statically linked|static-pie linked'
+          [ "$("$binary" --version)" = "omhl $EXPECTED_VERSION" ]
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.stamp.outputs.version }}
+        run: bash .github/scripts/package-experimental.sh target/x86_64-unknown-linux-musl/release/omhl "$VERSION" dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.stamp.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: bash .github/scripts/publish-experimental.sh dist "$VERSION" "$COMMIT_SHA"
