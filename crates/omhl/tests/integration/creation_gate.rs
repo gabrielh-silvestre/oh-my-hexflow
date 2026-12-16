@@ -413,9 +413,16 @@ fn it_should_show_parent_blockers_and_missing_atoms_in_creation_hook_text() {
     assert!(reason.contains("worktree-gate-refused"), "{reason}");
     assert!(reason.contains("business-premise"), "{reason}");
     assert!(reason.contains("division-branch-mismatch"), "{reason}");
-    assert!(reason.contains("feat/wi-w1__other"), "{reason}");
-    assert!(reason.contains("division-not-approved"), "{reason}");
-    assert!(reason.contains("parent-spec-invalid"), "{reason}");
+    for recovery_step in [
+        "division-branch-mismatch (expected feat/wi-w1__other): create or pass the recorded branch feat/wi-w1__other".to_string(),
+        format!("division-not-approved: record division.confirmed_by on {WORK_ITEM}"),
+        format!("parent-spec-invalid: fix omhl spec validate {WORK_ITEM}"),
+    ] {
+        assert!(
+            reason.contains(&recovery_step),
+            "{reason} lacks {recovery_step}"
+        );
+    }
 }
 
 #[test]
@@ -458,5 +465,11 @@ fn it_should_block_creation_hook_when_known_parent_spec_is_unreadable() {
         .as_str()
         .expect("permissionDecisionReason");
     assert!(reason.contains("worktree-gate-refused"), "{reason}");
-    assert!(reason.contains("parent-spec-unreadable"), "{reason}");
+    let recovery_step = format!(
+        "parent-spec-unreadable: fix the unreadable spec folder or workflow for {WORK_ITEM}"
+    );
+    assert!(
+        reason.contains(&recovery_step),
+        "{reason} lacks {recovery_step}"
+    );
 }
