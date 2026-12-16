@@ -33,13 +33,11 @@ fn check_premise(node: &NodeItem<'_>, author: &str) -> Result<(), OmhlError> {
     }
     // Rever se este bloqueio ainda é necessário: a instrução ao agente tem bastado para ele pedir a confirmação.
     if node.field("status") == Some("confirmed") {
-        let role_confirmation = (node.field("kind") == Some("technical"))
-            .then_some(match author {
-                CRITIC => Some(CRITIC_CONFIRMATION),
-                SOLO => Some(SOLO_CONFIRMATION),
-                _ => None,
-            })
-            .flatten();
+        let role_confirmation = match (author, node.field("kind")) {
+            (CRITIC, Some("technical")) => Some(CRITIC_CONFIRMATION),
+            (SOLO, Some("technical")) => Some(SOLO_CONFIRMATION),
+            _ => None,
+        };
         require_confirmation(node, role_confirmation)
     } else {
         forbid_field(node, "confirmed_by", CONFIRMED_BY)

@@ -150,10 +150,7 @@ impl Guard<'_, '_> {
         let Some(source) = self.endpoint_of(from)? else {
             return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/from"));
         };
-        let Some(by) = (source.type_name == "premise")
-            .then_some(source.confirmer.as_deref())
-            .flatten()
-        else {
+        let Some(by) = source.confirmer.as_deref() else {
             return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/from"));
         };
         let Some(target) = self.endpoint_of(to)? else {

@@ -62,7 +62,8 @@ impl Engine<'_> {
                         .as_ref()
                         .filter(|view| is_planning_type(view.type_name.as_str()))
                         .and_then(|view| work_item_of(&view.data));
-                    batch_nodes.insert(id.clone(), work_item.clone());
+                    let effective_work_item = work_item_of(data).or_else(|| work_item.clone());
+                    batch_nodes.insert(id.clone(), effective_work_item);
                     let exception = type_name.as_str() == "divergence"
                         && stored
                             .as_ref()

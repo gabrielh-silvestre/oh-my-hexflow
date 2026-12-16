@@ -196,7 +196,6 @@ fn it_should_find_each_point_of_the_self_contained_flow_in_its_section_of_cycle_
         "`\"native\"`",
         "set to `\"off\"`",
         "in the solo `verifier` request",
-        "critique your own plan",
         "Write the tests before the production code",
         "business decision the owner has not made",
         "contradicts a confirmed guideline or confirmed decision",
@@ -206,13 +205,32 @@ fn it_should_find_each_point_of_the_self_contained_flow_in_its_section_of_cycle_
         "once more to check only the fixes",
         "there is no third call",
         "stop and take them to the owner",
-        "touches a credential",
     ] {
         assert!(
             flow.contains(needle),
             "the self-contained flow cites {needle}"
         );
     }
+
+    assert!(
+        line_with(
+            &flow.to_lowercase(),
+            &["before writing code", "critique your own plan"]
+        )
+        .is_some(),
+        "self-critique is placed before writing code in the same step"
+    );
+    assert!(
+        line_with(
+            &flow,
+            &[
+                "Call `oh-my-hexflow:security-reviewer` separately",
+                "touches a credential",
+            ]
+        )
+        .is_some(),
+        "the separate security-reviewer call is tied to touching a credential in the same step"
+    );
 }
 
 #[test]

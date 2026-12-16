@@ -169,6 +169,14 @@ fn confirmed_by_critic(data: &Value) -> bool {
     is_confirmed_premise(data) && confirmer(data) == Some(CRITIC_CONFIRMATION)
 }
 
+pub(super) fn premise_confirmer(type_name: &str, data: &Value) -> Option<String> {
+    if type_name != "premise" || !is_confirmed_premise(data) {
+        return None;
+    }
+
+    confirmer(data).map(str::to_owned)
+}
+
 fn confirmed_by_solo(data: &Value) -> bool {
     is_confirmed_premise(data) && confirmer(data) == Some(SOLO_CONFIRMATION)
 }
@@ -191,6 +199,14 @@ pub(super) fn revision_allowed(revision: &Revision<'_>) -> bool {
         || is_settled(revision)
     {
         return false;
+    }
+    // Editing and confirming in one revision would hide the edit, even from its own author.
+    if revision.role == SOLO
+        && revision.type_name == "premise"
+        && revision.current.get("kind").and_then(Value::as_str) == Some("technical")
+        && confirmed_by_solo(revision.revised)
+    {
+        return solo_confirms_premise(revision);
     }
 
     revision.current_author == revision.role

@@ -28,6 +28,8 @@ const CONFIRMATION_INVALID: &str = "confirmation-invalid";
 const MIXED_AUTHORS_CAUSE: &str =
     "the batch mixes records of the solo role with records of the main session";
 const MIXED_AUTHORS_STEP: &str = "send one append request per author";
+const ANSWER_FORBIDDEN_CAUSE: &str = "the critic answers only a technical gap, and solo answers a business or untyped gap only from a person-confirmed premise";
+const ANSWER_FORBIDDEN_STEP: &str = "leave the gap to the owner, confirm the premise with a person, or point the answers relation at a technical gap";
 
 // ---------------------------------------------------------------- ajudantes
 
@@ -487,6 +489,30 @@ fn it_should_explain_a_mixed_batch_in_the_text_and_json_outputs() {
     }
 }
 
+#[test]
+fn it_should_refuse_with_mixed_authors_a_batch_revising_an_unscoped_decision_into_solo_and_adding_rests_on()
+ {
+    let fx = solo_fixture();
+    fx.append_as_session(request(vec![node(
+        "decisions.x2",
+        "decision",
+        &decision(None),
+    )]))
+    .expect("the unscoped decision is appended as claude");
+    let before_record_id = fx.get("decisions.x2")["record_id"].clone();
+    let batch = request(vec![
+        revision(&fx, "decisions.x2", "decision", decision(Some(W1))),
+        relation("rests-on", "decisions.x2", PREMISE),
+    ]);
+
+    let error = refusal_of(&fx, &batch);
+
+    assert_eq!(code_of(&error), "mixed-authors");
+    assert_eq!(paths_of(&error), ["/items/1/body"]);
+    assert_eq!(fx.get("decisions.x2")["record_id"], before_record_id);
+    assert!(fx.relation_edges("rests-on").is_empty());
+}
+
 // ---------------------------------------------------------------- confirmação
 
 #[test]
@@ -575,6 +601,88 @@ fn it_should_refuse_the_owner_confirmation_of_a_premise_when_another_field_chang
     );
 
     assert_eq!(code_of(&error), REVISION_FORBIDDEN);
+}
+
+#[test]
+fn it_should_accept_a_solo_confirmation_of_its_own_assumed_technical_premise_when_only_status_and_confirmed_by_change()
+ {
+    let fx = solo_fixture();
+    fx.append_as_session(request(vec![node(
+        "premises.p2",
+        "premise",
+        &premise("technical", Some(W1)),
+    )]))
+    .expect("the assumed technical premise is appended");
+
+    fx.append_as_session(request(vec![revision(
+        &fx,
+        "premises.p2",
+        "premise",
+        confirmed_by(premise("technical", Some(W1)), "solo"),
+    )]))
+    .expect("confirming own assumed technical premise is accepted");
+
+    assert_eq!(author_of(&fx, "premises.p2"), SOLO);
+    assert_eq!(fx.get("premises.p2")["data"]["status"], json!("confirmed"));
+    assert_eq!(
+        fx.get("premises.p2")["data"]["confirmed_by"]["by"],
+        json!("solo")
+    );
+}
+
+#[test]
+fn it_should_refuse_with_role_revision_forbidden_when_confirming_own_assumed_technical_premise_changes_text()
+ {
+    let fx = solo_fixture();
+    fx.append_as_session(request(vec![node(
+        "premises.p2",
+        "premise",
+        &premise("technical", Some(W1)),
+    )]))
+    .expect("the assumed technical premise is appended");
+    let changed = with_field(
+        confirmed_by(premise("technical", Some(W1)), "solo"),
+        "text",
+        json!("The queue is not durable"),
+    );
+
+    let error = refusal_of(
+        &fx,
+        &request(vec![revision(&fx, "premises.p2", "premise", changed)]),
+    );
+
+    assert_eq!(code_of(&error), REVISION_FORBIDDEN);
+}
+
+#[test]
+fn it_should_accept_a_text_edit_on_own_assumed_technical_premise_that_stays_assumed() {
+    let fx = solo_fixture();
+    fx.append_as_session(request(vec![node(
+        "premises.p2",
+        "premise",
+        &premise("technical", Some(W1)),
+    )]))
+    .expect("the assumed technical premise is appended");
+    let edited = with_field(
+        premise("technical", Some(W1)),
+        "text",
+        json!("The queue is durable with fsync"),
+    );
+
+    fx.append_as_session(request(vec![revision(
+        &fx,
+        "premises.p2",
+        "premise",
+        edited,
+    )]))
+    .expect("editing text while staying assumed is accepted");
+
+    assert_eq!(author_of(&fx, "premises.p2"), SOLO);
+    assert_eq!(fx.get("premises.p2")["data"]["status"], json!("assumed"));
+    assert_eq!(
+        fx.get("premises.p2")["data"]["text"],
+        json!("The queue is durable with fsync")
+    );
 }
 
 #[test]
@@ -717,6 +825,46 @@ fn it_should_refuse_the_answers_of_omhl_solo_outside_its_rule() {
         let error = refusal_of(&fx, &request(vec![relation("answers", from, to)]));
 
         assert_eq!(code_of(&error), code, "{name}");
+    }
+}
+
+#[test]
+fn it_should_explain_role_answer_forbidden_for_solo_on_a_business_gap_in_text_and_json() {
+    let project = Project::new("acme");
+    forge(
+        &project,
+        agent_author(),
+        vec![
+            node_item(W1, "work-item", work_item(Some("solo"))),
+            node_item("gaps.business", "gap", gap(Some("business"), W1)),
+        ],
+    );
+    let setup = request(vec![node(
+        "premises.solo",
+        "premise",
+        &confirmed_by(premise("technical", Some(W1)), "solo"),
+    )]);
+    let (code, _, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        true,
+        &["append"],
+        &setup.to_string(),
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    let body = request(vec![relation("answers", "premises.solo", "gaps.business")]);
+
+    for args in [&["append"][..], &["append", "--format", "json"][..]] {
+        let (code, stdout, stderr) =
+            run_cli_at(project.dir(), project.xdg(), true, args, &body.to_string());
+
+        assert_eq!(code, ExitCode::FAILURE, "{args:?}");
+        assert!(stdout.is_empty(), "{args:?}: {stdout}");
+        assert!(
+            stderr.contains(ANSWER_FORBIDDEN_CAUSE),
+            "{args:?}: {stderr}"
+        );
+        assert!(stderr.contains(ANSWER_FORBIDDEN_STEP), "{args:?}: {stderr}");
     }
 }
 
@@ -993,4 +1141,82 @@ fn it_should_report_solo_as_the_answerer_of_a_confirmation_recorded_through_appe
         .find(|entry| entry["id"] == json!(GAP))
         .unwrap_or_else(|| panic!("the gap is reported: {report}"));
     assert_eq!(entry["answerer"], json!("solo"));
+}
+
+#[test]
+fn it_should_report_the_person_when_a_solo_answer_is_followed_by_a_person_confirmed_answer() {
+    let project = Project::new("acme");
+    forge(
+        &project,
+        agent_author(),
+        vec![node_item(W1, "work-item", work_item(Some("solo")))],
+    );
+    let solo_answer = vec![
+        node(GAP, "gap", &gap(Some("technical"), W1)),
+        node(
+            PREMISE,
+            "premise",
+            &confirmed_by(premise("technical", Some(W1)), "solo"),
+        ),
+        relation("answers", PREMISE, GAP),
+    ];
+    let (code, _, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        true,
+        &["append", "--format", "json"],
+        &request(solo_answer).to_string(),
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+
+    let person_answer = vec![
+        node(
+            "premises.p2",
+            "premise",
+            &confirmed_by(premise("technical", Some(W1)), "person:ana"),
+        ),
+        relation("answers", "premises.p2", GAP),
+    ];
+    let (code, _, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        true,
+        &["append", "--format", "json"],
+        &request(person_answer).to_string(),
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+
+    let text = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        true,
+        &["report", "answers", "--work-item", W1],
+        "",
+    );
+    let json_run = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        true,
+        &["report", "answers", "--work-item", W1, "--format", "json"],
+        "",
+    );
+
+    assert_eq!(text.0, ExitCode::SUCCESS, "{}", text.2);
+    assert!(
+        text.1.contains(&format!(
+            "{GAP} · answered · by premises.p2 · human answer ·"
+        )),
+        "{}",
+        text.1
+    );
+    assert_eq!(json_run.0, ExitCode::SUCCESS, "{}", json_run.2);
+    let report: Value = serde_json::from_str(json_run.1.trim_end()).expect("the line is JSON");
+    let entry = report["gaps"]
+        .as_array()
+        .expect("the report lists the gaps")
+        .iter()
+        .find(|entry| entry["id"] == json!(GAP))
+        .unwrap_or_else(|| panic!("the gap is reported: {report}"));
+    assert_eq!(entry["answerer"], json!("human"));
+    assert_eq!(entry["answered_by"], json!("premises.p2"));
 }

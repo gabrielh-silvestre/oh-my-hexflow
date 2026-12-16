@@ -502,23 +502,44 @@ fn it_should_deliver_a_solo_work_item_from_the_worktree_to_the_close_keeping_its
     let flow = solo_delivery();
     let allowed = flow.gate_worktree();
     assert_eq!(allowed.code, Some(0), "stderr: {}", allowed.stderr);
+    flow.create_branch();
+    let switched = git_in(&flow.repo, &["switch", "-q", BRANCH]);
+    assert!(switched.status.success(), "git switch failed");
 
     let opened = flow.session_append(
         Some("omhl:verifier"),
         &[node(DIVERGENCE, "divergence", divergence_data())],
     );
+    let open_divergence = flow.run_ok(&["get", DIVERGENCE]);
+    assert_eq!(open_divergence["node"]["data"]["resolution"], json!("open"));
+
+    let new_evidence = json!({ "source": "src/login.rs", "summary": "fixed in the last commit" });
     let mut fixed = divergence_data();
     fixed["resolution"] = json!("code-fixed");
     fixed["evidence"]
         .as_array_mut()
         .expect("evidence is a list")
-        .push(json!({ "source": "src/login.rs", "summary": "fixed in the last commit" }));
+        .push(new_evidence.clone());
     let mut revision = node(DIVERGENCE, "divergence", fixed);
     revision["base"] = opened["records"][0]["id"].clone();
     flow.session_append(Some("omhl:verifier"), &[revision]);
-    flow.create_branch();
-    let switched = git_in(&flow.repo, &["switch", "-q", BRANCH]);
-    assert!(switched.status.success(), "git switch failed");
+    let fixed_divergence = flow.run_ok(&["get", DIVERGENCE]);
+    assert_eq!(
+        fixed_divergence["node"]["data"]["resolution"],
+        json!("code-fixed")
+    );
+    assert_eq!(
+        fixed_divergence["node"]["author"]["agent"],
+        json!("omhl:verifier")
+    );
+    assert!(
+        fixed_divergence["node"]["data"]["evidence"]
+            .as_array()
+            .expect("evidence is a list")
+            .contains(&new_evidence),
+        "new evidence is stored: {}",
+        fixed_divergence["node"]["data"]["evidence"]
+    );
 
     let gate = flow.session_command(None, &["gate-delivery", W1]).run();
 
@@ -534,6 +555,20 @@ fn it_should_follow_the_work_item_flow_through_the_cli_when_switching_roles_to_s
     let flow = Flow::new();
     let roles_work_item = json!({ "title": "login", "status": "open", "flow": "roles" });
     let created = flow.session_append(None, &[node(W1, "work-item", roles_work_item)]);
+    let assumed_business = flow.session_append(
+        Some("omhl:analyst"),
+        &[node(
+            BUSINESS_PREMISE,
+            "premise",
+            json!({
+                "text": "users must log in before using the app",
+                "kind": "business",
+                "origin": "late",
+                "work_item": W1,
+                "status": "assumed",
+            }),
+        )],
+    );
     flow.session_append(
         Some("omhl:architect"),
         &[node(DECISION, "decision", decision_payload())],
@@ -546,6 +581,11 @@ fn it_should_follow_the_work_item_flow_through_the_cli_when_switching_roles_to_s
     );
     to_solo["base"] = created["records"][0]["id"].clone();
     let moved_to_solo = flow.session_append(None, &[to_solo]);
+    let mut confirmed_data = business_premise_data();
+    confirmed_data["origin"] = json!("late");
+    let mut confirmed_business = node(BUSINESS_PREMISE, "premise", confirmed_data);
+    confirmed_business["base"] = assumed_business["records"][0]["id"].clone();
+    flow.session_append(None, &[confirmed_business]);
     let premise = json!({
         "text": "the session is kept in a signed cookie",
         "kind": "technical",
@@ -553,6 +593,15 @@ fn it_should_follow_the_work_item_flow_through_the_cli_when_switching_roles_to_s
         "status": "assumed",
     });
     flow.session_append(None, &[node(TECHNICAL_PREMISE, "premise", premise)]);
+    let opened_divergence = flow.session_append(
+        Some("omhl:verifier"),
+        &[node(DIVERGENCE, "divergence", divergence_data())],
+    );
+    let mut accepted_data = divergence_data();
+    accepted_data["resolution"] = json!("accepted");
+    let mut accepted_divergence = node(DIVERGENCE, "divergence", accepted_data);
+    accepted_divergence["base"] = opened_divergence["records"][0]["id"].clone();
+    flow.session_append(None, &[accepted_divergence]);
 
     let mut back_to_roles = node(
         W1,
@@ -575,10 +624,16 @@ fn it_should_follow_the_work_item_flow_through_the_cli_when_switching_roles_to_s
         json_line(&first_decision.stdout)["node"]["author"]["agent"],
         json!("omhl:architect")
     );
+    let confirmed = flow.session_ok(None, &["get", BUSINESS_PREMISE]);
+    assert_eq!(confirmed["node"]["author"]["agent"], json!("omhl:solo"));
+    assert_eq!(confirmed["node"]["data"]["status"], json!("confirmed"));
     assert_eq!(
         flow.session_ok(None, &["get", TECHNICAL_PREMISE])["node"]["author"]["agent"],
         json!("omhl:solo")
     );
+    let divergence = flow.session_ok(None, &["get", DIVERGENCE]);
+    assert_eq!(divergence["node"]["author"]["agent"], json!("claude"));
+    assert_eq!(divergence["node"]["data"]["resolution"], json!("accepted"));
     assert_eq!(
         flow.session_ok(None, &["get", next_decision])["node"]["author"]["agent"],
         json!("claude")
