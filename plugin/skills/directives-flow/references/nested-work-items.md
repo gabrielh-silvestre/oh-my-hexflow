@@ -9,7 +9,7 @@ When to consult: before dividing a work item into children, or when conducting a
 - Record the division proposal and the owner's acceptance or refusal in a `Division` section of the item's interview note (`.omhl/notes/interview-<slug>.md`).
 - Once a division proposal is recorded in `Division`, never propose a division again for that item.
 - The owner may accept, adjust, or refuse the proposal; if the owner refuses, continue the plan where it stopped.
-- If the owner accepts, record the division with the owner's literal approval (which is required before the parent branch is born), drop the in-progress plan, and resume at stage 3 of [cycle.md](cycle.md) if an open technical gap exists, or at stage 4 of [cycle.md](cycle.md) otherwise, restarting consensus rounds from 1. If the recorded division changes before the parent branch is born, that approval no longer counts: record the owner's literal approval of the division that will be born.
+- If the owner accepts, record the division with the owner's literal approval (which is required before the parent branch is born), drop the in-progress plan, and resume the planning of the flow the item follows ([cycle.md](cycle.md)): at confirming the technical premises (stage 3) if an open technical gap exists, or at writing the spec (stage 4) otherwise. Consensus rounds restart from 1; a flow without them redoes its own planning from that point. If the recorded division changes before the parent branch is born, that approval no longer counts: record the owner's literal approval of the division that will be born.
 
 ## Freezing and interviewing children
 
