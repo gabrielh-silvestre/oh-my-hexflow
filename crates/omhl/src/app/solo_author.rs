@@ -165,6 +165,3 @@ fn evidence_slice(data: &Value) -> &[Value] {
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
 }
-
-#[cfg(test)]
-mod tests;

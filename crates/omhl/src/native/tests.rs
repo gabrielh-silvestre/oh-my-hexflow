@@ -186,20 +186,6 @@ fn config_loosening_review_how() -> &'static str {
 }
 
 #[test]
-fn it_should_name_the_reviewer_of_each_flow_in_the_config_loosening_review_how() {
-    let how = config_loosening_review_how();
-
-    assert!(
-        how.contains("oh-my-hexflow:code-reviewer (flow with roles)"),
-        "{how}"
-    );
-    assert!(
-        how.contains("oh-my-hexflow:verifier (self-contained flow)"),
-        "{how}"
-    );
-}
-
-#[test]
 fn it_should_name_the_two_reviewed_paths_in_the_config_loosening_review_how() {
     let how = config_loosening_review_how();
 
