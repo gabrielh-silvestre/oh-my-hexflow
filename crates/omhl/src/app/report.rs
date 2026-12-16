@@ -303,6 +303,7 @@ fn gap_entry(facts: &GapFacts, premises: &[NodeView], gap: &NodeView) -> Value {
         entry["answerer"] = json!(match by {
             Answerer::Human => "human",
             Answerer::Critic => "critic",
+            Answerer::Solo => "solo",
             Answerer::Autonomous => "autonomous",
         });
         entry["no_criterion"] = json!(!criterion);

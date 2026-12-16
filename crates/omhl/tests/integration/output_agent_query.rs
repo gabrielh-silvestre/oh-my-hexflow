@@ -440,6 +440,22 @@ data
 // ---------------------------------------------------------------- get: nó ausente
 
 #[test]
+fn it_should_print_the_stored_flow_of_a_work_item_in_the_agent_get() {
+    let project = Project::new("acme");
+    let mut data = work_item_data("Payroll rollout");
+    data["flow"] = json!("solo");
+    forge(
+        &project,
+        agent_author(),
+        vec![node_item(WORK_ITEM, "work-item", data)],
+    );
+
+    let stdout = stdout_of(&project, &["get", WORK_ITEM]);
+
+    assert!(stdout.contains("\n  flow: solo\n"), "{stdout}");
+}
+
+#[test]
 fn it_should_warn_with_a_hint_in_the_agent_get_of_a_missing_node() {
     let project = query_project();
 

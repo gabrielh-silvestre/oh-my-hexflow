@@ -399,6 +399,82 @@ fn it_should_prefer_the_human_answer_when_a_gap_has_two_answers() {
     assert_eq!(state, answered(Answerer::Human, false));
 }
 
+fn solo_premise(id: &str) -> Fact {
+    let data = json!({
+        "text": "t", "status": "confirmed", "kind": "technical", "work_item": W1,
+        "confirmed_by": { "by": "solo", "question": "q", "answer": "a" },
+    });
+
+    fact(id, "premise", false, data)
+}
+
+#[test]
+fn it_should_attribute_to_solo_a_premise_confirmed_by_solo() {
+    let nodes = vec![solo_premise(ANSWER)];
+    let edges = vec![edge("answers", ANSWER, GAP)];
+
+    let state = state_of(nodes, edges);
+
+    assert_eq!(state, answered(Answerer::Solo, false));
+}
+
+#[test]
+fn it_should_prefer_the_human_answer_over_a_solo_answer_in_either_order() {
+    let orders = [
+        vec![
+            edge("answers", "premises.p2", GAP),
+            edge("answers", ANSWER, GAP),
+        ],
+        vec![
+            edge("answers", ANSWER, GAP),
+            edge("answers", "premises.p2", GAP),
+        ],
+    ];
+
+    for edges in orders {
+        let nodes = vec![solo_premise("premises.p2"), human_premise(ANSWER)];
+        let order = format!("{edges:?}");
+
+        let state = state_of(nodes, edges);
+
+        assert_eq!(state, answered(Answerer::Human, false), "{order}");
+    }
+}
+
+#[test]
+fn it_should_take_the_solo_answer_when_it_answers_the_gap_before_the_critic_answer() {
+    let nodes = vec![solo_premise(ANSWER), critic_premise("premises.p2")];
+    let edges = vec![
+        edge("answers", ANSWER, GAP),
+        edge("answers", "premises.p2", GAP),
+    ];
+    let facts = facts(nodes, edges);
+
+    let taken = (gap_state(&facts, GAP), answered_by(&facts, GAP));
+
+    assert_eq!(
+        taken,
+        (answered(Answerer::Solo, false), Some(ANSWER.to_owned()))
+    );
+}
+
+#[test]
+fn it_should_take_the_critic_answer_when_it_answers_the_gap_before_the_solo_answer() {
+    let nodes = vec![critic_premise(ANSWER), solo_premise("premises.p2")];
+    let edges = vec![
+        edge("answers", ANSWER, GAP),
+        edge("answers", "premises.p2", GAP),
+    ];
+    let facts = facts(nodes, edges);
+
+    let taken = (gap_state(&facts, GAP), answered_by(&facts, GAP));
+
+    assert_eq!(
+        taken,
+        (answered(Answerer::Critic, false), Some(ANSWER.to_owned()))
+    );
+}
+
 #[test]
 fn it_should_name_the_answering_premise() {
     let nodes = vec![agent_premise(ANSWER)];

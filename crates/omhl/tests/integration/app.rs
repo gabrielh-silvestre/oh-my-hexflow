@@ -1977,6 +1977,105 @@ fn it_should_render_an_engine_error_with_its_wire_name_and_details() {
     assert!(!detail_paths(&error).is_empty());
 }
 
+/// Os dados do work item `W1` com o `flow` dado.
+fn work_item_with_flow(flow: &str) -> Value {
+    let mut data = work_item_data("Ship it");
+    data["flow"] = json!(flow);
+
+    data
+}
+
+#[test]
+fn it_should_accept_a_work_item_whose_flow_is_absent_roles_or_solo_and_refuse_any_other_value() {
+    let rows: [(Option<Value>, bool); 5] = [
+        (None, true),
+        (Some(json!("roles")), true),
+        (Some(json!("solo")), true),
+        (Some(Value::Null), false),
+        (Some(json!("other")), false),
+    ];
+
+    for (flow, accepted) in rows {
+        let fixture = Fixture::clean();
+        let mut app = fixture.open();
+        let mut data = work_item_data("Ship it");
+        if let Some(flow) = &flow {
+            data["flow"] = flow.clone();
+        }
+        let item = node_wire(W1, "work-item", &data);
+
+        let outcome = app.dispatch(&Caller::cli(), &append_action(vec![item]));
+
+        if accepted {
+            assert_eq!(
+                outcome.map(|response| response["records"].as_array().map(Vec::len)),
+                Ok(Some(1)),
+                "{flow:?}"
+            );
+        } else {
+            let error = outcome.expect_err("the flow is refused");
+            assert_eq!(
+                error.to_json()["error"]["code"],
+                json!("INVALID_RECORD"),
+                "{flow:?}"
+            );
+            assert_eq!(
+                detail_paths(&error),
+                ["/items/0/body/data/flow"],
+                "{flow:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn it_should_switch_the_flow_of_an_open_work_item_by_revision_and_keep_its_confirmed_premise() {
+    let fixture = Fixture::clean();
+    let mut app = fixture.open();
+    let appended = run(
+        &mut app,
+        &append_action(vec![node_wire(
+            W1,
+            "work-item",
+            &work_item_with_flow("roles"),
+        )]),
+    );
+    let mut premise = premise_data("Use WAL", Some(W1));
+    premise["status"] = json!("confirmed");
+    premise["confirmed_by"] = json!({
+        "by": "person:ana",
+        "question": "Is this premise right?",
+        "answer": "Yes, it is.",
+    });
+    run(
+        &mut app,
+        &append_action(vec![node_wire("premises.p1", "premise", &premise)]),
+    );
+    let confirmed_before = node_of(&mut app, "premises.p1");
+    assert_eq!(confirmed_before["data"]["status"], json!("confirmed"));
+
+    let solo = with_base(
+        node_wire(W1, "work-item", &work_item_with_flow("solo")),
+        &record_id_of(&appended),
+    );
+    run(&mut app, &append_action(vec![solo]));
+    let solo = node_of(&mut app, W1);
+    let roles = with_base(
+        node_wire(W1, "work-item", &work_item_with_flow("roles")),
+        solo["record_id"]
+            .as_str()
+            .expect("the node carries its record id"),
+    );
+    run(&mut app, &append_action(vec![roles]));
+    let stored = node_of(&mut app, W1);
+    let confirmed_after = node_of(&mut app, "premises.p1");
+
+    assert_eq!(solo["data"]["flow"], json!("solo"));
+    assert_eq!(stored["data"]["flow"], json!("roles"));
+    assert_eq!(stored["data"]["status"], json!("open"));
+    assert_eq!(confirmed_after, confirmed_before);
+}
+
 #[test]
 fn it_should_refuse_a_pull_request_with_an_unknown_strategy() {
     let fixture = Fixture::clean();
