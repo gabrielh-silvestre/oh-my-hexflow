@@ -33,7 +33,7 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 
 | Type | Required | Optional |
 |---|---|---|
-| `work-item` | `title`, `status` (`open`; `closed` only through `omhl close`) | `type` |
+| `work-item` | `title`, `status` (`open`; `closed` only through `omhl close`) | `type`, `flow` (`solo`, `roles`) |
 | `premise` | `text`, `status` (`assumed` or `confirmed`) | `kind` (`technical`, `business`), `origin` (`late`, only in `business`), `work_item`, `confirmed_by` |
 | `guideline` | `text` | `kind` (`business`, `architecture`), `confirmed_by` |
 | `gap` | `question`, `context` | `kind` (`technical`, `business`), `work_item` |
@@ -62,7 +62,7 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `input-too-deep` (exit 1): the JSON has too much nesting. Flatten the structure.
 - `append-invalid` (exit 1): an unknown key or a field with the wrong shape. The `path` points at the field (for example, `base` lives on the item, not in the `body`).
 - `confirmation-required` (exit 1): a `confirmed` premise, guideline or `spec-stale` divergence without `confirmed_by`. Ask the human and record the verbatim question and answer.
-- `confirmation-invalid` (exit 1): the `by` does not start with `person:` or the name has fewer than 3 visible characters (except `"by": "critic"` recorded by `omhl:critic` on a `technical` premise), or the `confirmed_by` came on a record that does not admit it (for example, `confirmed_by` or `amendment` on a divergence that is not in `spec-stale`). Fix the field.
+- `confirmation-invalid` (exit 1): the `by` does not start with `person:` or the name has fewer than 3 visible characters (except `"by": "critic"` recorded by `omhl:critic` or `"by": "solo"` recorded by `omhl:solo` on a `technical` premise), or the `confirmed_by` came on a record that does not admit it (for example, `confirmed_by` or `amendment` on a divergence that is not in `spec-stale`). Fix the field.
 - `kind-missing` (exit 1): a new or revised guideline without `kind`. Add `business` or `architecture`.
 - `kind-invalid` (exit 1): a guideline `kind` with another value. Use `business` or `architecture`.
 - `check-label-invalid` (exit 1): a `check` `concern` or `variant` with a character outside `a-z`, `0-9` and `-`. Use 1 to 40 characters of those.
@@ -84,11 +84,12 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `transposition-confirmation-reused` (exit 1): the confirmation copies one already stored; each declaration or revocation needs a new answer from the owner. Ask the owner again and record the new literal question and answer.
 - `transposition-transition-invalid` (exit 1): this change of transposition is not allowed through `append`. Declare `transposed` only from `partially-transposed` and revoke only from `transposed`; close writes `partially-transposed`.
 - `adjustment-commit-invalid` (exit 1): a harness adjustment `commit` must be 40 to 64 lowercase hexadecimal characters. Pin the full lowercase SHA of the commit that made the adjustment.
-- `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven roles, or was set outside Claude Code. Fix or remove the variable.
+- `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven hook-managed agent roles, or was set outside Claude Code. Fix or remove the variable.
 - `role-record-forbidden` (exit 1): the role records a node type or relation that is not its own, a divergence created outside `open`, or a relation from a node of another role or a nonexistent one. Record only what the role line allows.
-- `role-revision-forbidden` (exit 1): the role revises a node of another, an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
-- `role-answer-forbidden` (exit 1): the critic links `answers` to a target that is not a `technical` gap. Leave the gap to the owner.
+- `role-revision-forbidden` (exit 1): the role revises a node of another (outside allowed premise confirmation), an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
+- `role-answer-forbidden` (exit 1): the critic links `answers` to a target that is not a `technical` gap, or `solo` answers a business or untyped gap without a person-confirmed premise. Leave the gap to the owner, confirm the premise with a person, or point at a technical gap.
 - `role-retirement-forbidden` (exit 1): the caller cannot retire this node or relation, or the `contradicts` is its own. Ask the verifier or the owner.
+- `mixed-authors` (exit 1): the batch mixes records of the solo role with records of the main session. Send one append request per author.
 - `INVALID_INPUT` (exit 1): a value of the request has an invalid form for the database (for example, a malformed semantic id, `batch-size` with an empty batch or one of more than 50 items, or `idempotency-key-format`). The `path` and the `code` of the detail say which.
 - `INVALID_RECORD` (exit 1): the `data` does not match the schema of the table above, or the relation points to a nonexistent node. Each violation comes in `details`, with `code` (`required`, `enum`, `additional-properties`, `min-length`, `endpoint-not-found`, among others) and the `path` of the field; the `message` does not carry the valid values, look at the table. Fix all the listed fields at once.
 - `FORK_REJECTED` (exit 1): `not-current` means the `base` is not the current record of the id; use the `current` of the detail as the new `base` (if `retired` is `true`, the record was retired: stop and warn). `lineage-in-batch`: two items of the same id in the batch; merge them.

@@ -1,6 +1,6 @@
 # Config loosening review
 
-The review of the project configuration, run by `oh-my-hexflow:code-reviewer` when the delivery gate asks for the native check `checks.config-loosening-review`. The agent may create and adjust checks and the workflow file, but not weaken the brakes they set. The reviewer judges direction: does the PR make anything easier to pass than it was at the base?
+The review of the project configuration, run by `oh-my-hexflow:code-reviewer` in the flow with roles or `oh-my-hexflow:verifier` in the self-contained flow when the delivery gate asks for the native check `checks.config-loosening-review`. The agent may create and adjust checks and the workflow file, but not weaken the brakes they set. The reviewer judges direction: does the PR make anything easier to pass than it was at the base?
 
 Rules around the review:
 

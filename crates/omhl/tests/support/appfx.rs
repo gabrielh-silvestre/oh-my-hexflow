@@ -127,6 +127,25 @@ impl AppFixture {
         self.run(&Caller::cli(), &Action::Append { request })
     }
 
+    /// `append` da sessão principal sob o Claude Code (`agent: claude`, sem `OMHL_ROLE`).
+    pub fn append_as_session(&self, request: Value) -> Result<Value, Value> {
+        self.run(
+            &Caller::cli_under_claude_code(),
+            &Action::Append { request },
+        )
+    }
+
+    /// Qualquer ação como a sessão principal sob o Claude Code.
+    pub fn as_session(&self, action: &Action) -> Result<Value, Value> {
+        self.run(&Caller::cli_under_claude_code(), action)
+    }
+
+    /// `append` com `OMHL_ROLE=<role>` sob o Claude Code, como um agente do plugin gravaria.
+    pub fn append_as_role(&self, role: &str, request: Value) -> Result<Value, Value> {
+        let caller = Caller::cli_with_role(true, Some(role)).expect("the role is known");
+        self.run(&caller, &Action::Append { request })
+    }
+
     /// `append` com o `--owner-override`, o único caminho fora do loader que aposenta um check.
     pub fn append_as_owner(&self, request: Value) -> Result<Value, Value> {
         let caller = Caller {

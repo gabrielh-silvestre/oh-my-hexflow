@@ -100,6 +100,7 @@ const CATALOG: &[Command] = &[
             "input-too-deep",
             "input-too-large",
             "input-unreadable",
+            "mixed-authors",
             "check-label-invalid",
             "confirmation-invalid",
             "confirmation-required",

@@ -96,6 +96,7 @@ pub enum RuleCode {
     RoleRevisionForbidden,
     RoleAnswerForbidden,
     RoleRetirementForbidden,
+    MixedAuthors,
     InvalidSessionId,
     ReviewBaseInvalid,
     WorkItemImmutable,
@@ -147,6 +148,7 @@ impl RuleCode {
             RuleCode::RoleRevisionForbidden => "role-revision-forbidden",
             RuleCode::RoleAnswerForbidden => "role-answer-forbidden",
             RuleCode::RoleRetirementForbidden => "role-retirement-forbidden",
+            RuleCode::MixedAuthors => "mixed-authors",
             RuleCode::InvalidSessionId => "invalid-session-id",
             RuleCode::ReviewBaseInvalid => "review-base-invalid",
             RuleCode::WorkItemImmutable => "work-item-immutable",
@@ -220,24 +222,28 @@ impl RuleCode {
                 next_step: "declare transposed only from partially-transposed and revoke only from transposed; the close writes partially-transposed",
             }),
             RuleCode::RoleUnknown => Some(Guidance {
-                cause: "OMHL_ROLE must be one of the seven omhl roles and is only accepted under Claude Code",
-                next_step: "unset OMHL_ROLE, or set it to a valid omhl role while running under Claude Code",
+                cause: "OMHL_ROLE accepts only the seven hook-managed agent roles and is only accepted under Claude Code",
+                next_step: "unset OMHL_ROLE, or set it to one of the seven hook-managed agent roles while running under Claude Code",
             }),
             RuleCode::RoleRecordForbidden => Some(Guidance {
                 cause: "the role is not allowed to record this node or relation type, or this content (a divergence is created open), or the relation origin does not exist or is not its own",
                 next_step: "append only the types and content the role may write, or leave this record to the role that owns it",
             }),
             RuleCode::RoleRevisionForbidden => Some(Guidance {
-                cause: "the role may only revise nodes it recorded, and never change a premise or gap kind, accept a divergence, or move a contradicted node out of its work item; a confirmed premise or a closed divergence is not revised again",
+                cause: "the role may only revise nodes it recorded (or confirm an assumed premise when allowed), and never change a premise or gap kind, close a divergence, or move a contradicted node out of its work item; a confirmed premise or a closed divergence is not revised again",
                 next_step: "append a new node of your own instead, or ask the owner to make the change",
             }),
             RuleCode::RoleAnswerForbidden => Some(Guidance {
-                cause: "the critic answers only a gap whose kind is technical; a business gap, a gap without kind or a node that is not a gap is not its to answer",
-                next_step: "leave the gap to the owner, or point the answers relation at a technical gap",
+                cause: "the critic answers only a technical gap, and solo answers a business or untyped gap only from a person-confirmed premise",
+                next_step: "leave the gap to the owner, confirm the premise with a person, or point the answers relation at a technical gap",
             }),
             RuleCode::RoleRetirementForbidden => Some(Guidance {
                 cause: "this caller may not retire this node or relation",
                 next_step: "ask the verifier or the owner to retire the contradicts relation; nobody retires what they recorded",
+            }),
+            RuleCode::MixedAuthors => Some(Guidance {
+                cause: "the batch mixes records of the solo role with records of the main session",
+                next_step: "send one append request per author",
             }),
             RuleCode::InvalidSessionId => Some(Guidance {
                 cause: concat!(

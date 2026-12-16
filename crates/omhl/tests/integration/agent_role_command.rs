@@ -368,6 +368,18 @@ fn it_should_deny_an_unknown_plugin_role_before_opening_any_file() {
 }
 
 #[test]
+fn it_should_deny_a_plugin_agent_called_solo_as_an_unknown_role() {
+    let stdin = bash_call("omhl list", Some("oh-my-hexflow:solo"));
+
+    assert_denied(
+        None,
+        &stdin,
+        "role-unknown",
+        "this plugin agent has no omhl role matrix; it cannot run omhl",
+    );
+}
+
+#[test]
 fn it_should_deny_a_plugin_role_with_a_path_separator_as_unknown() {
     let stdin = bash_call("omhl list", Some("oh-my-hexflow:../critic"));
 

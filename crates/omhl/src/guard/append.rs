@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::confirmation::check_confirmation;
 use super::rests_on::rests_on_allowed;
+use super::role::premise_confirmer;
 use crate::error::{OmhlError, RuleCode};
 use crate::extensions::loosening::check_loosens;
 use crate::extensions::parse::GUIDELINE_KINDS;
@@ -70,6 +71,7 @@ pub(super) struct Endpoint {
     pub(super) kind: Option<String>,
     pub(super) work_item: Option<String>,
     pub(super) force: Option<String>,
+    pub(super) confirmer: Option<String>,
 }
 
 pub(super) struct Guard<'a, 'd> {
@@ -179,6 +181,7 @@ impl Guard<'_, '_> {
                 kind: node.field("kind").map(str::to_owned),
                 work_item: node.field("work_item").map(str::to_owned),
                 force: (node.type_name == "guideline").then(|| force_of(node.data).to_owned()),
+                confirmer: premise_confirmer(node.type_name, node.data),
             },
         );
         if node.type_name == "decision"
@@ -405,6 +408,7 @@ impl Guard<'_, '_> {
                 .map(str::to_owned),
             force: (view.type_name.as_str() == "guideline")
                 .then(|| force_of(&view.data).to_owned()),
+            confirmer: premise_confirmer(view.type_name.as_str(), &view.data),
         }))
     }
 
