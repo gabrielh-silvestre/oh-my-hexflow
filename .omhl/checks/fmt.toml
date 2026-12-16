@@ -2,6 +2,7 @@ concern = "style"
 variant = "format"
 blocking = true
 run = ["env", "-u", "RUSTFLAGS", "-u", "RUSTC_WRAPPER", "-u", "RUSTC_WORKSPACE_WRAPPER", "-u", "CARGO_ENCODED_RUSTFLAGS", "-u", "CARGO_BUILD_RUSTFLAGS", "cargo", "fmt", "--all", "--", "--check"]
+fix = ["env", "-u", "RUSTFLAGS", "-u", "RUSTC_WRAPPER", "-u", "RUSTC_WORKSPACE_WRAPPER", "-u", "CARGO_ENCODED_RUSTFLAGS", "-u", "CARGO_BUILD_RUSTFLAGS", "cargo", "fmt", "--all"]
 timeout_secs = 10
 expect = [{ exit = 0, outcome = "passed" }]
 when = { event = "before-commit" }

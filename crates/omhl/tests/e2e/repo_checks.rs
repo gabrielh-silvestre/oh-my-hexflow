@@ -334,6 +334,77 @@ fn it_should_derive_git_tree_only_for_the_before_commit_checks() {
     assert_eq!(kinds, expected);
 }
 
+#[test]
+fn it_should_declare_fix_only_for_fmt_lint_and_panel_style() {
+    let expected = vec![
+        (
+            "checks.fmt",
+            json!([
+                "env",
+                "-u",
+                "RUSTFLAGS",
+                "-u",
+                "RUSTC_WRAPPER",
+                "-u",
+                "RUSTC_WORKSPACE_WRAPPER",
+                "-u",
+                "CARGO_ENCODED_RUSTFLAGS",
+                "-u",
+                "CARGO_BUILD_RUSTFLAGS",
+                "cargo",
+                "fmt",
+                "--all",
+            ]),
+        ),
+        (
+            "checks.lint",
+            json!([
+                "env",
+                "-u",
+                "RUSTFLAGS",
+                "-u",
+                "RUSTC_WRAPPER",
+                "-u",
+                "RUSTC_WORKSPACE_WRAPPER",
+                "-u",
+                "CARGO_ENCODED_RUSTFLAGS",
+                "-u",
+                "CARGO_BUILD_RUSTFLAGS",
+                "cargo",
+                "clippy",
+                "--fix",
+                "--allow-staged",
+                "--allow-dirty",
+                "--workspace",
+                "--all-targets",
+                "--profile",
+                "checks",
+                "--locked",
+                "--",
+                "-D",
+                "warnings",
+            ]),
+        ),
+        (
+            "checks.panel-style",
+            json!(["bash", "panel/scripts/commit-check.sh", "--fix"]),
+        ),
+    ];
+
+    let (_, items) = loaded_repo();
+
+    let mut actual: Vec<(&str, Value)> = items
+        .iter()
+        .filter_map(|item| {
+            item["data"]
+                .get("fix")
+                .map(|fix| (item_id(item), fix.clone()))
+        })
+        .collect();
+    actual.sort_unstable_by_key(|(id, _)| *id);
+    assert_eq!(actual, expected);
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("the target directory is created");
     for entry in fs::read_dir(from).expect("the source directory is readable") {
