@@ -8,7 +8,7 @@
 
 ## When to use
 
-Once per clone, so git calls the checks on its own: it writes the five scripts (`pre-commit`, `pre-merge-commit`, `pre-push`, `post-commit`, `post-merge`) to a single user folder and points the clone's `core.hooksPath` at it. Without this the clone has no hook, and the delivery gate charges for the lack later. These are **git** hooks, unrelated to the Claude Code `omhl hook session-start` hook.
+Once per clone, so git calls the checks on its own: it writes the five scripts (`pre-commit`, `pre-merge-commit`, `pre-push`, `post-commit`, `post-merge`) to a single user folder and points the clone's `core.hooksPath` at it. `pre-commit` invokes `omhl check run --event before-commit --pre-commit`; `pre-merge-commit` invokes `omhl check run --event before-commit` and prints an ordinary-commit hint on failure. Without this the clone has no hook, and the delivery gate charges for the lack later. These are **git** hooks, unrelated to the Claude Code `omhl hook session-start` hook.
 
 The agent runs it only when the person asks, as the warning of the session start suggests when the project declares `[git] hooks = true` and the clone has no hooks.
 

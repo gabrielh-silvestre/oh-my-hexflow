@@ -9,6 +9,7 @@ An error without a verdict is not a `failed`: `omhl` cannot say whether the chec
 | `code` of the detail | What to do |
 |---|---|
 | `spawn-failed` | The `run` binary does not exist in git's `PATH`. Install it or put its folder in the hooks' `PATH`, and repeat the same command |
+| `fix-failed` | The `fix` command could not finish or `git add -u` failed. Edits stay unstaged on disk; fix the command or repository state and repeat |
 | `outcome-immutable` | The same snapshot already has another outcome. Change the tree (a new commit) for a new verdict |
 | `command-changed-tree`, `command-changed-worktree` | The check changed the tree. Keep it read-only; put what it generates in `.gitignore` or restore the tracked files with `git checkout -- <path>` |
 | `spec-stale` | The check's TOML diverges from the database. Fix the file, run `omhl load` and repeat |

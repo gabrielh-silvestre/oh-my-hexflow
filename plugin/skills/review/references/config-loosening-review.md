@@ -70,7 +70,7 @@ The modes of `branch.exception`, from the most demanding to the least, are `dry-
 
 ### Check files
 
-For a check file `.omhl/checks/<slug>.toml`, the fields are `blocking`, `how`, `after`, `when`, `concern`, `variant`, `run`, `timeout_secs` and `expect`; `when` carries `event`, `matcher` and `vocabulary`.
+For a check file `.omhl/checks/<slug>.toml`, the fields are `blocking`, `how`, `after`, `when`, `concern`, `variant`, `run`, `fix`, `timeout_secs` and `expect`; `when` carries `event`, `matcher` and `vocabulary`.
 
 | Change | Direction |
 |---|---|
@@ -79,6 +79,7 @@ For a check file `.omhl/checks/<slug>.toml`, the fields are `blocking`, `how`, `
 | deleting or retiring the check | loosens |
 | `event` of a blocking check moved from one in REQUIRED_EVENTS (`before-commit`, `before-push`, `before-merge`) to one outside it | loosens |
 | `run`, `expect` or `how` changed | read for intent: flag it when the new command, expectation or instruction can pass where the old one failed |
+| `fix` added or changed | it changes files of the commit, so read the command and confirm that `run` still decides |
 | `timeout_secs`, `after`, `concern`, `variant`, `matcher`, `vocabulary` changed | read for intent, same test |
 | a new check, not blocking | does not loosen |
 | `blocking` false to true | tightens |

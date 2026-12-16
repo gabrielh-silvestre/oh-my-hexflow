@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+mode="check"
+if [[ $# -gt 1 ]]; then
+  echo "Usage: $0 [--fix]" >&2
+  exit 2
+elif [[ $# -eq 1 ]]; then
+  case "$1" in
+    --fix) mode="fix" ;;
+    *)
+      echo "Unknown argument: $1 (expected --fix or no arguments)" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 changes="$(git --no-optional-locks status --porcelain --untracked-files=all --no-renames -- panel/)"
 if [[ -z "${changes}" ]]; then
   exit 0
@@ -27,6 +41,12 @@ fi
 if [[ ! -d panel/node_modules ]]; then
   echo "Missing panel/node_modules: run npm ci --prefix panel" >&2
   exit 1
+fi
+
+if [[ "${mode}" == "fix" ]]; then
+  npm --prefix panel run lint -- --fix
+  npm --prefix panel run lint:css -- --fix
+  exec npm --prefix panel run format
 fi
 
 exec npm --prefix panel run check

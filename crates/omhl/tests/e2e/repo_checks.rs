@@ -2,6 +2,7 @@ use crate::support;
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use ::omhl::delivery_gate::REQUIRED_EVENTS;
 use ::omhl::mechanical::plan::{CheckNode, plan_run};
@@ -11,7 +12,7 @@ use hexlog::SnapshotKind;
 use serde_json::{Value, json};
 use support::child::{Output, omhl_json};
 use support::delivery_gate::{CI_GREEN, CONFIG_LOOSENING_REVIEW, VERIFY_ANCHORING};
-use support::git::{commit_marker, git_ok};
+use support::git::{GitRepo, commit_marker, git_ok, write_executable};
 use support::omhl::typed_work_item_data;
 use support::project::Project;
 use support::repo_checks::repo_root;
@@ -436,4 +437,119 @@ fn it_should_require_ci_green_and_the_blocking_repository_checks_in_the_gate() {
     expected.push(CONFIG_LOOSENING_REVIEW.to_owned());
     expected.sort_unstable();
     assert_eq!(required, expected);
+}
+
+#[test]
+fn it_should_run_panel_commit_check_script_according_to_mode_and_changes() {
+    #[derive(Clone, Copy)]
+    enum Case {
+        FixWithPanelChange,
+        FixSecondFails,
+        FixNoPanelChange,
+        DefaultCheckMode,
+        UnknownArgument,
+    }
+
+    let script_path = repo_root().join("panel/scripts/commit-check.sh");
+    for case in [
+        Case::FixWithPanelChange,
+        Case::FixSecondFails,
+        Case::FixNoPanelChange,
+        Case::DefaultCheckMode,
+        Case::UnknownArgument,
+    ] {
+        let repo = GitRepo::init();
+        repo.write("panel/.node-version", "22.14.0\n");
+        fs::create_dir_all(repo.path().join("panel/node_modules")).expect("node_modules dir");
+        repo.write("panel/node_modules/.keep", "");
+        repo.commit_all("init panel");
+        let bin_dir = TempDir::new().expect("fake bin dir");
+        write_executable(
+            &bin_dir.path().join("node"),
+            "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then printf '22.14.0\\n'; exit 0; fi\nexit 1\n",
+        );
+        write_executable(
+            &bin_dir.path().join("npm"),
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\nif [ -n \"${FAKE_FAIL_ON:-}\" ] && printf '%s' \"$*\" | grep -q -- \"$FAKE_FAIL_ON\"; then exit 1; fi\nexit 0\n",
+        );
+        let log_path = bin_dir.path().join("npm.log");
+        match case {
+            Case::FixWithPanelChange | Case::FixSecondFails | Case::DefaultCheckMode => {
+                repo.write("panel/src/app.ts", "export const x = 1;\n");
+            }
+            Case::FixNoPanelChange => {
+                repo.write("other.txt", "outside panel\n");
+            }
+            Case::UnknownArgument => {}
+        }
+        let path_env = format!(
+            "{}:{}",
+            bin_dir.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut cmd = Command::new("bash");
+        cmd.arg(&script_path)
+            .current_dir(repo.path())
+            .env("PATH", path_env)
+            .env("FAKE_LOG", &log_path);
+        match case {
+            Case::FixWithPanelChange | Case::FixNoPanelChange => {
+                cmd.arg("--fix");
+            }
+            Case::FixSecondFails => {
+                cmd.arg("--fix").env("FAKE_FAIL_ON", "lint:css");
+            }
+            Case::DefaultCheckMode => {}
+            Case::UnknownArgument => {
+                cmd.arg("--bogus");
+            }
+        }
+
+        let output = cmd.output().expect("commit-check.sh runs");
+
+        let logged = fs::read_to_string(&log_path).unwrap_or_default();
+        let lines: Vec<&str> = logged.lines().collect();
+        match case {
+            Case::FixWithPanelChange => {
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "stderr: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(
+                    lines,
+                    vec![
+                        "--prefix panel run lint -- --fix",
+                        "--prefix panel run lint:css -- --fix",
+                        "--prefix panel run format",
+                    ]
+                );
+            }
+            Case::FixSecondFails => {
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(
+                    lines,
+                    vec![
+                        "--prefix panel run lint -- --fix",
+                        "--prefix panel run lint:css -- --fix",
+                    ]
+                );
+            }
+            Case::FixNoPanelChange => {
+                assert_eq!(output.status.code(), Some(0));
+                assert!(lines.is_empty(), "unexpected npm calls: {lines:?}");
+            }
+            Case::DefaultCheckMode => {
+                assert_eq!(output.status.code(), Some(0));
+                assert_eq!(lines, vec!["--prefix panel run check"]);
+            }
+            Case::UnknownArgument => {
+                assert_eq!(output.status.code(), Some(2));
+                assert!(lines.is_empty(), "unexpected npm calls: {lines:?}");
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(stderr.contains("Unknown argument: --bogus"), "{stderr}");
+            }
+        }
+    }
 }

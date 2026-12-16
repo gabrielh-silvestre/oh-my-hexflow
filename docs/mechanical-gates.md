@@ -73,6 +73,7 @@ Condições e limites:
 - **Ctrl+Z** para o `git` e o `omhl`.
 - A forma suportada de desanexar é `nohup sh -c 'omhl check run ...' > arquivo 2>&1 &`.
 - O `PR_SET_PDEATHSIG` do `omhl` o mata quando morre quem o iniciou, e o `sh` guardião então mata o grupo do comando. O sinal segue a thread que criou o `omhl`, não o processo: se essa thread terminar antes do processo, o `omhl` morre cedo.
+- No `pre-merge-commit`, um `sh` fica entre o `git` e o `omhl` para imprimir a orientação de saída sem perder o código de retorno, então a morte só do `git` não encerra o `omhl`.
 
 Os eventos abaixo estão descritos em [events.md](../plugin/skills/review/references/events.md).
 
@@ -118,6 +119,14 @@ Um check não pede nada ao terminal. Use `ssh -o BatchMode=yes`, `sudo -n` e um 
 ### O `pre-merge-commit`
 
 - O fast-forward não roda hook.
+- O `pre-merge-commit` roda `omhl check run --event before-commit` sem `--pre-commit` (sem correção automática); quando recusa, imprime no `stderr` a orientação para concluir o merge com um commit comum.
+
+### Correção automática no `before-commit`
+
+- Um check mecânico de `before-commit` pode declarar o campo opcional `fix` (lista de argumentos com os mesmos limites de `run` e reutilizando o `timeout_secs` do check).
+- A correção só roda quando o hook `pre-commit` instalado passa `--pre-commit` e o índice efetivo (`GIT_INDEX_FILE` ou o padrão) é o `index` normal da worktree ou seu irmão `index.lock` (inclusive em worktree ligada). `git commit -- <path>` (`next-index-*.lock`), `pre-merge-commit`, `before-push`, `before-merge` e chamadas manuais não corrigem.
+- Só uma falha conclusiva do `run` (saída normal com veredito `failed`, sem timeout, sem sinal e sem regra de padrão sem conferência) dispara o `fix`. A attestation e o `byproduct` do `run` falho são gravados na árvore verificada antes de rodar o `fix`; o `fix` roda sem `GIT_INDEX_FILE` e não grava attestation própria.
+- Quando o `fix` altera arquivos rastreados, o `omhl` executa `git add -u` na raiz do repositório (incluindo arquivos rastreados que não estavam no commit) e reinicia o plano ordenado do primeiro check, até 2 correções por check por invocação. Se o `fix` não alterar arquivo rastreado, as tentativas daquele check terminam; se o `fix` falhar, estourar o prazo, morrer por sinal ou o staging falhar, a tentativa fica sem stage e o commit é recusado preservando as edições e a lista `corrections` ([check-run.md](../plugin/skills/review/references/check-run.md)).
 
 ### A varredura de processos fugidos
 

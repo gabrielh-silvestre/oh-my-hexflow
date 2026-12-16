@@ -1410,6 +1410,36 @@ mod loosening_criteria {
             .any(|line| line.starts_with('#') && line.trim_start_matches('#').trim() == title)
     }
 
+    fn check_fields_paragraph(text: &str) -> &str {
+        text.split("\n\n")
+            .find(|paragraph| paragraph.contains(".omhl/checks/<slug>.toml"))
+            .unwrap_or_else(|| panic!("missing .omhl/checks/<slug>.toml paragraph"))
+    }
+
+    fn check_field_names() -> Vec<&'static str> {
+        let check: CheckToml =
+            toml::from_str("blocking = true\n[when]\nevent = \"before-push\"\n").expect("check");
+        let CheckToml {
+            blocking: _,
+            how: _,
+            after: _,
+            when,
+            concern: _,
+            variant: _,
+            run: _,
+            fix: _,
+            timeout_secs: _,
+            expect: _,
+        } = check;
+        let WhenToml {
+            event: _,
+            matcher: _,
+            vocabulary: _,
+        } = when;
+
+        CHECK_FIELDS.into_iter().chain(WHEN_FIELDS).collect()
+    }
+
     // Sem `..` e sem braço curinga: um campo, átomo ou chave novo quebra a compilação até entrar na lista.
     fn required_names() -> Vec<String> {
         let WorkflowConfig {
@@ -1466,25 +1496,6 @@ mod loosening_criteria {
             success: _,
             context: _,
         } = weights;
-        let check: CheckToml =
-            toml::from_str("blocking = true\n[when]\nevent = \"before-push\"\n").expect("check");
-        let CheckToml {
-            blocking: _,
-            how: _,
-            after: _,
-            when,
-            concern: _,
-            variant: _,
-            run: _,
-            fix: _,
-            timeout_secs: _,
-            expect: _,
-        } = check;
-        let WhenToml {
-            event: _,
-            matcher: _,
-            vocabulary: _,
-        } = when;
 
         let atom = |atom: RequireAtom| match atom {
             RequireAtom::BusinessPremise => "business-premise",
@@ -1519,8 +1530,6 @@ mod loosening_criteria {
         WORKFLOW_KEYS
             .into_iter()
             .chain(atoms)
-            .chain(CHECK_FIELDS)
-            .chain(WHEN_FIELDS)
             .chain(default_types)
             .chain(native_ids)
             .chain(LOOSENING_CASES)
@@ -1562,8 +1571,10 @@ mod loosening_criteria {
     fn it_should_name_every_key_atom_field_type_and_case_in_the_criteria_text() {
         let text = reference_text();
         let names = required_names();
+        let paragraph = check_fields_paragraph(&text);
 
-        let missing = missing_names(&text, names.iter().map(String::as_str));
+        let mut missing = missing_names(&text, names.iter().map(String::as_str));
+        missing.extend(missing_names(paragraph, check_field_names()));
 
         assert_eq!(missing, Vec::<&str>::new());
     }
@@ -1601,12 +1612,9 @@ mod loosening_criteria {
 
     #[test]
     fn it_should_name_a_check_field_absent_from_the_text() {
-        let text = names_without("timeout_secs");
+        let paragraph = check_fields_paragraph(&reference_text()).replace("fix", "");
 
-        assert_eq!(
-            missing_names(&text, required_names().iter().map(String::as_str)),
-            vec!["timeout_secs"]
-        );
+        assert_eq!(missing_names(&paragraph, check_field_names()), vec!["fix"]);
     }
 
     #[test]
