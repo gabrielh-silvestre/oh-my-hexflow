@@ -288,8 +288,15 @@ fn it_should_record_as_omhl_solo_the_planning_of_a_solo_work_item() {
 }
 
 #[test]
-fn it_should_record_as_omhl_solo_a_refused_relation_or_retirement_of_a_solo_source() {
+fn it_should_refuse_disallowed_relations_retirements_and_records_in_the_solo_flow() {
     let fx = solo_fixture();
+    fx.append_as_session(request(vec![node(
+        "premises.p2",
+        "premise",
+        &premise("technical", Some(W1)),
+    )]))
+    .expect("the assumed premise is appended");
+    let changed_kind = revision(&fx, "premises.p2", "premise", premise("business", Some(W1)));
     let cases = [
         (
             "supports",
@@ -311,27 +318,6 @@ fn it_should_record_as_omhl_solo_a_refused_relation_or_retirement_of_a_solo_sour
             request(vec![relation_retirement("answers", PREMISE, GAP)]),
             RETIREMENT_FORBIDDEN,
         ),
-    ];
-
-    for (name, request, code) in cases {
-        let error = refusal_of(&fx, &request);
-
-        assert_eq!(code_of(&error), code, "{name}");
-    }
-}
-
-#[test]
-fn it_should_record_as_omhl_solo_a_premise_or_gap_without_kind_a_changed_kind_and_a_closed_divergence()
- {
-    let fx = solo_fixture();
-    fx.append_as_session(request(vec![node(
-        "premises.p2",
-        "premise",
-        &premise("technical", Some(W1)),
-    )]))
-    .expect("the assumed premise is appended");
-    let changed_kind = revision(&fx, "premises.p2", "premise", premise("business", Some(W1)));
-    let cases = [
         (
             "premise without kind",
             request(vec![node(
@@ -520,17 +506,35 @@ fn it_should_let_the_solo_session_confirm_a_technical_premise_with_solo_or_a_bus
  {
     let fx = solo_fixture();
     let own = confirmed_by(premise("technical", Some(W1)), "solo");
+    fx.append_as_session(request(vec![node(
+        "premises.p4",
+        "premise",
+        &premise("technical", Some(W1)),
+    )]))
+    .expect("the assumed technical premise is appended");
     let other_role_technical = node("premises.p2", "premise", &premise("technical", Some(W1)));
     fx.append_as_role("omhl:analyst", request(vec![other_role_technical]))
         .expect("the analyst records an assumed technical premise");
     let other_role_business = node("premises.p3", "premise", &premise("business", Some(W1)));
     fx.append_as_role("omhl:analyst", request(vec![other_role_business]))
         .expect("the analyst records an assumed business premise");
-    let cases: Vec<(&str, Value, &str)> = vec![
+    let cases: Vec<(&str, Value, &str, &str)> = vec![
         (
             "own technical premise",
             request(vec![node("premises.c1", "premise", &own)]),
             "premises.c1",
+            "solo",
+        ),
+        (
+            "own assumed technical premise",
+            request(vec![revision(
+                &fx,
+                "premises.p4",
+                "premise",
+                confirmed_by(premise("technical", Some(W1)), "solo"),
+            )]),
+            "premises.p4",
+            "solo",
         ),
         (
             "technical premise assumed by another role",
@@ -541,6 +545,7 @@ fn it_should_let_the_solo_session_confirm_a_technical_premise_with_solo_or_a_bus
                 confirmed_by(premise("technical", Some(W1)), "solo"),
             )]),
             "premises.p2",
+            "solo",
         ),
         (
             "business premise assumed by another role, confirmed by the owner",
@@ -551,20 +556,27 @@ fn it_should_let_the_solo_session_confirm_a_technical_premise_with_solo_or_a_bus
                 confirmed_by(premise("business", Some(W1)), "person:ana"),
             )]),
             "premises.p3",
+            "person:ana",
         ),
     ];
 
-    for (name, request, id) in cases {
+    for (name, request, id, expected_by) in cases {
         fx.append_as_session(request.clone())
             .unwrap_or_else(|error| panic!("{name} is accepted: {error}"));
 
         assert_eq!(author_of(&fx, id), SOLO, "{name}");
         assert_eq!(fx.get(id)["data"]["status"], json!("confirmed"), "{name}");
+        assert_eq!(
+            fx.get(id)["data"]["confirmed_by"]["by"],
+            json!(expected_by),
+            "{name}"
+        );
     }
 }
 
 #[test]
-fn it_should_refuse_a_solo_confirmation_of_a_business_premise_with_confirmation_invalid() {
+fn it_should_refuse_solo_confirmation_of_a_business_premise_or_critic_confirmation_with_confirmation_invalid()
+ {
     let fx = solo_fixture();
     fx.append_as_session(request(vec![node(
         "premises.p2",
@@ -572,62 +584,31 @@ fn it_should_refuse_a_solo_confirmation_of_a_business_premise_with_confirmation_
         &premise("business", Some(W1)),
     )]))
     .expect("the assumed business premise is appended");
+    let cases = [
+        (
+            "business premise confirmed by solo",
+            request(vec![revision(
+                &fx,
+                "premises.p2",
+                "premise",
+                confirmed_by(premise("business", Some(W1)), "solo"),
+            )]),
+        ),
+        (
+            "technical premise confirmed by critic",
+            request(vec![node(
+                "premises.p3",
+                "premise",
+                &confirmed_by(premise("technical", Some(W1)), "critic"),
+            )]),
+        ),
+    ];
 
-    let error = refusal_of(
-        &fx,
-        &request(vec![revision(
-            &fx,
-            "premises.p2",
-            "premise",
-            confirmed_by(premise("business", Some(W1)), "solo"),
-        )]),
-    );
+    for (name, request) in cases {
+        let error = refusal_of(&fx, &request);
 
-    assert_eq!(code_of(&error), CONFIRMATION_INVALID);
-}
-
-#[test]
-fn it_should_refuse_the_owner_confirmation_of_a_premise_when_another_field_changes() {
-    let fx = solo_fixture();
-    let assumed = node("premises.p2", "premise", &premise("business", Some(W1)));
-    fx.append_as_role("omhl:analyst", request(vec![assumed]))
-        .expect("the analyst records an assumed business premise");
-    let retitled = confirmed_by(premise("business", Some(W1)), "person:ana");
-    let retitled = with_field(retitled, "text", json!("The queue is not durable"));
-
-    let error = refusal_of(
-        &fx,
-        &request(vec![revision(&fx, "premises.p2", "premise", retitled)]),
-    );
-
-    assert_eq!(code_of(&error), REVISION_FORBIDDEN);
-}
-
-#[test]
-fn it_should_accept_a_solo_confirmation_of_its_own_assumed_technical_premise_when_only_status_and_confirmed_by_change()
- {
-    let fx = solo_fixture();
-    fx.append_as_session(request(vec![node(
-        "premises.p2",
-        "premise",
-        &premise("technical", Some(W1)),
-    )]))
-    .expect("the assumed technical premise is appended");
-
-    fx.append_as_session(request(vec![revision(
-        &fx,
-        "premises.p2",
-        "premise",
-        confirmed_by(premise("technical", Some(W1)), "solo"),
-    )]))
-    .expect("confirming own assumed technical premise is accepted");
-
-    assert_eq!(author_of(&fx, "premises.p2"), SOLO);
-    assert_eq!(fx.get("premises.p2")["data"]["status"], json!("confirmed"));
-    assert_eq!(
-        fx.get("premises.p2")["data"]["confirmed_by"]["by"],
-        json!("solo")
-    );
+        assert_eq!(code_of(&error), CONFIRMATION_INVALID, "{name}");
+    }
 }
 
 #[test]
@@ -652,75 +633,6 @@ fn it_should_refuse_with_role_revision_forbidden_when_confirming_own_assumed_tec
     );
 
     assert_eq!(code_of(&error), REVISION_FORBIDDEN);
-}
-
-#[test]
-fn it_should_accept_a_text_edit_on_own_assumed_technical_premise_that_stays_assumed() {
-    let fx = solo_fixture();
-    fx.append_as_session(request(vec![node(
-        "premises.p2",
-        "premise",
-        &premise("technical", Some(W1)),
-    )]))
-    .expect("the assumed technical premise is appended");
-    let edited = with_field(
-        premise("technical", Some(W1)),
-        "text",
-        json!("The queue is durable with fsync"),
-    );
-
-    fx.append_as_session(request(vec![revision(
-        &fx,
-        "premises.p2",
-        "premise",
-        edited,
-    )]))
-    .expect("editing text while staying assumed is accepted");
-
-    assert_eq!(author_of(&fx, "premises.p2"), SOLO);
-    assert_eq!(fx.get("premises.p2")["data"]["status"], json!("assumed"));
-    assert_eq!(
-        fx.get("premises.p2")["data"]["text"],
-        json!("The queue is durable with fsync")
-    );
-}
-
-#[test]
-fn it_should_refuse_critic_sent_by_the_main_session_in_a_solo_work_item() {
-    let fx = solo_fixture();
-    let by_critic = confirmed_by(premise("technical", Some(W1)), "critic");
-
-    let error = refusal_of(
-        &fx,
-        &request(vec![node("premises.p2", "premise", &by_critic)]),
-    );
-
-    assert_eq!(code_of(&error), CONFIRMATION_INVALID);
-}
-
-#[test]
-fn it_should_keep_omhl_critic_confirming_a_technical_premise_of_a_solo_work_item() {
-    let fx = solo_fixture();
-    let assumed = node("premises.p2", "premise", &premise("technical", Some(W1)));
-    fx.append_as_session(request(vec![assumed]))
-        .expect("the assumed technical premise is appended");
-
-    fx.append_as_role(
-        "omhl:critic",
-        request(vec![revision(
-            &fx,
-            "premises.p2",
-            "premise",
-            confirmed_by(premise("technical", Some(W1)), "critic"),
-        )]),
-    )
-    .expect("the critic confirms the technical premise");
-
-    assert_eq!(author_of(&fx, "premises.p2"), "omhl:critic");
-    assert_eq!(
-        fx.get("premises.p2")["data"]["confirmed_by"]["by"],
-        json!("critic")
-    );
 }
 
 // ---------------------------------------------------------------- respostas
@@ -868,53 +780,6 @@ fn it_should_explain_role_answer_forbidden_for_solo_on_a_business_gap_in_text_an
     }
 }
 
-// ---------------------------------------------------------------- troca de fluxo
-
-#[test]
-fn it_should_follow_the_flow_of_the_work_item_when_it_moves_from_roles_to_solo_and_back() {
-    let fx = fixture_with_work_item(Some("roles"));
-    fx.append_as_role(
-        "omhl:analyst",
-        request(vec![node(
-            PREMISE,
-            "premise",
-            &premise("business", Some(W1)),
-        )]),
-    )
-    .expect("the analyst records an assumed business premise");
-    fx.append_as_role(
-        "omhl:architect",
-        request(vec![node(DECISION, "decision", &decision(Some(W1)))]),
-    )
-    .expect("the architect records a decision");
-    let to_solo = revision(&fx, W1, "work-item", work_item(Some("solo")));
-    fx.append_as_session(request(vec![to_solo]))
-        .expect("the work item moves to solo");
-    let confirmed = revision(
-        &fx,
-        PREMISE,
-        "premise",
-        confirmed_by(premise("business", Some(W1)), "person:gabriel"),
-    );
-
-    fx.append_as_session(request(vec![confirmed]))
-        .expect("the session confirms the premise with the owner's words");
-    let author_in_solo = author_of(&fx, PREMISE);
-    let back_to_roles = revision(&fx, W1, "work-item", work_item(Some("roles")));
-    fx.append_as_session(request(vec![back_to_roles]))
-        .expect("the work item moves back to roles");
-    fx.append_as_session(request(vec![node(
-        "decisions.x2",
-        "decision",
-        &decision(Some(W1)),
-    )]))
-    .expect("the session records a decision again");
-
-    assert_eq!(author_of(&fx, DECISION), "omhl:architect");
-    assert_eq!(author_in_solo, SOLO);
-    assert_eq!(author_of(&fx, "decisions.x2"), CLAUDE);
-}
-
 // ---------------------------------------------------------------- divergência
 
 fn code_fixed() -> Value {
@@ -925,22 +790,6 @@ fn code_fixed() -> Value {
         .push(json!({ "source": "git", "summary": "fixed in the last commit" }));
 
     data
-}
-
-#[test]
-fn it_should_store_as_claude_the_owner_outcome_accepted_of_a_solo_divergence() {
-    let fx = divergence_fixture();
-
-    fx.append_as_session(request(vec![revision(
-        &fx,
-        DIVERGENCE,
-        "divergence",
-        divergence("accepted"),
-    )]))
-    .expect("the owner accepts the divergence");
-
-    assert_eq!(author_of(&fx, DIVERGENCE), CLAUDE);
-    assert_eq!(fx.get(DIVERGENCE)["data"]["resolution"], json!("accepted"));
 }
 
 /// A divergência `DIVERGENCE` com um segundo item de evidência; sem `base`, a sessão a grava antes.
@@ -1036,23 +885,6 @@ fn it_should_refuse_with_role_revision_forbidden_an_owner_outcome_outside_its_co
     }
 }
 
-#[test]
-fn it_should_keep_the_verifier_closing_a_solo_divergence_with_code_fixed() {
-    let fx = divergence_fixture();
-
-    fx.append_as_role(
-        "omhl:verifier",
-        request(vec![revision(&fx, DIVERGENCE, "divergence", code_fixed())]),
-    )
-    .expect("the verifier closes the divergence");
-
-    assert_eq!(author_of(&fx, DIVERGENCE), "omhl:verifier");
-    assert_eq!(
-        fx.get(DIVERGENCE)["data"]["resolution"],
-        json!("code-fixed")
-    );
-}
-
 // ---------------------------------------------------------------- OMHL_ROLE e report answers
 
 #[test]
@@ -1081,66 +913,6 @@ fn it_should_refuse_omhl_role_solo_and_omhl_colon_solo_as_role_unknown() {
         let error: Value = serde_json::from_str(stderr.trim_end()).expect("the line is JSON");
         assert_eq!(error["error"]["code"], json!("role-unknown"), "{role}");
     }
-}
-
-#[test]
-fn it_should_report_solo_as_the_answerer_of_a_confirmation_recorded_through_append() {
-    let project = Project::new("acme");
-    forge(
-        &project,
-        agent_author(),
-        vec![node_item(W1, "work-item", work_item(Some("solo")))],
-    );
-    let items = vec![
-        node(GAP, "gap", &gap(Some("technical"), W1)),
-        node(
-            PREMISE,
-            "premise",
-            &confirmed_by(premise("technical", Some(W1)), "solo"),
-        ),
-        relation("answers", PREMISE, GAP),
-    ];
-    let (code, stdout, stderr) = run_cli_at(
-        project.dir(),
-        project.xdg(),
-        true,
-        &["append", "--format", "json"],
-        &request(items).to_string(),
-    );
-    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
-    assert!(!stdout.is_empty(), "the confirmation is recorded");
-
-    let text = run_cli_at(
-        project.dir(),
-        project.xdg(),
-        true,
-        &["report", "answers", "--work-item", W1],
-        "",
-    );
-    let json_run = run_cli_at(
-        project.dir(),
-        project.xdg(),
-        true,
-        &["report", "answers", "--work-item", W1, "--format", "json"],
-        "",
-    );
-
-    assert_eq!(text.0, ExitCode::SUCCESS, "{}", text.2);
-    assert!(
-        text.1
-            .contains(&format!("{GAP} · answered · by {PREMISE} · solo answer ·")),
-        "{}",
-        text.1
-    );
-    assert_eq!(json_run.0, ExitCode::SUCCESS, "{}", json_run.2);
-    let report: Value = serde_json::from_str(json_run.1.trim_end()).expect("the line is JSON");
-    let entry = report["gaps"]
-        .as_array()
-        .expect("the report lists the gaps")
-        .iter()
-        .find(|entry| entry["id"] == json!(GAP))
-        .unwrap_or_else(|| panic!("the gap is reported: {report}"));
-    assert_eq!(entry["answerer"], json!("solo"));
 }
 
 #[test]

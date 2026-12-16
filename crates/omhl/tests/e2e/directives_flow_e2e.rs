@@ -599,6 +599,11 @@ fn it_should_follow_the_work_item_flow_through_the_cli_when_switching_roles_to_s
     );
     let mut accepted_data = divergence_data();
     accepted_data["resolution"] = json!("accepted");
+    let new_evidence = json!({ "source": "docs/login.md", "summary": "accepted as intentional" });
+    accepted_data["evidence"]
+        .as_array_mut()
+        .expect("evidence is an array")
+        .push(new_evidence.clone());
     let mut accepted_divergence = node(DIVERGENCE, "divergence", accepted_data);
     accepted_divergence["base"] = opened_divergence["records"][0]["id"].clone();
     flow.session_append(None, &[accepted_divergence]);
@@ -634,6 +639,10 @@ fn it_should_follow_the_work_item_flow_through_the_cli_when_switching_roles_to_s
     let divergence = flow.session_ok(None, &["get", DIVERGENCE]);
     assert_eq!(divergence["node"]["author"]["agent"], json!("claude"));
     assert_eq!(divergence["node"]["data"]["resolution"], json!("accepted"));
+    assert_eq!(
+        divergence["node"]["data"]["evidence"],
+        json!([divergence_data()["evidence"][0], new_evidence])
+    );
     assert_eq!(
         flow.session_ok(None, &["get", next_decision])["node"]["author"]["agent"],
         json!("claude")

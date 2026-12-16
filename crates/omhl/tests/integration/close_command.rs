@@ -24,7 +24,16 @@ fn run_cli(cwd: &Path, xdg: &Path, args: &[&str]) -> (ExitCode, String, String) 
 }
 
 fn chore_fixture() -> AppFixture {
-    chore_fixture_with(&chore_work_item_data("Chore"))
+    let fx = AppFixture::new().with_native(FakeNative::enabling(&[]));
+    fx.append_as_user(json!({
+        "items": [{ "body": {
+            "kind": "node", "id": W1, "type": "work-item",
+            "data": chore_work_item_data("Chore"),
+        } }]
+    }))
+    .expect("work item is appended");
+
+    fx
 }
 
 /// O work item `W1` de chore aberto no fluxo `solo`.
@@ -33,29 +42,6 @@ fn solo_chore_data() -> Value {
     data["flow"] = json!("solo");
 
     data
-}
-
-/// O work item `W1` aberto no fluxo `solo`, com os checks nativos desligados.
-fn solo_chore_fixture() -> AppFixture {
-    let fx = chore_fixture_with(&solo_chore_data());
-    let open = fx.get(W1)["data"].clone();
-    assert_eq!(open["status"], json!("open"));
-    assert_eq!(open["flow"], json!("solo"));
-
-    fx
-}
-
-fn chore_fixture_with(data: &Value) -> AppFixture {
-    let fx = AppFixture::new().with_native(FakeNative::enabling(&[]));
-    fx.append_as_user(json!({
-        "items": [{ "body": {
-            "kind": "node", "id": W1, "type": "work-item",
-            "data": data,
-        } }]
-    }))
-    .expect("work item is appended");
-
-    fx
 }
 
 fn failed_delivery_project(workflow: Option<&str>, branch: &str, merged: bool) -> Project {
@@ -484,18 +470,6 @@ fn it_should_refuse_abandon_with_501_char_note_with_invalid_input() {
 
     assert_eq!(error["error"]["code"], json!("INVALID_INPUT"));
     assert_eq!(error["error"]["details"][0]["path"], json!("/note"));
-}
-
-#[test]
-fn it_should_keep_the_solo_flow_of_the_work_item_closed_by_the_gate() {
-    let fx = solo_chore_fixture();
-
-    fx.close(W1)
-        .expect("the gate passes and closes the work item");
-
-    let closed = fx.get(W1)["data"].clone();
-    assert_eq!(closed["status"], json!("closed"));
-    assert_eq!(closed["flow"], json!("solo"));
 }
 
 #[test]

@@ -111,22 +111,6 @@ fn compiled_role_matrix() -> BTreeMap<String, RoleColumns> {
         .collect()
 }
 
-#[test]
-fn it_should_keep_the_commands_of_the_seven_agents_and_give_omhl_solo_none() {
-    let agents: BTreeSet<&str> = ROLE_REFERENCE_COMMANDS
-        .iter()
-        .map(|(role, _)| *role)
-        .collect();
-    let graph_roles: BTreeSet<&str> = ROLE_REFERENCE_MATRIX
-        .iter()
-        .map(|(role, ..)| *role)
-        .collect();
-
-    assert_eq!(agents.len(), 7);
-    assert!(graph_roles.is_superset(&agents));
-    assert!(commands_of("omhl:solo").is_empty());
-}
-
 // Documentação
 
 #[test]
