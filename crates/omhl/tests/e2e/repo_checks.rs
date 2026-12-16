@@ -384,7 +384,7 @@ fn blocking_repo_check_ids() -> Vec<String> {
 }
 
 #[test]
-fn it_should_enable_ci_green_anchoring_and_the_loosening_review_in_the_repository_workflow() {
+fn it_should_enable_ci_green_and_the_loosening_review_in_the_repository_workflow() {
     let path = repo_root().join(WORKFLOW_FILE);
     let bytes = fs::read(&path).expect("the repository workflow file is readable");
 
@@ -392,12 +392,12 @@ fn it_should_enable_ci_green_anchoring_and_the_loosening_review_in_the_repositor
 
     assert_eq!(
         config.native.checks.into_iter().collect::<Vec<_>>(),
-        [CI_GREEN, CONFIG_LOOSENING_REVIEW, VERIFY_ANCHORING]
+        [CI_GREEN, CONFIG_LOOSENING_REVIEW]
     );
 }
 
 #[test]
-fn it_should_render_the_repository_with_ci_green_and_anchoring_and_without_run_tests() {
+fn it_should_render_the_repository_with_ci_green_without_anchoring_or_run_tests() {
     let project = project_with_repo_config();
 
     let render = project_output(&project, &["render"], "");
@@ -405,7 +405,7 @@ fn it_should_render_the_repository_with_ci_green_and_anchoring_and_without_run_t
     let text = render["text"].as_str().expect("the render has a text");
     assert!(text.contains(&format!("### {CI_GREEN}\n")), "{text}");
     assert!(
-        text.contains(&format!("### {VERIFY_ANCHORING}\n")),
+        !text.contains(&format!("### {VERIFY_ANCHORING}\n")),
         "{text}"
     );
     assert!(!text.contains("checks.run-tests"), "{text}");

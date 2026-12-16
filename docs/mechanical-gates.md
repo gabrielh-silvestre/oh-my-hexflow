@@ -170,7 +170,7 @@ Os orçamentos ficam como referência do custo de um build frio no runner: um bu
 
 O `CARGO_PROFILE_DEV_DEBUG=line-tables-only` do [ci.yml](../.github/workflows/ci.yml) venceu uma comparação pareada no run 44418203022 do work item `perf3`: com o `target/` aquecido e só dois crates recompilando, a variante com `line-tables-only` foi mais rápida em 5 de 5 pares (cerca de 15,5 contra 18,5 de parede), mediana de 15,4% a menos.
 
-A técnica descartada no mesmo run foi `TMPDIR=/dev/shm` na suíte inteira do CI: ela encurtou a parede (cerca de 67 a 71 contra 75 a 85), mas todas as rodadas com ela falharam (status 101), e nenhum par valeu. Hoje o passo `test-lib-shm` do job `unit` do CI roda só o `--lib` com `TMPDIR=/dev/shm`, no perfil dev; ele difere do gate de propósito, como diz `.omhl/checks/test-suite.md`.
+A técnica descartada no mesmo run foi `TMPDIR=/dev/shm` na suíte inteira do CI: ela encurtou a parede (cerca de 67 a 71 contra 75 a 85), mas todas as rodadas com ela falharam (status 101), e nenhum par valeu.
 
 ## 9. Modelo de ameaça do veredito
 

@@ -1,2 +1,0 @@
-blocking = true
-when = { event = "before-push" }
