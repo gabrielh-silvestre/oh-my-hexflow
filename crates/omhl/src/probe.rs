@@ -17,6 +17,21 @@ pub trait SnapshotProbe: Send + Sync {
     fn probe_tree(&self, source: TreeSource) -> Result<ProbeOutcome, ProbeError>;
     fn tree_dirty(&self) -> Result<bool, ProbeError>;
     fn head_facts(&self) -> Result<HeadFacts, ProbeError>;
+    fn allows_index_correction(&self) -> Result<bool, ProbeError> {
+        Ok(false)
+    }
+    fn changed_tracked_files(&self) -> Result<Vec<String>, ProbeError> {
+        Ok(Vec::new())
+    }
+    fn stage_tracked(&self) -> Result<(), ProbeError> {
+        Ok(())
+    }
+    fn index_tree_snapshot(&self) -> Result<Option<Snapshot>, ProbeError> {
+        Ok(None)
+    }
+    fn restore_index_tree(&self, _tree: &Snapshot) -> Result<(), ProbeError> {
+        Ok(())
+    }
 }
 
 /// Porta própria da marca de commit: a sonda de leitura não escreve.

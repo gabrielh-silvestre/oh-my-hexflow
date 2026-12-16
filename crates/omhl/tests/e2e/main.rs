@@ -8,6 +8,7 @@ mod branch_created;
 mod branch_format_lock;
 mod branch_policy;
 mod byproduct_action;
+mod check_fix;
 mod check_run_cli;
 mod check_run_text;
 mod check_run_tree;

@@ -218,6 +218,14 @@ rode `omhl load`. Detalhes em
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
 
+### Correção automática no `before-commit` (`fix`)
+
+Checks mecânicos de `before-commit` passam a aceitar o campo opcional `fix`, e o hook `pre-commit` passa `--pre-commit`. O que muda para quem atualiza:
+
+1. Instale o binário compatível antes de declarar `fix` nos checks.
+2. Rode `omhl hooks install` para regenerar os scripts `pre-commit` e `pre-merge-commit` (veja [Instalar os hooks](#instalar-os-hooks)).
+3. Rode `omhl load` a partir do checkout com os arquivos de check alterados antes da próxima execução de `check run` (veja [Recuperar uma attestation](#recuperar-uma-attestation)).
+
 ### Integrações opcionais: hooks do git declarados e GitHub pelo `gh`
 
 O plugin ganha hooks novos e o `.omhl/workflow.toml` aceita as tabelas `[git]`, `[creation_gate]`, `[provider]` e `[worktree]`, todas opcionais. O que muda para quem atualiza:

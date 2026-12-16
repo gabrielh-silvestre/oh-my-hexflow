@@ -21,6 +21,7 @@ mod byproduct_command;
 mod byproduct_prune;
 mod byproduct_store;
 mod catalogs;
+mod check_fix;
 mod check_retire;
 mod check_run;
 mod check_run_args;

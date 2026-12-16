@@ -40,7 +40,8 @@ fn script(p: &str, command: &str) -> String {
 
 fn script_command(name: &str) -> &'static str {
     match name {
-        "pre-commit" | "pre-merge-commit" => "check run --event before-commit",
+        "pre-commit" => "check run --event before-commit --pre-commit",
+        "pre-merge-commit" => "check run --event before-commit",
         "pre-push" => "check run --event before-push --pre-push",
         "post-commit" => "hooks post-commit >/dev/null",
         "post-merge" => "hooks post-merge \"$1\" >/dev/null",
@@ -57,13 +58,18 @@ fn bin() -> PathBuf {
 }
 
 fn assert_scripts(dir: &Path, binary: &Path) {
+    let binary_text = path_text(binary);
     for name in SCRIPTS {
         let bytes = fs::read_to_string(dir.join(name))
             .unwrap_or_else(|error| panic!("cannot read the {name} hook: {error}"));
-        assert_eq!(
-            bytes,
-            script(path_text(binary), script_command(name)),
-            "bytes of {name}"
+        assert!(
+            bytes.starts_with("#!/bin/sh\n"),
+            "shebang of {name}: {bytes}"
+        );
+        assert!(bytes.contains(binary_text), "binary in {name}: {bytes}");
+        assert!(
+            bytes.contains(script_command(name)),
+            "command in {name}: {bytes}"
         );
     }
 }
@@ -202,6 +208,7 @@ impl HookRepo {
         let scratch = self.scratch().display();
         let (run, event) = match slug {
             "green" => (r#"["true"]"#.to_owned(), "before-commit"),
+            "red" => (r#"["false"]"#.to_owned(), "before-commit"),
             "touch" => (format!(r#"["touch", "{scratch}/ran"]"#), "before-commit"),
             "green-push" => (r#"["true"]"#.to_owned(), "before-push"),
             "red-pr" => (r#"["false"]"#.to_owned(), "before-push"),
@@ -983,7 +990,10 @@ fn it_should_quote_an_omhl_path_that_contains_spaces() {
 
     assert_eq!(
         fs::read_to_string(repo.h().join("pre-commit")).expect("the hook is read"),
-        script(path_text(&copy), "check run --event before-commit")
+        script(
+            path_text(&copy),
+            "check run --event before-commit --pre-commit"
+        )
     );
     assert_eq!(commit.status.code(), Some(0), "stderr: {}", stderr(&commit));
     assert!(
@@ -1028,7 +1038,7 @@ fn it_should_run_an_omhl_binary_whose_path_has_quotes_dollar_backtick_and_backsl
     assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
     assert_eq!(
         fs::read_to_string(recorded).expect("the fake binary ran"),
-        "check\nrun\n--event\nbefore-commit\n"
+        "check\nrun\n--event\nbefore-commit\n--pre-commit\n"
     );
 }
 
@@ -1627,6 +1637,11 @@ fn it_should_let_a_no_ff_merge_outside_main_pass_through_the_pre_merge_commit_ho
     let merge = repo.git_hooked(&["merge", "--no-ff", "-m", "m", "feat/wi-w1__x"]);
 
     assert_eq!(merge.status.code(), Some(0), "stderr: {}", stderr(&merge));
+    assert!(
+        !stderr(&merge).contains(MERGE_HINT),
+        "stderr: {}",
+        stderr(&merge)
+    );
     assert_eq!(repo.head_parents_fields(), 3);
     assert!(repo.attestation_summaries().contains(&json!({
         "check": "checks.green",
@@ -1634,6 +1649,43 @@ fn it_should_let_a_no_ff_merge_outside_main_pass_through_the_pre_merge_commit_ho
         "outcome": "passed",
         "snapshot": { "kind": "git-tree", "id": repo.head_tree() },
     })));
+}
+
+const MERGE_HINT: &str =
+    "omhl: pre-merge-commit does not auto-fix; conclude the merge with an ordinary commit";
+
+/// Hooks instalados, work item em `W1` com um commit e o branch `topic` com outro: o merge não é fast-forward.
+fn repo_ready_to_merge(check: &str) -> HookRepo {
+    let repo = HookRepo::new();
+    repo.check(check).work_items(&[WI_W1]).seed();
+    repo.git(&["switch", "-q", "-c", "topic"]);
+    repo.commit_before("t.txt", "t\n");
+    repo.git(&["switch", "-q", "-c", W1, "main"]);
+    repo.commit_before("w.txt", "w\n");
+    repo.installed();
+    assert_eq!(repo.count("main..topic"), "1\n");
+    assert_eq!(repo.count("topic..HEAD"), "1\n");
+
+    repo
+}
+
+#[test]
+fn it_should_exit_with_the_omhl_exit_code_from_the_pre_merge_commit_script() {
+    let repo = repo_ready_to_merge("red");
+    let merge = repo.git_hooked(&["merge", "--no-ff", "topic"]);
+    assert!(
+        repo.d().join(".git/MERGE_HEAD").is_file(),
+        "stderr: {}",
+        stderr(&merge)
+    );
+
+    let script = run_script(&repo, &repo.h().join("pre-merge-commit"));
+    let direct = repo
+        .omhl_in(&["check", "run", "--event", "before-commit"])
+        .run();
+
+    assert_ne!(direct.code, Some(0));
+    assert_eq!(script.status.code(), direct.code);
 }
 
 #[test]

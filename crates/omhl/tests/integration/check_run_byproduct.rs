@@ -180,6 +180,7 @@ fn byproduct_hash(text: &str) -> ByproductHash {
 fn run_before_push(app: &mut App<'_>) -> Result<Value, AppError> {
     let action = Action::CheckRun {
         target: CheckTarget::Event("before-push".to_owned()),
+        pre_commit: false,
         pre_push: None,
     };
 

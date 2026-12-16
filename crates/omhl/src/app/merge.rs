@@ -350,7 +350,7 @@ impl Engine<'_> {
         if resume {
             progress.finish(json!({ "step": "checks", "result": "skipped" }));
         } else {
-            self.check_run(&CheckTarget::Event(BEFORE_MERGE.to_owned()), None)?;
+            self.check_run(&CheckTarget::Event(BEFORE_MERGE.to_owned()), false, None)?;
             progress.finish(json!({ "step": "checks", "result": "done" }));
         }
 

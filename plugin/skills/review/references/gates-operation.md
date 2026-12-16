@@ -9,6 +9,7 @@ An error without a verdict is not a `failed`: `omhl` cannot say whether the chec
 | `code` of the detail | What to do |
 |---|---|
 | `spawn-failed` | The `run` binary does not exist in git's `PATH`. Install it or put its folder in the hooks' `PATH`, and repeat the same command |
+| `fix-failed` | The `fix` command did not finish or staging failed (`run` was already recorded on a work-item branch). Review the edits on disk, stage the ones to keep (the next commit refuses with `worktree-differs-from-index` while the worktree differs from the index), fix the command and commit again; on `index-restore-failed` the index may hold changes of the correction: check `git status` first |
 | `outcome-immutable` | The same snapshot already has another outcome. Change the tree (a new commit) for a new verdict |
 | `command-changed-tree`, `command-changed-worktree` | The check changed the tree. Keep it read-only; put what it generates in `.gitignore` or restore the tracked files with `git checkout -- <path>` |
 | `spec-stale` | The check's TOML diverges from the database. Fix the file, run `omhl load` and repeat |

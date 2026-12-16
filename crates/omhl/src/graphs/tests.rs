@@ -670,6 +670,51 @@ fn it_should_reject_a_run_longer_than_64_items() {
 }
 
 #[test]
+fn it_should_accept_fix_on_a_mechanical_check_at_the_limits_of_run() {
+    let fix = with(mechanical_check(), "fix", json!(["cargo", "fmt"]));
+    let at_limit = with(
+        mechanical_check(),
+        "fix",
+        json!(vec!["f".repeat(1_000); 64]),
+    );
+
+    let accepted = (is_accepted("check", &fix), is_accepted("check", &at_limit));
+
+    assert_eq!(accepted, (true, true));
+}
+
+#[test]
+fn it_should_reject_a_fix_longer_than_64_items() {
+    let too_long = with(mechanical_check(), "fix", json!(vec!["x"; 65]));
+    let at_limit = with(mechanical_check(), "fix", json!(vec!["x"; 64]));
+
+    let found = violations_of("check", &too_long);
+
+    assert_eq!(found, vec![violation("/fix", "max-items")]);
+    assert!(is_accepted("check", &at_limit));
+}
+
+#[test]
+fn it_should_reject_an_empty_fix_list() {
+    let check = with(mechanical_check(), "fix", json!([]));
+
+    let found = violations_of("check", &check);
+
+    assert_eq!(found, vec![violation("/fix", "min-items")]);
+}
+
+#[test]
+fn it_should_reject_a_fix_item_longer_than_1000_characters() {
+    let too_long = with(mechanical_check(), "fix", json!(["f".repeat(1_001)]));
+    let at_limit = with(mechanical_check(), "fix", json!(["f".repeat(1_000)]));
+
+    let found = violations_of("check", &too_long);
+
+    assert_eq!(found, vec![violation("/fix/0", "max-length")]);
+    assert!(is_accepted("check", &at_limit));
+}
+
+#[test]
 fn it_should_accept_the_new_attestation_fields() {
     let attestation = mechanical_attestation();
 

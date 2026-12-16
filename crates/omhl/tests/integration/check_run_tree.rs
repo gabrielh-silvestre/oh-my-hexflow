@@ -169,6 +169,7 @@ fn seed(app: &mut App<'_>, root: &Path, checks: &[(&str, Value)]) {
 fn on_event(event: &str) -> Action {
     Action::CheckRun {
         target: CheckTarget::Event(event.to_owned()),
+        pre_commit: false,
         pre_push: None,
     }
 }

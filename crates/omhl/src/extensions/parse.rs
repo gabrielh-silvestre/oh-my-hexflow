@@ -30,6 +30,7 @@ struct CheckToml {
     concern: Option<String>,
     variant: Option<String>,
     run: Option<Vec<String>>,
+    fix: Option<Vec<String>>,
     timeout_secs: Option<i64>,
     expect: Option<Vec<ExpectToml>>,
 }
@@ -100,6 +101,7 @@ fn parse_check(raw: &RawExtension) -> Result<Extension, Vec<ExtensionIssue>> {
         parsed.concern,
         parsed.variant,
         parsed.run,
+        parsed.fix,
         parsed.timeout_secs,
         parsed.expect,
     ));
@@ -122,6 +124,7 @@ fn mechanical_fields(
     concern: Option<String>,
     variant: Option<String>,
     run: Option<Vec<String>>,
+    fix: Option<Vec<String>>,
     timeout_secs: Option<i64>,
     expect: Option<Vec<ExpectToml>>,
 ) -> Vec<(String, Value)> {
@@ -131,6 +134,10 @@ fn mechanical_fields(
         (
             "run",
             run.map(|argv| argv.into_iter().map(Value::String).collect()),
+        ),
+        (
+            "fix",
+            fix.map(|argv| argv.into_iter().map(Value::String).collect()),
         ),
         ("timeout_secs", timeout_secs.map(Value::from)),
         (

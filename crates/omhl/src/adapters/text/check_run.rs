@@ -149,6 +149,15 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Data, "stderr", Shape::Literal)
             .under("output_tail")
             .optional(),
+        Entry::new(Region::Data, "check", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "files", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "error", Shape::Literal)
+            .under("corrections")
+            .optional(),
     ],
     failure: &[
         Entry::new(Region::Root, "code", Shape::Derived),
@@ -267,6 +276,15 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Data, "id", Shape::Noise)
             .under("snapshot")
             .optional(),
+        Entry::new(Region::Data, "check", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "files", Shape::Literal)
+            .under("corrections")
+            .optional(),
+        Entry::new(Region::Data, "error", Shape::Literal)
+            .under("corrections")
+            .optional(),
     ],
 };
 
@@ -307,6 +325,7 @@ impl Specialization for CheckRun {
             .map(result_line)
             .chain(items(value, "failures").flat_map(detail_lines))
             .chain(items(value, "warnings").map(|warning| warning_line(warning, &event)))
+            .chain(correction_lines(value))
             .collect()
     }
 
@@ -344,21 +363,52 @@ impl Specialization for CheckRun {
     }
 
     fn failure_extras(&self, error: &Value, facts: &ErrorFacts) -> Vec<Line> {
+        let mut lines = correction_lines(error);
         let shows_output = facts.code == "checks-failed"
             || items(error, "details").any(|detail| !detail["context"]["output_tail"].is_null());
 
-        match shows_output {
-            true => vec![Line::Output {
+        if shows_output {
+            lines.push(Line::Output {
                 depth: 0,
                 text: SECRET_WARNING.to_owned(),
-            }],
-            false => Vec::new(),
+            });
         }
+
+        lines
     }
 
     fn failure_closing(&self, facts: &ErrorFacts) -> Closing {
         Closing::Next(next_step_after_error(&facts.code).to_owned())
     }
+}
+
+fn correction_lines(root: &Value) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for entry in items(root, "corrections") {
+        let check = text(entry, "check");
+        let error = opt_text(entry, "error");
+        let state = if error.is_some() {
+            State::Error
+        } else {
+            State::Ok
+        };
+        lines.push(Line::Item {
+            depth: 1,
+            marker: Marker::Symbol(state),
+            parts: vec!["corrected".to_owned(), check],
+            join: Join::Gap,
+        });
+        if let Some(files) = entry["files"].as_array() {
+            for file in files.iter().filter_map(Value::as_str) {
+                lines.push(field(2, "file", one_line(file)));
+            }
+        }
+        if let Some(error) = error {
+            lines.push(field(2, "error", one_line(&error)));
+        }
+    }
+
+    lines
 }
 
 fn nothing_to_attest(value: &Value) -> bool {
