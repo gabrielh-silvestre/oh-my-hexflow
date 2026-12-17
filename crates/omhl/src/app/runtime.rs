@@ -160,14 +160,14 @@ fn unresolved_db_path() -> ProjectError {
     }
 }
 
-/// Resolve os links do caminho inteiro do banco e da raiz (o `..` e o link para dentro do projeto também contam).
+/// Resolve os links do caminho inteiro e da raiz (o `..` e o link para dentro do projeto também contam).
 /// O `absolute` vem antes porque `resolve_physical` perde o `..` inicial de um caminho relativo.
-fn is_inside(db_path: &Path, root: &Path) -> Result<bool, ProjectError> {
-    let absolute = std::path::absolute(db_path).map_err(|_| unresolved_db_path())?;
-    let db = resolve_physical(&absolute).map_err(|_| unresolved_db_path())?;
+pub(super) fn is_inside(path: &Path, root: &Path) -> Result<bool, ProjectError> {
+    let absolute = std::path::absolute(path).map_err(|_| unresolved_db_path())?;
+    let physical = resolve_physical(&absolute).map_err(|_| unresolved_db_path())?;
     let root = resolve_physical(root).map_err(|_| unresolved_db_path())?;
 
-    Ok(db.starts_with(root))
+    Ok(physical.starts_with(root))
 }
 
 fn swept_json(swept: &[SweptProcess]) -> Value {

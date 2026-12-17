@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::time::Duration;
 use uuid::Uuid;
 
 pub(crate) use crate::engine::model::LineageKind;
@@ -58,6 +59,13 @@ pub(crate) trait Definitions: Send + Sync {
     fn node_type(&self, name: &TypeName) -> Option<&NodeTypeInfo>;
     fn relation_type(&self, name: &RelationTypeName) -> Option<&RelationTypeInfo>;
     fn validate_data(&self, name: &TypeName, data: &Value) -> Result<(), Vec<DataViolation>>;
+}
+
+/// Accumulated time of a store: waiting for the write lock and saving to disk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StoreTimings {
+    pub lock_wait: Duration,
+    pub commit: Duration,
 }
 
 pub(crate) struct TenantRow {

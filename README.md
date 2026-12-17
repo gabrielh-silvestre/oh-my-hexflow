@@ -153,6 +153,12 @@ Arquivos prontos para copiar para o `.omhl/` do projeto estão em
 que é opcional e o que é só deste repositório está em
 [docs/plugin-and-project-boundary.md](docs/plugin-and-project-boundary.md).
 
+## Telemetria local
+
+O `omhl` registra, só nesta máquina, os comandos e hooks que rodam num projeto
+marcado; nada é enviado. O que é guardado, onde, como desligar e como apagar
+estão em [docs/telemetry.md](docs/telemetry.md).
+
 ## Fluxo por diretivas e premissas
 
 O humano define diretivas e premissas; o agente escreve a spec a partir delas.

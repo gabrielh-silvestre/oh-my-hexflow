@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 
 use hexlog::Limits;
 use serde_json::{Value, json};
-use support::child::{Cmd, Output as Child, omhl, omhl_json};
+use support::child::{Cmd, Output as Child, omhl, omhl_json, private_data};
 use support::ext::ExtTree;
 use support::git::{GitRepo, git_in};
 use support::omhl::{
@@ -35,8 +35,11 @@ const COMMANDS: [&str; 9] = [
 ];
 
 fn run(args: &[&str]) -> Output {
+    let data = private_data();
+
     Command::new(env!("CARGO_BIN_EXE_omhl"))
         .args(args)
+        .env("XDG_DATA_HOME", data.path())
         .output()
         .expect("the omhl binary runs")
 }

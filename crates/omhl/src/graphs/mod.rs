@@ -1,4 +1,6 @@
 use hexlog::{Catalog, Detail, ErrorCode, HexlogError, RelationTypeDef, TypeDef};
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 pub const WORK_ITEM_TYPE: &str = "work-item";
@@ -49,6 +51,30 @@ fn definitions() -> Result<(Vec<TypeDef>, Vec<RelationTypeDef>), HexlogError> {
     }
 
     Ok((types, relations))
+}
+
+/// Every property the built-in schemas declare, at any depth.
+pub(crate) fn property_names() -> BTreeSet<String> {
+    fn collect(value: &Value, names: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::Object(properties)) = map.get("properties") {
+                    names.extend(properties.keys().cloned());
+                }
+                map.values().for_each(|inner| collect(inner, names));
+            }
+            Value::Array(items) => items.iter().for_each(|inner| collect(inner, names)),
+            _ => {}
+        }
+    }
+    let mut names = BTreeSet::new();
+    for source in SOURCES {
+        if let Ok(file) = serde_json::from_str(source) {
+            collect(&file, &mut names);
+        }
+    }
+
+    names
 }
 
 pub fn catalog() -> Result<Catalog, HexlogError> {

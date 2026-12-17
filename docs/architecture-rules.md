@@ -101,7 +101,7 @@ Quem muda o lado do código atualiza o outro lado na mesma entrega.
 
 ## Dependências do omhl
 
-- **OMHL-36. Lista fechada.** `[dependencies]` e toda `[target.*.dependencies]` de `crates/omhl/Cargo.toml` têm, somadas, exatamente: `clap`, `hexlog`, `nix`, `regex`, `serde`, `serde-saphyr`, `serde_json`, `sha2`, `tempfile`, `toml` e `uuid`. `tempfile` é dependência de produção, não só de teste.
+- **OMHL-36. Lista fechada.** `[dependencies]` e toda `[target.*.dependencies]` de `crates/omhl/Cargo.toml` têm, somadas, exatamente: `clap`, `hexlog`, `nix`, `opentelemetry-proto`, `regex`, `serde`, `serde-saphyr`, `serde_json`, `sha2`, `tempfile`, `toml` e `uuid`. `tempfile` é dependência de produção, não só de teste.
 - **OMHL-37. `sha2` igual nos dois crates.** `crates/omhl/Cargo.toml` e `crates/hexlog/Cargo.toml` fixam a mesma versão do `sha2`.
 - **OMHL-38. Pacotes proibidos no `Cargo.lock`**, mesmo como dependência indireta: `tokio`, `hyper`, `reqwest`, `ureq`, `git2`, `async-std`, `serde_yaml` e todo pacote cujo nome começa por `gix`.
 

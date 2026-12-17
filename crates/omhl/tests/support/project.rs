@@ -96,6 +96,7 @@ impl Project {
     }
 }
 
+/// O arquivo do banco, não a pasta: a pasta nasce também para o arquivo de telemetria, que abre banco nenhum.
 pub fn database_exists(xdg: &Path) -> bool {
-    xdg.join("omhl").exists()
+    xdg.join("omhl").join("omhl.db").exists()
 }

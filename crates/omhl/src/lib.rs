@@ -26,6 +26,7 @@ pub mod projection;
 pub mod provider;
 pub mod render;
 pub mod runner;
+mod telemetry;
 #[cfg(test)]
 mod test_support;
 pub mod workflow;

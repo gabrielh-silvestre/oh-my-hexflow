@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::ports::meter;
 use crate::runner::{CommandRunner, RunError, RunReport, RunSpec};
 
 pub struct ProcessRunner {
@@ -26,7 +27,12 @@ impl Default for ProcessRunner {
 
 impl CommandRunner for ProcessRunner {
     fn run(&self, spec: &RunSpec) -> Result<RunReport, RunError> {
-        platform::run(self.parent_pid, spec)
+        let started = std::time::Instant::now();
+        let report = platform::run(self.parent_pid, spec);
+        if let Some(program) = spec.argv.first() {
+            meter::child(program.as_ref(), started);
+        }
+        report
     }
 
     fn resolve_program(&self, spec: &RunSpec) -> Option<PathBuf> {

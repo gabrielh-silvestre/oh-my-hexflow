@@ -27,6 +27,7 @@ use crate::gate::{
 use crate::graphs::WORK_ITEM_TYPES;
 use crate::mechanical::plan::CheckNode;
 use crate::native::{CI_GREEN_ID, NativeBase};
+use crate::ports::meter;
 use crate::probe::{SnapshotProbe, TreeSource};
 use crate::projection::ProjectionState;
 use crate::workflow::config::{NativeConfig, RequireAtom};
@@ -136,6 +137,14 @@ pub enum CloseError {
 impl From<OmhlError> for CloseError {
     fn from(error: OmhlError) -> CloseError {
         CloseError::Omhl(error)
+    }
+}
+
+/// A run reports the store time of every instance it opened, whatever path dropped it.
+impl Drop for Omhl<'_> {
+    fn drop(&mut self) {
+        let timings = self.hexlog.timings();
+        meter::store(timings.lock_wait, timings.commit);
     }
 }
 

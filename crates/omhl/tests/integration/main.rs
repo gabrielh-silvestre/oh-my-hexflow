@@ -97,6 +97,7 @@ mod spec_store;
 mod spec_validate;
 mod subagent_start_hook;
 mod sweep_log;
+mod telemetry;
 mod test_rules_config;
 mod test_rules_hook;
 mod tree_command;
