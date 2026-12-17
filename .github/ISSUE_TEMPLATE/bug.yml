@@ -1,0 +1,43 @@
+name: Bug
+description: Algo funciona diferente do esperado
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Antes de abrir, leia as [regras de issues](https://github.com/gabrielh-silvestre/oh-my-hexflow/blob/develop/docs/issues.md). O título diz o problema, em português.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual o problema?
+      description: O que acontece hoje, com um exemplo real.
+    validations:
+      required: true
+  - type: textarea
+    id: consequence
+    attributes:
+      label: Qual a consequência?
+      description: Quem é afetado e quando. Se ninguém mexer nisso, o que dá errado no uso real?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Qual o resultado esperado?
+      description: Como saber que está pronto.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Como reproduzir?
+      description: Os passos, um por linha.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: De onde veio?
+      description: Copie o pedido do dono ou ponha o link do PR ou da entrega em que o problema apareceu.
+    validations:
+      required: true
