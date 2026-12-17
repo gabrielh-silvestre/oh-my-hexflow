@@ -17,7 +17,7 @@
 
 The main session runs it at step 8 of the review, the closing, when the integration is on.
 
-Only the main session runs it, at the owner's request, after `omhl gate-delivery` passes: no role view lists it, so the `agent-role` hook denies it to a subagent of the plugin.
+Only the main session runs it, at the owner's request, after `omhl gate-delivery` passes (for a child, the conductor of the parent runs it, without that request: see [nested-work-items.md](../../directives-flow/references/nested-work-items.md#child-autonomy-vs-owner-gates)): no role view lists it, so the `agent-role` hook denies it to a subagent of the plugin.
 
 ## When to use
 

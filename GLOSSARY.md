@@ -92,6 +92,10 @@ _Avoid_: blocker, prerequisite
 A branch de um **parent** onde as entregas dos seus filhos são integradas antes de o **parent** abrir seu próprio PR para a branch de integração (ou para a **aggregation branch** do seu próprio **parent**).
 _Avoid_: integration branch (é a branch alvo do projeto inteiro), epic branch
 
+**Conductor**:
+O papel do agente responsável por um work item do começo ao fim, seja ele **parent** ou **child**. Por padrão cada work item tem o seu, mas um mesmo agente pode conduzir vários. É uma relação entre um agente e um work item: não é um node do grafo nem um dos agentes do plugin.
+_Avoid_: orchestrator, owner (é a pessoa que decide), main agent
+
 **Native**:
 O conteúdo de fábrica embutido no binário: o catálogo de checks nativos, cada um desligado até o projeto ligá-lo. O binário não traz diretrizes.
 _Avoid_: built-in, base, default
