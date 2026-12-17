@@ -10,6 +10,7 @@ use super::action::{Action, Caller};
 use super::error::AppError;
 use super::gate_worktree::{self, Decision};
 use super::git_version;
+use super::report_codes::report_codes;
 use super::retry::RetryPolicy;
 use crate::facade::{OmhlDeps, SessionSource};
 use crate::ports::blob::BlobStore;
@@ -206,6 +207,10 @@ pub fn run_action(
     }
     if let Action::GateWorktree { branch } = action {
         return run_gate_worktree(start, db, env, branch);
+    }
+    // The table is compiled in: the listing needs neither a project nor a database.
+    if matches!(action, Action::ReportCodes) {
+        return Ok(report_codes());
     }
     let runtime = Runtime::discover(start, db, env)?;
 

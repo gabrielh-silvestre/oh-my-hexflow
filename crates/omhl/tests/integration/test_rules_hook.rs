@@ -126,10 +126,10 @@ impl Project {
         };
         let mut out = Vec::new();
 
-        let code = subagent_start(&mut input.as_bytes(), &mut out, &env);
+        let outcome = subagent_start(&mut input.as_bytes(), &mut out, &env);
 
         Start {
-            code,
+            code: outcome.exit,
             stdout: String::from_utf8(out).expect("stdout is UTF-8"),
         }
     }

@@ -34,7 +34,7 @@ impl crate::runner::CommandRunner for NeverRun {
 }
 
 #[test]
-fn it_should_return_the_unread_line_when_the_budget_is_already_spent_on_entry() {
+fn it_should_report_the_push_as_unread_when_the_budget_is_already_spent_on_entry() {
     let gh = super::ProviderAccess {
         runner: &NeverRun,
         timeout: Duration::from_secs(5),
@@ -44,12 +44,7 @@ fn it_should_return_the_unread_line_when_the_budget_is_already_spent_on_entry() 
         "feat/x".to_owned(),
     )];
 
-    let line = super::push_warning(std::path::Path::new("/"), &targets, &gh, spent);
+    let read = super::push_warning(std::path::Path::new("/"), &targets, &gh, spent);
 
-    assert_eq!(
-        line.as_deref(),
-        Some(
-            "protected-branch-push: the default branch could not be read, so this warning covers only main; main receives the delivery through a pull request, and only the installed git hooks block a direct push"
-        )
-    );
+    assert_eq!(read, Err(()));
 }

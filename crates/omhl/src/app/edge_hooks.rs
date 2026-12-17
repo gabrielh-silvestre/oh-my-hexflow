@@ -9,6 +9,7 @@ use super::error::AppError;
 use super::gate_worktree::{self, Decision, REFUSAL_CODES};
 use super::heal_branch_marks;
 use super::runtime::Runtime;
+use crate::error::RuleCode;
 use crate::ports::git::GitProbe;
 use crate::ports::provider::build_unattended;
 use crate::ports::workflow::read_workflow;
@@ -31,6 +32,8 @@ pub const PUSH_WARNING_BUDGET: Duration = Duration::from_secs(6);
 const PROTECTED: &str = "main";
 const PUSH_CODE: &str = "protected-branch-push";
 const GATE_UNAVAILABLE: &str = "creation-gate-unavailable";
+/// The failed read keeps no cause of its own; the line shown to the agent is the push warning.
+const UNREAD_CODE: &str = RuleCode::ProbeFailed.as_str();
 const GATE_REFUSED: &str = "worktree-gate-refused";
 pub(super) const MERGE_DENIAL_CODE: &str = "merge-through-omhl";
 const MERGE_DENIAL: &str = "with the provider integration on, the agent merges only through omhl merge <work-item> [--squash|--rebase], which checks the CI and the delivery gate before the merge and closes the work item; the owner can still merge on GitHub";
@@ -61,6 +64,20 @@ pub struct MergeToolEvent {
 pub struct GuardOutcome {
     pub deny: Option<String>,
     pub context: Vec<String>,
+    /// The code of the denial, or of the failure that left the guard undecided; a plain warning has none.
+    pub code: Option<String>,
+}
+
+impl GuardOutcome {
+    fn refuse(&mut self, code: &str, reason: String) {
+        self.deny = Some(reason);
+        self.code = Some(code.to_owned());
+    }
+
+    fn undecided(&mut self, code: &str, line: String) {
+        self.context.push(line);
+        self.code.get_or_insert_with(|| code.to_owned());
+    }
 }
 
 pub struct ProviderAccess<'a> {
@@ -94,25 +111,29 @@ pub fn command_guard(
             }
             GitCommand::CreateBranch(BranchName::Unknown) => match gate_enabled(&event.cwd) {
                 Ok(false) => {}
-                Ok(true) => outcome.context.push(format!(
+                Ok(true) => outcome.undecided(GATE_UNAVAILABLE, format!(
                     "{GATE_UNAVAILABLE}: the creation gate cannot read a branch name that only the shell knows; the command goes on, and gate-delivery and close still check the work item"
                 )),
-                Err(error) => outcome.context.push(format!(
+                Err(error) => outcome.undecided(error.code(), format!(
                     "{GATE_UNAVAILABLE}: the creation gate could not decide on a branch name that only the shell knows ({}); the command goes on, and gate-delivery and close still check the work item",
                     error.code()
                 )),
             },
             GitCommand::ProviderMerge(merge) if outcome.deny.is_none() && !merge.help => {
-                outcome.deny = match integration_on(&event.cwd) {
-                    Ok(true) => gh_merge_denial(&event.cwd, merge, env),
-                    Ok(false) => None,
-                    Err(error) => Some(format!(
+                match integration_on(&event.cwd) {
+                    Ok(true) => {
+                        if let Some(reason) = gh_merge_denial(&event.cwd, merge, env) {
+                            outcome.refuse(MERGE_DENIAL_CODE, reason);
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => outcome.refuse(error.code(), format!(
                         "{}: {}; the integration could not be read, so gh pr merge stays denied; {}",
                         error.code(),
                         error.message(),
                         merge_denial()
                     )),
-                };
+                }
             }
             _ => {}
         }
@@ -124,9 +145,10 @@ pub fn command_guard(
     let deadline = Instant::now() + PUSH_WARNING_BUDGET;
     for command in &commands {
         if let GitCommand::Push(targets) = command {
-            outcome
-                .context
-                .extend(push_warning(&event.cwd, targets, gh, deadline));
+            match push_warning(&event.cwd, targets, gh, deadline) {
+                Ok(line) => outcome.context.extend(line),
+                Err(()) => outcome.undecided(UNREAD_CODE, unread_line(HOOKS_BLOCK)),
+            }
         }
     }
 
@@ -141,7 +163,7 @@ pub fn write_tool_warning(
     let (provider, origin) = match provider_and_origin(&event.cwd, deadline) {
         Ok(Some(found)) => found,
         Ok(None) => return Ok(GuardOutcome::default()),
-        Err(()) => return Ok(warning(unread_line(TOOL_WRITE))),
+        Err(()) => return Ok(unread_write()),
     };
     let Some(branch) = event.branch.as_deref() else {
         return Ok(warning(format!(
@@ -157,7 +179,7 @@ pub fn write_tool_warning(
             if origin.path[0].eq_ignore_ascii_case(owner) && origin.path[1].eq_ignore_ascii_case(repo)
     );
     if origin.is_err() {
-        return Ok(warning(unread_line(TOOL_WRITE)));
+        return Ok(unread_write());
     }
     if !same_repo {
         return Ok(GuardOutcome::default());
@@ -166,7 +188,7 @@ pub fn write_tool_warning(
     Ok(match read_default_branch(&provider, origin, gh, deadline) {
         Ok(default) if default == branch => warning(protected_line(&default, TOOL_WRITE)),
         Ok(_) => GuardOutcome::default(),
-        Err(()) => warning(unread_line(TOOL_WRITE)),
+        Err(()) => unread_write(),
     })
 }
 
@@ -182,10 +204,12 @@ pub fn merge_tool_guard(event: &MergeToolEvent) -> Result<GuardOutcome, AppError
         }
         _ => Some(malformed_target_denial()),
     };
-    Ok(GuardOutcome {
-        deny,
-        context: Vec::new(),
-    })
+    let mut outcome = GuardOutcome::default();
+    if let Some(reason) = deny {
+        outcome.refuse(MERGE_DENIAL_CODE, reason);
+    }
+
+    Ok(outcome)
 }
 
 fn merge_denial() -> String {
@@ -249,18 +273,25 @@ fn outside_repository(error: &ProbeError) -> bool {
 
 fn warning(line: String) -> GuardOutcome {
     GuardOutcome {
-        deny: None,
         context: vec![line],
+        ..GuardOutcome::default()
     }
+}
+
+fn unread_write() -> GuardOutcome {
+    let mut outcome = GuardOutcome::default();
+    outcome.undecided(UNREAD_CODE, unread_line(TOOL_WRITE));
+
+    outcome
 }
 
 fn creation_gate(cwd: &Path, branch: &str, env: &Env<'_>, outcome: &mut GuardOutcome) {
     match gate_verdict(cwd, branch, env) {
         Ok(()) => {}
         Err(error) if REFUSAL_CODES.contains(&error.code()) => {
-            outcome.deny = Some(refusal_reason(branch, &error));
+            outcome.refuse(error.code(), refusal_reason(branch, &error));
         }
-        Err(error) => outcome.context.push(format!(
+        Err(error) => outcome.undecided(error.code(), format!(
             "{GATE_UNAVAILABLE}: the creation gate could not decide on {branch} ({}); the command goes on, and gate-delivery and close still check the work item",
             error.code()
         )),
@@ -329,38 +360,34 @@ fn format_blocker(blocker: &Value) -> Option<String> {
     }
 }
 
+/// `Err` é a leitura falha; quem chama avisa que não leu.
 fn push_warning(
     cwd: &Path,
     targets: &[PushTarget],
     gh: &ProviderAccess<'_>,
     deadline: Instant,
-) -> Option<String> {
+) -> Result<Option<String>, ()> {
     // Fora de um projeto omhl com provedor nenhuma leitura avisa.
-    let (config, origin) = match provider_and_origin(cwd, deadline) {
-        Ok(found) => found?,
-        Err(()) => return Some(unread_line(HOOKS_BLOCK)),
+    let Some((config, origin)) = provider_and_origin(cwd, deadline)? else {
+        return Ok(None);
     };
     if Instant::now() >= deadline {
-        return Some(unread_line(HOOKS_BLOCK));
+        return Err(());
     }
     let probe = GitProbe::new(cwd).with_deadline(deadline);
     let current = match targets.contains(&PushTarget::Current) {
-        true => match probe.current_branch() {
-            Ok(branch) => branch,
-            Err(_) => return Some(unread_line(HOOKS_BLOCK)),
-        },
+        true => probe.current_branch().map_err(|_| ())?,
         false => None,
     };
     let reaches = |branch: &str| {
         targets.iter().any(|target| target.hits(branch)) || current.as_deref() == Some(branch)
     };
     if reaches(PROTECTED) {
-        return Some(protected_line(PROTECTED, HOOKS_BLOCK));
+        return Ok(Some(protected_line(PROTECTED, HOOKS_BLOCK)));
     }
-    match read_default_branch(&config, origin, gh, deadline) {
-        Ok(default) => reaches(&default).then(|| protected_line(&default, HOOKS_BLOCK)),
-        Err(()) => Some(unread_line(HOOKS_BLOCK)),
-    }
+    let default = read_default_branch(&config, origin, gh, deadline)?;
+
+    Ok(reaches(&default).then(|| protected_line(&default, HOOKS_BLOCK)))
 }
 
 type ProviderAndOrigin = (ProviderConfig, Result<Option<RepoRef>, ()>);

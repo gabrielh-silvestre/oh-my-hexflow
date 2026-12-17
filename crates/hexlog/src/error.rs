@@ -2,22 +2,38 @@ use thiserror::Error;
 
 use crate::ids::RecordId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorCode {
-    InvalidInput,
-    InvalidRecord,
-    InvalidSchema,
-    TypeNotFound,
-    RelationTypeNotFound,
-    TenantNotFound,
-    ReservedId,
-    ForkRejected,
-    CycleRejected,
-    IdempotencyConflict,
-    ChainBroken,
-    Busy,
-    StoreError,
-    Internal,
+/// The list comes from the declaration itself, so a new variant cannot be left out of it.
+macro_rules! listed_enum {
+    ($(#[$meta:meta])* pub enum $name:ident { $($variant:ident,)+ }) => {
+        $(#[$meta])*
+        pub enum $name {
+            $($variant,)+
+        }
+
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$variant,)+];
+        }
+    };
+}
+
+listed_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ErrorCode {
+        InvalidInput,
+        InvalidRecord,
+        InvalidSchema,
+        TypeNotFound,
+        RelationTypeNotFound,
+        TenantNotFound,
+        ReservedId,
+        ForkRejected,
+        CycleRejected,
+        IdempotencyConflict,
+        ChainBroken,
+        Busy,
+        StoreError,
+        Internal,
+    }
 }
 
 impl ErrorCode {

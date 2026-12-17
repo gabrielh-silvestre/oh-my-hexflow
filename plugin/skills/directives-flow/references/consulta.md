@@ -18,4 +18,5 @@ Index of the pages of the commands that read the project database. The rules tha
 | Read the gaps report | [report-answers.md](report-answers.md) |
 | Read the repeated premises report | [report-recurrences.md](report-recurrences.md) |
 | List the sessions that recorded (`omhl report sessions`) | [report-sessions.md](report-sessions.md) |
+| List every code with its group and reason (`omhl report codes`) | [report-codes.md](report-codes.md) |
 | Common errors | [errors.md](errors.md) |
