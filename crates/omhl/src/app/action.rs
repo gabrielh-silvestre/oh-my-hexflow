@@ -17,6 +17,10 @@ pub enum Action {
     Get {
         id: String,
     },
+    Tree {
+        id: Option<String>,
+        all: bool,
+    },
     Append {
         request: Value,
     },

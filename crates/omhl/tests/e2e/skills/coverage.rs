@@ -729,6 +729,7 @@ fn it_should_enumerate_the_action_leaves_of_the_cli() {
         "report sessions",
         "spec init",
         "spec validate",
+        "tree",
         "verify",
     ];
 
@@ -779,6 +780,7 @@ fn it_should_enumerate_the_options_of_the_cli() {
         ("report answers", vec!["--work-item"]),
         ("report recurrences", vec!["--min"]),
         ("report sessions", vec!["--work-item"]),
+        ("tree", vec!["--all"]),
     ];
 
     let with_options: Vec<(String, Vec<String>)> = leaf_options()

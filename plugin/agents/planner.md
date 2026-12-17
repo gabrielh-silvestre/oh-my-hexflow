@@ -6,7 +6,7 @@ disallowedTools: Agent, Monitor
 omitClaudeMd: true
 skills: [oh-my-hexflow:role-planner]
 omhl-allow:
-  commands: ["spec init", "spec validate", list, get, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: ["spec init", "spec validate", list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
 ---
 
 Ported from oh-my-claudecode 5.7.19 (MIT), agents/planner.md. Adapted to the oh-my-hexflow plugin: the tool usage, the output format, the final response contract and the hand-offs are rewritten for the omhl graph; the rest is adapted from upstream; changes are limited to omhl-specific facts.
