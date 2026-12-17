@@ -205,7 +205,7 @@ fn ci_refusal(code: &'static str, verdict: &CiVerdict, resume: bool) -> AppError
                 _ => "a CI check of the evaluated commit is not green".to_owned(),
             };
             let next = match resume {
-                true => "the pull request is already merged with a red CI: close the work item with omhl close --failed-delivery --note, as the owner authorizes".to_owned(),
+                true => "the pull request is already merged with a red CI: tell the owner, then run omhl close, passing --base with the merge-base from before the merge if the loosening review fails; if a refuse question still fails, use omhl close --failed-delivery --note with the same --base, as the owner authorizes".to_owned(),
                 false => format!(
                     "fix the red check and push; only a check the branch protection does not require passes with --force --note and the owner's authorization, then {REPEAT}"
                 ),

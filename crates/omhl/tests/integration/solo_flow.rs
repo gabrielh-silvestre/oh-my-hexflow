@@ -19,6 +19,7 @@ const PREMISE: &str = "premises.p1";
 const GAP: &str = "gaps.g1";
 const DECISION: &str = "decisions.x1";
 const DIVERGENCE: &str = "divergences.d1";
+const PARENT_DIV: &str = "divergences.parent-contract";
 
 const RECORD_FORBIDDEN: &str = "role-record-forbidden";
 const REVISION_FORBIDDEN: &str = "role-revision-forbidden";
@@ -95,6 +96,11 @@ fn divergence(resolution: &str) -> Value {
         "resolution": resolution,
         "work_item": W1,
     })
+}
+
+/// A divergence of `W1` whose `source_ref` points at `source_ref`.
+fn divergence_on(source_ref: &str, resolution: &str) -> Value {
+    with_field(divergence(resolution), "source_ref", json!(source_ref))
 }
 
 fn confirmation(by: &str) -> Value {
@@ -882,6 +888,115 @@ fn it_should_refuse_with_role_revision_forbidden_an_owner_outcome_outside_its_co
         let error = refusal_of(&fx, &request(vec![revision_of(&fx)]));
 
         assert_eq!(code_of(&error), REVISION_FORBIDDEN, "{name}");
+    }
+}
+
+// ---------------------------------------------------------------- resposta a um aviso de emenda
+
+fn resolution_of(fx: &AppFixture, id: &str) -> Value {
+    fx.get(id)["data"]["resolution"].clone()
+}
+
+fn append_notice_answer(fx: &AppFixture, item: Value, step: &str) {
+    fx.append_as_session(request(vec![item]))
+        .unwrap_or_else(|error| panic!("{step}: {error}"));
+}
+
+#[test]
+fn it_should_record_as_omhl_solo_the_session_answers_to_a_parent_amendment_notice() {
+    let fx = fixture_with_work_item(Some("solo"));
+    assert_eq!(fx.get(W1)["data"]["flow"], json!("solo"));
+
+    append_notice_answer(
+        &fx,
+        node(
+            DIVERGENCE,
+            "divergence",
+            &divergence_on(PARENT_DIV, "no-amendment-needed"),
+        ),
+        "the session answers the notice",
+    );
+    assert_eq!(author_of(&fx, DIVERGENCE), SOLO);
+    assert_eq!(resolution_of(&fx, DIVERGENCE), json!("no-amendment-needed"));
+
+    append_notice_answer(
+        &fx,
+        revision(
+            &fx,
+            DIVERGENCE,
+            "divergence",
+            divergence_on(PARENT_DIV, "open"),
+        ),
+        "the session moves its answer back to open",
+    );
+    assert_eq!(author_of(&fx, DIVERGENCE), SOLO);
+    assert_eq!(resolution_of(&fx, DIVERGENCE), json!("open"));
+
+    append_notice_answer(
+        &fx,
+        revision(
+            &fx,
+            DIVERGENCE,
+            "divergence",
+            divergence_on(PARENT_DIV, "no-amendment-needed"),
+        ),
+        "the session answers the notice again",
+    );
+    assert_eq!(author_of(&fx, DIVERGENCE), SOLO);
+    assert_eq!(resolution_of(&fx, DIVERGENCE), json!("no-amendment-needed"));
+}
+
+#[test]
+fn it_should_refuse_with_role_record_forbidden_no_amendment_needed_on_a_divergence_that_does_not_answer_a_notice()
+ {
+    let fx = fixture_with_work_item(Some("solo"));
+    assert_eq!(fx.get(W1)["data"]["flow"], json!("solo"));
+
+    for source_ref in ["CMP-001", PREMISE] {
+        let error = refusal_of(
+            &fx,
+            &request(vec![node(
+                DIVERGENCE,
+                "divergence",
+                &divergence_on(source_ref, "no-amendment-needed"),
+            )]),
+        );
+
+        assert_eq!(code_of(&error), RECORD_FORBIDDEN, "{source_ref}");
+    }
+    assert_eq!(record_count(&fx, "divergence"), 0);
+}
+
+#[test]
+fn it_should_refuse_with_role_revision_forbidden_no_amendment_needed_on_a_divergence_that_does_not_answer_a_notice()
+ {
+    for source_ref in ["CMP-001", PREMISE] {
+        let fx = fixture_with_work_item(Some("solo"));
+        assert_eq!(fx.get(W1)["data"]["flow"], json!("solo"));
+        fx.append_as_session(request(vec![node(
+            DIVERGENCE,
+            "divergence",
+            &divergence_on(source_ref, "open"),
+        )]))
+        .expect("the session opens the divergence");
+        assert_eq!(author_of(&fx, DIVERGENCE), SOLO);
+
+        let error = refusal_of(
+            &fx,
+            &request(vec![revision(
+                &fx,
+                DIVERGENCE,
+                "divergence",
+                divergence_on(source_ref, "no-amendment-needed"),
+            )]),
+        );
+
+        assert_eq!(code_of(&error), REVISION_FORBIDDEN, "{source_ref}");
+        assert_eq!(
+            resolution_of(&fx, DIVERGENCE),
+            json!("open"),
+            "{source_ref}"
+        );
     }
 }
 

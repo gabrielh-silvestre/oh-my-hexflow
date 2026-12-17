@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use hexlog::SemanticId;
 use serde_json::{Map, Value};
 
 use crate::workflow::gap::{
@@ -161,8 +162,23 @@ fn is_assumed_and_late_when_business(data: &Value) -> bool {
     data.get("status").and_then(Value::as_str) == Some("assumed") && (late || !business)
 }
 
-pub(super) fn creation_allowed(type_name: &str, data: &Value) -> bool {
-    type_name != "divergence" || resolution_of(data) == Some("open")
+pub(super) fn creation_allowed(role: &str, type_name: &str, data: &Value) -> bool {
+    if type_name != "divergence" {
+        return true;
+    }
+    match resolution_of(data) {
+        Some("open") => true,
+        Some("no-amendment-needed") => role == SOLO && is_notice_answer(type_name, data),
+        _ => false,
+    }
+}
+
+fn is_notice_answer(type_name: &str, data: &Value) -> bool {
+    type_name == "divergence"
+        && data
+            .get("source_ref")
+            .and_then(Value::as_str)
+            .is_some_and(|raw| raw.starts_with("divergences.") && SemanticId::parse(raw).is_ok())
 }
 
 fn confirmed_by_critic(data: &Value) -> bool {
@@ -194,6 +210,9 @@ pub(super) struct Revision<'a> {
 }
 
 pub(super) fn revision_allowed(revision: &Revision<'_>) -> bool {
+    if solo_revises_notice_answer(revision) {
+        return true;
+    }
     if changes_kind_or_origin(revision)
         || leaves_open_outside_verifier_close(revision)
         || is_settled(revision)
@@ -233,6 +252,27 @@ fn is_settled(revision: &Revision<'_>) -> bool {
 
 fn resolution_of(data: &Value) -> Option<&str> {
     data.get("resolution").and_then(Value::as_str)
+}
+
+fn solo_revises_notice_answer(revision: &Revision<'_>) -> bool {
+    let transition_ok = matches!(
+        (
+            resolution_of(revision.current),
+            resolution_of(revision.revised)
+        ),
+        (Some("open"), Some("no-amendment-needed"))
+            | (
+                Some("no-amendment-needed"),
+                Some("open" | "no-amendment-needed")
+            )
+    );
+
+    revision.role == SOLO
+        && revision.current_author == SOLO
+        && is_notice_answer(revision.type_name, revision.current)
+        && transition_ok
+        && revision.current.get("work_item") == revision.revised.get("work_item")
+        && revision.current.get("source_ref") == revision.revised.get("source_ref")
 }
 
 fn leaves_open_outside_verifier_close(revision: &Revision<'_>) -> bool {

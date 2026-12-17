@@ -680,6 +680,111 @@ fn it_should_mark_the_child_added_by_an_amendment_and_list_the_removed_children_
 }
 
 #[test]
+fn it_should_keep_saying_the_plan_holds_the_parent_while_an_abandoned_child_is_still_in_the_division()
+ {
+    let project = Project::with_workflow(None);
+    let (shipped, dropped) = ("work-items.c-shipped", "work-items.c-dropped");
+    let (sprint, plan_div, reason) = (
+        "work-items.sprint-dropping",
+        "divergences.sprint-dropping-plan",
+        "The owner dropped one child after the freeze.",
+    );
+    let branch = "feat/wi-sprint-dropping__dropping";
+    let mut plan = json!({
+        "source_ref": "spec#cmp-001",
+        "kind": "partial",
+        "text": reason,
+        "evidence": [{ "source": "docs", "summary": "the owner asked for one child fewer" }],
+        "resolution": "open",
+        "work_item": sprint,
+    });
+    with_forged_hexlog(&project, |hexlog| {
+        append_acme(
+            hexlog,
+            vec![
+                parent(
+                    sprint,
+                    "Dropping sprint",
+                    branch,
+                    &[
+                        child(shipped, "Shipped", &[]),
+                        child(dropped, "Dropped", &[]),
+                    ],
+                ),
+                delivered(shipped, "Shipped"),
+                node_item(dropped, "work-item", abandoned("Dropped")),
+                node_item(plan_div, "divergence", plan.clone()),
+            ],
+        );
+    });
+
+    let before = success_json(&project, &["--format", "json", "tree", sprint]);
+
+    assert_eq!(before["item"]["state"], json!("open"));
+    let children = before["item"]["children"].as_array().expect("children");
+    assert_eq!(ids_of(children), vec![shipped, dropped]);
+    assert_eq!(children[0]["state"], json!("delivered"));
+    assert_eq!(children[1]["state"], json!("abandoned"));
+
+    let text = success_text(&project, &["tree", sprint]);
+
+    assert_contains(&text, "plan holds:");
+    assert_contains(
+        &text,
+        &format!("abandoned children still in the division: {dropped}"),
+    );
+    assert_contains(&text, "remove them by an approved amendment");
+    assert_absent(&text, "plan no longer holds the parent");
+
+    write_valid_spec(&project, "wi-sprint-dropping__dropping");
+    fs::write(
+        project
+            .dir()
+            .join(".omhl/specs/wi-sprint-dropping__dropping/amendment-01.md"),
+        "## Divergence\n\ndivergences.sprint-dropping-plan\n\n## Corrections\n\n\
+         - EMD-001 CMP-001: the dropped child leaves the plan.\n\n## Reason\n\nThe owner \
+         dropped it.\n",
+    )
+    .expect("the amendment is written");
+    git_ok(project.dir(), &["add", "-A"]);
+    git_ok(project.dir(), &["commit", "-q", "-m", "add spec"]);
+    git_ok(project.dir(), &["branch", branch]);
+    plan["resolution"] = json!("spec-stale");
+    plan["amendment"] = json!("amendment-01");
+    plan["confirmed_by"] = json!({
+        "by": "person:gabriel",
+        "question": "Is the spec stale?",
+        "answer": "Yes, it is.",
+    });
+    let mut amended = work_item_data("Dropping sprint");
+    amended["division"] = json!({
+        "branch": branch,
+        "children": [child(shipped, "Shipped", &[])],
+        "amendment": "amendment-01",
+    });
+    append_cli(
+        &project,
+        &[
+            revision(&project, plan_div, "divergence", &plan),
+            revision(&project, sprint, "work-item", &amended),
+        ],
+    );
+
+    let after = success_json(&project, &["--format", "json", "tree", sprint]);
+
+    assert_eq!(
+        ids_of(after["item"]["children"].as_array().expect("children")),
+        vec![shipped]
+    );
+    assert_eq!(after["removed"][0]["id"], json!(dropped));
+    assert_eq!(after["removed"][0]["state"], json!("abandoned"));
+    assert_contains(
+        &success_text(&project, &["tree", sprint]),
+        "plan no longer holds the parent",
+    );
+}
+
+#[test]
 fn it_should_list_the_open_top_level_sprints_and_the_closed_ones_only_with_all() {
     let project = Project::with_workflow(None);
     let (open_sprint, done, failed_sprint, abandoned_sprint) = (

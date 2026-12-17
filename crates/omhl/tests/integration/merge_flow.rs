@@ -880,10 +880,15 @@ fn it_should_refuse_with_ci_not_green_on_a_merged_pull_request_even_with_force()
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    assert!(
-        next.contains("omhl close --failed-delivery --note"),
-        "{next}"
-    );
+    let close = next
+        .find("omhl close")
+        .expect("the next step names omhl close");
+    let base = next.find("--base").expect("the next step names --base");
+    let failed_delivery = next
+        .find("omhl close --failed-delivery --note")
+        .expect("the next step names the failed delivery close");
+
+    assert!(close < base && base < failed_delivery, "{next}");
     assert!(!next.contains("--force"), "{next}");
     assert_no_ci_attestation_and_item_open(&case);
 }

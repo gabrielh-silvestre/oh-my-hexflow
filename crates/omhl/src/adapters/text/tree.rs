@@ -249,6 +249,14 @@ impl Specialization for Tree {
         let pending = string_list(&summary["pending"]);
         let waits_for = string_list(&value["item"]["waits_for"]);
         let failed = summary["failed_delivery"].as_u64().unwrap_or(0);
+        let abandoned_children: Vec<String> = if value["item"]["state"].as_str() == Some("open") {
+            items(&value["item"], "children")
+                .filter(|child| child["state"].as_str() == Some("abandoned"))
+                .filter_map(|child| opt_text(child, "id").filter(|id| !id.is_empty()))
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let mut holds = Vec::new();
         if !waits_for.is_empty() {
@@ -260,8 +268,14 @@ impl Specialization for Tree {
         if failed > 0 {
             holds.push(format!("{failed} failed-delivery"));
         }
+        if !abandoned_children.is_empty() {
+            holds.push(format!(
+                "abandoned children still in the division: {}; remove them by an approved amendment",
+                abandoned_children.join(", ")
+            ));
+        }
 
-        let note = if pending.is_empty() {
+        let note = if pending.is_empty() && abandoned_children.is_empty() {
             if holds.is_empty() {
                 "plan no longer holds the parent; answers, notices, CI, and review are not checked; omhl gate-delivery is missing".to_owned()
             } else {

@@ -656,6 +656,40 @@ fn recorded(id: &str) -> AppendItem {
     node_item(id, "work-item", typed_work_item_data("Child"))
 }
 
+/// A child in the self-contained flow: its planning records have the author `omhl:solo`.
+fn recorded_solo(id: &str) -> AppendItem {
+    let mut data = typed_work_item_data("Child");
+    data["flow"] = json!("solo");
+
+    node_item(id, "work-item", data)
+}
+
+fn author_of(project: &Project, id: &str) -> Value {
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "get", id],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    json_line(&stdout)["node"]["author"]["agent"].clone()
+}
+
+/// The main session under Claude Code appends the batch.
+fn cli_append_as_session_ok(project: &Project, items: &[Value]) {
+    let (code, _, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        true,
+        &["append"],
+        &json!({ "items": items }).to_string(),
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+}
+
 fn gate_json(project: &Project, id: &str) -> Value {
     let (code, stdout, stderr) = run_cli_at(
         project.dir(),
@@ -1090,7 +1124,10 @@ fn gate_text(project: &Project, id: &str) -> String {
 
 #[test]
 fn it_should_block_a_child_opened_before_the_amendment_until_its_notice_is_answered() {
-    let project = frozen_parent(&[child_spec(FIRST, "First", &[])], vec![recorded(FIRST)]);
+    let project = frozen_parent(
+        &[child_spec(FIRST, "First", &[])],
+        vec![recorded_solo(FIRST)],
+    );
     let child = json_line(
         &run_cli_at(
             project.dir(),
@@ -1102,6 +1139,7 @@ fn it_should_block_a_child_opened_before_the_amendment_until_its_notice_is_answe
         .1,
     );
     assert_eq!(child["node"]["data"]["status"], json!("open"));
+    assert_eq!(child["node"]["data"]["flow"], json!("solo"));
     let plan = [
         child_spec(FIRST, "First", &[]),
         child_spec(SECOND, "Second", &[FIRST]),
@@ -1122,7 +1160,7 @@ fn it_should_block_a_child_opened_before_the_amendment_until_its_notice_is_answe
     assert!(text.contains("not passed"), "{text}");
     assert!(text.contains(&format!("✘ {}", notice_label())), "{text}");
     assert!(text.contains("source_ref"), "{text}");
-    cli_append_ok(
+    cli_append_as_session_ok(
         &project,
         &[json_node(
             "divergences.first-answer",
@@ -1130,10 +1168,14 @@ fn it_should_block_a_child_opened_before_the_amendment_until_its_notice_is_answe
             &answer_data("open"),
         )],
     );
+    assert_eq!(
+        author_of(&project, "divergences.first-answer"),
+        json!("omhl:solo")
+    );
     let open = notice_of(&gate_json(&project, FIRST));
     assert_eq!(open["label"], json!(notice_label()));
     assert_eq!(open["passed"], json!(false));
-    cli_append_ok(
+    cli_append_as_session_ok(
         &project,
         &[json_revision(
             "divergences.first-answer",
@@ -1141,6 +1183,10 @@ fn it_should_block_a_child_opened_before_the_amendment_until_its_notice_is_answe
             &answer_data("no-amendment-needed"),
             &project,
         )],
+    );
+    assert_eq!(
+        author_of(&project, "divergences.first-answer"),
+        json!("omhl:solo")
     );
     let answered = notice_of(&gate_json(&project, FIRST));
     assert_eq!(answered["label"], json!(notice_label()));
