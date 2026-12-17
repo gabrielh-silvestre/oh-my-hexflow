@@ -1,13 +1,16 @@
+use std::fs;
 use std::process::ExitCode;
 
 use crate::support::agent_author;
 use crate::support::forge::{forge, with_forged_hexlog};
 use crate::support::gate::append_acme;
+use crate::support::git::git_ok;
 use crate::support::inproc::run_cli_at;
-use crate::support::omhl::{acme, closed_with_gate, node_item, revision_item, work_item_data};
+use crate::support::omhl::{acme, closed_with_gate, node_item, work_item_data};
 use crate::support::project::Project;
+use crate::support::spec::write_valid_spec;
 use crate::support::{FakeProbe, FixedClock, NO_SESSION, SeqIds, snap};
-use hexlog::{AppendItem, Config, RecordId};
+use hexlog::{AppendItem, Config};
 use omhl::facade::{Omhl, OmhlDeps};
 use serde_json::{Value, json};
 
@@ -151,6 +154,22 @@ fn success_text(project: &Project, args: &[&str]) -> String {
     assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
     assert_eq!(stderr, "");
     stdout
+}
+
+fn revision(project: &Project, id: &str, type_name: &str, data: &Value) -> Value {
+    let current = success_json(project, &["--format", "json", "get", id]);
+
+    json!({
+        "base": current["node"]["record_id"],
+        "body": { "kind": "node", "id": id, "type": type_name, "data": data },
+    })
+}
+
+fn append_cli(project: &Project, items: &[Value]) {
+    let batch = json!({ "items": items }).to_string();
+    let (code, _, stderr) = run_cli_at(project.dir(), project.xdg(), false, &["append"], &batch);
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
 }
 
 fn refused(project: &Project, args: &[&str]) -> (Value, String) {
@@ -491,6 +510,14 @@ fn it_should_mark_the_child_added_by_an_amendment_and_list_the_removed_children_
         "work-items.c-never",
         "work-items.c-added",
     );
+    let mut plan = json!({
+        "source_ref": "spec#cmp-003",
+        "kind": "partial",
+        "text": AMEND_REASON,
+        "evidence": [{ "source": "docs", "summary": "the owner asked for fewer children" }],
+        "resolution": "open",
+        "work_item": "work-items.sprint-amended",
+    });
     let before = vec![
         parent(
             "work-items.sprint-amended",
@@ -504,49 +531,89 @@ fn it_should_mark_the_child_added_by_an_amendment_and_list_the_removed_children_
         ),
         open(kept, "Kept"),
         node_item(gone, "work-item", abandoned("Gone")),
+        node_item(
+            "divergences.sprint-amended-plan",
+            "divergence",
+            plan.clone(),
+        ),
+        node_item(
+            "premises.login-rule",
+            "premise",
+            json!({
+                "text": "Users have accounts",
+                "kind": "business",
+                "work_item": "work-items.sprint-amended",
+                "status": "confirmed",
+                "confirmed_by": {
+                    "by": "person:gabriel",
+                    "question": "Confirmed?",
+                    "answer": "yes",
+                }
+            }),
+        ),
     ];
-    let mut amended = work_item_data("Amended sprint");
-    amended["division"] = approved(
-        "feat/wi-sprint-amended__amended",
-        &[child(kept, "Kept", &[]), child(added, "Added", &[kept])],
+    with_forged_hexlog(&project, |hexlog| {
+        append_acme(hexlog, before);
+    });
+    write_valid_spec(&project, "wi-sprint-amended__amended");
+    fs::write(
+        project
+            .dir()
+            .join(".omhl/specs/wi-sprint-amended__amended/amendment-01.md"),
+        "## Divergence\n\ndivergences.sprint-amended-plan\n\n## Corrections\n\n\
+         - EMD-001 CMP-001: two children leave the plan.\n\n## Reason\n\nThe owner asked.\n",
+    )
+    .expect("the amendment is written");
+    git_ok(project.dir(), &["add", "-A"]);
+    git_ok(project.dir(), &["commit", "-q", "-m", "add spec"]);
+    git_ok(
+        project.dir(),
+        &["branch", "feat/wi-sprint-amended__amended"],
     );
-    amended["division"]["amendment"] = json!("amendment-01");
-    let after = |base: &RecordId| {
-        vec![
-            revision_item("work-items.sprint-amended", "work-item", amended, base),
-            node_item(
+    assert_eq!(
+        success_json(
+            &project,
+            &["--format", "json", "tree", "work-items.sprint-amended"]
+        )["summary"]["total"],
+        json!(3),
+        "the starting point is the plan before the amendment"
+    );
+
+    plan["resolution"] = json!("spec-stale");
+    plan["amendment"] = json!("amendment-01");
+    plan["confirmed_by"] = json!({
+        "by": "person:gabriel",
+        "question": "Is the spec stale?",
+        "answer": "Yes, it is.",
+    });
+    // uma emenda aprovada dispensa o confirmed_by antigo da divisão
+    let mut amended = work_item_data("Amended sprint");
+    amended["division"] = json!({
+        "branch": "feat/wi-sprint-amended__amended",
+        "children": [child(kept, "Kept", &[]), child(added, "Added", &[kept])],
+        "amendment": "amendment-01",
+    });
+    append_cli(
+        &project,
+        &[
+            revision(
+                &project,
                 "divergences.sprint-amended-plan",
                 "divergence",
-                json!({
-                    "source_ref": "spec#cmp-003",
-                    "kind": "partial",
-                    "text": AMEND_REASON,
-                    "evidence": [{ "source": "docs", "summary": "the owner asked for fewer children" }],
-                    "resolution": "spec-stale",
-                    "work_item": "work-items.sprint-amended",
-                    "amendment": "amendment-01",
-                    "confirmed_by": {
-                        "by": "person:gabriel",
-                        "question": "Is the spec stale?",
-                        "answer": "Yes, it is.",
-                    }
-                }),
+                &plan,
             ),
-            open(added, "Added"),
-        ]
-    };
-    with_forged_hexlog(&project, |hexlog| {
-        let stored = append_acme(hexlog, before);
-        assert_eq!(
-            success_json(
-                &project,
-                &["--format", "json", "tree", "work-items.sprint-amended"]
-            )["summary"]["total"],
-            json!(3),
-            "the starting point is the plan before the amendment"
-        );
-        append_acme(hexlog, after(&stored[0]));
-    });
+            revision(&project, "work-items.sprint-amended", "work-item", &amended),
+        ],
+    );
+    append_cli(
+        &project,
+        &[json!({ "body": {
+            "kind": "node",
+            "id": added,
+            "type": "work-item",
+            "data": work_item_data("Added"),
+        } })],
+    );
 
     let payload = success_json(
         &project,

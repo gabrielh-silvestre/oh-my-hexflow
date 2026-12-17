@@ -123,6 +123,8 @@ pub enum RuleCode {
     DivisionConfirmationReused,
     DivisionApprovalImmutable,
     DivisionAmendmentReserved,
+    DivisionAmendmentNotApproved,
+    DivisionChildNotAbandoned,
     DivisionBranchMismatch,
     DivisionFrozen,
     ParentNotEligible,
@@ -184,6 +186,8 @@ impl RuleCode {
             RuleCode::DivisionConfirmationReused => "division-confirmation-reused",
             RuleCode::DivisionApprovalImmutable => "division-approval-immutable",
             RuleCode::DivisionAmendmentReserved => "division-amendment-reserved",
+            RuleCode::DivisionAmendmentNotApproved => "division-amendment-not-approved",
+            RuleCode::DivisionChildNotAbandoned => "division-child-not-abandoned",
             RuleCode::DivisionBranchMismatch => "division-branch-mismatch",
             RuleCode::DivisionFrozen => "division-frozen",
             RuleCode::ParentNotEligible => "parent-not-eligible",
@@ -312,8 +316,16 @@ impl RuleCode {
                 next_step: "copy the stored division.confirmed_by into the revision",
             }),
             RuleCode::DivisionAmendmentReserved => Some(Guidance {
-                cause: "the division amendment field is reserved and not yet enabled",
-                next_step: "omit amendment until amendment support lands",
+                cause: "division.amendment is only valid after the division is frozen",
+                next_step: "omit amendment before freeze and update the plan with confirmed_by",
+            }),
+            RuleCode::DivisionAmendmentNotApproved => Some(Guidance {
+                cause: "a frozen division cannot change without a matching approved parent amendment in the same request",
+                next_step: "validate the amendment file, close any removed open children with omhl close --abandon, and send the parent divergence revision to spec-stale with that amendment together with the parent division in one omhl append; if that divergence was already sent to spec-stale alone, revise it back to open first and then send both in one omhl append",
+            }),
+            RuleCode::DivisionChildNotAbandoned => Some(Guidance {
+                cause: "a child removed from the division is still open, delivered, or failed-delivery rather than reserved or abandoned",
+                next_step: "abandon an open child with omhl close --abandon before the omhl append that removes it, or keep an already delivered or failed child in the division",
             }),
             RuleCode::DivisionBranchMismatch => Some(Guidance {
                 cause: "the division branch does not match the project format for this parent work item",

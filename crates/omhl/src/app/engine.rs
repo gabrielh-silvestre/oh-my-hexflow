@@ -3,14 +3,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hexlog::{
-    AppendRequest, HexlogError, ItemBody, Limits, Lineage, ListFilter, NodeView, Page, PageRequest,
-    SemanticId, Snapshot, SnapshotKind, TenantId,
+    AppendItem, AppendRequest, FieldName, HexlogError, ItemBody, Limits, Lineage, ListFilter,
+    NodeView, Page, PageRequest, Scalar, SemanticId, Snapshot, SnapshotKind, TenantId,
 };
 use serde_json::{Value, json};
 
 use super::action::{Action, Caller};
 use super::error::{AppError, INVALID_WORKFLOW_NEXT_STEP};
 use super::list_filter::validate_list_filter;
+use super::read::nodes_matching;
 use super::retry::RetryPolicy;
 use super::wire::append_request;
 use super::{adjustments, context, output, work_item};
@@ -21,7 +22,7 @@ use crate::delivery_gate::{
 };
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
-use crate::gate::GateQuestion;
+use crate::gate::{GateQuestion, Question, QuestionClass};
 use crate::graphs::WORK_ITEM_TYPES;
 use crate::guideline_axes::{axis_where_fields, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
@@ -45,6 +46,7 @@ use crate::workflow::gap::is_person_confirmer;
 use crate::workflow::matrix::unsatisfied_atoms;
 use crate::workflow::names::WORK_ITEM_ID_PREFIX;
 use crate::workflow::retro::{DeliveryFailure, Retro, RetroAbandonment, retro};
+use crate::workflow::spec::is_amendment_id;
 use crate::workflow::work_type::{effective_type, loosens};
 
 pub fn page_max() -> u32 {
@@ -824,11 +826,76 @@ impl Engine<'_> {
     }
 
     fn amendment_notices(
-        &self,
-        _nesting: &Nesting,
-        _work_item: &SemanticId,
+        &mut self,
+        nesting: &Nesting,
+        work_item: &SemanticId,
     ) -> Result<Vec<GateQuestion>, AppError> {
-        Ok(Vec::new())
+        let Some(parent_id) = nesting.parent(work_item.as_str()) else {
+            return Ok(Vec::new());
+        };
+        let child_revisions = self
+            .omhl
+            .lineage_records(&self.tenant, &Lineage::Node(work_item.clone()))?;
+        let Some(child_first_seq) = child_revisions.first().map(|rev| rev.seq) else {
+            return Ok(Vec::new());
+        };
+        let parent_divergences = nodes_matching(
+            &mut self.omhl,
+            &self.tenant,
+            "divergence",
+            vec![(
+                FieldName::parse("work_item")?,
+                Scalar::Str(parent_id.to_owned()),
+            )],
+        )?;
+        let notices: Vec<_> = parent_divergences
+            .into_iter()
+            .filter(|node| {
+                node.data.get("resolution").and_then(Value::as_str) == Some("spec-stale")
+                    && node.data.get("amendment").and_then(Value::as_str).is_some()
+                    && child_first_seq < node.seq
+            })
+            .collect();
+        if notices.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let child_divergences = nodes_matching(
+            &mut self.omhl,
+            &self.tenant,
+            "divergence",
+            vec![(
+                FieldName::parse("work_item")?,
+                Scalar::Str(work_item.as_str().to_owned()),
+            )],
+        )?;
+        Ok(notices
+            .into_iter()
+            .map(|parent_div| {
+                let parent_div_id = parent_div.id.as_str();
+                let mut answers = child_divergences
+                    .iter()
+                    .filter(|d| {
+                        d.data.get("source_ref").and_then(Value::as_str) == Some(parent_div_id)
+                    })
+                    .peekable();
+                let holds = answers.peek().is_some()
+                    && answers.all(|d| {
+                        matches!(
+                            d.data.get("resolution").and_then(Value::as_str),
+                            Some("spec-stale" | "no-amendment-needed")
+                        )
+                    });
+                GateQuestion {
+                    label: format!("amendment-notice:{parent_div_id}"),
+                    question: Question::Requirement { holds },
+                    class: QuestionClass::Refuse,
+                    next_step: Some(
+                        "answer the notice with a divergence of the child whose source_ref is the parent divergence in the label: no-amendment-needed with the reason, or open until the child's own amendment makes it spec-stale; an existing answer in another resolution is revised",
+                    ),
+                }
+            })
+            .collect())
     }
 
     fn nesting_blocks(
@@ -1067,6 +1134,15 @@ impl Engine<'_> {
                 let config = read_workflow(&main_dir).map_err(AppError::invalid_workflow)?;
 
                 if let Some(div) = &incoming_div {
+                    if let Some(amend_id) = div.amendment.as_deref()
+                        && !is_amendment_id(amend_id)
+                    {
+                        return Err(OmhlError::rule(
+                            RuleCode::DivisionInvalid,
+                            &format!("/items/{index}/body/data/division/amendment"),
+                        )
+                        .into());
+                    }
                     let matches_parent = matches!(
                         classify(&config.branch, &div.branch),
                         BranchKind::WorkItem { id: branch_id, .. } if branch_id == *id
@@ -1087,7 +1163,8 @@ impl Engine<'_> {
                     }
                     (None, None) => false,
                 };
-                if plan_changed_or_removed {
+                let has_amendment = incoming_div.as_ref().is_some_and(|d| d.amendment.is_some());
+                if plan_changed_or_removed || has_amendment {
                     let branches = git
                         .local_branches()
                         .map_err(|error| AppError::probe_failed(&error.message))?;
@@ -1107,12 +1184,72 @@ impl Engine<'_> {
                             .iter()
                             .any(|child| nesting.node(&child.id).is_some())
                     });
-                    if has_local_branch || has_mark || has_recorded_child {
-                        let pointer = match incoming_div {
-                            Some(_) => format!("/items/{index}/body/data/division"),
-                            None => format!("/items/{index}/body/data"),
+                    let frozen = has_local_branch || has_mark || has_recorded_child;
+                    if !frozen {
+                        if has_amendment {
+                            return Err(OmhlError::rule(
+                                RuleCode::DivisionAmendmentReserved,
+                                &format!("/items/{index}/body/data/division/amendment"),
+                            )
+                            .into());
+                        }
+                    } else if plan_changed_or_removed {
+                        let Some(incoming) = &incoming_div else {
+                            return Err(OmhlError::rule(
+                                RuleCode::DivisionFrozen,
+                                &format!("/items/{index}/body/data"),
+                            )
+                            .into());
                         };
-                        return Err(OmhlError::rule(RuleCode::DivisionFrozen, &pointer).into());
+                        let Some(stored) = stored_div else {
+                            return Err(OmhlError::rule(
+                                RuleCode::DivisionFrozen,
+                                &format!("/items/{index}/body/data/division"),
+                            )
+                            .into());
+                        };
+                        if stored.branch != incoming.branch {
+                            return Err(OmhlError::rule(
+                                RuleCode::DivisionFrozen,
+                                &format!("/items/{index}/body/data/division"),
+                            )
+                            .into());
+                        }
+                        let Some(amend_id) = incoming.amendment.as_deref() else {
+                            return Err(OmhlError::rule(
+                                RuleCode::DivisionFrozen,
+                                &format!("/items/{index}/body/data/division"),
+                            )
+                            .into());
+                        };
+                        if Some(amend_id) == stored.amendment.as_deref()
+                            || !has_matching_amendment_approval(
+                                &parsed.items,
+                                id.as_str(),
+                                amend_id,
+                            )
+                        {
+                            return Err(OmhlError::rule(
+                                RuleCode::DivisionAmendmentNotApproved,
+                                &format!("/items/{index}/body/data/division/amendment"),
+                            )
+                            .into());
+                        }
+                        for child in &stored.children {
+                            if !incoming.children.iter().any(|c| c.id == child.id)
+                                && !matches!(
+                                    nesting.state(&child.id),
+                                    ChildState::Reserved | ChildState::Abandoned
+                                )
+                            {
+                                return Err(OmhlError::rule_with_id(
+                                    RuleCode::DivisionChildNotAbandoned,
+                                    &format!("/items/{index}/body/data/division/children"),
+                                    &child.id,
+                                )
+                                .into());
+                            }
+                        }
                     }
                 }
             }
@@ -1334,6 +1471,20 @@ fn list_with_axis_filter(
     Ok(Page {
         items: matched,
         next_after_seq,
+    })
+}
+
+fn has_matching_amendment_approval(items: &[AppendItem], parent_id: &str, amend_id: &str) -> bool {
+    items.iter().any(|item| {
+        item.base.is_some()
+            && matches!(
+                &item.body,
+                ItemBody::Node { type_name, data, .. }
+                    if type_name.as_str() == "divergence"
+                        && data.get("work_item").and_then(Value::as_str) == Some(parent_id)
+                        && data.get("resolution").and_then(Value::as_str) == Some("spec-stale")
+                        && data.get("amendment").and_then(Value::as_str) == Some(amend_id)
+            )
     })
 }
 

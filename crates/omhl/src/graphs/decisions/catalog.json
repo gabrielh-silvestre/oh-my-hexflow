@@ -136,7 +136,7 @@
               }
             }
           },
-          "resolution": {"enum": ["open", "spec-stale", "code-fixed", "accepted"]},
+          "resolution": {"enum": ["open", "spec-stale", "code-fixed", "accepted", "no-amendment-needed"]},
           "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
           "confirmed_by": {
             "type": "object",
