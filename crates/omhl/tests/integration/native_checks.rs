@@ -39,7 +39,7 @@ fn run_tests_workflow(word: &str, marker: &Path) -> String {
 }
 
 fn run_verifier_command(command: &str) -> (ExitCode, String, String) {
-    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut env = base_env(Path::new("/"), true);
     env.xdg_data_home = None;
     env.plugin_root = Some(plugin_root.as_os_str());

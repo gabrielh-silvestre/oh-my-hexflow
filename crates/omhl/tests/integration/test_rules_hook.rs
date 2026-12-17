@@ -14,7 +14,6 @@ use omhl::project::{ClaudeEnv, Env};
 use omhl::workflow::config::TEST_KEYS;
 use serde_json::{Value, json};
 use support::git::{commit_marker, git_ok};
-use support::repo_checks::repo_root;
 use tempfile::TempDir;
 
 /// O prefixo dos agentes do plugin, como o Claude Code os nomeia.
@@ -137,7 +136,7 @@ impl Project {
 }
 
 fn plugin_dir() -> PathBuf {
-    repo_root().join("plugin")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
 fn missing(context: &str, texts: &[&str]) -> Vec<String> {

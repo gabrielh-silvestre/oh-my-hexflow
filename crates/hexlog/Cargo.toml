@@ -23,5 +23,3 @@ petgraph = { version = "=0.8.3", default-features = false, features = ["std", "g
 [dev-dependencies]
 proptest = "=1.12.0"
 tempfile = "=3.27.0"
-# Exceção ao critério de 1000 estrelas, aprovada pelo dono: 946 estrelas, só em teste, e já vem por serde_derive e thiserror (plano, seção 16).
-proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
