@@ -12,7 +12,7 @@ const HEADING_PREFIX: &str = "## ";
 const ITEM_PREFIX: &str = "- ";
 const CITED_NAMESPACES: [&str; 2] = [PREMISE_NAMESPACE, GUIDELINE_NAMESPACE];
 const BUSINESS_KIND: &str = "business";
-const CLOSED_RESOLUTIONS: [&str; 2] = ["code-fixed", "accepted"];
+const CLOSED_RESOLUTIONS: [&str; 3] = ["code-fixed", "accepted", "no-amendment-needed"];
 
 /// Cada arquivo é todo de um vocabulário, escolhido pelo primeiro título.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

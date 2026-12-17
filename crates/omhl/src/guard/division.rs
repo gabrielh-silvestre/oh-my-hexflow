@@ -8,6 +8,7 @@ use super::confirmation::check_person_confirmation;
 use crate::error::{OmhlError, RuleCode};
 use crate::workflow::division::{DivisionChild, decode_division};
 use crate::workflow::names::WORK_ITEM_ID_PREFIX;
+use crate::workflow::spec::is_amendment_id;
 
 const DIVISION_CHILDREN: &str = "body/data/division/children";
 const DIVISION_CONFIRMED_BY: &str = "body/data/division/confirmed_by";
@@ -75,8 +76,10 @@ pub(super) fn check_work_item_division(
     let Some(raw_div) = node.data.get("division") else {
         return Ok(());
     };
-    if raw_div.get("amendment").is_some() {
-        return Err(node.error(RuleCode::DivisionAmendmentReserved, DIVISION_AMENDMENT));
+    if let Some(raw_amendment) = raw_div.get("amendment")
+        && !raw_amendment.as_str().is_some_and(is_amendment_id)
+    {
+        return Err(node.error(RuleCode::DivisionInvalid, DIVISION_AMENDMENT));
     }
     let Some(incoming) = decode_division(node.data) else {
         return Err(node.error_with_id(
@@ -93,6 +96,9 @@ pub(super) fn check_work_item_division(
         None => None,
     };
     let stored_div = current.as_ref().and_then(|v| decode_division(&v.data));
+    if stored_div.is_none() && incoming.amendment.is_some() {
+        return Err(node.error(RuleCode::DivisionAmendmentReserved, DIVISION_AMENDMENT));
+    }
     let stored_child_ids: HashSet<&str> = stored_div
         .as_ref()
         .map(|div| div.children.iter().map(|c| c.id.as_str()).collect())
@@ -129,6 +135,7 @@ pub(super) fn check_work_item_division(
         stored_div.as_ref(),
         &incoming.branch,
         &incoming.children,
+        incoming.amendment.as_deref(),
     )
 }
 
@@ -212,6 +219,7 @@ fn check_approval_transition(
     stored_div: Option<&crate::workflow::division::Division>,
     incoming_branch: &str,
     incoming_children: &[DivisionChild],
+    incoming_amendment: Option<&str>,
 ) -> Result<(), OmhlError> {
     if let Some(cb) = incoming_cb {
         check_person_confirmation(node, cb, DIVISION_CONFIRMED_BY_AUTHOR)?;
@@ -224,6 +232,9 @@ fn check_approval_transition(
             && incoming_cb != Some(prev_cb)
         {
             return Err(node.error(RuleCode::DivisionApprovalImmutable, DIVISION_CONFIRMED_BY));
+        }
+        if stored_div.is_some_and(|div| div.amendment.as_deref() != incoming_amendment) {
+            return Err(node.error(RuleCode::DivisionApprovalImmutable, DIVISION_AMENDMENT));
         }
         return Ok(());
     }

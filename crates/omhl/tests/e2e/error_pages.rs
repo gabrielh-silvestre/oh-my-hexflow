@@ -136,6 +136,8 @@ const CATALOG: &[Command] = &[
             "division-branch-mismatch",
             "division-frozen",
             "parent-not-eligible",
+            "division-amendment-not-approved",
+            "division-child-not-abandoned",
         ],
         not_on_page: &[],
         in_output: &[],

@@ -3442,7 +3442,7 @@ fn it_should_refuse_the_reserved_amendment_field_in_division() {
         &[division_child("work-items.c1", "Child 1", &[])],
         None,
     );
-    data["division"]["amendment"] = json!("amend-1");
+    data["division"]["amendment"] = json!("amendment-01");
 
     let err = refusal(
         &mut omhl,
@@ -3453,6 +3453,31 @@ fn it_should_refuse_the_reserved_amendment_field_in_division() {
         err,
         rule(
             RuleCode::DivisionAmendmentReserved,
+            "/items/0/body/data/division/amendment",
+        )
+    );
+}
+
+#[test]
+fn it_should_refuse_a_division_amendment_with_an_invalid_format() {
+    let harness = OmhlHarness::new(FakeProbe::failing());
+    let mut omhl = harness.open();
+    let mut data = division_data(
+        "feat/wi-p1__epic",
+        &[division_child("work-items.c1", "Child 1", &[])],
+        None,
+    );
+    data["division"]["amendment"] = json!("amend-1");
+
+    let err = refusal(
+        &mut omhl,
+        vec![node_item("work-items.p1", "work-item", data)],
+    );
+
+    assert_eq!(
+        err,
+        rule(
+            RuleCode::DivisionInvalid,
             "/items/0/body/data/division/amendment",
         )
     );
@@ -3786,4 +3811,151 @@ fn it_should_refuse_a_plugin_role_creating_revising_or_retiring_an_interview_ans
         retire_err,
         rule(RuleCode::RoleRetirementForbidden, "/items/0/base")
     );
+}
+
+fn cli_record(project: &Project, id: &str) -> Value {
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "get", id],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    json_line(&stdout)["node"].clone()
+}
+
+fn cli_current_revision(project: &Project, id: &str, type_name: &str, data: &Value) -> Value {
+    let base = cli_record(project, id)["record_id"].clone();
+    cli_revision(
+        id,
+        type_name,
+        data,
+        base.as_str().expect("the record id is a string"),
+    )
+}
+
+#[test]
+fn it_should_refuse_an_amendment_added_to_a_division_that_is_not_frozen() {
+    let project = Project::with_workflow(None);
+    let children = [division_child("work-items.c1", "Child 1", &[])];
+    let proposal = division_data("feat/wi-p1__epic", &children, None);
+    let approved = division_data(
+        "feat/wi-p1__epic",
+        &children,
+        Some(division_confirmation(
+            "person:gabriel",
+            "Approve division?",
+            "ok",
+        )),
+    );
+    cli_append_ok(
+        &project,
+        &[cli_node("work-items.p1", "work-item", &proposal)],
+    );
+    let approval = cli_current_revision(&project, "work-items.p1", "work-item", &approved);
+    cli_append_ok(&project, &[approval]);
+    let mut amended = approved;
+    amended["division"]["amendment"] = json!("amendment-01");
+    let item = cli_current_revision(&project, "work-items.p1", "work-item", &amended);
+
+    let (text, error) = cli_append_refusal(&project, &[item]);
+
+    assert_refusal_code_and_pointer(
+        &text,
+        &error,
+        "division-amendment-reserved",
+        "/items/0/body/data/division/amendment",
+    );
+}
+
+#[test]
+fn it_should_keep_the_history_of_a_no_amendment_needed_answer_that_no_amendment_can_reference() {
+    const ANSWER: &str = "divergences.answer";
+    let project = Project::with_workflow(None);
+    forge(
+        &project,
+        agent_author(),
+        vec![
+            node_item(W1, "work-item", work_item_data("Child")),
+            node_item(
+                "premises.login-rule",
+                "premise",
+                json!({
+                    "text": "Users have accounts",
+                    "kind": "business",
+                    "work_item": W1,
+                    "status": "confirmed",
+                    "confirmed_by": {
+                        "by": "person:gabriel",
+                        "question": "Confirmed?",
+                        "answer": "yes",
+                    }
+                }),
+            ),
+        ],
+    );
+    let answer = json!({
+        "work_item": W1,
+        "source_ref": "divergences.parent-contract",
+        "kind": "missing",
+        "text": "The parent change does not reach this child.",
+        "evidence": [{
+            "source": ".omhl/specs/wi-parent__amend/amendment-01.md",
+            "summary": "EMD-001 adds the field",
+        }],
+        "resolution": "no-amendment-needed",
+    });
+    cli_append_ok(&project, &[cli_node(ANSWER, "divergence", &answer)]);
+    assert_eq!(
+        cli_record(&project, ANSWER)["data"]["resolution"],
+        json!("no-amendment-needed")
+    );
+
+    let spec_dir = project.dir().join(".omhl/specs/wi-w1__login");
+    std::fs::create_dir_all(&spec_dir).expect("the spec folder is created");
+    std::fs::write(spec_dir.join("part-01.md"), support::spec::VALID_PART)
+        .expect("part-01.md is written");
+    std::fs::write(
+        spec_dir.join("amendment-01.md"),
+        format!(
+            "## Divergence\n\n{ANSWER}\n\n## Corrections\n\n- EMD-001 CMP-001: logs access.\n\n\
+             ## Reason\n\nThe spec omitted it.\n"
+        ),
+    )
+    .expect("the amendment is written");
+    let validate = |args: &[&str]| run_cli_at(project.dir(), project.xdg(), false, args, "");
+    let (_, text, text_err) = validate(&["spec", "validate", W1]);
+    let (_, stdout, stderr) = validate(&["--format", "json", "spec", "validate", W1]);
+    assert!(
+        text.contains("amendment-divergence-closed"),
+        "{text}{text_err}"
+    );
+    assert!(!stdout.is_empty(), "{stderr}");
+    let violations = json_line(&stdout)["amendments"][0]["violations"].clone();
+    assert_eq!(
+        violations[0]["code"],
+        json!("amendment-divergence-closed"),
+        "{violations}"
+    );
+
+    let mut reopened = answer.clone();
+    reopened["resolution"] = json!("open");
+    reopened["evidence"]
+        .as_array_mut()
+        .expect("evidence is an array")
+        .push(json!({ "source": "person:gabriel", "summary": "It does change this child." }));
+    let item = cli_current_revision(&project, ANSWER, "divergence", &reopened);
+    cli_append_ok(&project, &[item]);
+
+    let history: Vec<Value> = support::forge::with_forged_hexlog(&project, |hexlog| {
+        hexlog
+            .lineage_records(&acme(), &hexlog::Lineage::Node(sid(ANSWER)))
+            .expect("the lineage is read")
+            .into_iter()
+            .map(|revision| revision.data.expect("a live revision"))
+            .collect()
+    });
+    assert_eq!(history, vec![answer, reopened]);
 }
