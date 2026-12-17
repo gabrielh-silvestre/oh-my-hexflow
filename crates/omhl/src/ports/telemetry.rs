@@ -1,4 +1,4 @@
-//! The telemetry file: the switch of the main checkout, the append of one line and the daily cleanup.
+//! The telemetry file: the switch of the main checkout, the append, the cleanup and the read.
 
 mod otlp;
 
@@ -131,9 +131,7 @@ fn rewrite(mut file: &File, path: &Path, now_ns: u64) -> io::Result<()> {
     let mut bytes = Vec::new();
     file.rewind()?;
     file.read_to_end(&mut bytes)?;
-    let lines = bytes
-        .split_inclusive(|byte| *byte == b'\n')
-        .map(|line| line.strip_suffix(b"\n").unwrap_or(line))
+    let lines = split_lines(&bytes)
         .map(|line| (line.to_vec(), otlp::decode(line)))
         .collect();
     let Compacted { totals, kept } = compact(lines, now_ns);
@@ -174,6 +172,38 @@ fn rewrite(mut file: &File, path: &Path, now_ns: u64) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// The events of the file and how many lines omhl could not read.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Contents {
+    pub events: Vec<Event>,
+    pub unreadable: u64,
+}
+
+/// `None` when there is no file.
+pub(crate) fn read(path: &Path) -> io::Result<Option<Contents>> {
+    let mut file = match open_for_read(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        opened => opened?,
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let mut contents = Contents::default();
+    for line in split_lines(&bytes) {
+        match otlp::decode_known(line) {
+            Some(event) => contents.events.push(event),
+            None => contents.unreadable += 1,
+        }
+    }
+
+    Ok(Some(contents))
+}
+
+fn split_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .map(|line| line.strip_suffix(b"\n").unwrap_or(line))
 }
 
 #[cfg(test)]

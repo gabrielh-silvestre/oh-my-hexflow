@@ -107,6 +107,11 @@ pub enum Action {
         work_items: Vec<String>,
     },
     ReportCodes,
+    ReportUsage {
+        all_projects: bool,
+        /// Every leaf command of the CLI, hooks left out, as the command line defines them.
+        commands: Vec<String>,
+    },
     Merge {
         work_item: SemanticId,
         strategy: Strategy,

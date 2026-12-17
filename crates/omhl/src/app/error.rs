@@ -293,6 +293,13 @@ impl AppError {
         )
     }
 
+    pub(crate) fn telemetry_unreadable() -> AppError {
+        AppError::plain(
+            ErrorCode::StoreError.as_str(),
+            "the telemetry file exists and cannot be read; check what is at its path and its permissions",
+        )
+    }
+
     pub(crate) fn action_outside_engine() -> AppError {
         AppError::plain(
             "action-outside-engine",

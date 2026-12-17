@@ -929,7 +929,13 @@ fn rows() -> impl Iterator<Item = Row> {
 }
 
 pub fn code_has_group(code: &str) -> bool {
-    rows().any(|(listed, _, _)| listed == code)
+    group_of(code).is_some()
+}
+
+pub(super) fn group_of(code: &str) -> Option<CodeGroup> {
+    rows()
+        .find(|(listed, _, _)| *listed == code)
+        .map(|(_, group, _)| group)
 }
 
 pub(super) fn report_codes() -> Value {

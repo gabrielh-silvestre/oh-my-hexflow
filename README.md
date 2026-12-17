@@ -156,7 +156,8 @@ que é opcional e o que é só deste repositório está em
 ## Telemetria local
 
 O `omhl` registra, só nesta máquina, os comandos e hooks que rodam num projeto
-marcado; nada é enviado. O que é guardado, onde, como desligar e como apagar
+marcado; nada é enviado. O `omhl report usage` mostra como os agentes o usam:
+o que é recusado, o que se repete e o que demora. O que é guardado, onde, como desligar e como apagar
 estão em [docs/telemetry.md](docs/telemetry.md).
 
 ## Fluxo por diretivas e premissas

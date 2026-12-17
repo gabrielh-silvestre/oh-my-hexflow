@@ -84,6 +84,7 @@ mod render_bad_workflow;
 mod report_codes;
 mod report_retro;
 mod report_sessions;
+mod report_usage;
 mod rests_on;
 mod review_base_command;
 mod review_base_probe;

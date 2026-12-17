@@ -17,6 +17,25 @@ Um id dado como argumento ou dentro de um pedido é guardado, mesmo quando não 
 
 Fora de um projeto marcado nada é registrado, e uma execução com `--db` também não registra nada.
 
+## Como ler
+
+```sh
+omhl report usage
+omhl report usage --all-projects
+omhl report usage --format json
+```
+
+O `omhl report usage` mostra o projeto atual; `--all-projects` soma todos os projetos da máquina. Ele responde, sem abrir o banco:
+
+- quais comandos são mais usados e quais nunca foram (`most used`, `never used`);
+- o que se repete ou se encadeia (`repeated`, `sequences`; a paginação do `list` é contada à parte);
+- quais recusas pedem mais tentativas (`refusals of commands`, com o sucesso posterior do mesmo comando e alvo);
+- quais comandos e hooks somam mais tempo, e em que ele é gasto.
+
+As entradas, a saída e os erros estão na [página do comando](../plugin/skills/directives-flow/references/report-usage.md).
+
+Os números são contagens, nunca percentuais, dos últimos 30 dias; só a comparação entre versões usa todo o histórico, inclusive os totais. Execuções sem sessão são ligadas pelo horário, quando começam no máximo 10 minutos depois do fim da anterior, e aparecem à parte, como `approximate (no session)`. `no later success` diz só que não houve sucesso depois na mesma cadeia, não que o agente desistiu.
+
 ## Onde fica
 
 No arquivo `telemetry.jsonl`, na mesma pasta do `omhl.db` (`$XDG_DATA_HOME/omhl`, ou `~/.local/share/omhl`), com a mesma permissão (`0600`). Ele é separado do banco.

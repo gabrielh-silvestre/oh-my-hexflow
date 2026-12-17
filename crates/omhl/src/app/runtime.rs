@@ -11,6 +11,7 @@ use super::error::AppError;
 use super::gate_worktree::{self, Decision};
 use super::git_version;
 use super::report_codes::report_codes;
+use super::report_usage::report_usage;
 use super::retry::RetryPolicy;
 use crate::facade::{OmhlDeps, SessionSource};
 use crate::ports::blob::BlobStore;
@@ -211,6 +212,14 @@ pub fn run_action(
     // The table is compiled in: the listing needs neither a project nor a database.
     if matches!(action, Action::ReportCodes) {
         return Ok(report_codes());
+    }
+    // It reads only the telemetry file, so it opens no database.
+    if let Action::ReportUsage {
+        all_projects,
+        commands,
+    } = action
+    {
+        return report_usage(start, env, *all_projects, commands);
     }
     let runtime = Runtime::discover(start, db, env)?;
 

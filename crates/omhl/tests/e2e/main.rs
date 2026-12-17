@@ -43,6 +43,7 @@ mod output_agent_surface;
 mod owner_override;
 mod report_answers;
 mod report_recurrences;
+mod report_usage;
 mod review_base;
 mod session;
 mod spec_amendment;

@@ -17,6 +17,7 @@ mod spec_validate;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod usage;
 mod verify;
 mod vocab;
 
@@ -69,6 +70,7 @@ pub enum CommandKey {
     ReportRetro,
     ReportSessions,
     ReportCodes,
+    ReportUsage,
     HookSessionStart,
     HookSpecLock,
     HookAgentRole,
@@ -81,7 +83,7 @@ pub enum CommandKey {
 }
 
 impl CommandKey {
-    pub const ALL: [CommandKey; 38] = [
+    pub const ALL: [CommandKey; 39] = [
         Self::List,
         Self::Get,
         Self::Tree,
@@ -111,6 +113,7 @@ impl CommandKey {
         Self::ReportRetro,
         Self::ReportSessions,
         Self::ReportCodes,
+        Self::ReportUsage,
         Self::HookSessionStart,
         Self::HookSpecLock,
         Self::HookAgentRole,
@@ -143,6 +146,7 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
         CommandKey::ReportRetro => Some(&BaseRenderer(report::Retro)),
         CommandKey::ReportSessions => Some(&BaseRenderer(sessions::Sessions)),
         CommandKey::ReportCodes => Some(&BaseRenderer(codes::Codes)),
+        CommandKey::ReportUsage => Some(&BaseRenderer(usage::Usage)),
         CommandKey::Project => Some(&BaseRenderer(simple::Project)),
         CommandKey::CheckSweep => Some(&BaseRenderer(simple::CheckSweep)),
         CommandKey::CheckRetire => Some(&BaseRenderer(simple::CheckRetire)),
@@ -186,6 +190,7 @@ pub fn profile_for(key: CommandKey) -> &'static Profile {
         CommandKey::ReportRetro => &report::RETRO_PROFILE,
         CommandKey::ReportSessions => &sessions::PROFILE,
         CommandKey::ReportCodes => &codes::PROFILE,
+        CommandKey::ReportUsage => &usage::PROFILE,
         CommandKey::Project => &simple::PROJECT_PROFILE,
         CommandKey::CheckSweep => &simple::CHECK_SWEEP_PROFILE,
         CommandKey::CheckRetire => &simple::CHECK_RETIRE_PROFILE,
@@ -283,6 +288,7 @@ pub fn deferred(key: CommandKey) -> bool {
         | CommandKey::ReportRecurrences
         | CommandKey::ReportRetro
         | CommandKey::ReportSessions
-        | CommandKey::ReportCodes => false,
+        | CommandKey::ReportCodes
+        | CommandKey::ReportUsage => false,
     }
 }
