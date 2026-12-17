@@ -27,6 +27,11 @@ Text on stdout, exit 0, **even with the gate failed**: the header symbol says th
 - `no-open-contradiction`: no decision of the work item contradicts another;
 - `decisions-anchored` and `anchors-confirmed`: every decision of the work item rests (`rests-on`) on a confirmed guideline or premise.
 
+Nested work items add `requirement` questions of class `refuse`, which `--force` does not bypass ([nested-work-items.md](../../directives-flow/references/nested-work-items.md)):
+
+- on a child: `parent-open:<id>`, `parent-division-approved:<id>`, `parent-branch-exists:<id>`, `parent-spec-valid:<id>`, `dependency-delivered:<id>` and, for `feat`, `fix` and `refactor`, `owner-answers-minimum`;
+- on a parent with a division: `child-delivered:<id>` for every child in it, and `checks.aggregate-verification`, which holds with an attestation on `HEAD` recorded after the latest approved amendment.
+
 A check that failed in `check run` does not count: its question comes out with `matched 0`, as if it had never run; the cause is in `omhl byproduct`. A **manual** check (without `run`) gets the outcome of `omhl attest`; a check with `run`, of `omhl check run`. A check with `blocking = false` does not enter the gate.
 
 ## Errors

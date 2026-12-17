@@ -1,10 +1,11 @@
 use hexlog::{NativeNode, NativeNodes, RelationTypeName, SemanticId, TypeName};
 
-pub const NATIVE_CATALOG_VERSION: &str = "2.0.0";
+pub const NATIVE_CATALOG_VERSION: &str = "2.1.0";
 
 pub const RUN_TESTS_ID: &str = "checks.run-tests";
 pub(crate) const CI_GREEN_ID: &str = "checks.ci-green-before-merge";
 pub(crate) const CONFIG_LOOSENING_REVIEW_ID: &str = "checks.config-loosening-review";
+pub(crate) const AGGREGATE_VERIFICATION_ID: &str = "checks.aggregate-verification";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeCheck {
@@ -15,7 +16,7 @@ pub struct NativeCheck {
 }
 
 // A ordem é a do contrato: o plugin não reordena um id nativo; remover um exige nova versão maior do catálogo.
-static CHECKS: [NativeCheck; 4] = [
+static CHECKS: [NativeCheck; 5] = [
     NativeCheck {
         id: RUN_TESTS_ID,
         event: "before-commit",
@@ -38,6 +39,12 @@ static CHECKS: [NativeCheck; 4] = [
         id: CONFIG_LOOSENING_REVIEW_ID,
         event: "before-push",
         how: "have oh-my-hexflow:code-reviewer (flow with roles) or oh-my-hexflow:verifier (self-contained flow) review every loosening of a check or gate configuration in .omhl/workflow.toml or .omhl/checks/ in the diff, fix the findings and let the human attest it before opening the PR",
+        blocking: true,
+    },
+    NativeCheck {
+        id: AGGREGATE_VERIFICATION_ID,
+        event: "before-merge",
+        how: "have oh-my-hexflow:verifier (which wrote nothing in the sprint) verify the aggregate set on the parent branch against the parent contract and approved amendments, record where each recorded failure ended, and attest the passing result on the evaluated commit",
         blocking: true,
     },
 ];

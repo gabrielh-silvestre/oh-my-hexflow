@@ -416,7 +416,7 @@ impl Engine<'_> {
 
         progress.current = "gate";
         let (enabled, _) = self.resolve_native_for_pr(base)?;
-        let requirements = self.work_requirements(work_item, &enabled)?;
+        let requirements = self.work_requirements(work_item, &enabled, &snapshots.head_commit)?;
         let (review_base, review_required) = self.review_base(work_item, base, &enabled)?;
         let report = self.omhl.evaluate_delivery_gate(
             &self.tenant,
@@ -497,7 +497,7 @@ impl Engine<'_> {
         }));
 
         progress.current = "close";
-        let requirements = self.work_requirements(work_item, &enabled)?;
+        let requirements = self.work_requirements(work_item, &enabled, &snapshots.head_commit)?;
         let id = pull_request_id(work_item, provider_config.name, pr.number);
         let record = PullRequestRecord {
             id: id.clone(),

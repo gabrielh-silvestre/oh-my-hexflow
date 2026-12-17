@@ -13,7 +13,9 @@ use crate::gate::{
 };
 use crate::guard::Origin;
 use crate::mechanical::{RUNNABLE_EVENTS, is_mechanical, snapshot_for, spec_digest};
-use crate::native::{CI_GREEN_ID, CONFIG_LOOSENING_REVIEW_ID, NativeCheck};
+use crate::native::{
+    AGGREGATE_VERIFICATION_ID, CI_GREEN_ID, CONFIG_LOOSENING_REVIEW_ID, NativeCheck,
+};
 use crate::workflow::config::{NativeConfig, RequireAtom, native_run_digest};
 use crate::workflow::gap::{is_confirmed_guideline, is_confirmed_premise};
 use crate::workflow::retro::{FailedQuestion, GateOverride};
@@ -61,7 +63,9 @@ pub fn required_checks(
     let is_on = |id: &str| enabled.checks.contains(id) || evaluated.checks.contains(id);
     let natives = native
         .iter()
-        .filter(|check| check.id != CONFIG_LOOSENING_REVIEW_ID)
+        .filter(|check| {
+            ![CONFIG_LOOSENING_REVIEW_ID, AGGREGATE_VERIFICATION_ID].contains(&check.id)
+        })
         .filter(|check| is_on(check.id))
         .filter(|check| check.blocking && REQUIRED_EVENTS.contains(&check.event))
         .filter_map(|check| SemanticId::parse(check.id).ok());

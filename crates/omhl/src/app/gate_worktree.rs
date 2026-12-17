@@ -142,6 +142,21 @@ pub(super) fn finish(app: &mut App<'_>, pending: Box<PendingLookup>) -> Result<V
         }
     }
 
+    for requirement in app.child_requirements(&nesting, &work_item, &name)? {
+        if requirement.holds {
+            continue;
+        }
+        let mut blocker = json!({
+            "reason": requirement.label,
+            "next_step": requirement.next_step,
+        });
+        if let Some((count, minimum)) = requirement.answers {
+            blocker["count"] = json!(count);
+            blocker["minimum"] = json!(minimum);
+        }
+        blockers.push(blocker);
+    }
+
     let premises = app.premise_facts_with_nesting(&work_item, &nesting)?;
     let spec_valid = match parent_spec_valid {
         Some(valid) => valid,

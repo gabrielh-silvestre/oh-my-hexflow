@@ -3,17 +3,20 @@
 
 use crate::support;
 
+use hexlog::RecordId;
 use serde_json::{Value, json};
 use support::agent_author;
 use support::forge::forge;
 use support::gh::{MERGE_COMMIT, check_run, pr, required_pages, rollup, state};
 use support::merge::{
-    CI_GREEN, MergeFixture, OWNER_NOTE, PR_ID, PROVIDER_ON, RUN_TESTS, W1, code_of, error_of,
-    json_line, node, step, step_names,
+    CI_GREEN, MergeFixture, OWNER_NOTE, PR_ID, PROVIDER_ON, RUN_TESTS, W1, W1_BRANCH, code_of,
+    error_of, json_line, node, step, step_names,
 };
-use support::nesting::{PARENT_BRANCH, divided_parent};
+use support::nesting::{CHILD, PARENT_BRANCH, SIBLING, divided_parent, open_child};
 use support::omhl::pull_request_data;
+use support::omhl::{node_item, revision_item};
 use support::project::DEVELOP_BRANCH_TABLE;
+use support::spec::write_valid_spec;
 
 const LOGGING_CHECK: &str = r#"blocking = true
 how = "Logs that it ran."
@@ -1266,4 +1269,76 @@ fn it_should_print_the_parent_branch_in_the_base_mismatch_of_a_child() {
         merged.stderr
     );
     assert_eq!(fixture.work_item_status(), json!("open"));
+}
+
+// Bloqueios de um sprint, do começo de um filho ao merge do pai
+
+#[test]
+fn it_should_block_a_sprint_until_its_children_are_delivered_and_the_set_is_verified() {
+    const CHILD_BRANCH: &str = "chore/wi-child__sub";
+    let fixture = MergeFixture::new();
+    let base = success(&fixture.run_json(&["get", W1]))["node"]["record_id"]
+        .as_str()
+        .and_then(|id| RecordId::parse(id).ok())
+        .expect("the record id of the parent");
+    let parent = json!({
+        "title": "t",
+        "status": "open",
+        "type": "chore",
+        "division": {
+            "branch": W1_BRANCH,
+            "children": [
+                { "id": SIBLING, "title": "Sibling", "depends_on": [] },
+                { "id": CHILD, "title": "Child", "depends_on": [SIBLING] },
+            ],
+            "confirmed_by": { "by": "person:gabriel", "question": "Approve?", "answer": "ok" },
+        },
+    });
+    // gravado sem a CLI, que recusa dividir um work item cuja branch já existe
+    forge(
+        &fixture.project,
+        agent_author(),
+        vec![
+            revision_item(W1, "work-item", parent, &base),
+            node_item(
+                "premises.login-rule",
+                "premise",
+                json!({
+                    "text": "Users have accounts",
+                    "kind": "business",
+                    "work_item": W1,
+                    "status": "confirmed",
+                    "confirmed_by": { "by": "person:gabriel", "question": "Confirmed?", "answer": "yes" },
+                }),
+            ),
+            open_child(SIBLING, "chore"),
+            open_child(CHILD, "chore"),
+        ],
+    );
+    write_valid_spec(&fixture.project, "wi-w1__x");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "add the parent spec"]);
+    fixture.git(&["push", "-q", "origin", W1_BRANCH]);
+    fixture.answer_open_pull_request();
+    let start_child = || {
+        fixture
+            .omhl_cmd(&["gate-worktree", "--branch", CHILD_BRANCH])
+            .run()
+    };
+
+    let waiting = start_child();
+    assert_eq!(waiting.code, Some(1), "{}", waiting.stdout);
+
+    success(&fixture.run_json(&["close", SIBLING]));
+    let allowed = start_child();
+    assert_eq!(allowed.code, Some(0), "{}", allowed.stderr);
+
+    let early = fixture.merge(&[]);
+    assert_eq!(early.code, Some(1), "{}", early.stdout);
+    assert_eq!(fixture.work_item_status(), json!("open"));
+
+    success(&fixture.run_json(&["close", CHILD]));
+    fixture.attest("checks.aggregate-verification", "passed");
+    success(&fixture.merge(&[]));
+    assert_eq!(fixture.work_item_status(), json!("closed"));
 }

@@ -17,8 +17,9 @@ use support::merge::{PROVIDER_ON, W2_BRANCH};
 use support::merge_app::{
     MergeCase, ORIGIN, W1, W1_BRANCH, chore_work_item_data, dispatch_with_git, project_with_origin,
 };
-use support::nesting::{PARENT_BRANCH, divided_parent};
+use support::nesting::{PARENT_BRANCH, commit_all, divided_parent, parent_premise};
 use support::omhl::node_item;
+use support::spec::write_valid_spec;
 
 #[test]
 fn it_should_refuse_blank_force_note_before_calling_gh() {
@@ -988,12 +989,21 @@ fn it_should_refuse_with_pull_request_base_mismatch_against_provider_default_whe
 // A base do PR de um work item aninhado é a branch do pai
 
 fn child_case() -> MergeCase {
-    MergeCase::with_items(Some(PROVIDER_ON), vec![divided_parent(W1)])
+    MergeCase::with_items(
+        Some(PROVIDER_ON),
+        vec![divided_parent(W1), parent_premise()],
+    )
 }
 
 #[test]
 fn it_should_merge_a_child_whose_pull_request_targets_the_parent_branch() {
     let mut case = child_case();
+    write_valid_spec(&case.project, "wi-parent__epic");
+    commit_all(&case.project, "add the parent spec");
+    case.head = git_ok(case.project.dir(), &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    (case.gh, case.received) = GhMock::new(&case.head);
     git_ok(case.project.dir(), &["branch", PARENT_BRANCH, "main"]);
     case.gh.set(
         "list",

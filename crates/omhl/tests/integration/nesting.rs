@@ -17,6 +17,7 @@ use support::forge::{forge, with_forged_hexlog};
 use support::git::{git_in, git_ok};
 use support::hook::json_line;
 use support::inproc::{run_cli_at, run_inproc};
+use support::nesting as sprint;
 use support::omhl::{
     OmhlHarness, acme, append_ok, append_ok_as, check_data, closed_with_gate, node_item,
     typed_work_item_data, work_item_data,
@@ -1513,4 +1514,294 @@ fn it_should_refuse_the_abandon_with_probe_failed_when_git_cannot_read_a_divisio
 
     assert_eq!(refused["error"]["code"], json!("probe-failed"), "{refused}");
     assert_eq!(fixture.verify(), head_before);
+}
+
+// Bloqueios de entrega de um filho e de um pai
+
+const AGGREGATE: &str = "checks.aggregate-verification";
+const AGGREGATE_STEP: &str =
+    "verify the aggregate set on the parent branch and record the passing result with omhl attest";
+const PENDING_CHILD_STEP: &str =
+    "deliver this child or remove it from the division by an amendment";
+
+fn run(project: &Project, args: &[&str]) -> (ExitCode, String, String) {
+    run_cli_at(project.dir(), project.xdg(), false, args, "")
+}
+
+fn question_of(report: &Value, label: &str) -> Value {
+    report["questions"]
+        .as_array()
+        .expect("questions is an array")
+        .iter()
+        .find(|question| question["label"] == label)
+        .unwrap_or_else(|| panic!("no question {label} in {report}"))
+        .clone()
+}
+
+fn labels_of(report: &Value) -> Vec<&str> {
+    report["questions"]
+        .as_array()
+        .expect("questions is an array")
+        .iter()
+        .filter_map(|question| question["label"].as_str())
+        .collect()
+}
+
+/// Asserts one nesting question in JSON and, when it fails, in the default text output.
+fn assert_requirement(report: &Value, text: &str, label: &str, next_step: Option<&str>) {
+    let question = question_of(report, label);
+    assert_eq!(question["kind"], json!("requirement"), "{question}");
+    assert_eq!(question["passed"], json!(next_step.is_none()), "{question}");
+    assert_eq!(question["next_step"].as_str(), next_step, "{question}");
+    match next_step {
+        Some(step) => {
+            assert_eq!(question["class"], json!("refuse"), "{question}");
+            assert!(text.contains(&format!("✘ {label} · refuse")), "{text}");
+            assert!(text.contains(step), "{text}");
+        }
+        None => assert!(text.contains(&format!("✔ {label}")), "{text}"),
+    }
+}
+
+fn assert_close_refused(project: &Project, id: &str, failing: &[&str]) {
+    for extra in [&[][..], &["--force", "--note", "owner override"][..]] {
+        let mut args = vec!["close", id];
+        args.extend_from_slice(extra);
+
+        let (code, _, stderr) = run(project, &args);
+
+        assert_eq!(code, ExitCode::from(1), "{args:?}: {stderr}");
+        assert!(stderr.contains("close-refused"), "{args:?}: {stderr}");
+        for label in failing {
+            assert!(stderr.contains(label), "{label}: {stderr}");
+        }
+    }
+    let report = json_of(project, &["--format", "json", "get", id]);
+    assert_eq!(report["node"]["data"]["status"], json!("open"));
+}
+
+fn attest_aggregate(project: &Project) {
+    let (code, stdout, stderr) = run(
+        project,
+        &["attest", AGGREGATE, sprint::PARENT, "--outcome", "passed"],
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stdout}{stderr}");
+}
+
+#[test]
+fn it_should_refuse_the_delivery_of_a_child_until_every_child_requirement_holds() {
+    let children: &[(&str, &[&str])] =
+        &[(sprint::SIBLING, &[]), (sprint::CHILD, &[sprint::SIBLING])];
+    let blocked = sprint::eligible_sprint(
+        None,
+        children,
+        vec![
+            sprint::open_child(sprint::SIBLING, "chore"),
+            sprint::open_child(sprint::CHILD, "feat"),
+        ],
+    );
+    write_valid_spec(&blocked, "wi-child__sub");
+    fs::write(
+        blocked.dir().join(".omhl/specs/wi-parent__epic/part-01.md"),
+        "## Objective\n",
+    )
+    .expect("the parent spec is broken");
+    sprint::commit_all(&blocked, "break the parent spec");
+    let open = format!("parent-open:{}", sprint::PARENT);
+    let approved = format!("parent-division-approved:{}", sprint::PARENT);
+    let branch = format!("parent-branch-exists:{}", sprint::PARENT);
+    let spec = format!("parent-spec-valid:{}", sprint::PARENT);
+    let dependency = format!("dependency-delivered:{}", sprint::SIBLING);
+    let answers = "owner-answers-minimum";
+    let expected = [
+        (open.as_str(), None),
+        (approved.as_str(), None),
+        (branch.as_str(), None),
+        (
+            spec.as_str(),
+            Some("run omhl spec validate on the parent and fix it"),
+        ),
+        (
+            dependency.as_str(),
+            Some("deliver that child first; if the wait is not real, remove it by an amendment"),
+        ),
+        (
+            answers,
+            Some("record the missing answers or the owner's release; see omhl report answers"),
+        ),
+    ];
+
+    let report = gate_json(&blocked, sprint::CHILD);
+    let text = gate_text(&blocked, sprint::CHILD);
+
+    assert_eq!(report["passed"], json!(false), "{report}");
+    for (label, next_step) in expected {
+        assert_requirement(&report, &text, label, next_step);
+    }
+    assert_close_refused(&blocked, sprint::CHILD, &[&spec, &dependency, answers]);
+    let (code, _, stderr) = run(
+        &blocked,
+        &[
+            "close",
+            sprint::CHILD,
+            "--abandon",
+            "--reason",
+            "superseded",
+            "--note",
+            "dropped",
+        ],
+    );
+    assert_eq!(
+        code,
+        ExitCode::SUCCESS,
+        "abandon skips the questions: {stderr}"
+    );
+
+    let mut items = vec![
+        sprint::delivered_child(sprint::SIBLING),
+        sprint::open_child(sprint::CHILD, "feat"),
+    ];
+    items.extend(sprint::owner_answers(sprint::CHILD, 5));
+    let ready = sprint::eligible_sprint(None, children, items);
+    write_valid_spec(&ready, "wi-child__sub");
+    sprint::commit_all(&ready, "add the child spec");
+
+    let report = gate_json(&ready, sprint::CHILD);
+    let text = gate_text(&ready, sprint::CHILD);
+
+    assert_eq!(report["passed"], json!(true), "{report}");
+    for (label, _) in expected {
+        assert_requirement(&report, &text, label, None);
+    }
+    let (code, _, stderr) = run(&ready, &["close", sprint::CHILD]);
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+}
+
+#[test]
+fn it_should_refuse_the_delivery_of_a_parent_while_a_child_of_the_division_is_pending() {
+    let pending = [
+        "work-items.reserved",
+        "work-items.open",
+        "work-items.abandoned",
+    ];
+    let done = ["work-items.delivered", "work-items.failed"];
+    let children: Vec<(&str, &[&str])> = pending
+        .iter()
+        .chain(&done)
+        .map(|id| (*id, &[][..]))
+        .collect();
+    let project = sprint::eligible_sprint(
+        None,
+        &children,
+        vec![
+            sprint::open_child(pending[1], "chore"),
+            sprint::open_child(pending[2], "chore"),
+            sprint::delivered_child(done[0]),
+            sprint::failed_delivery_child(done[1]),
+        ],
+    );
+    let (code, _, stderr) = run(
+        &project,
+        &[
+            "close",
+            pending[2],
+            "--abandon",
+            "--reason",
+            "superseded",
+            "--note",
+            "dropped",
+        ],
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+
+    let report = gate_json(&project, sprint::PARENT);
+    let text = gate_text(&project, sprint::PARENT);
+
+    assert_eq!(report["passed"], json!(false), "{report}");
+    for id in pending {
+        let label = format!("child-delivered:{id}");
+        assert_requirement(&report, &text, &label, Some(PENDING_CHILD_STEP));
+    }
+    for id in done {
+        assert_requirement(&report, &text, &format!("child-delivered:{id}"), None);
+    }
+    attest_aggregate(&project);
+    let label = format!("child-delivered:{}", pending[0]);
+    assert_close_refused(&project, sprint::PARENT, &[&label]);
+
+    let complete = sprint::eligible_sprint(
+        None,
+        &[(done[0], &[]), (done[1], &[])],
+        vec![
+            sprint::delivered_child(done[0]),
+            sprint::failed_delivery_child(done[1]),
+        ],
+    );
+    attest_aggregate(&complete);
+
+    let report = gate_json(&complete, sprint::PARENT);
+
+    assert_eq!(report["passed"], json!(true), "{report}");
+    let (code, _, stderr) = run(&complete, &["close", sprint::PARENT]);
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+}
+
+#[test]
+fn it_should_require_an_aggregate_verification_of_the_evaluated_commit_after_the_latest_amendment()
+{
+    let project = parent_with_spec(
+        &[child_spec(FIRST, "First", &[])],
+        vec![
+            sprint::delivered_child(FIRST),
+            node_item("work-items.solo", "work-item", typed_work_item_data("Solo")),
+        ],
+    );
+    project.write_workflow(&format!(
+        "version = 1\n\n[native]\nchecks = [\"{AGGREGATE}\"]\n"
+    ));
+    sprint::commit_all(&project, "turn the aggregate check on");
+    let assert_unverified = |step: &str| {
+        let report = gate_json(&project, PARENT);
+        let text = gate_text(&project, PARENT);
+        assert_eq!(report["passed"], json!(false), "{step}: {report}");
+        assert_requirement(&report, &text, AGGREGATE, Some(AGGREGATE_STEP));
+    };
+    let assert_verified = |step: &str| {
+        let report = gate_json(&project, PARENT);
+        let text = gate_text(&project, PARENT);
+        assert_requirement(&report, &text, AGGREGATE, None);
+        let asked = labels_of(&report)
+            .into_iter()
+            .filter(|label| *label == AGGREGATE)
+            .count();
+        assert_eq!(asked, 1, "{step}: {report}");
+    };
+
+    let solo = gate_json(&project, "work-items.solo");
+    assert!(!labels_of(&solo).contains(&AGGREGATE), "{solo}");
+    assert_unverified("no attestation");
+
+    attest_aggregate(&project);
+    assert_verified("attested on the evaluated commit");
+
+    sprint::commit_all(&project, "move on");
+    assert_unverified("attested on an older commit");
+
+    attest_aggregate(&project);
+    assert_verified("attested on the new commit");
+
+    cli_append_ok(
+        &project,
+        &[json_revision(
+            PARENT_DIV,
+            "divergence",
+            &approval("amendment-01"),
+            &project,
+        )],
+    );
+    assert_unverified("attested before the amendment");
+
+    attest_aggregate(&project);
+    assert_verified("attested after the amendment");
 }
