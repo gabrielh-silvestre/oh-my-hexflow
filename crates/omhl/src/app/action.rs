@@ -105,6 +105,7 @@ pub enum Action {
     ReportSessions {
         work_items: Vec<String>,
     },
+    ReportCodes,
     Merge {
         work_item: SemanticId,
         strategy: Strategy,

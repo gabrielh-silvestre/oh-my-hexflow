@@ -208,7 +208,7 @@ impl Engine<'_> {
                 force_note.as_deref(),
                 base.as_deref(),
             ),
-            Action::CheckSweep | Action::GateWorktree { .. } => {
+            Action::CheckSweep | Action::GateWorktree { .. } | Action::ReportCodes => {
                 Err(AppError::action_outside_engine())
             }
         }

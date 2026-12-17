@@ -81,6 +81,7 @@ mod project_marker;
 mod projection_write;
 mod provider_isolation;
 mod render_bad_workflow;
+mod report_codes;
 mod report_retro;
 mod report_sessions;
 mod rests_on;

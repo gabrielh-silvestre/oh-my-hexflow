@@ -1,5 +1,6 @@
 mod base;
 mod check_run;
+mod codes;
 mod doc;
 mod error;
 mod gate;
@@ -67,6 +68,7 @@ pub enum CommandKey {
     ReportRecurrences,
     ReportRetro,
     ReportSessions,
+    ReportCodes,
     HookSessionStart,
     HookSpecLock,
     HookAgentRole,
@@ -79,7 +81,7 @@ pub enum CommandKey {
 }
 
 impl CommandKey {
-    pub const ALL: [CommandKey; 37] = [
+    pub const ALL: [CommandKey; 38] = [
         Self::List,
         Self::Get,
         Self::Tree,
@@ -108,6 +110,7 @@ impl CommandKey {
         Self::ReportRecurrences,
         Self::ReportRetro,
         Self::ReportSessions,
+        Self::ReportCodes,
         Self::HookSessionStart,
         Self::HookSpecLock,
         Self::HookAgentRole,
@@ -139,6 +142,7 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
         CommandKey::ReportRecurrences => Some(&BaseRenderer(report::Recurrences)),
         CommandKey::ReportRetro => Some(&BaseRenderer(report::Retro)),
         CommandKey::ReportSessions => Some(&BaseRenderer(sessions::Sessions)),
+        CommandKey::ReportCodes => Some(&BaseRenderer(codes::Codes)),
         CommandKey::Project => Some(&BaseRenderer(simple::Project)),
         CommandKey::CheckSweep => Some(&BaseRenderer(simple::CheckSweep)),
         CommandKey::CheckRetire => Some(&BaseRenderer(simple::CheckRetire)),
@@ -181,6 +185,7 @@ pub fn profile_for(key: CommandKey) -> &'static Profile {
         CommandKey::ReportRecurrences => &report::RECURRENCES_PROFILE,
         CommandKey::ReportRetro => &report::RETRO_PROFILE,
         CommandKey::ReportSessions => &sessions::PROFILE,
+        CommandKey::ReportCodes => &codes::PROFILE,
         CommandKey::Project => &simple::PROJECT_PROFILE,
         CommandKey::CheckSweep => &simple::CHECK_SWEEP_PROFILE,
         CommandKey::CheckRetire => &simple::CHECK_RETIRE_PROFILE,
@@ -277,6 +282,7 @@ pub fn deferred(key: CommandKey) -> bool {
         | CommandKey::ReportAnswers
         | CommandKey::ReportRecurrences
         | CommandKey::ReportRetro
-        | CommandKey::ReportSessions => false,
+        | CommandKey::ReportSessions
+        | CommandKey::ReportCodes => false,
     }
 }

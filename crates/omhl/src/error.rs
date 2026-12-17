@@ -71,70 +71,86 @@ impl fmt::Display for OmhlError {
 
 impl std::error::Error for OmhlError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuleCode {
-    IdNamespace,
-    UseCloseWorkItem,
-    InvalidTransition,
-    WorkItemNotFound,
-    WorkItemClosed,
-    WorkItemTypeUnknown,
-    TypeChangeLoosens,
-    CheckLooseningRefused,
-    CheckNotFound,
-    AttestationIdMismatch,
-    AttestationIdTooLong,
-    SnapshotNotHead,
-    SnapshotDirty,
-    ProbeFailed,
-    OutcomeImmutable,
-    ReactivationUnsupported,
-    WhereEqTooMany,
-    WhereEqValueTooLong,
-    GateInconsistent,
-    SnapshotTreeMismatch,
-    CheckRunAuthor,
-    AttestationIncomplete,
-    ConfirmationRequired,
-    ConfirmationInvalid,
-    KindMissing,
-    KindInvalid,
-    CheckLabelInvalid,
-    OriginInvalid,
-    OriginImmutable,
-    OriginRequired,
-    RestsOnArchitecture,
-    RestsOnTargetType,
-    GuidelineRetireByCommand,
-    GuidelineRetired,
-    TranspositionConfirmationRequired,
-    TranspositionConfirmationReused,
-    TranspositionTransitionInvalid,
-    AdjustmentCommitInvalid,
-    RoleUnknown,
-    RoleRecordForbidden,
-    RoleRevisionForbidden,
-    RoleAnswerForbidden,
-    RoleRetirementForbidden,
-    MixedAuthors,
-    InvalidSessionId,
-    ReviewBaseInvalid,
-    DivisionInvalid,
-    DivisionConfirmationReused,
-    DivisionApprovalImmutable,
-    DivisionAmendmentReserved,
-    DivisionAmendmentNotApproved,
-    DivisionChildNotAbandoned,
-    DivisionBranchMismatch,
-    DivisionFrozen,
-    ParentNotEligible,
-    WorkItemImmutable,
-    AbandonListMismatch,
-    AbandonListTooLong,
+/// The list comes from the declaration itself, so a new variant cannot be left out of it.
+macro_rules! listed_enum {
+    ($(#[$meta:meta])* pub enum $name:ident { $($variant:ident,)+ }) => {
+        $(#[$meta])*
+        pub enum $name {
+            $($variant,)+
+        }
+
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$variant,)+];
+        }
+    };
+}
+
+listed_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RuleCode {
+        IdNamespace,
+        UseCloseWorkItem,
+        InvalidTransition,
+        WorkItemNotFound,
+        WorkItemClosed,
+        WorkItemTypeUnknown,
+        TypeChangeLoosens,
+        CheckLooseningRefused,
+        CheckNotFound,
+        AttestationIdMismatch,
+        AttestationIdTooLong,
+        SnapshotNotHead,
+        SnapshotDirty,
+        ProbeFailed,
+        OutcomeImmutable,
+        ReactivationUnsupported,
+        WhereEqTooMany,
+        WhereEqValueTooLong,
+        GateInconsistent,
+        SnapshotTreeMismatch,
+        CheckRunAuthor,
+        AttestationIncomplete,
+        ConfirmationRequired,
+        ConfirmationInvalid,
+        KindMissing,
+        KindInvalid,
+        CheckLabelInvalid,
+        OriginInvalid,
+        OriginImmutable,
+        OriginRequired,
+        RestsOnArchitecture,
+        RestsOnTargetType,
+        GuidelineRetireByCommand,
+        GuidelineRetired,
+        TranspositionConfirmationRequired,
+        TranspositionConfirmationReused,
+        TranspositionTransitionInvalid,
+        AdjustmentCommitInvalid,
+        RoleUnknown,
+        RoleRecordForbidden,
+        RoleRevisionForbidden,
+        RoleAnswerForbidden,
+        RoleRetirementForbidden,
+        MixedAuthors,
+        InvalidSessionId,
+        ReviewBaseInvalid,
+        DivisionInvalid,
+        DivisionConfirmationReused,
+        DivisionApprovalImmutable,
+        DivisionAmendmentReserved,
+        DivisionAmendmentNotApproved,
+        DivisionChildNotAbandoned,
+        DivisionBranchMismatch,
+        DivisionFrozen,
+        ParentNotEligible,
+        WorkItemImmutable,
+        AbandonListMismatch,
+        AbandonListTooLong,
+    }
 }
 
 impl RuleCode {
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             RuleCode::IdNamespace => "id-namespace",
             RuleCode::UseCloseWorkItem => "use-close-work-item",

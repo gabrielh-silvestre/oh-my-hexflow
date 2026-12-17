@@ -17,7 +17,8 @@ use crate::app::input::{INPUT_MAX_BYTES, read_json_input};
 use crate::app::runtime::run_action;
 use crate::app::{
     ATTEST_OUTCOMES, DEFAULT_PAGE_LIMIT, Group, ID_PREFIX_MAX, NOTE_TEXT_MAX, RUNNABLE_EVENTS,
-    TAIL_DEFAULT, TAIL_MAX, WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX, page_max,
+    RunOutcome, TAIL_DEFAULT, TAIL_MAX, USAGE_ERROR, WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX,
+    code_has_group, page_max,
 };
 use crate::app::{SemanticId, Strategy};
 use crate::project::Env;
@@ -318,6 +319,8 @@ pub enum ReportCommand {
         #[arg(long)]
         work_item: Vec<String>,
     },
+    /// List every code a refusal or failure can carry, with its group (friction, protection or omhl-failure) and the reason; reads no record and works outside a project.
+    Codes,
 }
 
 #[derive(Debug, Subcommand)]
@@ -354,6 +357,21 @@ pub fn run(
     err: &mut impl std::io::Write,
     env: &Env<'_>,
 ) -> ExitCode {
+    let outcome = run_command(args, stdin, out, err, env);
+    if let Some(code) = &outcome.code {
+        debug_assert!(code_has_group(code), "the code {code} has no group");
+    }
+
+    outcome.exit
+}
+
+fn run_command(
+    args: impl Iterator<Item = OsString>,
+    stdin: &mut impl Read,
+    out: &mut impl std::io::Write,
+    err: &mut impl std::io::Write,
+    env: &Env<'_>,
+) -> RunOutcome {
     let parsed = command()
         .try_get_matches_from(args)
         .and_then(|matches| Cli::from_arg_matches(&matches));
@@ -432,13 +450,13 @@ fn report_silent_without_marker(
     key: CommandKey,
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
-) -> ExitCode {
+) -> RunOutcome {
     let silent_without_marker = matches!(
         key,
         CommandKey::GateWorktree | CommandKey::HookBranchCreated
     );
     match &result {
-        Err(error) if silent_without_marker && error.code() == "no-marker" => ExitCode::SUCCESS,
+        Err(error) if silent_without_marker && error.code() == "no-marker" => RunOutcome::success(),
         _ => report(result, format, key, out, err),
     }
 }
@@ -506,17 +524,17 @@ fn report_usage(
     usage: &clap::Error,
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
-) -> ExitCode {
+) -> RunOutcome {
     if matches!(
         usage.kind(),
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
     ) {
         let _ = write!(out, "{}", usage.render());
-        return ExitCode::SUCCESS;
+        return RunOutcome::success();
     }
     let _ = write!(err, "{}", usage.render());
 
-    ExitCode::from(2)
+    RunOutcome::with_code(ExitCode::from(2), USAGE_ERROR)
 }
 
 /// O clap não exprime "só com este valor de `--event`"; o erro sai pelo mesmo caminho do de uso.
@@ -747,6 +765,7 @@ fn command_path(key: CommandKey) -> &'static str {
         CommandKey::ReportRecurrences => "report recurrences",
         CommandKey::ReportRetro => "report retro",
         CommandKey::ReportSessions => "report sessions",
+        CommandKey::ReportCodes => "report codes",
         CommandKey::HookSessionStart => "hook session-start",
         CommandKey::HookSpecLock => "hook spec-lock",
         CommandKey::HookAgentRole => "hook agent-role",
@@ -846,6 +865,9 @@ fn command_key(command: &Command) -> CommandKey {
         Command::Action(ActionCommand::Report {
             command: ReportCommand::Sessions { .. },
         }) => CommandKey::ReportSessions,
+        Command::Action(ActionCommand::Report {
+            command: ReportCommand::Codes,
+        }) => CommandKey::ReportCodes,
     }
 }
 
@@ -855,12 +877,16 @@ fn report(
     key: CommandKey,
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
-) -> ExitCode {
+) -> RunOutcome {
+    let outcome = |value: &Value| RunOutcome {
+        exit: success_code(key, value),
+        code: None,
+    };
     match (result, format) {
         (Ok(value), OutputFormat::Json) => {
             // Sem a feature `preserve_order` do serde_json, as chaves saem em ordem alfabética, não na de inserção.
             let _ = writeln!(out, "{value}");
-            success_code(key, &value)
+            outcome(&value)
         }
         (Ok(value), OutputFormat::Agent | OutputFormat::Human) => {
             let text = render_success(key, &value, layout_of(format));
@@ -869,11 +895,11 @@ fn report(
                 CommandKey::Render => write!(out, "{text}"),
                 _ => writeln!(out, "{text}"),
             };
-            success_code(key, &value)
+            outcome(&value)
         }
         (Err(error), OutputFormat::Json) => {
             let _ = writeln!(err, "{}", error.to_json());
-            ExitCode::from(1)
+            RunOutcome::with_code(ExitCode::from(1), error.code())
         }
         (Err(error), OutputFormat::Agent | OutputFormat::Human) => {
             let _ = writeln!(
@@ -881,7 +907,7 @@ fn report(
                 "{}",
                 render_failure(key, &error.to_json(), layout_of(format))
             );
-            ExitCode::from(1)
+            RunOutcome::with_code(ExitCode::from(1), error.code())
         }
     }
 }
@@ -1129,6 +1155,9 @@ fn to_action(
         } => Action::ReportSessions {
             work_items: work_item,
         },
+        ActionCommand::Report {
+            command: ReportCommand::Codes,
+        } => Action::ReportCodes,
     })
 }
 
