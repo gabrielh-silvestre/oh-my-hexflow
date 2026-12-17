@@ -100,7 +100,7 @@ O comportamento está em [directives-flow.md](directives-flow.md). Aqui fica só
 
 ## 4. Regras de dependência
 
-As regras exatas, com id, alcance e limite, estão em [architecture-rules.md](architecture-rules.md). Nenhum teste as confere: o lint do workspace (`clippy.toml` e `[workspace.lints]` do `Cargo.toml`) barra o que consegue, e o resto é conferido no planejamento e na revisão do código.
+As regras exatas, com id, alcance e limite, estão em [architecture-rules.md](architecture-rules.md). Nenhum teste as confere: o lint do workspace (`clippy.toml` e `[workspace.lints]` do `Cargo.toml`) cobre só a memória e parte do estilo, e o resto é conferido no planejamento e na revisão do código, pelo id da regra.
 
 ## 5. Pontos rasos ou com vazamento
 
@@ -108,7 +108,7 @@ As regras exatas, com id, alcance e limite, estão em [architecture-rules.md](ar
 
 1. **Vocabulário de tipos espalhado (corte).** Trade-off: `graphs` ganha interface; em troca vira o único dono do vocabulário, que o `gate` já prova que dá para isolar.
 
-2. **`app` entra no domínio por mais de uma porta (corte barato, decisão sua no segundo passo).** Corte barato: fixar no lint o conjunto permitido de `app`, se ele alcançar. Corte maior, só se valer: mover a montagem do atestado para dentro de `Omhl`, o que acrescenta uma operação à facade e tira o conhecimento de `guard` de `app`.
+2. **`app` entra no domínio por mais de uma porta (corte barato, decisão sua no segundo passo).** Corte barato: fixar o conjunto permitido de `app` como regra em [architecture-rules.md](architecture-rules.md). Corte maior, só se valer: mover a montagem do atestado para dentro de `Omhl`, o que acrescenta uma operação à facade e tira o conhecimento de `guard` de `app`.
 
 3. **Paginação e constantes duplicadas (corte).** Corte: `Omhl` expõe uma leitura de todos os nodes de um tipo reaproveitando `HexlogSource`. Trade-off: uma operação a mais na facade, em troca de um só laço.
 
