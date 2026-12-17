@@ -275,7 +275,9 @@ fn it_should_refuse_opening_a_child_when_parent_is_not_eligible_and_allow_when_e
                 &[
                     "close",
                     "work-items.parent",
-                    "--force",
+                    "--abandon",
+                    "--reason",
+                    "superseded",
                     "--note",
                     "parent closed",
                 ],

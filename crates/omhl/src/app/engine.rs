@@ -18,7 +18,7 @@ use super::{adjustments, context, output, work_item};
 use crate::byproduct::{ByproductRetention, ByproductStore};
 use crate::delivery_gate::{
     AbandonConfirmation, AbandonDescendant, Abandonment, FailedDelivery, Forcing, GateSnapshots,
-    Integration, KeptBranch, branch_json,
+    Integration, KeptBranch, attestation_filter, branch_json,
 };
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
@@ -26,7 +26,7 @@ use crate::gate::{GateQuestion, Question, QuestionClass};
 use crate::graphs::WORK_ITEM_TYPES;
 use crate::guideline_axes::{axis_where_fields, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
-use crate::native::{CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
+use crate::native::{AGGREGATE_VERIFICATION_ID, CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
 use crate::ports::git::{BlobReason, GitProbe, WorkflowSource, workflow_text};
 use crate::ports::specs::SpecStore;
 use crate::ports::workflow::{check_test_rule_files, read_workflow};
@@ -310,7 +310,7 @@ impl Engine<'_> {
         let work_item = parse_at(SemanticId::parse, work_item, "/work_item")?;
         let snapshots = self.probe_gate_snapshots()?;
         let (enabled, repair) = self.resolve_native_for_pr(base)?;
-        let requirements = self.work_requirements(&work_item, &enabled)?;
+        let requirements = self.work_requirements(&work_item, &enabled, &snapshots.head_commit)?;
         let (mut review_base, review_required) = self.review_base(&work_item, base, &enabled)?;
         mark_repair(&mut review_base, repair);
         let report = self.omhl.evaluate_delivery_gate(
@@ -343,7 +343,7 @@ impl Engine<'_> {
         let snapshots = self.probe_gate_snapshots()?;
         let (enabled, repair) = self.resolve_native_for_pr(base)?;
         self.omhl.ensure_open(&self.tenant, &work_item)?;
-        let requirements = self.work_requirements(&work_item, &enabled)?;
+        let requirements = self.work_requirements(&work_item, &enabled, &snapshots.head_commit)?;
         let (mut review_base, review_required) = self.review_base(&work_item, base, &enabled)?;
         mark_repair(&mut review_base, repair);
         // Lida antes de gravar: o `close` nunca devolve erro depois do record de fechamento.
@@ -497,7 +497,7 @@ impl Engine<'_> {
         let snapshots = self.probe_gate_snapshots()?;
         let (enabled, _) = self.resolve_native_for_pr(base)?;
         let node = self.omhl.ensure_open(&self.tenant, &work_item)?;
-        let requirements = self.work_requirements(&work_item, &enabled)?;
+        let requirements = self.work_requirements(&work_item, &enabled, &snapshots.head_commit)?;
         let integration = self.read_integration(&node, &snapshots, &enabled.branch)?;
         let (_, review_required) = self.review_base(&work_item, base, &enabled)?;
         let mut facts = self.retro_facts(&work_item, true)?;
@@ -790,15 +790,17 @@ impl Engine<'_> {
         &mut self,
         work_item: &SemanticId,
         enabled: &NativeConfig,
+        evaluated_commit: &Snapshot,
     ) -> Result<WorkRequirements, AppError> {
         let evaluated = self.evaluated_native();
         let nesting = self.omhl.nesting(&self.tenant)?;
         let node = self.omhl.find_work_item(&self.tenant, work_item)?;
-        let atoms = self.type_atoms(&node, enabled)?;
+        let (type_name, atoms) = self.type_atoms(&node, enabled)?;
         let is_nested = nesting.parent(work_item.as_str()).is_some()
             || nesting.division(work_item.as_str()).is_some();
         let amendment_notices = self.amendment_notices(&nesting, work_item)?;
-        let nesting_blocks = self.nesting_blocks(&nesting, work_item)?;
+        let nesting_blocks =
+            self.nesting_blocks(&nesting, work_item, &type_name, evaluated_commit)?;
         if atoms.is_empty() {
             return Ok(WorkRequirements {
                 head: is_nested.then_some(nesting.head),
@@ -839,22 +841,10 @@ impl Engine<'_> {
         let Some(child_first_seq) = child_revisions.first().map(|rev| rev.seq) else {
             return Ok(Vec::new());
         };
-        let parent_divergences = nodes_matching(
-            &mut self.omhl,
-            &self.tenant,
-            "divergence",
-            vec![(
-                FieldName::parse("work_item")?,
-                Scalar::Str(parent_id.to_owned()),
-            )],
-        )?;
-        let notices: Vec<_> = parent_divergences
+        let notices: Vec<_> = self
+            .approved_amendments(parent_id)?
             .into_iter()
-            .filter(|node| {
-                node.data.get("resolution").and_then(Value::as_str) == Some("spec-stale")
-                    && node.data.get("amendment").and_then(Value::as_str).is_some()
-                    && child_first_seq < node.seq
-            })
+            .filter(|(_, seq)| child_first_seq < *seq)
             .collect();
         if notices.is_empty() {
             return Ok(Vec::new());
@@ -871,12 +861,11 @@ impl Engine<'_> {
         )?;
         Ok(notices
             .into_iter()
-            .map(|parent_div| {
-                let parent_div_id = parent_div.id.as_str();
+            .map(|(parent_div_id, _)| {
                 let mut answers = child_divergences
                     .iter()
                     .filter(|d| {
-                        d.data.get("source_ref").and_then(Value::as_str) == Some(parent_div_id)
+                        d.data.get("source_ref").and_then(Value::as_str) == Some(&parent_div_id)
                     })
                     .peekable();
                 let holds = answers.peek().is_some()
@@ -898,12 +887,161 @@ impl Engine<'_> {
             .collect())
     }
 
+    /// Os `spec-stale` com emenda do item, cada um com o `seq` da revisão atual.
+    fn approved_amendments(&mut self, work_item: &str) -> Result<Vec<(String, u64)>, AppError> {
+        let divergences = nodes_matching(
+            &mut self.omhl,
+            &self.tenant,
+            "divergence",
+            vec![(
+                FieldName::parse("work_item")?,
+                Scalar::Str(work_item.to_owned()),
+            )],
+        )?;
+
+        Ok(divergences
+            .into_iter()
+            .filter(|node| {
+                node.data.get("resolution").and_then(Value::as_str) == Some("spec-stale")
+                    && node.data.get("amendment").and_then(Value::as_str).is_some()
+            })
+            .map(|node| (node.id.as_str().to_owned(), node.seq))
+            .collect())
+    }
+
+    pub(super) fn child_requirements(
+        &mut self,
+        nesting: &Nesting,
+        work_item: &SemanticId,
+        effective_type: &str,
+    ) -> Result<Vec<ChildRequirement>, AppError> {
+        let Some(elig) = self.parent_eligibility(nesting, work_item)? else {
+            return Ok(Vec::new());
+        };
+        let parent = &elig.parent;
+        let mut requirements = vec![
+            ChildRequirement::new(
+                format!("parent-open:{parent}"),
+                elig.open,
+                "take it to the owner, a child of a closed parent is not delivered",
+            ),
+            ChildRequirement::new(
+                format!("parent-division-approved:{parent}"),
+                elig.approved,
+                "record the owner's approval of the division",
+            ),
+            ChildRequirement::new(
+                format!("parent-branch-exists:{parent}"),
+                elig.branch_exists,
+                "create or fetch the branch of the parent",
+            ),
+            ChildRequirement::new(
+                format!("parent-spec-valid:{parent}"),
+                elig.spec_valid,
+                "run omhl spec validate on the parent and fix it",
+            ),
+        ];
+
+        let waits = nesting.waits_for(work_item.as_str());
+        let depends_on = nesting
+            .division(parent)
+            .and_then(|division| {
+                division
+                    .children
+                    .iter()
+                    .find(|child| child.id == work_item.as_str())
+            })
+            .map_or(&[][..], |child| child.depends_on.as_slice());
+        requirements.extend(depends_on.iter().map(|sibling| {
+            ChildRequirement::new(
+                format!("dependency-delivered:{sibling}"),
+                !waits.contains(&sibling.as_str()),
+                "deliver that child first; if the wait is not real, remove it by an amendment",
+            )
+        }));
+
+        if ANSWER_MINIMUM_TYPES.contains(&effective_type) {
+            let root = require_project_root(self.project_root.as_deref())?;
+            let main_dir = GitProbe::new(root)
+                .main_dir()
+                .map_err(|error| AppError::probe_failed(&error.message))?;
+            let minimum = read_workflow(&main_dir)
+                .map_err(AppError::invalid_workflow)?
+                .nesting
+                .min_owner_answers;
+            if minimum > 0 {
+                let facts = self.omhl.owner_answer_facts(&self.tenant, work_item)?;
+                requirements.push(ChildRequirement {
+                    answers: Some((facts.count, minimum)),
+                    ..ChildRequirement::new(
+                        "owner-answers-minimum".to_owned(),
+                        facts.meets_minimum(minimum),
+                        "record the missing answers or the owner's release; see omhl report answers",
+                    )
+                });
+            }
+        }
+
+        Ok(requirements)
+    }
+
     fn nesting_blocks(
-        &self,
-        _nesting: &Nesting,
-        _work_item: &SemanticId,
+        &mut self,
+        nesting: &Nesting,
+        work_item: &SemanticId,
+        effective_type: &str,
+        evaluated_commit: &Snapshot,
     ) -> Result<Vec<GateQuestion>, AppError> {
-        Ok(Vec::new())
+        let mut questions: Vec<GateQuestion> = self
+            .child_requirements(nesting, work_item, effective_type)?
+            .into_iter()
+            .map(|requirement| {
+                required_question(requirement.label, requirement.holds, requirement.next_step)
+            })
+            .collect();
+        let Some(division) = nesting.division(work_item.as_str()) else {
+            return Ok(questions);
+        };
+        questions.extend(division.children.iter().map(|child| {
+            required_question(
+                format!("child-delivered:{}", child.id),
+                nesting.state(&child.id).fulfills_dependency(),
+                "deliver this child or remove it from the division by an amendment",
+            )
+        }));
+
+        let amendment_seqs: Vec<u64> = self
+            .approved_amendments(work_item.as_str())?
+            .into_iter()
+            .map(|(_, seq)| seq)
+            .collect();
+        let check = parse_at(SemanticId::parse, AGGREGATE_VERIFICATION_ID, "/check")?;
+        let filter = attestation_filter(&check, work_item, evaluated_commit, None);
+        let mut request = PageRequest {
+            limit: page_max(),
+            after_seq: None,
+        };
+        let verified = loop {
+            let page = self.omhl.list(&self.tenant, &filter, &request)?;
+            if page
+                .items
+                .iter()
+                .any(|node| amendment_seqs.iter().all(|seq| node.seq > *seq))
+            {
+                break true;
+            }
+            match page.next_after_seq {
+                Some(next) => request.after_seq = Some(next),
+                None => break false,
+            }
+        };
+        questions.push(required_question(
+            AGGREGATE_VERIFICATION_ID.to_owned(),
+            verified,
+            "verify the aggregate set on the parent branch and record the passing result with omhl attest",
+        ));
+
+        Ok(questions)
     }
 
     /// O tipo vem do campo `type`; sem ele, do prefixo do branch do próprio item (nunca do `HEAD`).
@@ -911,7 +1049,7 @@ impl Engine<'_> {
         &self,
         node: &NodeView,
         enabled: &NativeConfig,
-    ) -> Result<Vec<RequireAtom>, AppError> {
+    ) -> Result<(String, Vec<RequireAtom>), AppError> {
         let recorded = node.data["type"].as_str();
         let prefixes = match recorded {
             Some(_) => Vec::new(),
@@ -927,7 +1065,9 @@ impl Engine<'_> {
             AppError::from(OmhlError::rule(RuleCode::WorkItemTypeUnknown, "/work_item"))
         })?;
 
-        Ok(enabled.prefixes[&name].clone())
+        let atoms = enabled.prefixes[&name].clone();
+
+        Ok((name, atoms))
     }
 
     fn branch_prefixes(
@@ -1045,6 +1185,38 @@ impl Engine<'_> {
             head_commit: self.probe_snapshot()?,
             head_tree: reproducible(self.probe.probe_tree(TreeSource::Head))?,
         })
+    }
+}
+
+const ANSWER_MINIMUM_TYPES: [&str; 3] = ["feat", "fix", "refactor"];
+
+/// Uma condição para um filho começar e ser entregue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildRequirement {
+    pub label: String,
+    pub holds: bool,
+    pub next_step: &'static str,
+    /// Contagem e mínimo de respostas do dono.
+    pub answers: Option<(usize, u32)>,
+}
+
+impl ChildRequirement {
+    fn new(label: String, holds: bool, next_step: &'static str) -> Self {
+        Self {
+            label,
+            holds,
+            next_step,
+            answers: None,
+        }
+    }
+}
+
+fn required_question(label: String, holds: bool, next_step: &'static str) -> GateQuestion {
+    GateQuestion {
+        label,
+        question: Question::Requirement { holds },
+        class: QuestionClass::Refuse,
+        next_step: (!holds).then_some(next_step),
     }
 }
 

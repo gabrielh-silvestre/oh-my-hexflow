@@ -4,11 +4,12 @@ use crate::test_support::{rty, sid, tname};
 use hexlog::NativeNodes;
 use hexlog::{NativeNode, SemanticId};
 
-const CHECK_IDS: [&str; 4] = [
+const CHECK_IDS: [&str; 5] = [
     "checks.run-tests",
     "checks.ci-green-before-merge",
     "checks.verify-review-comment-anchoring",
     CONFIG_LOOSENING_REVIEW,
+    AGGREGATE_VERIFICATION,
 ];
 const FORMER_GUIDELINE_IDS: [&str; 2] = [
     "guidelines.one-decision-per-turn",
@@ -16,6 +17,7 @@ const FORMER_GUIDELINE_IDS: [&str; 2] = [
 ];
 
 const CONFIG_LOOSENING_REVIEW: &str = "checks.config-loosening-review";
+const AGGREGATE_VERIFICATION: &str = "checks.aggregate-verification";
 const RUN_TESTS: &str = "checks.run-tests";
 const CI_GREEN: &str = "checks.ci-green-before-merge";
 
@@ -26,7 +28,7 @@ fn it_should_reserve_each_native_check_id_with_the_check_type() {
         Some(NativeNode {
             type_name: tname("check")
         });
-        4
+        5
     ];
 
     let found: Vec<Option<NativeNode>> =
@@ -88,7 +90,7 @@ fn it_should_list_the_same_four_native_check_ids_in_the_contract_order() {
 }
 
 #[test]
-fn it_should_mark_the_four_native_checks_blocking_with_the_contract_events() {
+fn it_should_mark_the_five_native_checks_blocking_with_the_contract_events() {
     let native = NativeBase;
     let expected = vec![
         (RUN_TESTS, "before-commit", true),
@@ -99,6 +101,7 @@ fn it_should_mark_the_four_native_checks_blocking_with_the_contract_events() {
             true,
         ),
         (CONFIG_LOOSENING_REVIEW, "before-push", true),
+        (AGGREGATE_VERIFICATION, "before-merge", true),
     ];
 
     let found: Vec<(&str, &str, bool)> = native
@@ -147,16 +150,16 @@ fn it_should_expose_the_native_check_data_as_non_empty_texts_without_carriage_re
         .copied()
         .filter(|text| text.is_empty() || text.contains('\r'))
         .collect();
-    assert_eq!((texts.len(), malformed), (4, Vec::new()));
+    assert_eq!((texts.len(), malformed), (5, Vec::new()));
 }
 
 #[test]
-fn it_should_end_the_native_check_catalog_with_the_config_loosening_review() {
+fn it_should_end_the_native_check_catalog_with_the_aggregate_verification() {
     let native = NativeBase;
 
     let last = native.checks().last().map(|check| check.id);
 
-    assert_eq!(last, Some(CONFIG_LOOSENING_REVIEW));
+    assert_eq!(last, Some(AGGREGATE_VERIFICATION));
 }
 
 #[test]

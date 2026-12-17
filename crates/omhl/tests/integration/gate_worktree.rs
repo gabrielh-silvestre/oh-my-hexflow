@@ -10,7 +10,11 @@ use support::forge::forge;
 use support::git::{commit_marker, git_ok};
 use support::hook::json_line;
 use support::inproc::run_cli_at;
-use support::nesting::{CHILD_BRANCH, PARENT_BRANCH, project_with_child};
+use support::nesting::{
+    CHILD, CHILD_BRANCH, FEAT_CHILD_BRANCH, NO_ANSWER_MINIMUM, PARENT, PARENT_BRANCH, SIBLING,
+    answer_release, commit_all, delivered_child, eligible_sprint, failed_delivery_child,
+    open_child, owner_answers,
+};
 use support::omhl::{closed_with_gate, node_item, work_item_data};
 use support::project::{DEVELOP_WORKFLOW, Project, database_exists};
 use support::spec::write_valid_spec;
@@ -1104,7 +1108,7 @@ fn it_should_report_all_four_parent_blockers_and_missing_atoms_in_gate_worktree_
 
 #[test]
 fn it_should_return_the_parent_branch_as_the_base_of_a_child() {
-    let project = project_with_child(None);
+    let project = eligible_sprint(None, &[(CHILD, &[])], vec![open_child(CHILD, "chore")]);
 
     let (code, stdout, stderr) = run_gate(&project, CHILD_BRANCH);
 
@@ -1172,5 +1176,149 @@ fn it_should_omit_the_base_from_a_branch_that_already_has_a_worktree() {
     assert_eq!(
         json_line(&stdout),
         json!({ "allowed": true, "branch": BRANCH, "reason": "worktree-exists" })
+    );
+}
+
+// Bloqueios de início de um filho
+
+#[test]
+fn it_should_report_every_child_blocker_at_once_when_the_child_cannot_start() {
+    let project = eligible_sprint(
+        None,
+        &[(SIBLING, &[]), (CHILD, &[SIBLING])],
+        vec![open_child(SIBLING, "chore")],
+    );
+    let payload = json!({ "items": [{ "body": {
+        "kind": "node", "id": CHILD, "type": "work-item",
+        "data": { "title": "Child", "status": "open", "type": "feat" },
+    } }] });
+    let (code, _, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["append"],
+        &payload.to_string(),
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "the parent is eligible: {stderr}");
+    git_ok(project.dir(), &["branch", "-q", "-D", PARENT_BRANCH]);
+    fs::write(
+        project.dir().join(".omhl/specs/wi-parent__epic/part-01.md"),
+        "## Objective\n",
+    )
+    .expect("the parent spec is broken");
+
+    let text = run_gate(&project, FEAT_CHILD_BRANCH);
+    let json_run = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &[
+            "--format",
+            "json",
+            "gate-worktree",
+            "--branch",
+            FEAT_CHILD_BRANCH,
+        ],
+        "",
+    );
+
+    let blockers = json!([
+        {
+            "reason": format!("parent-branch-exists:{PARENT}"),
+            "next_step": "create or fetch the branch of the parent",
+        },
+        {
+            "reason": format!("parent-spec-valid:{PARENT}"),
+            "next_step": "run omhl spec validate on the parent and fix it",
+        },
+        {
+            "reason": format!("dependency-delivered:{SIBLING}"),
+            "next_step": "deliver that child first; if the wait is not real, remove it by an amendment",
+        },
+        {
+            "reason": "owner-answers-minimum",
+            "next_step": "record the missing answers or the owner's release; see omhl report answers",
+            "count": 0,
+            "minimum": 5,
+        },
+    ]);
+    for (code, stdout, stderr) in [text, json_run] {
+        assert_eq!(code, ExitCode::from(1));
+        assert_eq!(stdout, "");
+        let error = json_line(&stderr);
+        assert_eq!(error["error"]["code"], "worktree-gate-refused", "{error}");
+        assert_eq!(
+            error["error"]["details"][0]["context"]["blockers"], blockers,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn it_should_not_block_a_child_whose_answer_minimum_or_dependency_is_satisfied() {
+    let alone: &[(&str, &[&str])] = &[(CHILD, &[])];
+    let waiting: &[(&str, &[&str])] = &[(SIBLING, &[]), (CHILD, &[SIBLING])];
+    let cases = [
+        (
+            "chore child has no answer minimum",
+            None,
+            alone,
+            vec![open_child(CHILD, "chore")],
+            CHILD_BRANCH,
+        ),
+        (
+            "owner released the answer minimum",
+            None,
+            alone,
+            vec![open_child(CHILD, "feat"), answer_release(CHILD)],
+            FEAT_CHILD_BRANCH,
+        ),
+        (
+            "answer minimum turned off",
+            Some(NO_ANSWER_MINIMUM),
+            alone,
+            vec![open_child(CHILD, "feat")],
+            FEAT_CHILD_BRANCH,
+        ),
+        (
+            "sibling failed its delivery",
+            None,
+            waiting,
+            vec![failed_delivery_child(SIBLING), open_child(CHILD, "chore")],
+            CHILD_BRANCH,
+        ),
+    ];
+
+    for (label, workflow, children, items, branch) in cases {
+        let project = eligible_sprint(workflow, children, items);
+        write_valid_spec(&project, "wi-child__sub");
+        commit_all(&project, "add the child spec");
+
+        let (code, stdout, stderr) = run_gate(&project, branch);
+
+        assert_eq!(code, ExitCode::SUCCESS, "{label}: {stderr}");
+        assert_eq!(json_line(&stdout)["allowed"], json!(true), "{label}");
+    }
+}
+
+#[test]
+fn it_should_allow_a_feat_child_with_eligible_parent_delivered_dependency_and_enough_answers() {
+    let mut items = vec![delivered_child(SIBLING), open_child(CHILD, "feat")];
+    items.extend(owner_answers(CHILD, 5));
+    let project = eligible_sprint(None, &[(SIBLING, &[]), (CHILD, &[SIBLING])], items);
+    write_valid_spec(&project, "wi-child__sub");
+    commit_all(&project, "add the child spec");
+
+    let (code, stdout, stderr) = run_gate(&project, FEAT_CHILD_BRANCH);
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(
+        json_line(&stdout),
+        json!({
+            "allowed": true,
+            "branch": FEAT_CHILD_BRANCH,
+            "reason": "matrix-satisfied",
+            "base": PARENT_BRANCH,
+        })
     );
 }

@@ -1232,17 +1232,16 @@ fn it_should_inherit_confirmed_grandparent_business_premise_and_keep_technical_p
         "work_item": "work-items.gp",
         "status": "assumed",
     });
-    support::forge::forge(
-        &project,
-        support::agent_author(),
-        vec![
-            node_item("work-items.gp", "work-item", gp),
-            node_item("work-items.p", "work-item", p),
-            node_item("work-items.child", "work-item", child),
-            node_item("premises.login-rule", "premise", gp_biz),
-            node_item("premises.gp-tech", "premise", gp_tech),
-        ],
-    );
+    let mut items = vec![
+        node_item("work-items.gp", "work-item", gp),
+        node_item("work-items.p", "work-item", p),
+        node_item("work-items.child", "work-item", child),
+        node_item("premises.login-rule", "premise", gp_biz),
+        node_item("premises.gp-tech", "premise", gp_tech),
+    ];
+    items.extend(support::nesting::owner_answers("work-items.child", 5));
+    support::forge::forge(&project, support::agent_author(), items);
+    support::spec::write_valid_spec(&project, "wi-p__mid");
     support::spec::write_valid_spec(&project, "wi-child__sub");
     support::git::git_ok(project.dir(), &["add", "-A"]);
     support::git::git_ok(project.dir(), &["commit", "-m", "add spec"]);
@@ -1443,13 +1442,21 @@ fn it_should_carry_head_for_zero_atom_nested_item_append_future_lists_and_refuse
 use support::git::git_ok;
 use support::hook::json_line;
 use support::inproc::run_cli_at;
-use support::nesting::{CHILD, PARENT_BRANCH, parent_branch_exists, project_with_child_ahead};
+use support::nesting::{
+    CHILD, CHILD_BRANCH, PARENT_BRANCH, commit_all, eligible_sprint, open_child,
+    parent_branch_exists, project_with_child_ahead,
+};
 use support::project::{DEVELOP_WORKFLOW, Project};
 
 #[test]
 fn it_should_evaluate_the_delivery_gate_of_a_child_against_the_parent_branch() {
-    let project = project_with_child_ahead(Some(DEVELOP_WORKFLOW));
-    git_ok(project.dir(), &["branch", PARENT_BRANCH, "main"]);
+    let project = eligible_sprint(
+        Some(DEVELOP_WORKFLOW),
+        &[(CHILD, &[])],
+        vec![open_child(CHILD, "chore")],
+    );
+    git_ok(project.dir(), &["switch", "-q", "-c", CHILD_BRANCH]);
+    commit_all(&project, "child work");
     assert!(only_the_parent_branch_holds_the_base(&project));
 
     let (code, stdout, stderr) = run_cli_at(
