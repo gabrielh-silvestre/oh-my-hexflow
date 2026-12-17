@@ -175,6 +175,21 @@ pub fn answer_release(work_item: &str) -> AppendItem {
     )
 }
 
+/// A premissa confirmada que a spec do pai cita.
+pub fn parent_premise() -> AppendItem {
+    node_item(
+        "premises.login-rule",
+        "premise",
+        json!({
+            "text": "Users have accounts",
+            "kind": "business",
+            "work_item": PARENT,
+            "status": "confirmed",
+            "confirmed_by": { "by": "person:gabriel", "question": "Confirmed?", "answer": "yes" },
+        }),
+    )
+}
+
 /// O pai elegível: a premissa que a spec cita, a spec commitada e a `PARENT_BRANCH` nesse commit.
 /// `items` entra no mesmo `forge` que o pai.
 pub fn eligible_sprint(
@@ -183,20 +198,7 @@ pub fn eligible_sprint(
     items: Vec<AppendItem>,
 ) -> Project {
     let project = Project::with_workflow(workflow);
-    let mut all = vec![
-        sprint_parent(children),
-        node_item(
-            "premises.login-rule",
-            "premise",
-            json!({
-                "text": "Users have accounts",
-                "kind": "business",
-                "work_item": PARENT,
-                "status": "confirmed",
-                "confirmed_by": { "by": "person:gabriel", "question": "Confirmed?", "answer": "yes" },
-            }),
-        ),
-    ];
+    let mut all = vec![sprint_parent(children), parent_premise()];
     all.extend(items);
     forge(&project, agent_author(), all);
     write_valid_spec(&project, "wi-parent__epic");
