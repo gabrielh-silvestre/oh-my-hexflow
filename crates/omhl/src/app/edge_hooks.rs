@@ -86,6 +86,17 @@ pub struct ProviderAccess<'a> {
 }
 
 /// Roda depois do comando: a marca vem da lista das branches, não do nome escrito.
+/// The literal names of the branches a Bash command creates.
+pub fn created_branches(command: &str) -> Vec<String> {
+    recognize(command)
+        .into_iter()
+        .filter_map(|recognized| match recognized {
+            GitCommand::CreateBranch(BranchName::Literal(name)) => Some(name),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn branch_birth(event: &BashEvent) -> Result<Value, AppError> {
     let creates = recognize(&event.command)
         .iter()

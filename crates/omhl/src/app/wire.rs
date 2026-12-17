@@ -19,6 +19,21 @@ const RETIREMENT_KEYS: [&str; 2] = ["kind", "lineage"];
 const LINEAGE_NODE_KEYS: [&str; 2] = ["kind", "id"];
 const SNAPSHOT_KEYS: [&str; 2] = ["kind", "id"];
 
+/// Whether a segment of a request path is a key omhl itself defines.
+pub(super) fn is_request_key(segment: &str) -> bool {
+    [
+        &REQUEST_KEYS[..],
+        &ITEM_KEYS,
+        &NODE_KEYS,
+        &RELATION_KEYS,
+        &RETIREMENT_KEYS,
+        &LINEAGE_NODE_KEYS,
+        &SNAPSHOT_KEYS,
+    ]
+    .iter()
+    .any(|keys| keys.contains(&segment))
+}
+
 pub fn append_request(
     request: &Value,
     tenant: &TenantId,

@@ -10,7 +10,7 @@ use clap::CommandFactory;
 use omhl::adapters::cli::{Cli, command_leaves};
 use omhl::guard::ROLE_REFERENCE_COMMANDS;
 use serde_json::{Value, json};
-use support::child::{Output as Child, omhl};
+use support::child::{Output as Child, omhl, private_data};
 use support::hook::{
     assert_released_with_code, bash_call, bash_call_with, decision_of, json_line, run_agent_role_in,
 };
@@ -1800,9 +1800,11 @@ fn it_should_run_every_allowed_rewritten_command_with_omhl_role_in_the_omhl_envi
             if *shell == "zsh" && BASH_ONLY.contains(&command) {
                 continue;
             }
+            let data = private_data();
             let ran = Command::new(shell)
                 .args(*flags)
                 .arg(&rewritten)
+                .env("XDG_DATA_HOME", data.path())
                 .env("PATH", &path)
                 .env_remove("OMHL_ROLE")
                 .env_remove("BASH_ENV")
@@ -1849,9 +1851,11 @@ const RELEASED_ROLE_MENTIONS: [&str; 3] = [
 
 /// A última linha impressa pelo script no shell, com `omhl:verifier` no ambiente de partida.
 fn last_line_in(shell: &str, flags: &[&str], script: &str) -> String {
+    let data = private_data();
     let ran = Command::new(shell)
         .args(flags)
         .arg(script)
+        .env("XDG_DATA_HOME", data.path())
         .env("OMHL_ROLE", "omhl:verifier")
         .env_remove("BASH_ENV")
         .env_remove("ENV")

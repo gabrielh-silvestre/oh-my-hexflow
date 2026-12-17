@@ -21,7 +21,7 @@ use crate::app::{
     branch_birth as check_branch_birth, command_guard as check_command_guard, heal_branch_marks,
     merge_tool_guard as check_mcp_merge_guard, write_tool_warning as check_mcp_write_warning,
 };
-use crate::app::{ExtensionKind, Group, RunOutcome, test_rule_parts};
+use crate::app::{ExtensionKind, Group, RunOutcome, Target, created_branches, test_rule_parts};
 use crate::project::Env;
 
 /// Nunca bloqueia: uma falha de leitura vai ao stderr, e a rede do `session-start` cobre a marca que faltou.
@@ -33,7 +33,7 @@ pub fn branch_birth(stdin: &mut impl Read, err: &mut impl Write) -> RunOutcome {
         Ok(_) => RunOutcome::success(),
         Err(error) => {
             let _ = writeln!(err, "{}", error.to_json());
-            RunOutcome::with_code(ExitCode::SUCCESS, error.code())
+            RunOutcome::refused(ExitCode::SUCCESS, &error)
         }
     }
 }
@@ -49,9 +49,14 @@ pub fn command_guard(
         runner: &runner,
         timeout: PUSH_WARNING_TIMEOUT,
     };
-    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
-        check_command_guard(&bash_event(input)?, &gh, env).map(guard_decision)
-    })
+    let mut branches = Vec::new();
+    let run = pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
+        let event = bash_event(input)?;
+        branches = created_branches(&event.command);
+        check_command_guard(&event, &gh, env).map(guard_decision)
+    });
+
+    run.about(branches.into_iter().map(Target::Branch).collect())
 }
 
 pub fn mcp_merge_guard(
@@ -167,13 +172,13 @@ pub fn session_start(
             }
             let _ = writeln!(out, "{output}");
             RunOutcome {
-                exit: ExitCode::SUCCESS,
                 code,
+                ..RunOutcome::success()
             }
         }
         Err(error) => {
             let _ = writeln!(err, "{}", error.to_json());
-            RunOutcome::with_code(ExitCode::from(1), error.code())
+            RunOutcome::refused(ExitCode::from(1), &error)
         }
     }
 }
@@ -240,8 +245,13 @@ fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
 /// Só a recusa de `--format agent|human` sai com 2, e vem antes de o hook rodar; a negação vai no JSON, e um erro interno antes de reconhecer a spec libera a escrita, com a linha de erro no stderr; depois do reconhecimento, a falha de git ou de leitura nega com `spec-lock-unavailable`. Quem decide o código de saída que bloqueia é o `omhl-hook.sh`, cujo ramo sem o binário sai com `exit 0` fora de projeto marcado (`docs/directives-flow.md`). Além das specs, nega a mudança do `specs.dir` no `workflow.toml` principal com spec congelada (`spec-dir-frozen`), qualquer edição sob um `.git` de projeto omhl (`git-dir-protected`) e a edição que deixaria o marcador do projeto inválido (`marker-protected`).
 pub fn spec_lock(stdin: &mut impl Read, out: &mut impl Write, err: &mut impl Write) -> RunOutcome {
     let mut notices = Vec::new();
+    let mut edited = None;
     let mut run = pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
-        let outcome = check_spec_lock(spec_lock_event(input)?)?;
+        let event = spec_lock_event(input)?;
+        if let SpecLockEvent::Edit { file_path, .. } = &event {
+            edited = Some(Target::SpecPath(file_path.clone()));
+        }
+        let outcome = check_spec_lock(event)?;
         notices = outcome.notices;
 
         Ok(match outcome.verdict {
@@ -255,7 +265,7 @@ pub fn spec_lock(stdin: &mut impl Read, out: &mut impl Write, err: &mut impl Wri
         run.code.get_or_insert_with(|| notice.code().to_owned());
     }
 
-    run
+    run.about(edited.into_iter().collect())
 }
 
 /// Ferramenta que não edita sai antes de ler o `file_path`: o evento dela não precisa dele.
@@ -348,13 +358,13 @@ fn pre_tool_use(
                 let _ = writeln!(out, "{}", json!({ "hookSpecificOutput": output }));
             }
             RunOutcome {
-                exit: ExitCode::SUCCESS,
                 code,
+                ..RunOutcome::success()
             }
         }
         Err(error) => {
             let _ = writeln!(err, "{}", error.to_json());
-            RunOutcome::with_code(on_error, error.code())
+            RunOutcome::refused(on_error, &error)
         }
     }
 }

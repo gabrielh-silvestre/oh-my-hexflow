@@ -105,6 +105,10 @@ impl AppError {
         &self.message
     }
 
+    pub(crate) fn first_path(&self) -> Option<&str> {
+        self.details.first().map(|detail| detail.path.as_str())
+    }
+
     pub(crate) fn detail_codes(&self) -> impl Iterator<Item = &str> {
         self.details.iter().map(|detail| detail.code.as_str())
     }

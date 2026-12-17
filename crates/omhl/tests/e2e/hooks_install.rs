@@ -1015,6 +1015,7 @@ fn run_script(repo: &HookRepo, script: &Path) -> GitOutput {
     Command::new("sh")
         .arg(script)
         .current_dir(repo.d())
+        .env("XDG_DATA_HOME", repo.x())
         .stdin(Stdio::null())
         .output()
         .expect("sh runs the hook script")

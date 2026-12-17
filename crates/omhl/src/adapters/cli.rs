@@ -1,11 +1,14 @@
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::builder::PossibleValuesParser;
 use clap::error::ErrorKind;
-use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use clap::parser::ValueSource;
+use clap::{
+    ArgGroup, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
+};
 
 use serde_json::{Value, json};
 
@@ -16,9 +19,9 @@ use crate::app::error::AppError;
 use crate::app::input::{INPUT_MAX_BYTES, read_json_input};
 use crate::app::runtime::run_action;
 use crate::app::{
-    ATTEST_OUTCOMES, DEFAULT_PAGE_LIMIT, Group, ID_PREFIX_MAX, NOTE_TEXT_MAX, RUNNABLE_EVENTS,
-    RunOutcome, TAIL_DEFAULT, TAIL_MAX, USAGE_ERROR, WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX,
-    code_has_group, page_max,
+    ATTEST_OUTCOMES, DEFAULT_PAGE_LIMIT, Group, ID_PREFIX_MAX, Invocation, NOTE_TEXT_MAX,
+    RUNNABLE_EVENTS, RunClock, RunOutcome, TAIL_DEFAULT, TAIL_MAX, Target, USAGE_ERROR,
+    WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX, code_has_group, page_max, record_run,
 };
 use crate::app::{SemanticId, Strategy};
 use crate::project::Env;
@@ -357,35 +360,156 @@ pub fn run(
     err: &mut impl std::io::Write,
     env: &Env<'_>,
 ) -> ExitCode {
-    let outcome = run_command(args, stdin, out, err, env);
+    let clock = RunClock::start();
+    let args: Vec<OsString> = args.collect();
+    let mut out = Counted::new(out);
+    let mut err = Counted::new(err);
+    let mut call = Invocation::default();
+    let outcome = run_command(&args, stdin, &mut out, &mut err, env, &mut call);
     if let Some(code) = &outcome.code {
         debug_assert!(code_has_group(code), "the code {code} has no group");
     }
+    // A saída chega antes de a telemetria gastar tempo com o arquivo.
+    let _ = out.flush();
+    let _ = err.flush();
+    call.output_bytes = out.bytes + err.bytes;
+    record_run(env, &clock, call, &outcome);
 
     outcome.exit
 }
 
+/// Conta os bytes que o comando escreveu, sem mudar o que escreve.
+struct Counted<'w, W> {
+    inner: &'w mut W,
+    bytes: u64,
+}
+
+impl<'w, W: std::io::Write> Counted<'w, W> {
+    fn new(inner: &'w mut W) -> Counted<'w, W> {
+        Counted { inner, bytes: 0 }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for Counted<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.bytes += written as u64;
+
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Segunda passada do clap: nada do que foi digitado entra, só os subcomandos que ele reconheceu.
+fn describe_unparsed(args: &[OsString], usage: &clap::Error, call: &mut Invocation) {
+    let option = |name: &str| {
+        let attached = format!("{name}=");
+        args.iter().enumerate().find_map(|(index, arg)| {
+            let arg = arg.to_str()?;
+            match arg == name {
+                true => args.get(index + 1).cloned(),
+                false => arg.strip_prefix(&attached).map(OsString::from),
+            }
+        })
+    };
+    call.custom_db = option("--db").is_some();
+    call.project_dir = option("--project-dir").map(PathBuf::from);
+    let mut definition = command().ignore_errors(true);
+    if let Ok(matches) = definition.try_get_matches_from_mut(args) {
+        let path = matched_path(&matches);
+        call.hook = path.first() == Some(&HOOK_GROUP);
+        let help = matches!(
+            usage.kind(),
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+        );
+        if !help && !path.is_empty() {
+            call.command = Some(path.join(" "));
+        }
+    }
+}
+
+const HOOK_GROUP: &str = "hook";
+
+fn matched_path(mut matches: &ArgMatches) -> Vec<&str> {
+    let mut path = Vec::new();
+    while let Some((name, sub)) = matches.subcommand() {
+        path.push(name);
+        matches = sub;
+    }
+
+    path
+}
+
+/// Os nomes das opções dadas na linha, como o clap as define.
+fn given_options(mut definition: &clap::Command, mut matches: &ArgMatches) -> Vec<String> {
+    let mut options: Vec<String> = Vec::new();
+    loop {
+        for arg in definition.get_arguments() {
+            let Some(long) = arg.get_long() else {
+                continue;
+            };
+            let option = format!("--{long}");
+            if matches.value_source(arg.get_id().as_str()) == Some(ValueSource::CommandLine)
+                && !options.contains(&option)
+            {
+                options.push(option);
+            }
+        }
+        let next = matches
+            .subcommand()
+            .and_then(|(name, sub)| Some((definition.find_subcommand(name)?, sub)));
+        let Some((deeper, sub)) = next else {
+            return options;
+        };
+        (definition, matches) = (deeper, sub);
+    }
+}
+
 fn run_command(
-    args: impl Iterator<Item = OsString>,
+    args: &[OsString],
     stdin: &mut impl Read,
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
     env: &Env<'_>,
+    call: &mut Invocation,
 ) -> RunOutcome {
-    let parsed = command()
-        .try_get_matches_from(args)
-        .and_then(|matches| Cli::from_arg_matches(&matches));
-    let cli = match parsed {
-        Ok(cli) => cli,
-        Err(usage) => return report_usage(&usage, out, err),
+    let mut definition = command();
+    let parsed = definition
+        .try_get_matches_from_mut(args)
+        .and_then(|matches| Cli::from_arg_matches(&matches).map(|cli| (cli, matches)));
+    let (cli, matches) = match parsed {
+        Ok(parsed) => parsed,
+        Err(usage) => {
+            describe_unparsed(args, &usage, call);
+            return report_usage(&usage, out, err);
+        }
     };
     let key = command_key(&cli.command);
     if let Some(usage) = hook_flag_misuse(&cli)
         .or_else(|| byproduct_misuse(&cli))
         .or_else(|| format_misuse(&cli, key))
     {
+        let path = matched_path(&matches);
+        call.hook = path.first() == Some(&HOOK_GROUP);
+        call.command = Some(path.join(" "));
+        call.git_hook = is_git_hook(&cli.command);
+        call.custom_db = cli.db.is_some();
+        call.project_dir = cli.project_dir;
         return report_usage(&usage, out, err);
     }
+    let path = matched_path(&matches);
+    call.hook = path.first() == Some(&HOOK_GROUP);
+    call.command = Some(path.join(" "));
+    call.options = given_options(&definition, &matches);
+    call.format = Some(format_name(
+        cli.format.unwrap_or_else(|| default_format(key)),
+    ));
+    call.custom_db = cli.db.is_some();
+    call.project_dir.clone_from(&cli.project_dir);
+    call.git_hook = is_git_hook(&cli.command);
     let Cli {
         db,
         project_dir,
@@ -430,15 +554,17 @@ fn run_command(
                 .and_then(|dir| crate::app::branch_created(&dir, &branch));
 
             report_silent_without_marker(result, format, key, out, err)
+                .about(vec![Target::Branch(branch)])
         }
         Command::Action(command) => {
             let format = format.unwrap_or_else(|| default_format(key));
             let list_prefix = list_command_prefix(&command, format);
+            let mut target = Vec::new();
             let result = start_dir(project_dir.as_deref())
-                .and_then(|dir| execute(command, stdin, &dir, db, env))
+                .and_then(|dir| execute(command, stdin, &dir, db, env, &mut target))
                 .map(|value| with_next_command(value, list_prefix.as_deref(), format));
 
-            report_silent_without_marker(result, format, key, out, err)
+            report_silent_without_marker(result, format, key, out, err).about(target)
         }
     }
 }
@@ -534,7 +660,10 @@ fn report_usage(
     }
     let _ = write!(err, "{}", usage.render());
 
-    RunOutcome::with_code(ExitCode::from(2), USAGE_ERROR)
+    RunOutcome {
+        field: Some(format!("{:?}", usage.kind())),
+        ..RunOutcome::with_code(ExitCode::from(2), USAGE_ERROR)
+    }
 }
 
 /// O clap não exprime "só com este valor de `--event`"; o erro sai pelo mesmo caminho do de uso.
@@ -778,6 +907,19 @@ fn command_path(key: CommandKey) -> &'static str {
     }
 }
 
+/// O `check run` dos hooks do git e os comandos que só eles rodam.
+fn is_git_hook(command: &Command) -> bool {
+    match command {
+        Command::Action(ActionCommand::Check {
+            command: CheckCommand::Run(args),
+        }) => args.pre_commit || args.pre_push,
+        Command::Action(ActionCommand::Hooks {
+            command: HooksCommand::PostCommit | HooksCommand::PostMerge { .. },
+        }) => true,
+        _ => false,
+    }
+}
+
 /// Sem braço `_`: comando novo falha na compilação até ganhar uma chave.
 fn command_key(command: &Command) -> CommandKey {
     match command {
@@ -878,10 +1020,7 @@ fn report(
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
 ) -> RunOutcome {
-    let outcome = |value: &Value| RunOutcome {
-        exit: success_code(key, value),
-        code: None,
-    };
+    let outcome = |value: &Value| RunOutcome::exited(success_code(key, value));
     match (result, format) {
         (Ok(value), OutputFormat::Json) => {
             // Sem a feature `preserve_order` do serde_json, as chaves saem em ordem alfabética, não na de inserção.
@@ -899,7 +1038,7 @@ fn report(
         }
         (Err(error), OutputFormat::Json) => {
             let _ = writeln!(err, "{}", error.to_json());
-            RunOutcome::with_code(ExitCode::from(1), error.code())
+            RunOutcome::refused(ExitCode::from(1), &error)
         }
         (Err(error), OutputFormat::Agent | OutputFormat::Human) => {
             let _ = writeln!(
@@ -907,7 +1046,7 @@ fn report(
                 "{}",
                 render_failure(key, &error.to_json(), layout_of(format))
             );
-            RunOutcome::with_code(ExitCode::from(1), error.code())
+            RunOutcome::refused(ExitCode::from(1), &error)
         }
     }
 }
@@ -960,6 +1099,7 @@ fn execute(
     start: &Path,
     db: Option<&Path>,
     env: &Env<'_>,
+    target: &mut Vec<Target>,
 ) -> Result<Value, AppError> {
     // Depois do `git merge --squash` o commit que fecha ainda precisa da marca.
     if let ActionCommand::Hooks {
@@ -974,6 +1114,7 @@ fn execute(
         return Err(AppError::owner_override_refused());
     }
     let action = to_action(command, stdin, env)?;
+    *target = action.targets();
 
     let caller = Caller {
         owner_override,

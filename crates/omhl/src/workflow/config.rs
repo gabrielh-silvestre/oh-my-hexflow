@@ -265,6 +265,29 @@ struct RawWorkflow {
     worktree: Option<RawWorktree>,
     tests: Option<toml::Table>,
     nesting: Option<BTreeMap<String, Spanned<toml::Value>>>,
+    // Lida à parte por `telemetry_enabled`; aqui só para o carregamento recusar o que não conhece.
+    #[expect(dead_code, reason = "parsed only to be validated")]
+    telemetry: Option<RawTelemetry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTelemetry {
+    enabled: Option<bool>,
+}
+
+/// Looks at the `telemetry` key only, so an error elsewhere in the file does not matter. Anything
+/// that cannot be read as a yes is a no.
+pub(crate) fn telemetry_enabled(text: &str) -> bool {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return false;
+    };
+    table.get("telemetry").is_none_or(|value| {
+        value
+            .clone()
+            .try_into::<RawTelemetry>()
+            .is_ok_and(|raw| raw.enabled.unwrap_or(true))
+    })
 }
 
 #[derive(Deserialize)]

@@ -48,6 +48,7 @@ A type the project added (a prefix not in the default table) is judged at every 
 | `provider.host` | never loosens by itself, but a change needs attention: it sends the `gh` calls to another server |
 | `[worktree]` and `worktree.dir` | never: the folder of the worktrees is neutral |
 | `specs.dir` | outside this review: a separate guard already protects it |
+| `[telemetry]` and `telemetry.enabled` | outside this review: it only turns the local usage record on or off, and no check or gate reads it |
 | `promotion.min_work_items` | outside this review |
 | `nesting.min_owner_answers` | the effective value falls, including to `0` (a missing key counts as the default `5`) |
 | `nesting.max_gaps` | never: it only counts and warns |

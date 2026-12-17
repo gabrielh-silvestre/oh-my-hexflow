@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use hexlog::{Snapshot, SnapshotKind};
 
+use crate::ports::meter;
 use crate::probe::{
     CommitMark, GIT_TIMED_OUT, GitOutput, GitVersion, HeadFacts, ProbeError, ProbeOutcome,
     SnapshotProbe, TidyGit, TreeSource,
@@ -207,17 +208,21 @@ impl GitProbe {
 
     fn run(&self, mut command: Command) -> Result<RawOutput, ProbeError> {
         let deadline = self.call_deadline()?;
+        let started = Instant::now();
         let child = command.spawn().map_err(|error| ProbeError {
             message: error.to_string(),
         })?;
-        finish(child, deadline)
+        let output = finish(child, deadline);
+        meter::child(&self.program, started);
+        output
     }
 
     pub fn version(&self) -> GitVersion {
         let Ok(deadline) = self.call_deadline() else {
             return GitVersion::Unreadable;
         };
-        match self.git(&["--version"]).spawn() {
+        let started = Instant::now();
+        let version = match self.git(&["--version"]).spawn() {
             Err(error) if error.kind() == ErrorKind::NotFound => GitVersion::NotFound,
             Err(_) => GitVersion::Unreadable,
             Ok(child) => match finish(child, deadline) {
@@ -226,7 +231,9 @@ impl GitProbe {
                 }
                 _ => GitVersion::Unreadable,
             },
-        }
+        };
+        meter::child(&self.program, started);
+        version
     }
 
     fn run_ok(&self, command: Command) -> Result<Vec<u8>, ProbeError> {

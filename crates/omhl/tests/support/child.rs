@@ -78,7 +78,14 @@ impl Cmd {
             .push((OsString::from(key), value.as_ref().to_os_string()));
         self
     }
+}
 
+/// Uma pasta de dados só de um filho que herda o ambiente do teste: o que ele grava nunca vai para a pasta do dono.
+pub fn private_data() -> TempDir {
+    TempDir::new().expect("private data directory is created")
+}
+
+impl Cmd {
     /// Roda o filho com ambiente limpo (só `PATH`, um `HOME` vazio e o que o `Cmd` pediu).
     /// Passados 30 s, mata o filho e falha o teste.
     pub fn run(self) -> Output {
