@@ -22,7 +22,7 @@ use crate::workflow::branch_policy::BranchConfig;
 use crate::workflow::config::{parse_workflow, telemetry_enabled};
 use crate::workflow::names::{WORK_ITEM_ID_PREFIX, work_item_of_folder};
 
-const FILE_NAME: &str = "telemetry.jsonl";
+pub(super) const FILE_NAME: &str = "telemetry.jsonl";
 
 /// Both clocks of a run: the wall clock only orders and expires, durations are monotonic.
 pub struct RunClock {

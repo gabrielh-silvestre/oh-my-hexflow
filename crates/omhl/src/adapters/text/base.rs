@@ -113,7 +113,8 @@ impl Entry {
     fn rank(&self, parent: Option<&str>) -> Option<(u8, bool)> {
         let any_scope = self.scope == Scope::Any;
         match (self.key == WILDCARD, self.parent) {
-            (true, _) => Some((2, any_scope)),
+            (true, None) => Some((2, any_scope)),
+            (true, Some(wanted)) => (parent == Some(wanted)).then_some((2, any_scope)),
             (false, None) => Some((1, any_scope)),
             (false, Some(wanted)) if parent == Some(wanted) => Some((0, any_scope)),
             (false, Some(_)) => None,

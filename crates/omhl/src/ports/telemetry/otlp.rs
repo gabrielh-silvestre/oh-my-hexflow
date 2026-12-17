@@ -56,6 +56,22 @@ pub(super) fn decode(line: &[u8]) -> Option<Event> {
     if without_empty(original) != without_empty(serde_json::to_value(&data).ok()?) {
         return None;
     }
+
+    event_of(&data, Unknown::Refused)
+}
+
+/// The event of a line with its known values; an attribute a newer omhl added is ignored.
+pub(super) fn decode_known(line: &[u8]) -> Option<Event> {
+    event_of(&serde_json::from_slice(line).ok()?, Unknown::Ignored)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unknown {
+    Refused,
+    Ignored,
+}
+
+fn event_of(data: &LogsData, unknown: Unknown) -> Option<Event> {
     let [resource_logs] = data.resource_logs.as_slice() else {
         return None;
     };
@@ -86,7 +102,7 @@ pub(super) fn decode(line: &[u8]) -> Option<Event> {
         return None;
     }
     let version = resource.text(SERVICE_VERSION)?;
-    resource.finish()?;
+    resource.finish(unknown)?;
 
     let (at_ns, observed_ns) = (record.time_unix_nano, record.observed_time_unix_nano);
     let mut attributes = Attributes::of(&record.attributes)?;
@@ -100,7 +116,7 @@ pub(super) fn decode(line: &[u8]) -> Option<Event> {
         },
         _ => return None,
     };
-    attributes.finish()?;
+    attributes.finish(unknown)?;
 
     Some(event)
 }
@@ -324,8 +340,8 @@ impl<'a> Attributes<'a> {
         Some(Attributes(map))
     }
 
-    fn finish(self) -> Option<()> {
-        self.0.is_empty().then_some(())
+    fn finish(self, unknown: Unknown) -> Option<()> {
+        (unknown == Unknown::Ignored || self.0.is_empty()).then_some(())
     }
 
     /// An absent key is `Some(None)`; a key of the wrong type fails the line.

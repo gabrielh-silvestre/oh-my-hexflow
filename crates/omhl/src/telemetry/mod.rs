@@ -1,9 +1,14 @@
-//! What a telemetry line holds, as values of omhl, and the daily folding of old lines; no I/O.
+//! What a telemetry line holds, as values of omhl, the folding of old lines and the sums of the report; no I/O.
 
+pub(crate) mod chains;
 mod compact;
+pub(crate) mod usage;
+pub(crate) mod versions;
 
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+use crate::app::USAGE_ERROR;
 
 pub(crate) use self::compact::{Compacted, compact, is_due};
 
@@ -100,4 +105,49 @@ pub(crate) struct Total {
     pub sums: Sums,
     /// The instant of the latest rewrite; it says nothing about when the runs happened.
     pub observed_ns: u64,
+}
+
+impl Run {
+    /// The command of a command line that parsed; a usage error, a help or a version run has none.
+    pub(crate) fn command_line(&self) -> Option<&str> {
+        command_line(self.command.as_deref(), self.code.as_deref())
+    }
+
+    pub(crate) fn sums(&self) -> Sums {
+        Sums {
+            runs: 1,
+            duration_us: self.duration_us,
+            lock_us: self.lock_us,
+            disk_us: self.disk_us,
+            child_us: self.child_us.clone(),
+            output_bytes: self.output_bytes,
+            records: self.records.unwrap_or_default(),
+            records_runs: u64::from(self.records.is_some()),
+        }
+    }
+}
+
+pub(crate) fn command_line<'a>(command: Option<&'a str>, code: Option<&str>) -> Option<&'a str> {
+    command.filter(|_| code != Some(USAGE_ERROR))
+}
+
+impl Sums {
+    /// Saturating: a hand-edited line must not panic the run that reads it.
+    pub(crate) fn add(&mut self, more: &Sums) {
+        for (into, value) in [
+            (&mut self.runs, more.runs),
+            (&mut self.duration_us, more.duration_us),
+            (&mut self.lock_us, more.lock_us),
+            (&mut self.disk_us, more.disk_us),
+            (&mut self.output_bytes, more.output_bytes),
+            (&mut self.records, more.records),
+            (&mut self.records_runs, more.records_runs),
+        ] {
+            *into = into.saturating_add(value);
+        }
+        for (program, time) in &more.child_us {
+            let into = self.child_us.entry(program.clone()).or_default();
+            *into = into.saturating_add(*time);
+        }
+    }
 }

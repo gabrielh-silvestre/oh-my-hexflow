@@ -21,6 +21,7 @@ mod read;
 mod report;
 mod report_codes;
 mod report_sessions;
+mod report_usage;
 mod solo_author;
 mod spec;
 mod spec_facts;

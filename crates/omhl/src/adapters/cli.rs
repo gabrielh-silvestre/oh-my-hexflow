@@ -324,6 +324,12 @@ pub enum ReportCommand {
     },
     /// List every code a refusal or failure can carry, with its group (friction, protection or omhl-failure) and the reason; reads no record and works outside a project.
     Codes,
+    /// Report how omhl is used, from the local telemetry file: commands, repeats, refusals and time of the last 30 days; opens no database.
+    Usage {
+        /// Add up every project of this machine; without it, only the current project is shown.
+        #[arg(long)]
+        all_projects: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -895,6 +901,7 @@ fn command_path(key: CommandKey) -> &'static str {
         CommandKey::ReportRetro => "report retro",
         CommandKey::ReportSessions => "report sessions",
         CommandKey::ReportCodes => "report codes",
+        CommandKey::ReportUsage => "report usage",
         CommandKey::HookSessionStart => "hook session-start",
         CommandKey::HookSpecLock => "hook spec-lock",
         CommandKey::HookAgentRole => "hook agent-role",
@@ -1010,6 +1017,9 @@ fn command_key(command: &Command) -> CommandKey {
         Command::Action(ActionCommand::Report {
             command: ReportCommand::Codes,
         }) => CommandKey::ReportCodes,
+        Command::Action(ActionCommand::Report {
+            command: ReportCommand::Usage { .. },
+        }) => CommandKey::ReportUsage,
     }
 }
 
@@ -1299,6 +1309,15 @@ fn to_action(
         ActionCommand::Report {
             command: ReportCommand::Codes,
         } => Action::ReportCodes,
+        ActionCommand::Report {
+            command: ReportCommand::Usage { all_projects },
+        } => Action::ReportUsage {
+            all_projects,
+            commands: command_leaves(&Cli::command())
+                .into_iter()
+                .filter(|path| path.split(' ').next() != Some(HOOK_GROUP))
+                .collect(),
+        },
     })
 }
 

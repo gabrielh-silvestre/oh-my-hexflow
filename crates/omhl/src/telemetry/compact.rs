@@ -15,7 +15,7 @@ pub(crate) struct Compacted {
 }
 
 /// The UTC day of an instant, as `YYYY-MM-DD`.
-fn day_of(ns: u64) -> String {
+pub(super) fn day_of(ns: u64) -> String {
     let mut day = format_utc(ns / NANOS_PER_SEC, 0);
     day.truncate("YYYY-MM-DD".len());
 
@@ -52,12 +52,15 @@ pub(crate) fn compact(lines: Vec<(Vec<u8>, Option<Event>)>, now_ns: u64) -> Comp
                     continue;
                 }
                 let day = pass.then(|| day_of(run.at_ns));
-                add(&mut totals, key_of(&run, day, &first_day), sums_of(run));
+                totals
+                    .entry(key_of(&run, day, &first_day))
+                    .or_default()
+                    .add(&run.sums());
             }
             Some(Event::Total(total)) => {
                 let mut key = total.key;
                 key.day = key.day.filter(|day| *day >= first_day);
-                add(&mut totals, key, total.sums);
+                totals.entry(key).or_default().add(&total.sums);
             }
         }
     }
@@ -84,39 +87,6 @@ fn key_of(run: &Run, day: Option<String>, first_day: &str) -> TotalKey {
         code: run.code.clone(),
         field: run.field.clone(),
         day: day.filter(|day| day.as_str() >= first_day),
-    }
-}
-
-fn sums_of(run: Run) -> Sums {
-    Sums {
-        runs: 1,
-        duration_us: run.duration_us,
-        lock_us: run.lock_us,
-        disk_us: run.disk_us,
-        child_us: run.child_us,
-        output_bytes: run.output_bytes,
-        records: run.records.unwrap_or_default(),
-        records_runs: u64::from(run.records.is_some()),
-    }
-}
-
-/// Saturating: a hand-edited line must not panic the run that cleans the file.
-fn add(totals: &mut BTreeMap<TotalKey, Sums>, key: TotalKey, more: Sums) {
-    let sums = totals.entry(key).or_default();
-    for (into, value) in [
-        (&mut sums.runs, more.runs),
-        (&mut sums.duration_us, more.duration_us),
-        (&mut sums.lock_us, more.lock_us),
-        (&mut sums.disk_us, more.disk_us),
-        (&mut sums.output_bytes, more.output_bytes),
-        (&mut sums.records, more.records),
-        (&mut sums.records_runs, more.records_runs),
-    ] {
-        *into = into.saturating_add(value);
-    }
-    for (program, time) in more.child_us {
-        let into = sums.child_us.entry(program).or_default();
-        *into = into.saturating_add(time);
     }
 }
 
