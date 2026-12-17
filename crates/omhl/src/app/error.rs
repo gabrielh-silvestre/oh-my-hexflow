@@ -670,6 +670,20 @@ impl AppError {
         }
     }
 
+    pub(crate) fn abandon_list_mismatch(open_descendants: &[&str]) -> AppError {
+        let code = RuleCode::AbandonListMismatch;
+        let guidance = code.guidance().expect("abandon-list-mismatch has guidance");
+        AppError::refusal(code.as_str(), "/descendants", guidance)
+            .with_context(json!({ "open_descendants": open_descendants }))
+    }
+
+    pub(crate) fn abandon_list_too_long(open_descendants: &[&str]) -> AppError {
+        let code = RuleCode::AbandonListTooLong;
+        let guidance = code.guidance().expect("abandon-list-too-long has guidance");
+        AppError::refusal(code.as_str(), "/descendants", guidance)
+            .with_context(json!({ "open_descendants": open_descendants }))
+    }
+
     pub(crate) fn delivery_integration_undeclared() -> AppError {
         AppError::refusal(
             "delivery-not-integrated",

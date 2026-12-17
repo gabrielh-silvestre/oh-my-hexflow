@@ -17,7 +17,33 @@
             "required": ["reason", "note"],
             "properties": {
               "reason": {"type": "string", "minLength": 1, "maxLength": 500},
-              "note": {"type": "string", "minLength": 1, "maxLength": 500}
+              "note": {"type": "string", "minLength": 1, "maxLength": 500},
+              "descendants": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 49,
+                "items": {"type": "string", "minLength": 1, "maxLength": 200}
+              },
+              "confirmed_by": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["by", "question", "answer"],
+                "properties": {
+                  "by": {"type": "string", "minLength": 1, "maxLength": 100},
+                  "question": {"type": "string", "minLength": 1, "maxLength": 2000},
+                  "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
+                }
+              },
+              "parent": {"type": "string", "minLength": 1, "maxLength": 200},
+              "branch": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                  "commit": {"type": "string", "minLength": 40, "maxLength": 64}
+                }
+              }
             }
           },
           "delivery_failure": {
@@ -135,7 +161,33 @@
             "required": ["reason", "note"],
             "properties": {
               "reason": {"type": "string", "minLength": 1, "maxLength": 500},
-              "note": {"type": "string", "minLength": 1, "maxLength": 500}
+              "note": {"type": "string", "minLength": 1, "maxLength": 500},
+              "descendants": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 49,
+                "items": {"type": "string", "minLength": 1, "maxLength": 200}
+              },
+              "confirmed_by": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["by", "question", "answer"],
+                "properties": {
+                  "by": {"type": "string", "minLength": 1, "maxLength": 100},
+                  "question": {"type": "string", "minLength": 1, "maxLength": 2000},
+                  "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
+                }
+              },
+              "parent": {"type": "string", "minLength": 1, "maxLength": 200},
+              "branch": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                  "commit": {"type": "string", "minLength": 40, "maxLength": 64}
+                }
+              }
             }
           },
           "delivery_failure": {

@@ -395,9 +395,30 @@ pub enum CloseRefusal {
     DeliveryUnneeded { only_warn: bool },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptBranch {
+    pub name: String,
+    pub commit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbandonConfirmation<'a> {
+    pub by: &'a str,
+    pub question: &'a str,
+    pub answer: &'a str,
+}
+
 pub struct Abandonment<'a> {
     pub reason: &'a str,
     pub note: &'a str,
+    pub branch: Option<KeptBranch>,
+    pub confirmed_by: Option<AbandonConfirmation<'a>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AbandonDescendant {
+    pub view: NodeView,
+    pub branch: Option<KeptBranch>,
 }
 
 pub struct Integration {
@@ -585,11 +606,20 @@ pub(crate) fn failed_delivery_request(
     request
 }
 
+pub(crate) fn branch_json(branch: &KeptBranch) -> Value {
+    let mut value = json!({ "name": branch.name });
+    if let Some(commit) = &branch.commit {
+        value["commit"] = json!(commit);
+    }
+    value
+}
+
 /// O abandono não avalia o gate: o `gate` tem nome próprio e nunca passa.
 pub(crate) fn abandonment_request(
     tenant: &TenantId,
     author: &Author,
     current: NodeView,
+    descendants: Vec<AbandonDescendant>,
     chain_head_seq: u64,
     snapshot: &Snapshot,
     abandonment: &Abandonment<'_>,
@@ -600,15 +630,70 @@ pub(crate) fn abandonment_request(
         "chain_head_seq": chain_head_seq,
         "snapshot": snapshot,
     });
-    let recorded = json!({ "reason": abandonment.reason, "note": abandonment.note });
+    let parent_id = current.id.as_str().to_owned();
+    let mut parent_recorded = json!({ "reason": abandonment.reason, "note": abandonment.note });
+    if !descendants.is_empty() {
+        let descendant_ids: Vec<&str> = descendants.iter().map(|d| d.view.id.as_str()).collect();
+        parent_recorded["descendants"] = json!(descendant_ids);
+        if let Some(confirmed_by) = &abandonment.confirmed_by {
+            parent_recorded["confirmed_by"] = json!({
+                "by": confirmed_by.by,
+                "question": confirmed_by.question,
+                "answer": confirmed_by.answer,
+            });
+        }
+    }
+    if let Some(branch) = &abandonment.branch {
+        parent_recorded["branch"] = branch_json(branch);
+    }
 
-    closed_request(
-        tenant,
-        author,
+    let mut items = Vec::with_capacity(1 + descendants.len());
+    items.push(closed_item(
         current,
-        gate,
-        Some(("abandonment", recorded)),
-    )
+        gate.clone(),
+        Some(("abandonment", parent_recorded)),
+    ));
+    for descendant in descendants {
+        let mut recorded = json!({
+            "reason": abandonment.reason,
+            "note": abandonment.note,
+            "parent": parent_id,
+        });
+        if let Some(branch) = &descendant.branch {
+            recorded["branch"] = branch_json(branch);
+        }
+        items.push(closed_item(
+            descendant.view,
+            gate.clone(),
+            Some(("abandonment", recorded)),
+        ));
+    }
+
+    AppendRequest {
+        tenant: tenant.clone(),
+        author: author.clone(),
+        key: None,
+        items,
+    }
+}
+
+fn closed_item(current: NodeView, gate: Value, extra: Option<(&str, Value)>) -> AppendItem {
+    let mut data = current.data;
+    data["status"] = json!("closed");
+    data["gate"] = gate;
+    if let Some((field, value)) = extra {
+        data[field] = value;
+    }
+    AppendItem {
+        body: ItemBody::Node {
+            id: current.id,
+            type_name: current.type_name,
+            data,
+        },
+        base: Some(current.record_id),
+        snapshot: None,
+        external_id: None,
+    }
 }
 
 fn closed_request(
@@ -618,28 +703,11 @@ fn closed_request(
     gate: Value,
     extra: Option<(&str, Value)>,
 ) -> AppendRequest {
-    let mut data = current.data;
-    data["status"] = json!("closed");
-    data["gate"] = gate;
-    if let Some((field, value)) = extra {
-        data[field] = value;
-    }
-    let item = AppendItem {
-        body: ItemBody::Node {
-            id: current.id,
-            type_name: current.type_name,
-            data,
-        },
-        base: Some(current.record_id),
-        snapshot: None,
-        external_id: None,
-    };
-
     AppendRequest {
         tenant: tenant.clone(),
         author: author.clone(),
         key: None,
-        items: vec![item],
+        items: vec![closed_item(current, gate, extra)],
     }
 }
 
