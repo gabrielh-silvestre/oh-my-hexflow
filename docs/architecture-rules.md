@@ -10,16 +10,17 @@ As regras abaixo são obrigatórias. Nenhum teste as confere: quem planeja desen
 
 - **Fonte de produção** é todo `.rs` de `src/`, menos os arquivos `tests.rs` e a pasta `src/test_support/`. Sem indicação contrária, a regra vale só para a fonte de produção.
 - **Referência a um módulo** é qualquer forma de chegar nele: `use`, grupo (`use crate::{a, b}`), caminho solto no corpo, `crate::`, `super::` ou `omhl::`.
-- Comentário e texto dentro de string não contam como referência. As exceções estão escritas na própria regra.
+- Comentário e texto dentro de string não contam como referência a módulo, tipo ou função.
+- Regra sobre um texto literal olha as strings, como a própria regra diz. Comentário também conta em três delas: OMHL-25, OMHL-31 e OMHL-34.
 - Os caminhos são relativos a `crates/omhl/src/` nas regras `OMHL` e a `crates/hexlog/src/` nas regras `HEXLOG`.
 
 ## Camadas do omhl
 
 | Id | Onde | Regra |
 |---|---|---|
-| OMHL-01 | `src/` inteiro, inclusive testes unitários | A gravação no `hexlog` leva sempre a sessão: só `append_with_session`, nunca `Hexlog::append` nem `self.hexlog.append`. As chamadas a `append_with_session` ficam só em `facade.rs`, e são exatamente 2. |
+| OMHL-01 | `src/` inteiro, inclusive testes unitários | A gravação no `hexlog` leva sempre a sessão: só `append_with_session`, nunca `Hexlog::append(` nem `.hexlog.append(`, mesmo com quebra de linha antes do ponto. As chamadas a `append_with_session` ficam só em `facade.rs`, e são exatamente 2. |
 | OMHL-02 | `src/` inteiro, inclusive testes unitários | `scan_records` é chamado só em `app/report_sessions.rs` (1 vez) e em `facade.rs` (1 vez). |
-| OMHL-03 | `main.rs` | Sem lógica de domínio: nenhuma referência a `hexlog::` e no máximo 30 linhas. |
+| OMHL-03 | `main.rs` | Sem lógica de domínio: nenhuma referência a `hexlog::` e no máximo 30 linhas no arquivo inteiro, contando as em branco e os comentários. |
 | OMHL-04 | `main.rs` | O primeiro comando de `main` lê o pid do pai, com `std::os::unix::process::parent_id()`. Nada vem antes. |
 | OMHL-05 | `native/` | Não referencia `gate`, `facade`, `guard` nem `delivery_gate`, e não usa o caminho `omhl::`. |
 | OMHL-06 | `gate/` | Não referencia `native`, `graphs` nem `delivery_gate`. |
@@ -65,9 +66,23 @@ O literal fica num módulo só; os outros usam a constante dele.
 ## Nomes do omhl
 
 - **OMHL-31. A porta MCP não volta.** Fora de `adapters/` e de `main.rs`, os termos `mcp`, `tool_call` e `json-rpc` não aparecem, em maiúscula ou minúscula, nem em comentário ou string.
-- **OMHL-32. Nomes neutros de provedor.** Comando, hook, evento, gate e código de erro não levam as palavras `pr` nem `gh`. Num código de erro, `pull-request` só aparece como prefixo (`pull-request-not-found`).
-- **OMHL-33. Nome novo na superfície é decisão consciente.** Comando, hook, evento, gate ou código de erro novo aparece no plano e é conferido na revisão, porque é contrato externo.
-- **OMHL-34. Nomes aposentados não voltam.** `worktrunk`, `wt switch`, `wt config`, `wt` como palavra solta e `wt-post-start` (também `WtPostStart` e `wt_post_start`) ficam fora de `crates/` e de `plugin/`. Nos documentos, `worktrunk`, `wt switch`, `wt config` e `wt-post-start` aparecem só nos ADRs, nesta regra e na frase do `README.md` que diz que o plugin não depende dele. Nenhum teste inicia o `wt`.
+- **OMHL-32. Nomes neutros de provedor.** Comando, hook, evento, gate e código de erro não têm `pr` nem `gh` como palavra inteira, separada por `-`, `_` ou espaço: `merge-pr` é violação, `compress` não. `pull-request` não aparece em comando nem em hook; num código de erro, só como prefixo (`pull-request-not-found`).
+- **OMHL-33. Nome novo na superfície é decisão consciente**, porque é contrato externo. Comando, hook, evento, gate ou código de erro que o diff cria está citado, com o nome exato, na spec ou numa premissa confirmada do work item. Nome sem essa citação é achado.
+- **OMHL-34. O Worktrunk não volta.** O `wt` é o comando do Worktrunk, uma ferramenta externa de worktrees que o plugin deixou de usar em favor do `git`. Sem distinguir maiúsculas:
+  - Em `crates/*/src/` e em `plugin/` não aparecem `worktrunk`, `wt switch`, `wt config` nem `wt` como palavra solta.
+  - O nome antigo do hook `branch-created` (`wt-post-start`, `WtPostStart` ou `wt_post_start`) não aparece em `crates/` nem em `plugin/`. A exceção é `crates/omhl/tests/e2e/branch_created.rs`, que prova que o comando recusa o nome antigo.
+  - Nenhum teste executa o comando (`Command::new("wt")`). Variável ou pasta de teste chamada `wt`, como abreviação de worktree, é permitida.
+  - Em `docs/` e no `README.md`, `worktrunk`, `wt switch`, `wt config` e o nome antigo do hook só aparecem nos ADRs, nesta regra e na frase do `README.md` que diz que o plugin não depende dele.
+
+## Código e plugin andam juntos
+
+Quem muda o lado do código atualiza o outro lado na mesma entrega.
+
+- **PAR-01. A matriz dos papéis é igual nos três lugares.** `MATRICES` e `ROLE_REFERENCE_COMMANDS`, em `crates/omhl/src/guard/role.rs`, definem o que cada papel roda, grava e aposenta. O `omhl-allow` do frontmatter de `plugin/agents/<papel>.md` e a tabela "A matriz por papel" de [directives-flow.md](directives-flow.md#a-matriz-por-papel) dizem o mesmo. O texto do agente não manda rodar comando fora da matriz do papel dele.
+- **PAR-02. Todo comando tem uma página, e só uma.** Cada comando da CLI, menos os `omhl hook *`, tem a sua página em `references/` de uma única skill do plugin, é citado por uma skill e tem todas as suas opções na seção `Inputs`, inclusive as globais.
+- **PAR-03. Todo código que o comando pode devolver está na página dele**, erro na seção `Errors` ou aviso na seção `Output`. O código que todo comando pode devolver fica só em `plugin/skills/directives-flow/references/errors.md`. Nenhuma página cita código que não existe.
+- **PAR-04. Os critérios de afrouxamento cobrem toda chave de configuração.** Chave nova em check ou no `workflow.toml` entra em `plugin/skills/review/references/config-loosening-review.md`, com a direção que afrouxa ou como fora do freio.
+- **PAR-05. A versão mínima acompanha a do workspace.** `plugin/hooks/min-omhl-version` tem uma linha, igual à `version` do `Cargo.toml` da raiz.
 
 ## Cortes numéricos em `app`
 
@@ -96,7 +111,7 @@ O literal fica num módulo só; os outros usam a constante dele.
 |---|---|---|
 | HEXLOG-01 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | O motor não conhece o domínio de quem o usa. Nenhum identificador ou string contém, como palavra inteira, `decision`, `decisão`, `premise`, `premissa`, `guideline`, `directive`, `diretriz`, `check`, `gate`, `attestation`, `unit`, `work`, `prd`, `review`, `omc`, `omhl`, `hexflow` ou `claude`. |
 | HEXLOG-02 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | A palavra `git` só aparece em `engine/snapshot.rs`. |
-| HEXLOG-03 | `src/` inteiro | `block_on` e `futures_executor` só em `store/sqlite/`. |
+| HEXLOG-03 | `src/` inteiro | Os identificadores `block_on` e `futures_executor` só em `store/sqlite/`. Citar o nome em comentário é permitido. |
 | HEXLOG-04 | `engine/` | Não referencia `store` nem `catalog`, e não usa `use crate::*` nem `use super::*`, que os trariam escondidos. |
 | HEXLOG-05 | `lib.rs` | `engine`, `catalog` e `store` são módulos privados (`mod`, sem `pub`). |
 | HEXLOG-06 | `engine/mod.rs` | Os filhos são só os da lista abaixo, com a visibilidade indicada. |
@@ -112,7 +127,7 @@ Visibilidade dos filhos de `engine` (HEXLOG-06):
 
 ## Dependências do hexlog
 
-- **HEXLOG-07. Pacotes proibidos**, diretos ou indiretos: `git2`, `gix`, `reqwest`, `ureq`, `hyper`, `tokio`, `async-std`, `smol`, `async-global-executor` e `sqlx-macros`. Vale o nome exato: `smol_str` e `hyper-util` são aceitos.
+- **HEXLOG-07. Pacotes proibidos**, diretos ou indiretos: `git2`, `gix`, `reqwest`, `ureq`, `hyper`, `tokio`, `async-std`, `smol`, `async-global-executor` e `sqlx-macros`. Vale a árvore de dependências normais (`cargo tree -p hexlog -e normal --target all --locked`), não o `Cargo.lock`, que cita `sqlx-macros` como opcional do `sqlx`. Vale o nome exato: `sqlx`, `smol_str` e `hyper-util` são aceitos.
 - **HEXLOG-08. `serde_json` sem `arbitrary_precision` nem `preserve_order`**, inclusive quando outro pacote liga a feature.
 - **HEXLOG-09. O `hexlog` não depende do `omhl`**, nem indiretamente. A dependência é só no outro sentido.
 
@@ -137,14 +152,20 @@ As perguntas que decidem entre unitário, integração e ponta a ponta estão no
 
 | Regras | Onde valem |
 |---|---|
-| DOC-01, DOC-02 e DOC-03 | comentários `///` e `//!` de `src/` dos dois crates, e os documentos `README.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, `AGENTS.md` e `docs/*.md`, menos este arquivo |
-| DOC-04 | comentários `///` e `//!` de `src/` dos dois crates |
+| DOC-01, DOC-02 e DOC-03 | comentários `///` e `//!` de `src/` dos dois crates, menos os `tests.rs`, e os documentos `README.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, `AGENTS.md` e `docs/*.md`, menos este arquivo |
+| DOC-04 | comentários `///` e `//!` de `src/` dos dois crates, menos os `tests.rs` |
 | DOC-05 | todo comentário da fonte de produção |
 
 `crates/omhl/src/adapters/cli.rs` fica fora das regras DOC-01 a DOC-04, porque ali o comentário é o texto da ajuda. A DOC-05 vale nele também.
 
-- **DOC-01. Medida só com lastro.** Tempo, tamanho ou número de threads citado no texto existe com o mesmo valor no código de produção ou na configuração (`.omhl/`, `Cargo.toml` e os workflows do CI). Número que só um teste tem não serve de lastro. Sem lastro, o número sai.
+- **DOC-01. Medida só com lastro.** Número de tempo, tamanho ou paralelismo citado no texto existe com o mesmo valor no código de produção ou na configuração (`.omhl/`, `Cargo.toml` e os workflows do CI). Sem lastro, o número sai.
+  - **Unidades:** milissegundo, µs, segundo, minuto, hora, dia, byte, KiB, MiB, GiB, kB, MB, GB, núcleo e thread, por extenso ou abreviadas.
+  - **O que serve de lastro:** um número na mesma família da medida, numa linha que fale de tempo (`timeout`, `duration`, `secs`, `millis`, final `_s`), de tamanho (`bytes`, `size`, `max`, `limit`, `cap`) ou de paralelismo (`threads`, `cores`, `jobs`, `parallel`).
+  - **Conversão vale:** "1 minuto" tem lastro em `60` ou em `60_000`; "2 KiB", em `2048` ou em `2 * 1024`.
+  - **Não serve de lastro:** número em comentário, placeholder de SQL (`?1`, `$2`) e número que só um teste tem.
+  - **Não conta como medida:** número em título ou em bloco de código do Markdown.
 - **DOC-02. Sem contagem do que o código define.** Nada de "cinco campos" ou "3 comandos" para códigos, variantes, campos, tipos, comandos, regras, etapas, passos, erros, checks, eventos, papéis, relações, skills, versões, travas, cópias, níveis, combinações, camadas, voltas ou formas: a contagem envelhece sem ninguém notar.
-- **DOC-03. Sem lista copiada do código.** Três ou mais identificadores do código enumerados em sequência são uma cópia; o texto aponta para onde a lista é definida.
+- **DOC-03. Sem lista copiada do código.** O texto aponta para onde a lista é definida. É cópia a enumeração de três ou mais nomes definidos em `src/` (função, tipo, constante, módulo ou variante), entre crases, separados por vírgula, `e`, `ou`, `/` ou `|`, ou em marcadores seguidos que só têm o nome.
+  - **Única exceção:** a tabela "A matriz por papel" de [directives-flow.md](directives-flow.md#a-matriz-por-papel), que a PAR-01 mantém igual ao código.
 - **DOC-04. Bloco de documentação curto.** Cada bloco `///` ou `//!` tem no máximo 3 linhas seguidas; um atributo no meio não quebra o bloco.
 - **DOC-05. Sem id de spec em comentário:** nenhum `CA-`, `CMP-` ou `EMD-` seguido de número. O comentário diz o porquê ali mesmo.
