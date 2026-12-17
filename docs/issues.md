@@ -68,7 +68,7 @@ Issue aberta sem nenhuma das quatro primeiras foi aceita e está pendente. Não 
 
 ## Triagem automática
 
-O agente de triagem roda na nuvem, uma vez por dia, com o [prompt de triagem](issue-triage-prompt.md).
+O agente de triagem roda na nuvem, uma vez por dia. O prompt dele é do dono e fica fora do repositório; os critérios são os desta página.
 
 **O que ele lê:** as issues abertas com `aguardando triagem`, da mais antiga para a mais nova, e as com `falta informação` que receberam resposta depois da última triagem. Não toca em nenhuma outra, salvo para comentar um link ou uma nova ocorrência.
 
