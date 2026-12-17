@@ -76,12 +76,12 @@ O agente de triagem roda na nuvem, uma vez por dia, com o [prompt de triagem](is
 
 | Situação | Ação |
 |---|---|
-| Aberta por outra pessoa | Classifica, comenta o que achou e mantém `aguardando triagem`: aceitar é do dono |
-| Pedido do dono, ou origem sem prova | Classifica, comenta os links das parecidas ou repetidas e aceita. Nunca fecha, propõe descarte nem muda o pedido |
+| Aberta por outra pessoa, que não o dono nem o próprio agente de triagem | Classifica, comenta o que achou e mantém `aguardando triagem`: aceitar é do dono |
+| Pedido do dono, citado no texto | Classifica, comenta os links das parecidas ou repetidas e aceita. Nunca fecha, propõe descarte nem muda o pedido |
 | Já resolvida na `develop` | Fecha como concluída, com o link do commit ou do PR |
 | Duplicata certa | Comenta na original o que a repetida traz de novo e fecha a repetida como duplicada, com o link |
 | Junta vários problemas | Abre uma issue para cada um que passa na pergunta de [Antes de abrir](#antes-de-abrir), lista no comentário os que não passam e troca a situação da original para `proposta de descarte` |
-| Falta o motivo ou a prova | Procura no PR citado e no código. Se não achar, troca para `falta informação` e diz o que falta |
+| Falta o motivo, a prova ou a origem | Procura no PR citado e no código. Se não achar, troca para `falta informação` e diz o que falta |
 | Não passa na pergunta de [Antes de abrir](#antes-de-abrir) | Troca para `proposta de descarte`, com o motivo em uma linha |
 | Vale fazer, mas pode esperar | Aceita com `acabamento` e a área |
 | As demais | Aceita |
@@ -90,7 +90,7 @@ O agente de triagem roda na nuvem, uma vez por dia, com o [prompt de triagem](is
 
 - **Duplicata certa** é o mesmo problema, no mesmo lugar, com o mesmo resultado esperado. Na dúvida, trate como parecida.
 - **Parecidas ficam separadas.** O agente comenta o link nas duas e nunca as unifica: unir é decisão do dono. Exemplo: a [#180](https://github.com/gabrielh-silvestre/oh-my-hexflow/issues/180) e a [#186](https://github.com/gabrielh-silvestre/oh-my-hexflow/issues/186) tratam do mesmo tema, mas cada uma se resolve numa entrega diferente.
-- **Origem só com prova.** A label vem do texto da issue. Sem prova, a issue fica sem label de origem.
+- **Origem só com prova.** A label vem do texto da issue, e o autor no GitHub não prova nada: os agentes abrem issues pela conta do dono. Issue sem origem provada segue a tabela, mas o agente não a fecha: onde a tabela manda fechar, ele troca para `falta informação` e comenta o que achou.
 
 **O que o dono faz com uma `proposta de descarte`:** fecha a issue como não planejada, ou tira a label para aceitá-la. O agente não propõe de novo o descarte de uma issue que o dono aceitou.
 
