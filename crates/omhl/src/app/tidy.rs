@@ -91,6 +91,7 @@ pub(crate) fn tidy(
     branch: &str,
     integration: &str,
     declared: bool,
+    pending_children: &[&str],
 ) -> Vec<(TidyStage, StageResult)> {
     let listed = git
         .git(main_dir, &["worktree", "list", "--porcelain"])
@@ -136,15 +137,31 @@ pub(crate) fn tidy(
         false => main_branch.as_deref() == Some(integration),
     };
 
-    let fast_forward = fast_forward(git, main_dir, integration, declared, integration_here);
+    let target_dir = if integration_here {
+        Some(main_dir)
+    } else {
+        listed
+            .iter()
+            .skip(1)
+            .find(|entry| entry.branch.as_deref() == Some(integration))
+            .map(|entry| Path::new(entry.path.as_str()))
+    };
+
+    let fast_forward = fast_forward(git, main_dir, target_dir, integration, declared);
 
     let blocked =
         matches!(worktree, StageResult::Skipped(_)) || matches!(switch, StageResult::Skipped(_));
-    let branch_stage = match blocked {
-        true => StageResult::Skipped(format!(
+    let branch_stage = if !pending_children.is_empty() {
+        StageResult::Skipped(format!(
+            "the branch {branch} stays while children are still pending: {}",
+            pending_children.join(", ")
+        ))
+    } else if blocked {
+        StageResult::Skipped(format!(
             "the branch {branch} is still in use, so git branch -d was not run"
-        )),
-        false => delete_integrated(git, main_dir, branch, integration),
+        ))
+    } else {
+        delete_integrated(git, main_dir, branch, integration)
     };
 
     vec![
@@ -218,17 +235,17 @@ fn remove(git: &dyn TidyGit, main_dir: &Path, entry: &Entry) -> StageResult {
 fn fast_forward(
     git: &dyn TidyGit,
     main_dir: &Path,
+    target_dir: Option<&Path>,
     integration: &str,
     declared: bool,
-    in_main: bool,
 ) -> StageResult {
     let skipped = |reason: String| format!("{integration} was not fast-forwarded: {reason}");
-    if in_main {
-        if let Some(reason) = failure(&git.git(main_dir, &["fetch", "origin", integration])) {
+    if let Some(dir) = target_dir {
+        if let Some(reason) = failure(&git.git(dir, &["fetch", "origin", integration])) {
             return StageResult::Skipped(skipped(reason));
         }
         return ran(
-            &git.git(main_dir, &["merge", "--ff-only", "FETCH_HEAD"]),
+            &git.git(dir, &["merge", "--ff-only", "FETCH_HEAD"]),
             skipped,
         );
     }

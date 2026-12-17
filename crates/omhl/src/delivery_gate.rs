@@ -250,7 +250,7 @@ fn occurred(
     }
 }
 
-fn attestation_filter(
+pub(crate) fn attestation_filter(
     check: &SemanticId,
     work_item: &SemanticId,
     snapshot: &Snapshot,

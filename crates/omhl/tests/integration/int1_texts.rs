@@ -113,11 +113,11 @@ fn it_should_state_that_the_tidy_deletes_the_branch_only_when_it_is_in_the_integ
     assert!(has_line_with(
         &text,
         &[
-            "`git merge-base --is-ancestor refs/heads/<branch> refs/heads/<integration>`",
+            "`git merge-base --is-ancestor refs/heads/<branch> refs/heads/<target>`",
             "main directory",
             "`git branch -D <branch>`",
             "stays",
-            "not in the integration",
+            "not in the target",
             "owner's decision",
             "git error",
             "`failed`",

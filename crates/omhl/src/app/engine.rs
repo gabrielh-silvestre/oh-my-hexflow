@@ -309,7 +309,7 @@ impl Engine<'_> {
         let snapshots = self.probe_gate_snapshots()?;
         let (enabled, repair) = self.resolve_native_for_pr(base)?;
         let requirements = self.work_requirements(&work_item, &enabled)?;
-        let (mut review_base, review_required) = self.review_base(base, &enabled)?;
+        let (mut review_base, review_required) = self.review_base(&work_item, base, &enabled)?;
         mark_repair(&mut review_base, repair);
         let report = self.omhl.evaluate_delivery_gate(
             &self.tenant,
@@ -342,7 +342,7 @@ impl Engine<'_> {
         let (enabled, repair) = self.resolve_native_for_pr(base)?;
         self.omhl.ensure_open(&self.tenant, &work_item)?;
         let requirements = self.work_requirements(&work_item, &enabled)?;
-        let (mut review_base, review_required) = self.review_base(base, &enabled)?;
+        let (mut review_base, review_required) = self.review_base(&work_item, base, &enabled)?;
         mark_repair(&mut review_base, repair);
         // Lida antes de gravar: o `close` nunca devolve erro depois do record de fechamento.
         let mut facts = self.retro_facts(&work_item, false)?;
@@ -377,14 +377,26 @@ impl Engine<'_> {
         Ok(value)
     }
 
+    pub(super) fn resolve_target<'a>(
+        nesting: &'a Nesting,
+        work_item: &SemanticId,
+        policy: &'a BranchConfig,
+    ) -> Option<&'a str> {
+        nesting
+            .delivery_target(work_item.as_str())
+            .or_else(|| integration(policy))
+    }
+
     /// Com `--base` a base é conferida mesmo com o check desligado; a revisão só é exigida com o check ligado e, havendo base, com caminho gatilho.
     pub(super) fn review_base(
-        &self,
+        &mut self,
+        work_item: &SemanticId,
         base: Option<&str>,
         enabled: &NativeConfig,
     ) -> Result<(Value, bool), AppError> {
         let on = enabled.checks.contains(CONFIG_LOOSENING_REVIEW_ID);
-        let declared = integration(&enabled.branch);
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        let declared = Self::resolve_target(&nesting, work_item, &enabled.branch);
         if base.is_none() && declared.is_none() {
             return Ok((no_base_note(on, "no base was given"), on));
         }
@@ -412,7 +424,7 @@ impl Engine<'_> {
                 let integration_ref = format!("refs/heads/{name}");
                 git.ref_commit(&integration_ref)
                     .map_err(probe_failed)?
-                    .ok_or_else(AppError::review_integration_missing)?;
+                    .ok_or_else(|| AppError::review_integration_missing(name))?;
                 let merged = git
                     .is_ancestor("HEAD", &integration_ref)
                     .map_err(probe_failed)?;
@@ -485,7 +497,7 @@ impl Engine<'_> {
         let node = self.omhl.ensure_open(&self.tenant, &work_item)?;
         let requirements = self.work_requirements(&work_item, &enabled)?;
         let integration = self.read_integration(&node, &snapshots, &enabled.branch)?;
-        let (_, review_required) = self.review_base(base, &enabled)?;
+        let (_, review_required) = self.review_base(&work_item, base, &enabled)?;
         let mut facts = self.retro_facts(&work_item, true)?;
         let author = caller.author();
         let delivery = FailedDelivery {
@@ -515,7 +527,7 @@ impl Engine<'_> {
 
     /// O commit avaliado só vale como entregue se o branch do item o tem dentro da integração declarada local.
     fn read_integration(
-        &self,
+        &mut self,
         node: &NodeView,
         snapshots: &GateSnapshots,
         policy: &BranchConfig,
@@ -535,19 +547,20 @@ impl Engine<'_> {
         if !on_item_branch {
             return Err(AppError::delivery_not_on_work_item_branch());
         }
-        let reference = integration(policy)
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        let reference = Self::resolve_target(&nesting, &node.id, policy)
             .ok_or_else(AppError::delivery_integration_undeclared)?
             .to_owned();
         let integration_ref = format!("refs/heads/{reference}");
         let commit = git
             .ref_commit(&integration_ref)
             .map_err(probe_failed)?
-            .ok_or_else(AppError::delivery_not_integrated)?;
+            .ok_or_else(|| AppError::delivery_not_integrated(&reference))?;
         if !git
             .is_ancestor(snapshots.head_commit.id(), &commit)
             .map_err(probe_failed)?
         {
-            return Err(AppError::delivery_not_integrated());
+            return Err(AppError::delivery_not_integrated(&reference));
         }
 
         Ok(Integration { reference, commit })
