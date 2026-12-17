@@ -11,8 +11,10 @@ use omhl::workflow::config::{NativeConfig, RequireAtom};
 use omhl::workflow::division::{ChildState, Division, DivisionChild};
 use serde_json::{Value, json};
 use support::agent_author;
+use support::appfx::AppFixture;
 use support::delivery_gate::snapshots;
-use support::forge::forge;
+use support::forge::{forge, with_forged_hexlog};
+use support::git::{git_in, git_ok};
 use support::hook::json_line;
 use support::inproc::{run_cli_at, run_inproc};
 use support::omhl::{
@@ -21,7 +23,7 @@ use support::omhl::{
 };
 use support::project::Project;
 use support::spec::write_valid_spec;
-use support::{FakeProbe, author, loader_author, sid, snap};
+use support::{FakeProbe, author, loader_author, sid, snap, wi_head_facts};
 
 fn tree(fill: char) -> Snapshot {
     Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
@@ -206,14 +208,23 @@ fn it_should_classify_all_five_child_states_including_forced_gate() {
         },
     )
     .expect("failed delivery closes");
+    let abandoned = omhl
+        .get(&acme(), &sid("work-items.c-abandoned"))
+        .expect("the node is read")
+        .expect("the node exists");
+    let head_seq = omhl.chain_head(&acme()).expect("head is read").seq;
     omhl.abandon_work_item(
         &acme(),
-        &sid("work-items.c-abandoned"),
+        abandoned,
+        Vec::new(),
+        head_seq,
         &author(),
         &snap('a'),
         &Abandonment {
             reason: "no longer needed",
             note: "dropped",
+            branch: None,
+            confirmed_by: None,
         },
     )
     .expect("work item abandons");
@@ -397,7 +408,7 @@ fn it_should_output_ancestor_chain_in_json_and_text_for_omhl_get() {
             ),
         ],
     );
-    support::git::git_ok(project.dir(), &["branch", "feat/wi-parent__get"]);
+    git_ok(project.dir(), &["branch", "feat/wi-parent__get"]);
     support::spec::write_valid_spec(&project, "wi-parent__get");
     let open_child = run_inproc(
         &project,
@@ -1199,4 +1210,307 @@ fn it_should_raise_no_amendment_notice_for_a_child_opened_after_the_amendment() 
 
     assert!(notice_questions(&report).is_empty(), "{report}");
     assert!(!gate_text(&project, late).contains("amendment-notice:"));
+}
+
+const SPRINT: &str = "work-items.sprint";
+const SPRINT_BRANCH: &str = "feat/wi-sprint__core";
+const CHILD_BRANCH: &str = "feat/wi-c1__sub";
+
+fn item(id: &str, data: Value) -> hexlog::AppendItem {
+    node_item(id, "work-item", data)
+}
+
+/// Sprint with two levels: c1 (divided, with open child g1), c2 delivered, c3 reserved and c4 open.
+/// Returns the commit of the sprint branch, which is behind HEAD.
+fn two_level_sprint(project: &Project) -> String {
+    let sprint = work_item_with_division(
+        "Sprint",
+        SPRINT_BRANCH,
+        &[
+            child_spec("work-items.c1", "C1", &[]),
+            child_spec("work-items.c2", "C2", &[]),
+            child_spec("work-items.c3", "C3", &[]),
+            child_spec("work-items.c4", "C4", &[]),
+        ],
+    );
+    let c1 = work_item_with_division(
+        "C1",
+        CHILD_BRANCH,
+        &[child_spec("work-items.g1", "G1", &[])],
+    );
+    forge(
+        project,
+        agent_author(),
+        vec![
+            item(SPRINT, sprint),
+            item("work-items.c1", c1),
+            item("work-items.c2", closed_with_gate(work_item_data("C2"))),
+            item("work-items.g1", work_item_data("G1")),
+            item("work-items.c4", work_item_data("C4")),
+        ],
+    );
+    git_ok(project.dir(), &["branch", SPRINT_BRANCH]);
+    let branch_commit = head_of(project);
+    git_ok(
+        project.dir(),
+        &["commit", "-q", "--allow-empty", "-m", "move on"],
+    );
+    assert_ne!(head_of(project), branch_commit);
+    let child_branch = git_in(
+        project.dir(),
+        &["rev-parse", "--verify", "-q", CHILD_BRANCH],
+    );
+    assert!(!child_branch.status.success(), "the child branch is absent");
+
+    branch_commit
+}
+
+fn head_of(project: &Project) -> String {
+    git_ok(project.dir(), &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned()
+}
+
+fn json_of(project: &Project, args: &[&str]) -> Value {
+    let run = run_inproc(project, args, "");
+    assert_eq!(run.stderr, "", "{args:?}");
+    serde_json::from_str(&run.stdout).expect("valid JSON")
+}
+
+fn data_of(project: &Project, id: &str) -> Value {
+    json_of(project, &["--format", "json", "get", id])["node"]["data"].clone()
+}
+
+fn chain_of(project: &Project) -> Value {
+    json_of(project, &["--format", "json", "verify"])
+}
+
+#[test]
+fn it_should_abandon_the_parent_and_its_open_descendants_in_one_batch() {
+    let project = Project::with_workflow(None);
+    let branch_commit = two_level_sprint(&project);
+    let head = head_of(&project);
+    let delivered_before = data_of(&project, "work-items.c2");
+    let head_seq_before = chain_of(&project)["total_records"]
+        .as_u64()
+        .expect("the chain counts its records");
+
+    let closed = json_of(
+        &project,
+        &[
+            "--format",
+            "json",
+            "close",
+            SPRINT,
+            "--abandon",
+            "--reason",
+            "dropped",
+            "--note",
+            "owner asked",
+            "--descendant",
+            "work-items.c4",
+            "--descendant",
+            "work-items.g1",
+            "--descendant",
+            "work-items.c1",
+            "--by",
+            "person:gabriel",
+            "--question",
+            "Abandon all?",
+            "--answer",
+            "yes",
+        ],
+    );
+
+    let ids = [SPRINT, "work-items.c1", "work-items.c4", "work-items.g1"];
+    let expected_records: Vec<Value> = ids
+        .iter()
+        .zip(head_seq_before + 1..)
+        .map(|(id, seq)| {
+            let node = json_of(&project, &["--format", "json", "get", id]);
+            json!({ "id": node["node"]["record_id"], "seq": seq })
+        })
+        .collect();
+    assert_eq!(closed["outcome"]["records"], json!(expected_records));
+    let shared = json!({ "reason": "dropped", "note": "owner asked" });
+    let expected_abandonments = [
+        json!({
+            "descendants": ["work-items.c1", "work-items.c4", "work-items.g1"],
+            "confirmed_by": { "by": "person:gabriel", "question": "Abandon all?", "answer": "yes" },
+            "branch": { "name": SPRINT_BRANCH, "commit": branch_commit },
+        }),
+        json!({ "parent": SPRINT, "branch": { "name": CHILD_BRANCH } }),
+        json!({ "parent": SPRINT }),
+        json!({ "parent": SPRINT }),
+    ];
+    for (id, mut expected) in ids.into_iter().zip(expected_abandonments) {
+        expected["reason"] = shared["reason"].clone();
+        expected["note"] = shared["note"].clone();
+        let data = data_of(&project, id);
+        assert_eq!(data["status"], json!("closed"), "{id}");
+        assert_eq!(data["abandonment"], expected, "{id}");
+        assert_eq!(
+            data["gate"]["chain_head_seq"],
+            json!(head_seq_before),
+            "{id}"
+        );
+        assert_eq!(
+            data["gate"]["snapshot"],
+            json!({ "kind": "git-commit", "id": head }),
+            "{id}"
+        );
+    }
+    assert_eq!(data_of(&project, "work-items.c2"), delivered_before);
+    let reserved = json_of(&project, &["--format", "json", "get", "work-items.c3"]);
+    assert_eq!(reserved, json!({ "node": null }));
+}
+
+#[test]
+fn it_should_refuse_a_descendant_list_that_is_not_the_open_one_and_write_nothing() {
+    let project = Project::with_workflow(None);
+    two_level_sprint(&project);
+    let open = ["work-items.c1", "work-items.c4", "work-items.g1"];
+    let lists: [&[&str]; 3] = [
+        &[],
+        &["work-items.c1", "work-items.g1"],
+        &[
+            "work-items.c1",
+            "work-items.g1",
+            "work-items.c4",
+            "work-items.c2",
+        ],
+    ];
+    let head_before = chain_of(&project);
+
+    for list in lists {
+        let mut args = vec![
+            "close",
+            SPRINT,
+            "--abandon",
+            "--reason",
+            "dropped",
+            "--note",
+            "owner asked",
+        ];
+        for id in list {
+            args.extend(["--descendant", id]);
+        }
+        if !list.is_empty() {
+            args.extend([
+                "--by",
+                "person:gabriel",
+                "--question",
+                "Abandon all?",
+                "--answer",
+                "yes",
+            ]);
+        }
+        let text = run_inproc(&project, &args, "");
+        let json_run = run_inproc(&project, &[&["--format", "json"], &args[..]].concat(), "");
+
+        let error: Value = serde_json::from_str(&json_run.stderr).expect("valid JSON");
+        assert_eq!(
+            error["error"]["code"],
+            json!("abandon-list-mismatch"),
+            "{list:?}"
+        );
+        assert_eq!(
+            error["error"]["details"][0]["context"]["open_descendants"],
+            json!(open),
+            "{list:?}"
+        );
+        assert!(
+            text.stderr.contains("abandon-list-mismatch"),
+            "{}",
+            text.stderr
+        );
+        for id in open {
+            assert!(text.stderr.contains(id), "{list:?} {}", text.stderr);
+        }
+    }
+    assert_eq!(chain_of(&project), head_before);
+}
+
+#[test]
+fn it_should_refuse_more_than_49_open_descendants_and_write_nothing() {
+    let project = Project::with_workflow(None);
+    let open: Vec<String> = (0..50)
+        .map(|index| format!("work-items.c{index:02}"))
+        .collect();
+    let children: Vec<Value> = open.iter().map(|id| child_spec(id, "Child", &[])).collect();
+    let mut items = vec![item(
+        SPRINT,
+        work_item_with_division("Sprint", SPRINT_BRANCH, &children),
+    )];
+    items.extend(open.iter().map(|id| item(id, work_item_data("Child"))));
+    let rest = items.split_off(25);
+    with_forged_hexlog(&project, |hexlog| {
+        for batch in [items, rest] {
+            hexlog
+                .append(&hexlog::AppendRequest {
+                    tenant: acme(),
+                    author: agent_author(),
+                    key: None,
+                    items: batch,
+                })
+                .expect("the forged append is accepted");
+        }
+    });
+    let head_before = chain_of(&project);
+    let args = [
+        "close",
+        SPRINT,
+        "--abandon",
+        "--reason",
+        "dropped",
+        "--note",
+        "owner asked",
+    ];
+
+    let text = run_inproc(&project, &args, "");
+    let json_run = run_inproc(&project, &[&["--format", "json"], &args[..]].concat(), "");
+
+    let error: Value = serde_json::from_str(&json_run.stderr).expect("valid JSON");
+    assert_eq!(error["error"]["code"], json!("abandon-list-too-long"));
+    assert_eq!(
+        error["error"]["details"][0]["context"]["open_descendants"],
+        json!(open)
+    );
+    assert!(
+        text.stderr.contains("abandon-list-too-long"),
+        "{}",
+        text.stderr
+    );
+    for id in &open {
+        assert!(text.stderr.contains(id.as_str()), "{id} {}", text.stderr);
+    }
+    assert_eq!(chain_of(&project), head_before);
+}
+
+#[test]
+fn it_should_refuse_the_abandon_with_probe_failed_when_git_cannot_read_a_division_branch() {
+    let broken = Project::with_broken_gitfile("version = 1\n");
+    let git = git_in(
+        broken.dir(),
+        &["rev-parse", "--verify", "-q", SPRINT_BRANCH],
+    );
+    assert_eq!(git.status.code(), Some(128), "git fails on this folder");
+    let probe = FakeProbe::clean(snap('a')).with_head_facts(wi_head_facts());
+    let fixture = AppFixture::new()
+        .with_probe(probe)
+        .with_project_root(broken.dir());
+    let sprint = work_item_with_division(
+        "Sprint",
+        SPRINT_BRANCH,
+        &[child_spec("work-items.c1", "C1", &[])],
+    );
+    fixture.forge(agent_author(), vec![item(SPRINT, sprint)]);
+    let head_before = fixture.verify();
+
+    let refused = fixture
+        .abandon(SPRINT, "dropped", "owner asked")
+        .expect_err("the abandon is refused");
+
+    assert_eq!(refused["error"]["code"], json!("probe-failed"), "{refused}");
+    assert_eq!(fixture.verify(), head_before);
 }

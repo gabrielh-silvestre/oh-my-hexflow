@@ -15,6 +15,7 @@ mod simple;
 mod spec_validate;
 #[cfg(test)]
 mod tests;
+mod tree;
 mod verify;
 mod vocab;
 
@@ -40,6 +41,7 @@ pub enum Layout {
 pub enum CommandKey {
     List,
     Get,
+    Tree,
     Append,
     Attest,
     Render,
@@ -77,9 +79,10 @@ pub enum CommandKey {
 }
 
 impl CommandKey {
-    pub const ALL: [CommandKey; 36] = [
+    pub const ALL: [CommandKey; 37] = [
         Self::List,
         Self::Get,
+        Self::Tree,
         Self::Append,
         Self::Attest,
         Self::Render,
@@ -130,6 +133,7 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
         CommandKey::Verify => Some(&BaseRenderer(verify::Verify)),
         CommandKey::List => Some(&BaseRenderer(list::List)),
         CommandKey::Get => Some(&BaseRenderer(get::Get)),
+        CommandKey::Tree => Some(&BaseRenderer(tree::Tree)),
         CommandKey::Render => Some(&render::Render),
         CommandKey::ReportAnswers => Some(&BaseRenderer(report::Answers)),
         CommandKey::ReportRecurrences => Some(&BaseRenderer(report::Recurrences)),
@@ -171,6 +175,7 @@ pub fn profile_for(key: CommandKey) -> &'static Profile {
         CommandKey::CheckRun => &check_run::PROFILE,
         CommandKey::List => &list::PROFILE,
         CommandKey::Get => &get::PROFILE,
+        CommandKey::Tree => &tree::PROFILE,
         CommandKey::Render => &render::PROFILE,
         CommandKey::ReportAnswers => &report::ANSWERS_PROFILE,
         CommandKey::ReportRecurrences => &report::RECURRENCES_PROFILE,
@@ -250,6 +255,7 @@ pub fn deferred(key: CommandKey) -> bool {
         | CommandKey::GateWorktree => true,
         CommandKey::List
         | CommandKey::Get
+        | CommandKey::Tree
         | CommandKey::Append
         | CommandKey::Attest
         | CommandKey::Render

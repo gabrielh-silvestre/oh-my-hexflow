@@ -10,8 +10,9 @@ use support::forge::forge;
 use support::git::{commit_marker, git_ok};
 use support::hook::json_line;
 use support::inproc::run_cli_at;
+use support::nesting::{CHILD_BRANCH, PARENT_BRANCH, project_with_child};
 use support::omhl::{closed_with_gate, node_item, work_item_data};
-use support::project::{Project, database_exists};
+use support::project::{DEVELOP_WORKFLOW, Project, database_exists};
 use support::spec::write_valid_spec;
 use support::unreadable::Unreadable;
 use tempfile::TempDir;
@@ -1096,5 +1097,80 @@ fn it_should_report_all_four_parent_blockers_and_missing_atoms_in_gate_worktree_
             "division-not-approved",
             "parent-spec-invalid",
         ]
+    );
+}
+
+// A branch de entrega (`base`) na saída
+
+#[test]
+fn it_should_return_the_parent_branch_as_the_base_of_a_child() {
+    let project = project_with_child(None);
+
+    let (code, stdout, stderr) = run_gate(&project, CHILD_BRANCH);
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(
+        json_line(&stdout),
+        json!({
+            "allowed": true,
+            "branch": CHILD_BRANCH,
+            "reason": "matrix-satisfied",
+            "base": PARENT_BRANCH,
+        })
+    );
+}
+
+#[test]
+fn it_should_return_the_declared_integration_as_the_base_of_a_non_child() {
+    let project = Project::with_workflow(Some(DEVELOP_WORKFLOW));
+    forge(
+        &project,
+        agent_author(),
+        vec![node_item(WORK_ITEM, "work-item", work_item_data("Chore"))],
+    );
+
+    let (code, stdout, stderr) = run_gate(&project, "chore/wi-w1__cleanup");
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(
+        json_line(&stdout),
+        json!({
+            "allowed": true,
+            "branch": "chore/wi-w1__cleanup",
+            "reason": "matrix-satisfied",
+            "base": "develop",
+        })
+    );
+}
+
+#[test]
+fn it_should_omit_the_base_from_an_exempt_branch() {
+    let project = Project::with_workflow(Some(DEVELOP_WORKFLOW));
+
+    let (code, stdout, stderr) = run_gate(&project, "develop");
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(
+        json_line(&stdout),
+        json!({ "allowed": true, "branch": "develop", "reason": "exempt-branch" })
+    );
+}
+
+#[test]
+fn it_should_omit_the_base_from_a_branch_that_already_has_a_worktree() {
+    let project = Project::with_workflow(Some(DEVELOP_WORKFLOW));
+    let scratch = TempDir::new().expect("scratch dir is created");
+    let wt: PathBuf = scratch.path().join("wt");
+    git_ok(
+        project.dir(),
+        &["worktree", "add", "-q", "-b", BRANCH, &wt.to_string_lossy()],
+    );
+
+    let (code, stdout, stderr) = run_gate(&project, BRANCH);
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(
+        json_line(&stdout),
+        json!({ "allowed": true, "branch": BRANCH, "reason": "worktree-exists" })
     );
 }

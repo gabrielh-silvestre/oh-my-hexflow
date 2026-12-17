@@ -24,6 +24,7 @@ mod spec;
 mod spec_facts;
 mod test_rules;
 mod tidy;
+mod tree;
 mod wire;
 mod work_item;
 mod worktree_exclude;

@@ -25,7 +25,11 @@ When the work item's work is finished and the delivery gate was already checked 
 - `--base <ref>`: the base of the loosening review. Pass the merge-base that `gate-delivery` prints, as in [gate-delivery.md](gate-delivery.md); `close` does not compute it. After the work item's pull request was merged by another path and the integration branch moved past it, `gate-delivery` finds no base and the loosening review fails: pass to `gate-delivery` and to `close` the merge-base the branch had before the merge.
 - `--force --note <text>`: closes with the gate failed only by warnings; `--force --note` only for `close-warnings`, and the note carries the owner's literal phrase authorizing it. `--force` does not help in `close-refused`. Faced with warnings at closing, fix a cause only when a real fix exists, such as changing the code or getting a real human confirmation. Never change a record only to make a warning go away. Leaving a warning open is a valid outcome. When asking the owner for authorization, cite each warning that stays open and say which ones were fixed and how.
 - `--failed-delivery --note <text>`: closes a work item whose pull request was merged with the gate failed; the note carries the owner's literal phrase. The request for it names the failed `refuse` questions and says the history stays as a failed delivery.
-- `--abandon --reason <text> --note <text>` (`--abandon --reason --note` together): closes a work item that will not be delivered, or whose merge `--failed-delivery` does not cover. The `--reason` says how the merge happened, when there was one. `--abandon` does not evaluate the gate. Before the merge, the request for it says what evidence, premise or spec is missing and proposes the fix first.
+- `--abandon --reason <text> --note <text>` (`--abandon --reason --note` together): closes a work item that will not be delivered, or whose merge `--failed-delivery` does not cover. The `--reason` says how the merge happened, when there was one. `--abandon` does not evaluate the gate. Before the merge, the request for it says what evidence, premise or spec is missing and proposes the fix first. For the owner-facing conduct when abandoning a parent or child, see [nested-work-items.md](../../directives-flow/references/nested-work-items.md).
+- `--descendant <id>` (repeatable, requires `--abandon`, `--by`, `--question`, `--answer`): passes the exact owner-confirmed set of open descendant ids to close together with the parent in one atomic batch (up to 49 descendants).
+- `--by <person:name>` (requires `--descendant`): the owner confirming the cascade abandonment (`person:<name>` with at least 3 visible characters).
+- `--question <text>` (requires `--descendant`): the literal confirmation question shown to the owner.
+- `--answer <text>` (requires `--descendant`): the owner's literal confirmation answer.
 - It needs a git repository with a clean tree at the tip of the work item branch: the closing ties the gate result to `HEAD`. When every attestation fails at once, check the commit before any other exit: the checkout is probably not at that tip. It also reads the `.omhl/workflow.toml` of the main directory, which says which native checks the gate asks about ([native-checks.md](../../directives-flow/references/native-checks.md)).
 
 ## Output
@@ -41,6 +45,7 @@ With `--format json` it is a JSON line with three fields:
 - `outcome`: what was recorded (`records`, `chain_head`, `replayed`). The recording is a revision of the work item with `status: closed` and, in `gate`, the gate name, `passed`, the `chain_head_seq` and the commit snapshot.
 - `report`: the same report as `omhl gate-delivery` (`gate`, `passed`, `questions`, `chain_head`).
 - `retro`: `null` when there is no divergence or gap answered without a criterion; otherwise, the report of `omhl report retro`. The retro reads the facts before recording, so `close` never returns an error after recording.
+- `abandoned` (with `--abandon`): `{ reason, note }`, plus `descendants` (list of closed descendant ids in recorded order, when non-empty) and `branch { name, commit? }` (when the target work item has a division; `commit` is omitted if the local branch does not exist). In default text output, each closed descendant prints `- abandoned with it <id>` and a kept division branch prints `- branch kept <name> <commit>` (or `- branch kept <name>` without `commit`).
 
 **With the gate failed, `close` refuses** (`close-refused`, or `close-warnings` when only warnings failed) and records nothing. Closing is the last step, with no commit after the merge: a commit after it asks for the checks again. After the closing, the work item's premise leaves the session context (`omhl render`) and stays in the projection.
 
@@ -58,10 +63,10 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `close-refused` (exit 1): the gate failed. `--force` does not help here: fix each failed question, or the owner decides on `--abandon` or `--failed-delivery`. The request to the owner differs by error code: here, before the merge, say what is missing and propose the fix before asking for `--abandon`; after the merge, name the failed `refuse` questions.
 - `close-warnings` (exit 1): the gate failed only by warnings. Follow the `--force --note` bullet above on warnings; then close with `--force --note`, only with the owner's phrase.
 - `work-item-type-unknown` (exit 1): the work item has no type the project's matrix knows. Record the type with `omhl append` or name the branch with its prefix.
-- `review-base-invalid` (exit 1): `--base` does not name a commit or is the same commit as `HEAD`. Pass the merge-base that `gate-delivery` prints.
+- `review-base-invalid` (exit 1): `--base` does not name a commit, is the same commit as `HEAD`, or the target branch (the parent's `division.branch` for a child per [nested-work-items.md](../../directives-flow/references/nested-work-items.md), else `branch.integration`) has no local ref. Pass the merge-base that `gate-delivery` prints.
 - `failed-delivery-unneeded` (exit 1): no `refuse` question failed, so `--failed-delivery` has nothing to record. Close without it, or with `--force --note` when only warnings failed.
 - `delivery-not-on-work-item-branch` (exit 1): the current branch is not the work item's. Check it out and run `close` again.
-- `delivery-not-integrated` (exit 1): the evaluated commit is not in the local integration branch. Update the local integration branch (`branch.integration`) from the remote without a new commit, or ask the owner for `--abandon`.
+- `delivery-not-integrated` (exit 1): the evaluated commit is not in the local target branch (the parent's `division.branch` for a child, else `branch.integration`). Update the local target branch from the remote without a new commit, or ask the owner for `--abandon`.
 - `invalid-transition` (exit 1): the work item is already closed. A closed work item does not close again.
 - `INVALID_INPUT` (exit 1): the id has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
 - `snapshot-dirty` (exit 1): the tree has an uncommitted change. Commit and repeat.
@@ -72,6 +77,9 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `gate-inconsistent` (exit 1): another write reached the database while the gate was reading it, so the answer would mix two states. Run the command again.
 - `adjustment-commit-missing` (exit 1): a harness adjustment of the work item has no `commit`. Revise the adjustment with the commit that made it, then close again.
 - `adjustment-commit-not-ancestor` (exit 1): a harness adjustment commit is not an ancestor of the closing `HEAD`. Pin a commit of this delivery, or close with `--abandon`.
+- `abandon-list-mismatch` (exit 1): `--descendant` does not match the current open descendants of the work item (missing, extra, or duplicate ids, or omitted when open descendants exist). `error.details[0].context.open_descendants` and the default text output list the current ids; show the updated table to the owner and pass a new confirmation.
+- `abandon-list-too-long` (exit 1): the work item has more than 49 open descendants. `error.details[0].context.open_descendants` and the default text output list the current ids; abandon by subtrees first so each call closes at most 49 descendants.
+- `confirmation-invalid` (exit 1): `--by` is not `person:<name>`, or `--question` or `--answer` is empty. Pass the owner's literal question and answer.
 
 ## Examples
 

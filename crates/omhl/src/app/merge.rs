@@ -1,6 +1,6 @@
 //! `omhl merge`: do PR achado pela branch até o fechamento com o nó do PR, sempre pelo `gh` da porta.
 
-use hexlog::SemanticId;
+use hexlog::{PageRequest, SemanticId, Snapshot};
 use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};
@@ -8,9 +8,9 @@ use super::edge_hooks::MERGE_DENIAL_CODE;
 use super::engine::{Engine, bounded_text, require_project_root};
 use super::error::{AppError, CLOSE_REFUSED, CLOSE_WARNINGS, PULL_REQUEST_RECORD_EXISTS};
 use super::tidy::{StageResult, tidy};
-use crate::delivery_gate::{Forcing, PullRequestRecord, close_verdict};
+use crate::delivery_gate::{Forcing, PullRequestRecord, attestation_filter, close_verdict};
 use crate::facade::Closing;
-use crate::mechanical::branch::{BranchKind, classify, integration};
+use crate::mechanical::branch::{BranchKind, classify};
 use crate::native::CI_GREEN_ID;
 use crate::ports::git::GitProbe;
 use crate::ports::provider::build;
@@ -21,6 +21,7 @@ use crate::provider::{
     PrState, Provider, ProviderError, PullRequest, RedCheck, RepoRef, Strategy, ci_decision,
     ci_verdict, pull_request_id, repo_from_origin_url, required_of,
 };
+use crate::workflow::division::ChildState;
 
 const BEFORE_MERGE: &str = "before-merge";
 const DEFAULT_HOST: &str = "github.com";
@@ -154,7 +155,7 @@ fn base_mismatch(state: PrState, pr_base: &str, expected: &str) -> AppError {
 
     refusal(
         PULL_REQUEST_BASE_MISMATCH,
-        format!("the pull request targets {pr_base}, but the integration branch is {expected}"),
+        format!("the pull request targets {pr_base}, but the target branch of the work item is {expected}"),
         next,
     )
     .with_error_context(json!({ "pr_base": pr_base, "expected_base": expected }))
@@ -185,7 +186,7 @@ fn fork_unsupported(what: &str, context: Value) -> AppError {
     .with_error_context(context)
 }
 
-fn ci_refusal(code: &'static str, verdict: &CiVerdict) -> AppError {
+fn ci_refusal(code: &'static str, verdict: &CiVerdict, resume: bool) -> AppError {
     let (message, next) = match code {
         CI_RUNNING => (
             "the CI of the evaluated commit is still running".to_owned(),
@@ -195,18 +196,22 @@ fn ci_refusal(code: &'static str, verdict: &CiVerdict) -> AppError {
             "provider.require_ci is on and no CI was seen at the evaluated commit".to_owned(),
             format!("wait for the CI to register on the pull request and {REPEAT}"),
         ),
-        _ => (
-            match verdict {
+        _ => {
+            let message = match verdict {
                 CiVerdict::Red(names) => format!(
                     "CI checks of the evaluated commit are not green: {}",
                     names.join(", ")
                 ),
                 _ => "a CI check of the evaluated commit is not green".to_owned(),
-            },
-            format!(
-                "fix the red check and push; only a check the branch protection does not require passes with --force --note and the owner's authorization, then {REPEAT}"
-            ),
-        ),
+            };
+            let next = match resume {
+                true => "the pull request is already merged with a red CI: close the work item with omhl close --failed-delivery --note, as the owner authorizes".to_owned(),
+                false => format!(
+                    "fix the red check and push; only a check the branch protection does not require passes with --force --note and the owner's authorization, then {REPEAT}"
+                ),
+            };
+            (message, next)
+        }
     };
 
     refusal(code, message, next)
@@ -332,7 +337,10 @@ impl Engine<'_> {
         progress.finish(json!({ "step": "head", "result": "done" }));
 
         progress.current = "base";
-        let expected = match integration(&config.branch) {
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        let declared_target = Self::resolve_target(&nesting, work_item, &config.branch);
+        let declared = declared_target.is_some();
+        let expected = match declared_target {
             Some(name) => name.to_owned(),
             None => provider.default_branch(&repo).map_err(failure)?,
         };
@@ -356,7 +364,7 @@ impl Engine<'_> {
 
         progress.current = "ci";
         let mut pending_ci = None;
-        if resume {
+        if resume && self.has_ci_attestation(work_item, &snapshots.head_commit)? {
             progress.finish(json!({ "step": "ci", "result": "skipped" }));
         } else {
             let read = provider.checks(&repo, pr.number).map_err(failure)?;
@@ -385,13 +393,14 @@ impl Engine<'_> {
                         .collect()
                 }
             };
+            let ci_force = (!resume).then_some(force_note).flatten();
             let (result, note) =
-                match ci_decision(&verdict, &red, provider_config.require_ci, force_note) {
+                match ci_decision(&verdict, &red, provider_config.require_ci, ci_force) {
                     CiDecision::Refuse(code) => {
                         if let CiVerdict::Red(names) = &verdict {
                             progress.refusing = json!({ "red": names });
                         }
-                        return Err(ci_refusal(code, &verdict));
+                        return Err(ci_refusal(code, &verdict, resume));
                     }
                     CiDecision::Attest { result, note } => (result, note),
                 };
@@ -408,7 +417,7 @@ impl Engine<'_> {
         progress.current = "gate";
         let (enabled, _) = self.resolve_native_for_pr(base)?;
         let requirements = self.work_requirements(work_item, &enabled)?;
-        let (review_base, review_required) = self.review_base(base, &enabled)?;
+        let (review_base, review_required) = self.review_base(work_item, base, &enabled)?;
         let report = self.omhl.evaluate_delivery_gate(
             &self.tenant,
             work_item,
@@ -488,6 +497,7 @@ impl Engine<'_> {
         }));
 
         progress.current = "close";
+        let requirements = self.work_requirements(work_item, &enabled)?;
         let id = pull_request_id(work_item, provider_config.name, pr.number);
         let record = PullRequestRecord {
             id: id.clone(),
@@ -521,19 +531,38 @@ impl Engine<'_> {
         progress.finish(json!({ "step": "close", "result": "done" }));
 
         let main_dir = std::fs::canonicalize(&main_dir).unwrap_or(main_dir);
-        let declared = integration(&config.branch).is_some();
-        let stages: Vec<Value> = tidy(&git, &main_dir, &record.branch, &expected, declared)
-            .into_iter()
-            .map(|(stage, result)| {
-                let (result, reason) = match result {
-                    StageResult::Done => ("done", None),
-                    StageResult::Skipped(reason) => ("skipped", Some(reason)),
-                    StageResult::NotNeeded => ("not-needed", None),
-                    StageResult::Failed(reason) => ("failed", Some(reason)),
-                };
-                json!({ "stage": stage.as_str(), "result": result, "reason": reason })
+        let pending_children: Vec<&str> = nesting
+            .division(work_item.as_str())
+            .map(|division| {
+                division
+                    .children
+                    .iter()
+                    .map(|child| child.id.as_str())
+                    .filter(|id| {
+                        matches!(nesting.state(id), ChildState::Reserved | ChildState::Open)
+                    })
+                    .collect()
             })
-            .collect();
+            .unwrap_or_default();
+        let stages: Vec<Value> = tidy(
+            &git,
+            &main_dir,
+            &record.branch,
+            &expected,
+            declared,
+            &pending_children,
+        )
+        .into_iter()
+        .map(|(stage, result)| {
+            let (result, reason) = match result {
+                StageResult::Done => ("done", None),
+                StageResult::Skipped(reason) => ("skipped", Some(reason)),
+                StageResult::NotNeeded => ("not-needed", None),
+                StageResult::Failed(reason) => ("failed", Some(reason)),
+            };
+            json!({ "stage": stage.as_str(), "result": result, "reason": reason })
+        })
+        .collect();
         progress.finish(json!({ "step": "tidy", "result": "done", "stages": stages }));
 
         let mut pull_request = json!({
@@ -552,6 +581,24 @@ impl Engine<'_> {
             "warnings": warnings,
             "next": format!("cd {}", main_dir.display()),
         }))
+    }
+
+    fn has_ci_attestation(
+        &mut self,
+        work_item: &SemanticId,
+        head_commit: &Snapshot,
+    ) -> Result<bool, AppError> {
+        let check = SemanticId::parse(CI_GREEN_ID).expect("valid native check id");
+        let filter = attestation_filter(&check, work_item, head_commit, None);
+        let page = self.omhl.list(
+            &self.tenant,
+            &filter,
+            &PageRequest {
+                limit: 1,
+                after_seq: None,
+            },
+        )?;
+        Ok(!page.items.is_empty())
     }
 
     /// Entre os PRs do próprio repositório, o aberto ou, na retomada, o mergeado no `HEAD`.

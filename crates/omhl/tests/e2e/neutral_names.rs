@@ -320,7 +320,7 @@ fn new_production_codes() -> Vec<String> {
 }
 
 /// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
-const ALLOWED_INT1: [&str; 49] = [
+const ALLOWED_INT1: [&str; 50] = [
     "merge",
     "post-merge",
     "branch-birth",
@@ -375,6 +375,8 @@ const ALLOWED_INT1: [&str; 49] = [
     "transposition-confirmation-required",
     "transposition-confirmation-reused",
     "transposition-transition-invalid",
+    // comando de leitura da árvore de work items aninhados
+    "tree",
 ];
 
 /// Os eventos de check aceitos pelo catálogo do tipo `checks`.

@@ -88,6 +88,12 @@ const CATALOG: &[Command] = &[
         in_output: &[],
     },
     Command {
+        words: "tree",
+        codes: &["work-item-not-found"],
+        not_on_page: &[],
+        in_output: &[],
+    },
+    Command {
         words: "append",
         codes: &[
             "amendment-divergence-not-open",
@@ -201,6 +207,9 @@ const CATALOG: &[Command] = &[
     Command {
         words: "close",
         codes: &[
+            "abandon-list-mismatch",
+            "abandon-list-too-long",
+            "confirmation-invalid",
             "adjustment-commit-missing",
             "adjustment-commit-not-ancestor",
             "close-refused",

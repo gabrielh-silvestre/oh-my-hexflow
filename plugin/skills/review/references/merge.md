@@ -21,7 +21,7 @@ Only the main session runs it, at the owner's request, after `omhl gate-delivery
 
 ## When to use
 
-With `[provider] name = "github"` in the `.omhl/workflow.toml` of the main directory, `omhl merge <work-item>` is the only way the agent merges a pull request: it finds the pull request by the branch, checks that the local `HEAD` is the commit of the pull request and that its base is the integration branch, runs the `before-merge` checks, reads the CI of the commit and attests it as `checks.ci-green-before-merge`, evaluates the delivery gate, calls `gh pr merge` pinned to that commit, reads the pull request again and, only when it is `MERGED` into the integration branch, closes the work item and records the `pull-request` node in the same write. With the integration on, the `command-guard` and `mcp-merge-guard` hooks deny `gh pr merge` and the MCP merge tool (`merge-through-omhl`), and the agent never attests `checks.ci-green-before-merge` by hand. The owner can still merge on GitHub.
+With `[provider] name = "github"` in the `.omhl/workflow.toml` of the main directory, `omhl merge <work-item>` is the only way the agent merges a pull request: it finds the pull request by the branch, checks that the local `HEAD` is the commit of the pull request and that its base is the target branch of the work item (the parent's `division.branch` for a child per [nested-work-items.md](../../directives-flow/references/nested-work-items.md), else `branch.integration`, else the provider's default branch), runs the `before-merge` checks, reads the CI of the commit and attests it as `checks.ci-green-before-merge`, evaluates the delivery gate, calls `gh pr merge` pinned to that commit, reads the pull request again and, only when it is `MERGED` into the target branch, closes the work item and records the `pull-request` node in the same write. With the integration on, the `command-guard` and `mcp-merge-guard` hooks deny `gh pr merge` and the MCP merge tool (`merge-through-omhl`), and the agent never attests `checks.ci-green-before-merge` by hand. The owner can still merge on GitHub.
 
 Without `[provider]`, the command refuses with `integration-off`: merge the pull request on the provider and close the work item with `omhl close` ([close.md](close.md)).
 
@@ -33,15 +33,15 @@ The command can be repeated from any point, and each run starts again from the p
 - Never merge through `gh` or the MCP merge tool: with the integration on, the hook denies both.
 - Never attest `ci-green` by hand with the integration on.
 - With the integration on, the `✘` of `checks.ci-green-before-merge` in an `omhl gate-delivery` run before the merge is expected: only `omhl merge` attests the CI. Leave that line failed, never attest it by hand, and run `omhl merge`; resolve every other `✘` before it.
-- `omhl merge` ignores an earlier attestation of the CI: it reads the CI and records its own attestation.
+- For an open pull request, `omhl merge` ignores an earlier attestation of the CI: it reads the CI and records its own attestation. For an already-merged pull request, it skips `ci` only when a passing `checks.ci-green-before-merge` attestation already exists at `HEAD`; otherwise it reads the CI as for an open pull request, never accepts `--force` on red CI, and directs `ci-not-green` to `omhl close --failed-delivery --note` as the owner authorizes.
 - `--force` on a red check that branch protection does not require only after you ask the owner, with the owner's phrase in `--note`; a required red check has no way through.
 - After the merge, run the `cd` of the `Next:` line: the removed worktree may be your working directory, and a command run there refuses with `invalid-project-dir`.
 - When the integration is off, a person merges on the provider and the closing is `omhl close`.
-- When the integration is off, the PR base is the provider's default branch (or the declared `branch.integration`) by instruction: no code checks it.
+- When the integration is off, the PR base is the branch of the parent for a child, and otherwise the provider's default branch (or the declared `branch.integration`), by instruction: no code checks it.
 - Run `omhl hooks install` only when the person asks, as the warning at session start suggests.
 - Write the files git ignores (`.ignore/`, `.omhl/notes/`, `.env`) only in the main checkout, never in a work item worktree.
 - Those ignored files go away with the folder: `git worktree remove` deletes them without asking.
-- The tidy deletes the local branch only when `git merge-base --is-ancestor refs/heads/<branch> refs/heads/<integration>`, run in the main directory, shows it is in the integration branch. A branch outside the integration stays, the stage says it is not in the integration, and deleting it is the owner's decision.
+- The tidy deletes the local branch only when `git merge-base --is-ancestor refs/heads/<branch> refs/heads/<target>`, run in the main directory, shows it is in the target branch and no child of the work item is still pending (`reserved` or `open`). A branch outside the target stays, the stage says it is not in the target, and deleting it is the owner's decision.
 
 ## Inputs
 
@@ -59,17 +59,17 @@ The order is fixed, and each step refuses the command without running the next o
 
 1. `lookup`: the preconditions (readable `workflow.toml`, `[provider]`, open work item, branch of the work item, clean tree, `origin`, `gh` installed, logged in and recent enough) and the search of the pull request by the branch (`gh pr list --head <branch> --state all`). Fork pull requests are not supported.
 2. `head`: the local `HEAD` must be the head commit of the pull request.
-3. `base`: the base of the pull request must be the declared `branch.integration` or, without it, the default branch of the provider.
-4. `checks`: the `before-merge` checks run in process, as in `omhl check run --event before-merge`.
-5. `ci`: the CI of the commit is read and its outcome kept for step 7 (`passed`, or `passed_with_warning` with no CI seen and `provider.require_ci` off, or with a red check passed by `--force`). Nothing is attested yet.
+3. `base`: the base of the pull request must be the target branch of the work item: the parent's `division.branch` for a child, else the declared `branch.integration`, else the default branch of the provider.
+4. `checks`: the `before-merge` checks run in process, as in `omhl check run --event before-merge` (skipped when the pull request is already `MERGED`).
+5. `ci`: on an open pull request, the CI of the commit is read and its outcome kept for step 7 (`passed`, or `passed_with_warning` with no CI seen and `provider.require_ci` off, or with a red check passed by `--force`). On an already-merged pull request, `ci` is skipped only when a passing `checks.ci-green-before-merge` attestation of the work item already exists at `HEAD`; otherwise CI is read with no `--force` allowed (red CI refuses with `ci-not-green` and directs to `omhl close --failed-delivery --note` as the owner authorizes). Nothing is attested yet.
 6. `gate`: the delivery gate, as in `omhl close`, counting the CI outcome of step 5.
 7. `merge`: a pull request with auto-merge on stops the command here, with the merge pending. Otherwise the outcome of step 5 is attested as `checks.ci-green-before-merge` at `HEAD`, so a command refused before this point leaves no CI attestation; then `gh pr merge <n> --match-head-commit <sha>` runs with the strategy flag and the pull request is read again.
 8. `close`: the work item closes and the `pull-request` node (`work-items.<work-item>.github-<number>`) is recorded in the same write.
 9. `tidy`: after the close, the clone is tidied without forcing anything, in four stages, each `done`, `skipped` with the reason, `not-needed`, or `failed` with the reason:
    - `worktree`: the worktree of the branch, found by `git worktree list --porcelain` wherever it is, is removed with `git worktree remove` (never `--force`); a dirty worktree (up to 20 lines of `git status --porcelain`) or a locked one (with the lock reason) stays, and you ask the user what to do with what is left; a stale entry is cleaned by `git worktree prune`, which covers the whole repository: it also drops the administrative files of any other unlocked worktree whose folder is missing (its commits and branch stay), so lock a worktree that lives on a removable disk; the main worktree is never removed. The files git ignores go away with the folder without asking.
-   - `switch`: when the work was done in the main checkout, without a worktree, `git switch <integration>` moves it to the integration branch; a dirty tree that blocks it skips the stage.
-   - `fast-forward`: the local integration branch moves with `git fetch origin <b>` and `git merge --ff-only FETCH_HEAD` where it is in use in the main checkout, or `git fetch origin <b>:<b>` where it is not; a diverged branch, or one in use by another worktree, is skipped with a warning, and a missing local branch is not created.
-   - `branch`: `git merge-base --is-ancestor refs/heads/<branch> refs/heads/<integration>` in the main directory decides; a branch inside the integration is deleted with `git branch -D <branch>`; a branch outside it stays, and the stage is skipped with the reason that it is not in the integration (deleting it is the owner's decision); a git error in either step (the ancestry check or `git branch -D`) leaves the stage `failed` with the reason, and the branch stays.
+   - `switch`: when the work was done in the main checkout, without a worktree, `git switch <target>` moves it to the target branch; a dirty tree that blocks it skips the stage.
+   - `fast-forward`: the local target branch moves with `git fetch origin <b>` and `git merge --ff-only FETCH_HEAD` in the worktree where it is checked out (the main checkout or a linked worktree, such as a parent's worktree), or `git fetch origin <b>:<b>` in the main directory when it is not checked out anywhere; a diverged branch or a git refusal is skipped with the git reason, and a missing local branch is not created.
+   - `branch`: if the work item has pending children (`reserved` or `open` in its current division), the stage is skipped and names them in the reason without deleting the branch (abandoned, delivered, and failed children do not hold it). Otherwise `git merge-base --is-ancestor refs/heads/<branch> refs/heads/<target>` in the main directory decides; a branch inside the target is deleted with `git branch -D <branch>`; a branch outside it stays, and the stage is skipped with the reason that it is not in the target (deleting it is the owner's decision); a git error in either step (the ancestry check or `git branch -D`) leaves the stage `failed` with the reason, and the branch stays.
 
    Every command after the removal runs with `git -C <main directory>`. A skipped or failed stage does not change the exit code. There is no tidy-only mode: running `omhl merge` again after the close refuses with `invalid-transition`.
 
@@ -97,7 +97,7 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`, the hint a
 - `pull-request-ambiguous` (exit 1): GitHub lists more than one candidate pull request; the error names the numbers. Close the extra ones.
 - `fork-unsupported` (exit 1): the branch has only fork pull requests, or `origin` is a fork; the error names them or the parent. The merge stays on GitHub.
 - `head-not-pushed` (exit 1): the local `HEAD` is not the head commit of the pull request (unpushed or rewritten commit), or it moved while the CI was read. Push and run again.
-- `pull-request-base-mismatch` (exit 1): the base of the pull request is not the integration branch; `context` has `pr_base` and `expected_base`. With the pull request `OPEN`, change its base and run again; with it already `MERGED`, stop and ask the owner: the work item stays open.
+- `pull-request-base-mismatch` (exit 1): the base of the pull request is not the target branch of the work item; `context` has `pr_base` and `expected_base`. With the pull request `OPEN`, change its base and run again; with it already `MERGED`, stop and ask the owner: the work item stays open.
 - `ci-running` (exit 1): the CI of the commit is still running. Wait and run again.
 - `ci-not-green` (exit 1): a CI check is red and branch protection requires it, or it could not be classified, or `--force --note` was not given for one it does not require.
 - `ci-required-missing` (exit 1): `provider.require_ci` is on and no CI was seen at the commit. Wait for the CI to register.
@@ -145,6 +145,6 @@ Next: cd /home/dev/widgets
 A pull request that targets another base refuses before any check, CI read, gate or merge; on stderr, with exit 1:
 
 ```text
-✘ pull-request-base-mismatch · the pull request targets main, but the integration branch is develop
+✘ pull-request-base-mismatch · the pull request targets main, but the target branch of the work item is develop
 Next: change the base of the pull request to develop on GitHub and run omhl merge again.
 ```

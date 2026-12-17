@@ -367,8 +367,8 @@ fn it_should_refuse_gate_delivery_with_review_base_invalid_when_declared_integra
     assert_eq!(
         error,
         review_base_refusal(
-            "the integration branch declared in branch.integration has no local ref",
-            "create or fetch the local branch named in branch.integration, or fix branch.integration",
+            "the target branch develop has no local ref",
+            "create or fetch the local branch develop, or fix branch.integration",
         )
     );
 }

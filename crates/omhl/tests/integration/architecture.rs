@@ -111,8 +111,8 @@ const NUMERIC_CUTS_IN_APP: &[(&str, usize)] = &[
     // skip(1) em ancestors() pula a própria pasta ao achar a mais próxima que existe; não corta dado
     ("spec.rs", 1),
     // recusa da remoção de worktree suja mostra até STATUS_LINES (20) linhas do git status --porcelain; o resto fica na saída do git;
-    // skip(1) pula a worktree principal da lista do git ao achar a do branch; não corta dado
-    ("tidy.rs", 2),
+    // skip(1) pula a worktree principal da lista do git ao achar a do branch e a do branch de entrega; não corta dado
+    ("tidy.rs", 3),
 ];
 const PARENT_PID_CALL: &str = "std::os::unix::process::parent_id()";
 const UNIT_TEST_FILE: &str = "tests.rs";

@@ -129,6 +129,8 @@ pub enum RuleCode {
     DivisionFrozen,
     ParentNotEligible,
     WorkItemImmutable,
+    AbandonListMismatch,
+    AbandonListTooLong,
 }
 
 impl RuleCode {
@@ -190,6 +192,8 @@ impl RuleCode {
             RuleCode::DivisionFrozen => "division-frozen",
             RuleCode::ParentNotEligible => "parent-not-eligible",
             RuleCode::WorkItemImmutable => "work-item-immutable",
+            RuleCode::AbandonListMismatch => "abandon-list-mismatch",
+            RuleCode::AbandonListTooLong => "abandon-list-too-long",
         }
     }
 
@@ -338,6 +342,14 @@ impl RuleCode {
             RuleCode::CheckLooseningRefused => Some(Guidance {
                 cause: "the revised check turns blocking off, removes its run or moves a blocking check out of the required events, which loosens a check already stored",
                 next_step: "keep the check blocking, with its run and on a required event, or ask the owner to retire the check and declare a new one",
+            }),
+            RuleCode::AbandonListMismatch => Some(Guidance {
+                cause: "the --descendant list does not match the current open descendants",
+                next_step: "show the updated table of open descendants to the owner and pass the new confirmation with --descendant, --by, --question, and --answer",
+            }),
+            RuleCode::AbandonListTooLong => Some(Guidance {
+                cause: "the work item has more than 49 open descendants to abandon in one call",
+                next_step: "abandon by subtrees first so each call closes at most 49 descendants",
             }),
             _ => None,
         }

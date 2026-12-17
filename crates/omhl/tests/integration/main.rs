@@ -112,6 +112,7 @@ mod test_rules_config;
 mod test_rules_hook;
 mod test_rules_texts;
 mod transposition_docs;
+mod tree_command;
 mod type_matrix;
 mod workflow_blob;
 mod workflow_file_read;

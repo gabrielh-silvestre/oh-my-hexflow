@@ -17,6 +17,10 @@ pub enum Action {
     Get {
         id: String,
     },
+    Tree {
+        id: Option<String>,
+        all: bool,
+    },
     Append {
         request: Value,
     },
@@ -48,6 +52,10 @@ pub enum Action {
         work_item: String,
         reason: String,
         note: String,
+        descendants: Vec<String>,
+        by: Option<String>,
+        question: Option<String>,
+        answer: Option<String>,
     },
     Verify,
     Load {

@@ -18,6 +18,7 @@ stages:
       - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl report answers --work-item work-items.<id>"
       - "omhl get work-items.<id>"
+      - "omhl tree work-items.<id>"
       - "omhl spec init work-items.<id> <slug>"
       - "omhl spec validate work-items.<id>"
   - stage: 7

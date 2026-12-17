@@ -21,5 +21,5 @@ stages:
       - "omhl report recurrences --min 2"
       - "omhl append"
     records: {nodes: [premise, gap], relations: [], retire: []}
-unused: [render, verify, byproduct, "report answers", "report retro", help]
+unused: [tree, render, verify, byproduct, "report answers", "report retro", help]
 ```

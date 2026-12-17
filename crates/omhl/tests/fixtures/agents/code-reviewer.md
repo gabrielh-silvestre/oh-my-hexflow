@@ -4,7 +4,7 @@ description: Fixture agent. Reviews the change for defects and records divergenc
 model: sonnet
 tools: Read, Grep, Glob, Bash
 omhl-allow:
-  commands: [append, list, get, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
   append:
     nodes: [divergence, decision]
     relations: [contradicts, rests-on]

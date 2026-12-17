@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,7 +16,10 @@ use super::retry::RetryPolicy;
 use super::wire::append_request;
 use super::{adjustments, context, output, work_item};
 use crate::byproduct::{ByproductRetention, ByproductStore};
-use crate::delivery_gate::{Abandonment, FailedDelivery, Forcing, GateSnapshots, Integration};
+use crate::delivery_gate::{
+    AbandonConfirmation, AbandonDescendant, Abandonment, FailedDelivery, Forcing, GateSnapshots,
+    Integration, KeptBranch, branch_json,
+};
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
 use crate::gate::{GateQuestion, Question, QuestionClass};
@@ -37,7 +41,8 @@ use crate::workflow::branch_policy::BranchConfig;
 use crate::workflow::config::{
     NativeConfig, RequireAtom, parse_evaluated_workflow, parse_workflow,
 };
-use crate::workflow::division::{ChildState, Nesting, decode_division};
+use crate::workflow::division::{ChildState, Division, Nesting, decode_division};
+use crate::workflow::gap::is_person_confirmer;
 use crate::workflow::matrix::unsatisfied_atoms;
 use crate::workflow::names::WORK_ITEM_ID_PREFIX;
 use crate::workflow::retro::{DeliveryFailure, Retro, RetroAbandonment, retro};
@@ -117,6 +122,7 @@ impl Engine<'_> {
                 where_eq,
             ),
             Action::Get { id } => self.get(id),
+            Action::Tree { id, all } => self.tree(id.as_deref(), *all),
             Action::Append { request } => self.append(caller, request),
             Action::Attest {
                 check,
@@ -146,7 +152,20 @@ impl Engine<'_> {
                 work_item,
                 reason,
                 note,
-            } => self.abandon(caller, work_item, reason, note),
+                descendants,
+                by,
+                question,
+                answer,
+            } => self.abandon(
+                caller,
+                work_item,
+                reason,
+                note,
+                descendants,
+                by.as_deref(),
+                question.as_deref(),
+                answer.as_deref(),
+            ),
             Action::Verify => {
                 let report = self.omhl.verify_chain(&self.tenant, None)?;
 
@@ -292,7 +311,7 @@ impl Engine<'_> {
         let snapshots = self.probe_gate_snapshots()?;
         let (enabled, repair) = self.resolve_native_for_pr(base)?;
         let requirements = self.work_requirements(&work_item, &enabled)?;
-        let (mut review_base, review_required) = self.review_base(base, &enabled)?;
+        let (mut review_base, review_required) = self.review_base(&work_item, base, &enabled)?;
         mark_repair(&mut review_base, repair);
         let report = self.omhl.evaluate_delivery_gate(
             &self.tenant,
@@ -325,7 +344,7 @@ impl Engine<'_> {
         let (enabled, repair) = self.resolve_native_for_pr(base)?;
         self.omhl.ensure_open(&self.tenant, &work_item)?;
         let requirements = self.work_requirements(&work_item, &enabled)?;
-        let (mut review_base, review_required) = self.review_base(base, &enabled)?;
+        let (mut review_base, review_required) = self.review_base(&work_item, base, &enabled)?;
         mark_repair(&mut review_base, repair);
         // Lida antes de gravar: o `close` nunca devolve erro depois do record de fechamento.
         let mut facts = self.retro_facts(&work_item, false)?;
@@ -360,14 +379,26 @@ impl Engine<'_> {
         Ok(value)
     }
 
+    pub(super) fn resolve_target<'a>(
+        nesting: &'a Nesting,
+        work_item: &SemanticId,
+        policy: &'a BranchConfig,
+    ) -> Option<&'a str> {
+        nesting
+            .delivery_target(work_item.as_str())
+            .or_else(|| integration(policy))
+    }
+
     /// Com `--base` a base é conferida mesmo com o check desligado; a revisão só é exigida com o check ligado e, havendo base, com caminho gatilho.
     pub(super) fn review_base(
-        &self,
+        &mut self,
+        work_item: &SemanticId,
         base: Option<&str>,
         enabled: &NativeConfig,
     ) -> Result<(Value, bool), AppError> {
         let on = enabled.checks.contains(CONFIG_LOOSENING_REVIEW_ID);
-        let declared = integration(&enabled.branch);
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        let declared = Self::resolve_target(&nesting, work_item, &enabled.branch);
         if base.is_none() && declared.is_none() {
             return Ok((no_base_note(on, "no base was given"), on));
         }
@@ -395,7 +426,7 @@ impl Engine<'_> {
                 let integration_ref = format!("refs/heads/{name}");
                 git.ref_commit(&integration_ref)
                     .map_err(probe_failed)?
-                    .ok_or_else(AppError::review_integration_missing)?;
+                    .ok_or_else(|| AppError::review_integration_missing(name))?;
                 let merged = git
                     .is_ancestor("HEAD", &integration_ref)
                     .map_err(probe_failed)?;
@@ -468,7 +499,7 @@ impl Engine<'_> {
         let node = self.omhl.ensure_open(&self.tenant, &work_item)?;
         let requirements = self.work_requirements(&work_item, &enabled)?;
         let integration = self.read_integration(&node, &snapshots, &enabled.branch)?;
-        let (_, review_required) = self.review_base(base, &enabled)?;
+        let (_, review_required) = self.review_base(&work_item, base, &enabled)?;
         let mut facts = self.retro_facts(&work_item, true)?;
         let author = caller.author();
         let delivery = FailedDelivery {
@@ -498,7 +529,7 @@ impl Engine<'_> {
 
     /// O commit avaliado só vale como entregue se o branch do item o tem dentro da integração declarada local.
     fn read_integration(
-        &self,
+        &mut self,
         node: &NodeView,
         snapshots: &GateSnapshots,
         policy: &BranchConfig,
@@ -518,35 +549,54 @@ impl Engine<'_> {
         if !on_item_branch {
             return Err(AppError::delivery_not_on_work_item_branch());
         }
-        let reference = integration(policy)
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        let reference = Self::resolve_target(&nesting, &node.id, policy)
             .ok_or_else(AppError::delivery_integration_undeclared)?
             .to_owned();
         let integration_ref = format!("refs/heads/{reference}");
         let commit = git
             .ref_commit(&integration_ref)
             .map_err(probe_failed)?
-            .ok_or_else(AppError::delivery_not_integrated)?;
+            .ok_or_else(|| AppError::delivery_not_integrated(&reference))?;
         if !git
             .is_ancestor(snapshots.head_commit.id(), &commit)
             .map_err(probe_failed)?
         {
-            return Err(AppError::delivery_not_integrated());
+            return Err(AppError::delivery_not_integrated(&reference));
         }
 
         Ok(Integration { reference, commit })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn abandon(
         &mut self,
         caller: &Caller,
         work_item: &str,
         reason: &str,
         note: &str,
+        descendants: &[String],
+        by: Option<&str>,
+        question: Option<&str>,
+        answer: Option<&str>,
     ) -> Result<Value, AppError> {
+        const ABANDON_DESCENDANTS_MAX: usize = 49;
+
         let work_item = parse_at(SemanticId::parse, work_item, "/work_item")?;
         bounded_text(reason, "/reason")?;
         bounded_text(note, "/note")?;
-        self.omhl.ensure_open(&self.tenant, &work_item)?;
+        let current = self.omhl.ensure_open(&self.tenant, &work_item)?;
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        let open_descendants = nesting.open_descendants(work_item.as_str());
+
+        if open_descendants.len() > ABANDON_DESCENDANTS_MAX {
+            return Err(AppError::abandon_list_too_long(&open_descendants));
+        }
+        if !exact_descendant_set(descendants, &open_descendants) {
+            return Err(AppError::abandon_list_mismatch(&open_descendants));
+        }
+        validate_abandon_confirmation(!open_descendants.is_empty(), by, question, answer)?;
+
         let head = self
             .probe
             .head_facts()
@@ -554,10 +604,40 @@ impl Engine<'_> {
             .head
             .and_then(|head| Snapshot::new(SnapshotKind::GitCommit, &head).ok())
             .ok_or_else(|| AppError::probe_failed("HEAD has no commit"))?;
-        let abandonment = Abandonment { reason, note };
+
+        let parent_branch = self.kept_branch(nesting.division(work_item.as_str()))?;
+        let mut abandon_descendants = Vec::with_capacity(open_descendants.len());
+        for &desc_id in &open_descendants {
+            let view = nesting
+                .node(desc_id)
+                .cloned()
+                .ok_or_else(|| OmhlError::rule(RuleCode::WorkItemNotFound, "/descendants"))?;
+            let branch = self.kept_branch(nesting.division(desc_id))?;
+            abandon_descendants.push(AbandonDescendant { view, branch });
+        }
+
+        let parent_view = nesting.node(work_item.as_str()).cloned().unwrap_or(current);
+        let confirmed_by = match (by, question, answer) {
+            (Some(by), Some(question), Some(answer)) if !open_descendants.is_empty() => {
+                Some(AbandonConfirmation {
+                    by,
+                    question,
+                    answer,
+                })
+            }
+            _ => None,
+        };
+        let abandonment = Abandonment {
+            reason,
+            note,
+            branch: parent_branch.clone(),
+            confirmed_by,
+        };
         let outcome = self.omhl.abandon_work_item(
             &self.tenant,
-            &work_item,
+            parent_view,
+            abandon_descendants,
+            nesting.head.seq,
             &caller.author(),
             &head,
             &abandonment,
@@ -571,10 +651,33 @@ impl Engine<'_> {
             ..Retro::default()
         };
 
+        let mut abandoned = json!({ "reason": reason, "note": note });
+        if !open_descendants.is_empty() {
+            abandoned["descendants"] = json!(open_descendants);
+        }
+        if let Some(branch) = &parent_branch {
+            abandoned["branch"] = branch_json(branch);
+        }
+
         Ok(json!({
             "outcome": output::appended(&outcome),
-            "abandoned": { "reason": reason, "note": note },
+            "abandoned": abandoned,
             "retro": output::retro(Some(&report)),
+        }))
+    }
+
+    fn kept_branch(&self, division: Option<&Division>) -> Result<Option<KeptBranch>, AppError> {
+        let Some(division) = division else {
+            return Ok(None);
+        };
+        let root = require_project_root(self.project_root.as_deref())?;
+        let commit = GitProbe::new(root)
+            .ref_commit(&format!("refs/heads/{}", division.branch))
+            .map_err(|error| AppError::probe_failed(&error.message))?;
+
+        Ok(Some(KeptBranch {
+            name: division.branch.clone(),
+            commit,
         }))
     }
 
@@ -1383,4 +1486,42 @@ fn has_matching_amendment_approval(items: &[AppendItem], parent_id: &str, amend_
                         && data.get("amendment").and_then(Value::as_str) == Some(amend_id)
             )
     })
+}
+
+fn exact_descendant_set(provided: &[String], expected: &[&str]) -> bool {
+    if provided.len() != expected.len() {
+        return false;
+    }
+    let provided_set: HashSet<&str> = provided.iter().map(String::as_str).collect();
+    if provided_set.len() != provided.len() {
+        return false;
+    }
+    expected.iter().all(|id| provided_set.contains(id))
+}
+
+fn validate_abandon_confirmation(
+    needs_confirmation: bool,
+    by: Option<&str>,
+    question: Option<&str>,
+    answer: Option<&str>,
+) -> Result<(), AppError> {
+    if needs_confirmation && (by.is_none() || question.is_none() || answer.is_none()) {
+        return Err(OmhlError::rule(RuleCode::ConfirmationRequired, "/confirmed_by").into());
+    }
+    if let Some(by) = by
+        && !is_person_confirmer(by)
+    {
+        return Err(OmhlError::rule(RuleCode::ConfirmationInvalid, "/by").into());
+    }
+    if let Some(question) = question
+        && question.trim().is_empty()
+    {
+        return Err(OmhlError::rule(RuleCode::ConfirmationInvalid, "/question").into());
+    }
+    if let Some(answer) = answer
+        && answer.trim().is_empty()
+    {
+        return Err(OmhlError::rule(RuleCode::ConfirmationInvalid, "/answer").into());
+    }
+    Ok(())
 }
