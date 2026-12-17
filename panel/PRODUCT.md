@@ -24,7 +24,7 @@ Quem está conhecendo o omhl não é o público principal. Os termos menos óbvi
 
 Dar apoio visual a quem organiza as diretivas e os checks de um projeto pelo Claude Code CLI. Pelo terminal é difícil ter a visão ampla do que está valendo; o painel mostra tudo em grupos e deixa entrar no detalhe de cada item.
 
-A primeira entrega funciona quando a pessoa roda o executável na pasta do projeto e vê exatamente as diretivas e os checks ativos no banco, com o detalhe de cada um.
+A primeira entrega funciona quando a pessoa roda o executável na pasta do projeto e vê exatamente as diretivas e os checks ativos no banco, com o detalhe de cada um. As diretivas aposentadas ficam à parte, para a pessoa saber por que uma regra deixou de valer.
 
 ## Positioning
 
@@ -44,6 +44,7 @@ Lê o mesmo banco que o omhl usa para decidir o que vale, sem depender do plugin
 - Lista com a descrição de cada item, que expande e recolhe, um por vez ou todos.
 - Detalhe ao lado da lista; em janela estreita, no lugar dela.
 - Detalhe da diretiva: texto, tipo, transposição, pergunta e resposta da confirmação.
+- Grupo das diretivas aposentadas, recolhido no fim da lista. O detalhe diz quando a diretiva foi aposentada, por que e o que ficou no lugar dela.
 - Detalhe do check: instrução, comando, tempo máximo, momento, se bloqueia e de qual check depende.
 - Botão "Atualizar", sem atualização automática.
 
@@ -53,7 +54,7 @@ Lê o mesmo banco que o omhl usa para decidir o que vale, sem depender do plugin
 - Mostra só o que está no banco, sem comparar com os arquivos.
 - Um projeto por vez.
 - Checks nativos do omhl não aparecem, porque não estão no banco; a tela avisa.
-- Itens aposentados não aparecem.
+- Checks aposentados não aparecem. As diretivas aposentadas têm um grupo próprio.
 
 **Rotas**
 
@@ -79,7 +80,7 @@ Lê o mesmo banco que o omhl usa para decidir o que vale, sem depender do plugin
 ## Product Principles
 
 1. O painel mostra; o terminal muda.
-2. O que está na tela é o que está valendo no banco.
+2. O que está na tela é o que está no banco, e o que deixou de valer aparece separado do que vale.
 3. O nome na tela é o nome que se usa no terminal.
 4. O painel é opcional: funciona sozinho e nunca é requisito do omhl.
 5. Cada entrega é pequena, e a base já nasce pronta para crescer.

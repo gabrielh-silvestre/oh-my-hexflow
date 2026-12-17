@@ -14,6 +14,7 @@ import type { ListSectionView } from '../../panel-types';
 export class ItemListGroupsComponent {
   readonly sections = input.required<readonly ListSectionView[]>();
   readonly toggleItem = output<string>();
+  readonly toggleSection = output();
 
   protected readonly vm = computed(() => this.sections());
 }

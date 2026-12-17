@@ -1,0 +1,17 @@
+@let view = vm();
+<div class="prose">
+  @if (view.statement; as statement) {
+    <p class="stop-statement">{{ statement }}</p>
+  }
+  @for (successor of view.successors; track successor.name) {
+    <p>
+      {{ successor.typeLabel }}
+      @if (successor.link; as link) {
+        <a [routerLink]="link">{{ successor.shortName }}</a>
+      } @else {
+        {{ successor.shortName }}
+      }
+      {{ successor.note }}
+    </p>
+  }
+</div>

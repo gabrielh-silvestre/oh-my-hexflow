@@ -4,7 +4,12 @@ import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-i
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { distinctUntilChanged, filter } from 'rxjs';
 
-import type { CheckItem, GuidelineItem, SnapshotError } from '../../../contract/snapshot';
+import type {
+  CheckItem,
+  GuidelineItem,
+  RetiredGuidelineItem,
+  SnapshotError,
+} from '../../../contract/snapshot';
 import { ItemDetailComponent } from '../../item-detail/item-detail.component';
 import { ItemListComponent } from '../../item-list/item-list.component';
 import type { GroupKind } from '../../panel-types';
@@ -14,9 +19,10 @@ import { itemSuffix } from '../../utils/item-suffix';
 interface GroupPageView {
   readonly group: GroupKind;
   readonly guidelines: readonly GuidelineItem[];
+  readonly retiredGuidelines: readonly RetiredGuidelineItem[];
   readonly checks: readonly CheckItem[];
   readonly currentName: string | null;
-  readonly selectedGuideline: GuidelineItem | null;
+  readonly selectedGuideline: GuidelineItem | RetiredGuidelineItem | null;
   readonly selectedCheck: CheckItem | null;
   readonly inactiveFullName: string | null;
   readonly isDetailEmpty: boolean;
@@ -63,29 +69,34 @@ export class PanelGroupPageComponent {
     const snap = this.state.snapshot();
     const hasSnapshot = snap !== null;
     const guidelines = snap?.guidelines ?? [];
+    const retiredGuidelines = snap?.retiredGuidelines ?? [];
     const checks = snap?.checks ?? [];
     const loading = this.state.loading();
     const error = this.state.error();
 
-    let selectedGuideline: GuidelineItem | null = null;
+    let selectedGuideline: GuidelineItem | RetiredGuidelineItem | null = null;
     let selectedCheck: CheckItem | null = null;
     if (hasSnapshot && suffix !== null) {
       if (group === 'checks') {
         selectedCheck = checks.find((item) => itemSuffix('checks', item.name) === suffix) ?? null;
       } else {
         selectedGuideline =
-          guidelines.find((item) => itemSuffix('guidelines', item.name) === suffix) ?? null;
+          [...guidelines, ...retiredGuidelines].find(
+            (item) => itemSuffix('guidelines', item.name) === suffix,
+          ) ?? null;
       }
     }
 
     const currentName = selectedGuideline?.name ?? selectedCheck?.name ?? null;
     const inactiveFullName =
       hasSnapshot && suffix !== null && currentName === null ? `${group}.${suffix}` : null;
-    const activeCount = group === 'checks' ? checks.length : guidelines.length;
+    const itemCount =
+      group === 'checks' ? checks.length : guidelines.length + retiredGuidelines.length;
 
     return {
       group,
       guidelines,
+      retiredGuidelines,
       checks,
       currentName,
       selectedGuideline,
@@ -96,7 +107,7 @@ export class PanelGroupPageComponent {
       hasSnapshot,
       error,
       hasItem: hasSnapshot && suffix !== null,
-      showNothingOpen: hasSnapshot && suffix === null && activeCount > 0,
+      showNothingOpen: hasSnapshot && suffix === null && itemCount > 0,
     };
   });
 
@@ -114,6 +125,10 @@ export class PanelGroupPageComponent {
       .subscribe((target) => {
         if (target === null) {
           return;
+        }
+        const { currentName, retiredGuidelines } = this.vm();
+        if (retiredGuidelines.some((item) => item.name === currentName)) {
+          this.state.retiredGroupOpen.set(true);
         }
         requestAnimationFrame(() => {
           this.detailPane()?.nativeElement.scrollTo(0, 0);
@@ -141,11 +156,13 @@ export class PanelGroupPageComponent {
         if (suffix === null && prev.suffix !== null && prev.group === group) {
           const targetHref = `/${group}/${prev.suffix}`;
           requestAnimationFrame(() => {
-            const link = this.listPane()?.nativeElement.querySelector<HTMLAnchorElement>(
-              `a.item-name[href="${CSS.escape(targetHref)}"]`,
-            );
-            link?.scrollIntoView({ block: 'nearest' });
-            link?.focus();
+            const list = this.listPane()?.nativeElement;
+            // An item of the collapsed group has no link; its group button takes the focus.
+            const target =
+              list?.querySelector<HTMLElement>(`a.item-name[href="${CSS.escape(targetHref)}"]`) ??
+              list?.querySelector<HTMLElement>('.group-toggle');
+            target?.scrollIntoView({ block: 'nearest' });
+            target?.focus();
           });
         }
       });
