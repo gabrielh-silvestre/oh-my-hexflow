@@ -49,16 +49,6 @@ fn key(day: Option<&str>) -> TotalKey {
 }
 
 #[test]
-fn it_should_keep_a_run_inside_the_retention_as_its_line() {
-    let text = line("recent");
-    let recent = run(NOW - DAY, Who::Agent, None);
-
-    let compacted = compact(vec![(text.clone(), Some(Event::Run(recent)))], NOW);
-
-    assert_eq!((compacted.totals, compacted.kept), (Vec::new(), vec![text]));
-}
-
-#[test]
 fn it_should_fold_an_old_run_into_a_total_without_session_work_item_target_or_day() {
     let mut old = run(OUTSIDE, Who::Agent, None);
     old.records = Some(5);
@@ -138,7 +128,7 @@ fn it_should_add_the_old_runs_of_one_key_and_tell_its_fields_apart() {
 }
 
 #[test]
-fn it_should_fold_hook_passes_by_day_inside_the_window_and_merge_the_older_ones() {
+fn it_should_fold_old_hook_passes_by_day_and_keep_a_refused_hook_run_as_a_run() {
     let (inside, before, far) = (NOW - DAY, NOW - 2 * DAY, OUTSIDE);
     let passes = [
         (
@@ -231,41 +221,5 @@ fn it_should_add_an_existing_total_and_drop_a_day_that_left_the_window() {
             compacted.totals[0].observed_ns,
         ),
         (90, 70, NOW)
-    );
-}
-
-#[test]
-fn it_should_copy_a_line_it_does_not_understand_and_drop_the_head_and_an_old_cleanup() {
-    let unknown = line("not a line omhl understands");
-    let cleanup_inside = line("cleanup inside");
-    let cleanup_outside = line("cleanup outside");
-
-    let compacted = compact(
-        [
-            (line("head"), Some(Event::Head { at_ns: 0 })),
-            (unknown.clone(), None),
-            (unknown.clone(), None),
-            (
-                cleanup_inside.clone(),
-                Some(Event::Cleanup {
-                    at_ns: NOW - DAY,
-                    held_ms: 4,
-                }),
-            ),
-            (
-                cleanup_outside,
-                Some(Event::Cleanup {
-                    at_ns: OUTSIDE,
-                    held_ms: 9,
-                }),
-            ),
-        ]
-        .to_vec(),
-        NOW,
-    );
-
-    assert_eq!(
-        (compacted.totals, compacted.kept),
-        (Vec::new(), vec![unknown.clone(), unknown, cleanup_inside])
     );
 }

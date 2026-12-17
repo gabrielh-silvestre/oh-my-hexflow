@@ -122,7 +122,7 @@ fn declared_codes() -> Vec<String> {
 }
 
 #[test]
-fn it_should_list_every_command_and_store_code_once_in_json() {
+fn it_should_list_every_command_and_store_code_once_under_the_three_groups_in_json() {
     let (exit, value) = json_report();
 
     let listed = BTreeSet::from_iter(json_entries(&value).into_iter().map(|(code, _, _)| code));
@@ -130,35 +130,16 @@ fn it_should_list_every_command_and_store_code_once_in_json() {
         .into_iter()
         .filter(|code| !listed.contains(code))
         .collect();
+    let groups: Vec<&str> = value["groups"]
+        .as_array()
+        .expect("the output has the groups")
+        .iter()
+        .map(|group| group["group"].as_str().expect("the group has a name"))
+        .collect();
 
     assert_eq!(exit, ExitCode::SUCCESS);
     assert_eq!(listed.len(), json_entries(&value).len());
     assert_eq!(missing, Vec::<String>::new());
-}
-
-#[test]
-fn it_should_put_every_code_of_json_under_one_of_the_three_groups() {
-    let (_, value) = json_report();
-
-    let entries = json_entries(&value);
-    let groups: Vec<String> = value["groups"]
-        .as_array()
-        .expect("the output has the groups")
-        .iter()
-        .map(|group| {
-            group["group"]
-                .as_str()
-                .expect("the group has a name")
-                .to_owned()
-        })
-        .collect();
-    let without_group: Vec<String> = entries
-        .iter()
-        .filter(|(_, group, _)| !GROUPS.contains(&group.as_str()))
-        .map(|(code, group, _)| format!("{code} under {group}"))
-        .collect();
-
-    assert_eq!(without_group, Vec::<String>::new());
     assert_eq!(groups, GROUPS);
 }
 
@@ -201,35 +182,12 @@ fn it_should_place_the_codes_of_the_documented_sample_in_their_groups() {
 }
 
 #[test]
-fn it_should_list_in_text_the_same_codes_in_the_same_groups_as_in_json() {
+fn it_should_list_in_text_the_codes_groups_and_reasons_that_json_gives() {
     let (_, value) = json_report();
     let text = report_codes(&[]);
 
-    let from_json: BTreeMap<String, String> = by_code(&json_entries(&value))
-        .into_iter()
-        .map(|(code, (group, _))| (code, group))
-        .collect();
-    let from_text: BTreeMap<String, String> = text_entries(&text.stdout)
-        .into_iter()
-        .map(|(code, group, _)| (code, group))
-        .collect();
-
-    assert_eq!(from_text, from_json);
-}
-
-#[test]
-fn it_should_show_in_text_the_reason_of_each_code_that_json_gives() {
-    let (_, value) = json_report();
-    let text = report_codes(&[]);
-
-    let from_json: BTreeMap<String, String> = json_entries(&value)
-        .into_iter()
-        .map(|(code, _, reason)| (code, reason))
-        .collect();
-    let from_text: BTreeMap<String, String> = text_entries(&text.stdout)
-        .into_iter()
-        .map(|(code, _, reason)| (code, reason))
-        .collect();
+    let from_json = by_code(&json_entries(&value));
+    let from_text = by_code(&text_entries(&text.stdout));
 
     assert_eq!(from_text, from_json);
 }

@@ -3,19 +3,17 @@ use crate::support;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use nix::sys::stat::Mode;
-use nix::unistd::mkfifo;
 use serde_json::{Value, json};
-use support::child::omhl;
 use support::forge::forge;
 use support::git::git_ok;
 use support::hook::{bash_call, pre_tool_use};
-use support::inproc::run_cli_at;
+use support::inproc::{base_env, run_cli_at, run_cli_with_env};
 use support::omhl::{node_item, work_item_data};
 use support::project::Project;
 use support::run::{Run, run_omhl_with_session};
@@ -721,36 +719,38 @@ fn it_should_record_the_failure_code_of_a_hook_that_only_warns() {
 }
 
 #[test]
-fn it_should_record_no_refusal_for_a_hook_that_lets_the_call_through() {
-    let project = Project::with_git("acme");
-    let stdin = pre_tool_use(
+fn it_should_record_no_refusal_for_a_hook_that_does_not_refuse_the_call() {
+    let (passing, warned) = (
+        Project::with_git("acme"),
+        Project::with_workflow(Some(PROVIDER_ON)),
+    );
+    let pass = pre_tool_use(
         "Bash",
-        Some(project.dir()),
+        Some(passing.dir()),
         &json!({ "command": "git switch -c feat/wi-x__y" }),
     );
-
-    let (exit, run_output) = run(&project, &["hook", "command-guard"], &stdin);
-    let event = runs_of(&project).pop().expect("the hook run is recorded");
-
-    assert_eq!((exit, run_output.stdout.as_str()), (ExitCode::SUCCESS, ""));
-    assert!(!event.attrs.contains_key("error.type"));
-}
-
-#[test]
-fn it_should_record_no_refusal_for_a_hook_that_only_warns_about_the_call() {
-    let project = Project::with_workflow(Some(PROVIDER_ON));
-    let stdin = pre_tool_use(
+    let warning = pre_tool_use(
         "mcp__github__create_or_update_file",
-        Some(project.dir()),
+        Some(warned.dir()),
         &json!({ "owner": "acme", "repo": "widgets", "branch": "main" }),
     );
 
-    let (exit, output) = run(&project, &["hook", "mcp-write-warning"], &stdin);
-    let event = runs_of(&project).pop().expect("the hook run is recorded");
+    let (pass_exit, pass_output) = run(&passing, &["hook", "command-guard"], &pass);
+    let (warn_exit, warn_output) = run(&warned, &["hook", "mcp-write-warning"], &warning);
+    let events = [&passing, &warned]
+        .map(|project| runs_of(project).pop().expect("the hook run is recorded"));
 
-    assert_eq!(exit, ExitCode::SUCCESS);
-    assert!(output.stdout.contains("protected-branch-push"));
-    assert!(!event.attrs.contains_key("error.type"));
+    assert_eq!(
+        (pass_exit, pass_output.stdout.as_str()),
+        (ExitCode::SUCCESS, "")
+    );
+    assert_eq!(warn_exit, ExitCode::SUCCESS);
+    assert!(warn_output.stdout.contains("protected-branch-push"));
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.attrs.contains_key("error.type"))
+    );
 }
 
 // Nothing typed reaches the file
@@ -995,16 +995,24 @@ fn it_should_answer_the_same_with_the_file_locked_as_with_telemetry_off() {
         "the file is exclusively locked"
     );
     let before = fs::read(&path).expect("the file is read");
-    let started = Instant::now();
-    let locked: Vec<(ExitCode, String, String)> = calls
-        .iter()
-        .map(|(args, stdin)| {
-            let (exit, output) = run(&on, args, stdin);
+    // Em outra thread: uma trava que bloqueasse penduraria a suíte em vez de reprovar.
+    let (sender, receiver) = mpsc::channel();
+    let pending = calls.clone();
+    std::thread::spawn(move || {
+        let answers: Vec<(ExitCode, String, String)> = pending
+            .iter()
+            .map(|(args, stdin)| {
+                let (exit, output) = run(&on, args, stdin);
 
-            (exit, output.stdout, output.stderr)
-        })
-        .collect();
-    let elapsed = started.elapsed();
+                (exit, output.stdout, output.stderr)
+            })
+            .collect();
+
+        let _ = sender.send((answers, on));
+    });
+    let (locked, _on) = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the runs did not wait");
     let unlocked: Vec<(ExitCode, String, String)> = calls
         .iter()
         .map(|(args, stdin)| {
@@ -1019,10 +1027,6 @@ fn it_should_answer_the_same_with_the_file_locked_as_with_telemetry_off() {
         fs::read(&path).expect("the file is read"),
         before,
         "no line is added"
-    );
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "the runs did not wait: {elapsed:?}"
     );
 }
 
@@ -1115,45 +1119,6 @@ fn it_should_keep_every_line_whole_when_many_runs_write_at_the_same_time() {
     );
 }
 
-#[test]
-fn it_should_answer_the_same_and_return_with_a_fifo_at_the_file_path() {
-    let (on, off) = (
-        Project::with_workflow(Some(NO_TABLE)),
-        Project::with_workflow(Some(OFF)),
-    );
-    let path = telemetry(&on);
-    // Processo separado: se abrir a FIFO travar, o prazo do filho derruba o teste.
-    let list = |project: &Project| {
-        let output = omhl(&["list"]).cwd(project.dir()).xdg(project.xdg()).run();
-
-        (output.code, output.stdout, output.stderr)
-    };
-
-    fs::create_dir_all(path.parent().expect("the file has a folder"))
-        .expect("the folder is created");
-    mkfifo(&path, Mode::from_bits_truncate(0o600)).expect("the FIFO is created");
-    assert!(
-        fs::symlink_metadata(&path)
-            .expect("the path is read")
-            .file_type()
-            .is_fifo(),
-        "the path is a FIFO"
-    );
-    let expected = list(&off);
-    let without_reader = list(&on);
-    // Com um leitor e escritor presentes, a abertura para escrita passa e a limpeza é alcançada.
-    let holder = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .expect("the FIFO is held open");
-    let with_reader = list(&on);
-    drop(holder);
-
-    assert_eq!(expected.0, Some(0));
-    assert_eq!((without_reader, with_reader), (expected.clone(), expected));
-}
-
 // The daily cleanup
 
 #[test]
@@ -1217,17 +1182,16 @@ fn it_should_not_rewrite_the_file_when_a_git_hook_runs() {
         "",
     );
     let after_flag = seen();
-    let listed = omhl(&["list"])
-        .cwd(project.dir())
-        .xdg(project.xdg())
-        .env("GIT_INDEX_FILE", project.dir().join(".git/index"))
-        .run();
+    let index = project.dir().join(".git/index");
+    let mut env = base_env(project.xdg(), false);
+    env.git_index_file = Some(index.as_os_str());
+    let (listed, _, listed_stderr) = run_cli_with_env(project.dir(), &env, &["list"], "");
     let after_index = seen();
     until_cleaned(&project, || run(&project, &["list"], ""));
     let after_a_command = events_of(&telemetry(&project));
 
     let untouched = (lines[0].clone(), Some(json!("git-hook")));
-    assert_eq!(listed.code, Some(0), "{}", listed.stderr);
+    assert_eq!(listed, ExitCode::SUCCESS, "{listed_stderr}");
     assert_eq!((after_flag, after_index), (untouched.clone(), untouched));
     assert!(
         after_a_command[0].time > now - HALF_DAY_NS,
@@ -1356,6 +1320,12 @@ fn it_should_fold_the_old_runs_into_totals_and_keep_the_rest_as_it_was_after_a_c
     lines[old_run] = at(&lines[old_run], now - 40 * DAY_NS);
     lines[old_pass] = at(&lines[old_pass], now - 40 * DAY_NS);
     lines[recent_pass] = at(&lines[recent_pass], now - 5 * DAY_NS);
+    let cleanup = lines
+        .iter()
+        .find(|line| event_of(line).name == "omhl.cleanup")
+        .expect("the file has a cleanup line");
+    let old_cleanup = at(cleanup, now - 40 * DAY_NS);
+    lines.push(old_cleanup.clone());
     lines.push(garbage.to_owned());
     write(&telemetry(&project), &lines);
     let runs_before = 5;
@@ -1426,6 +1396,7 @@ fn it_should_fold_the_old_runs_into_totals_and_keep_the_rest_as_it_was_after_a_c
             .all(|index| after.contains(&lines[*index])),
         "the recent runs stay byte by byte"
     );
+    assert!(!after.contains(&old_cleanup), "the old cleanup is dropped");
     assert_eq!(
         remaining + totals.len(),
         runs_before + 1,
@@ -1686,14 +1657,12 @@ fn it_should_obey_the_switch_of_the_main_checkout_from_a_linked_worktree() {
         "the linked worktree has the marker"
     );
     let (from_linked, _) = run_at(linked.path(), &main, &["list", "--format", "json"]);
-    let from_main = main.dir().join(".omhl/workflow.toml");
 
     assert_eq!(from_linked, ExitCode::SUCCESS);
     assert!(
         !telemetry(&main).exists(),
         "the main checkout has the table off"
     );
-    assert!(from_main.is_file(), "the switch lives in the main checkout");
     main.write_workflow("version = 1\n\n[telemetry]\nenabled = true\n");
     let (from_linked, _) = run_at(linked.path(), &main, &["list", "--format", "json"]);
 

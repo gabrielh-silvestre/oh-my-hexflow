@@ -1,5 +1,8 @@
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
+use nix::sys::stat::Mode;
+use nix::unistd::mkfifo;
 use serde_json::{Value, json};
 
 use crate::support::child::{Output, omhl};
@@ -28,6 +31,10 @@ fn report(project: &Project) -> Value {
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     serde_json::from_str(&output.stdout).expect("the output is JSON")
+}
+
+fn telemetry_file(project: &Project) -> PathBuf {
+    project.xdg().join("omhl").join("telemetry.jsonl")
 }
 
 fn append_of(data: &Value) -> String {
@@ -119,4 +126,28 @@ fn it_should_report_a_journey_of_commands_and_stop_counting_once_switched_off() 
     assert_eq!(runs_of(&second, "report usage"), Some(1));
     assert_eq!(runs_of(&second, "list"), Some(1));
     assert_eq!(second["refusals"], first["refusals"]);
+}
+
+#[test]
+fn it_should_refuse_a_folder_and_a_fifo_at_the_path_of_the_file() {
+    let folder = Project::new("acme");
+    let fifo = Project::new("acme");
+    fs::create_dir_all(telemetry_file(&folder)).expect("a folder takes the path");
+    fs::create_dir_all(
+        telemetry_file(&fifo)
+            .parent()
+            .expect("the file has a folder"),
+    )
+    .expect("the folder exists");
+    mkfifo(&telemetry_file(&fifo), Mode::S_IRUSR | Mode::S_IWUSR).expect("the fifo is made");
+
+    for project in [&folder, &fifo] {
+        let output = omhl(&["report", "usage"])
+            .cwd(project.dir())
+            .xdg(project.xdg())
+            .run();
+
+        assert_eq!(output.code, Some(1), "{}", output.stderr);
+        assert!(output.stderr.contains("STORE_ERROR"), "{}", output.stderr);
+    }
 }

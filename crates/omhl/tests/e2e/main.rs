@@ -52,5 +52,6 @@ mod spec_lock;
 mod spec_validate;
 mod spec_validate_graph;
 mod subagent_start;
+mod telemetry;
 mod test_rules_journeys;
 mod tree_command;

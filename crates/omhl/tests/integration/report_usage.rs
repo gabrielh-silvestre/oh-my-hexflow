@@ -6,10 +6,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nix::sys::stat::Mode;
-use nix::unistd::mkfifo;
 use serde_json::{Value, json};
-use support::child::omhl;
+use support::inproc::run_cli_at;
 use support::project::{Project, database_exists};
 use support::run::{Run, run_omhl_with_session};
 use tempfile::TempDir;
@@ -318,7 +316,7 @@ fn column(list: &Value, key: &str) -> Vec<String> {
 // No data, and a file that cannot be read
 
 #[test]
-fn it_should_answer_no_data_without_a_telemetry_file() {
+fn it_should_answer_no_data_without_a_file_and_none_without_a_run() {
     let project = Project::new("acme");
 
     let (exit, run) = invoke(&project, &["report", "usage"]);
@@ -335,6 +333,11 @@ fn it_should_answer_no_data_without_a_telemetry_file() {
         report,
         json!({ "all_projects": false, "project": "acme", "window_days": 30, "data": false })
     );
+    let quiet = text_report(&project, &file_of(&[], &[], &[]), &[]);
+    assert_eq!(
+        starting(&quiet, "commands and hooks by total time"),
+        "commands and hooks by total time: none"
+    );
 }
 
 struct Restored(PathBuf);
@@ -343,11 +346,6 @@ impl Drop for Restored {
     fn drop(&mut self) {
         let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o600));
     }
-}
-
-fn assert_store_error(code: Option<i32>, stderr: &str) {
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("STORE_ERROR"), "{stderr}");
 }
 
 #[test]
@@ -364,25 +362,6 @@ fn it_should_refuse_a_telemetry_file_that_cannot_be_read() {
         assert_eq!(exit, ExitCode::FAILURE);
         assert!(run.stderr.contains("STORE_ERROR"), "{}", run.stderr);
         assert_eq!(run.stdout, "");
-    }
-}
-
-#[test]
-fn it_should_refuse_a_folder_and_a_fifo_at_the_path_of_the_file() {
-    let folder = Project::new("acme");
-    let fifo = Project::new("acme");
-    fs::create_dir_all(telemetry(&folder)).expect("a folder takes the path");
-    fs::create_dir_all(telemetry(&fifo).parent().expect("the file has a folder"))
-        .expect("the folder exists");
-    mkfifo(&telemetry(&fifo), Mode::S_IRUSR | Mode::S_IWUSR).expect("the fifo is made");
-
-    for project in [&folder, &fifo] {
-        let output = omhl(&["report", "usage"])
-            .cwd(project.dir())
-            .xdg(project.xdg())
-            .run();
-
-        assert_store_error(output.code, &output.stderr);
     }
 }
 
@@ -438,15 +417,17 @@ fn it_should_need_a_project_only_without_all_projects() {
         &project,
         &file_of(&[Seed::new("get", now_ns() - DAY_NS)], &[], &[]),
     );
-    let outside = |args: &[&str]| omhl(args).cwd(bare.path()).xdg(project.xdg()).run();
+    let outside = |args: &[&str]| run_cli_at(bare.path(), project.xdg(), false, args, "");
 
     let refused = outside(&["report", "usage"]);
     let all = outside(&["report", "usage", "--all-projects"]);
 
-    assert_eq!(refused.code, Some(1));
-    assert!(refused.stderr.contains("no-marker"), "{}", refused.stderr);
-    assert_eq!(all.code, Some(0), "{}", all.stderr);
-    assert!(all.stdout.contains("all projects"), "{}", all.stdout);
+    let (refused_exit, _, refused_stderr) = refused;
+    let (all_exit, all_stdout, all_stderr) = all;
+    assert_eq!(refused_exit, ExitCode::FAILURE);
+    assert!(refused_stderr.contains("no-marker"), "{refused_stderr}");
+    assert_eq!(all_exit, ExitCode::SUCCESS, "{all_stderr}");
+    assert!(all_stdout.contains("all projects"), "{all_stdout}");
 }
 
 // Most used, never used and callers
@@ -556,16 +537,18 @@ fn chains_file(now: u64) -> Vec<String> {
 
     file_of(
         &[
+            // Fora da ordem de início, e mais de 10 minutos depois do `get` da mesma sessão.
+            session("append", 700),
             session("list", 0),
             session("hook agent-role", 1).by("claude-hook"),
-            session("list", 2),
+            session("list", 2).options(&["--type"]),
             session("check run", 3).by("git-hook"),
             session("list", 4),
             session("get", 5),
             session("get", 6),
-            session("append", 7),
-            session("list", 8),
-            session("list", 9).options(&["--after-seq"]),
+            // Com cursor, mas sem `list` antes: não é paginação.
+            session("list", 701).options(&["--after-seq"]),
+            session("list", 702).options(&["--after-seq"]),
             Seed::new("get", at(100)),
             Seed::new("list", at(101)),
             Seed::new("check run", at(102)).by("git-hook"),
@@ -663,11 +646,22 @@ fn refusals_file(now: u64) -> Vec<String> {
             confirmation(1, "a"),
             session("append", 2).on(&["a"]),
             confirmation(3, "b"),
+            // Linhas sem sucesso e com uma recusa cada: empatam, e o arquivo vai fora da ordem.
+            session("verify", 58).on(&["i"]).refused("compound-command"),
+            session("close", 59).on(&["h"]).refused("kind-missing"),
             // Mesmo código e campo noutro comando: linha própria.
             session("close", 60)
-                .on(&["e"])
+                .on(&["e", "f"])
                 .refused("confirmation-required")
                 .field("body/data/confirmed_by"),
+            // Só o primeiro alvo da recusa vale: estes sucessos não a resolvem.
+            session("close", 61).on(&["f"]),
+            session("close", 62).on(&["f", "e"]),
+            // Mesmo comando e código com outro campo: outra linha.
+            session("close", 63)
+                .on(&["g"])
+                .refused("confirmation-required")
+                .field("body/data/answer"),
             // role-assignment: 3 attempts.
             session("attest", 4).on(&["c"]).refused("role-assignment"),
             session("attest", 5).on(&["c"]).refused("made-up-code"),
@@ -705,9 +699,11 @@ fn it_should_report_the_refusals_with_the_attempts_that_followed_in_text() {
         "protection attest role-assignment 1 · later success 1 (3.0 attempts) · no later success 0";
     starting(&lines, confirmation);
     starting(&lines, assignment);
-    starting(
-        &lines,
-        "protection close confirmation-required body/data/confirmed_by 1 · later success 0 · no later success 1",
+    let close = "protection close confirmation-required body/data/confirmed_by 1 · later success 0 · no later success 1";
+    let answer = "protection close confirmation-required body/data/answer 1 · later success 0 · no later success 1";
+    assert!(
+        position(&lines, answer) < position(&lines, close),
+        "a tie goes by field"
     );
     assert!(
         position(&lines, assignment) < position(&lines, confirmation),
@@ -745,22 +741,29 @@ fn it_should_report_the_refusals_with_the_attempts_that_followed_in_json() {
 
     let refusals = &report["refusals"];
     let commands = column(refusals, "command");
-    let line = |command: &str| entry(refusals, "command", command);
+    let entries = refusals.as_array().expect("a list");
     assert_eq!(
-        line("append"),
+        entry(refusals, "command", "append"),
         &json!({
             "command": "append", "code": "confirmation-required",
             "field": "body/data/confirmed_by", "group": "protection", "count": 3,
             "later_success": 2, "no_later_success": 1, "average_attempts": 1.5,
         })
     );
+    let tied: Vec<[&Value; 3]> = entries
+        .iter()
+        .filter(|entry| entry["count"] == 1 && entry["later_success"] == 0)
+        .map(|entry| [&entry["command"], &entry["code"], &entry["field"]])
+        .collect();
     assert_eq!(
-        line("close"),
-        &json!({
-            "command": "close", "code": "confirmation-required",
-            "field": "body/data/confirmed_by", "group": "protection", "count": 1,
-            "later_success": 0, "no_later_success": 1,
-        })
+        json!(tied),
+        json!([
+            ["close", "confirmation-required", "body/data/answer"],
+            ["close", "confirmation-required", "body/data/confirmed_by"],
+            ["close", "kind-missing", null],
+            ["verify", "compound-command", null],
+        ]),
+        "a tie goes by command, then code, then field"
     );
     let assignment = entry(refusals, "code", "role-assignment");
     assert_eq!(
@@ -780,7 +783,7 @@ fn it_should_report_the_refusals_with_the_attempts_that_followed_in_json() {
     );
     assert_eq!(
         commands.len(),
-        5,
+        8,
         "hooks and usage errors are not followed: {commands:?}"
     );
     assert_eq!(
@@ -932,18 +935,6 @@ fn it_should_list_commands_and_hooks_by_total_time_in_json() {
     );
     let list = entry(&report["commands"], "command", "list");
     assert_eq!(list["other_us"], 3_900_000);
-}
-
-#[test]
-fn it_should_say_none_when_no_command_or_hook_ran_in_the_window() {
-    let project = Project::new("acme");
-
-    let lines = text_report(&project, &file_of(&[], &[], &[]), &[]);
-
-    assert_eq!(
-        starting(&lines, "commands and hooks by total time"),
-        "commands and hooks by total time: none"
-    );
 }
 
 // Versions
