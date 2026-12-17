@@ -375,6 +375,7 @@ const LEAF_SAMPLES: &[(&str, &str)] = &[
         "report sessions",
         "omhl report sessions --work-item work-items.w1",
     ),
+    ("report codes", "omhl report codes"),
     ("report retro", "omhl report retro work-items.w1"),
     ("help", "omhl help"),
     ("append", APPEND_HEREDOC),
@@ -467,7 +468,7 @@ fn denied_for_every_role(samples: &[(&'static str, &'static str)]) -> Vec<Case> 
 }
 
 /// As folhas que nenhum papel pode rodar, escritas à mão.
-const FORBIDDEN_LEAVES: [&str; 24] = [
+const FORBIDDEN_LEAVES: [&str; 25] = [
     "merge",
     "attest",
     "load",
@@ -480,6 +481,7 @@ const FORBIDDEN_LEAVES: [&str; 24] = [
     "check sweep",
     "check retire",
     "report sessions",
+    "report codes",
     "hooks install",
     "hooks post-commit",
     "hooks post-merge",
@@ -662,8 +664,8 @@ fn it_should_deny_omhl_check_run_sweep_and_retire_to_every_role() {
 }
 
 #[test]
-fn it_should_deny_omhl_report_sessions_to_every_role() {
-    let cases = denied_for_every_role(&samples_of(&["report sessions"]));
+fn it_should_deny_omhl_report_sessions_and_codes_to_every_role() {
+    let cases = denied_for_every_role(&samples_of(&["report sessions", "report codes"]));
 
     cases.iter().for_each(assert_case);
 }
