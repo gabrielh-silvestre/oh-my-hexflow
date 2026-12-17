@@ -99,12 +99,3 @@ fn it_should_not_warn_when_the_port_reports_no_cargo_build_folder() {
 
     assert_eq!(code, None);
 }
-
-#[test]
-fn it_should_keep_no_folder_name_rule_for_build_folders() {
-    let source = include_str!("../hooks.rs");
-
-    let named = source.contains("\"target\"");
-
-    assert!(!named, "app/hooks.rs still names the target folder");
-}

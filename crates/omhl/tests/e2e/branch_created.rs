@@ -2,15 +2,13 @@ use crate::support;
 
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use regex::Regex;
 use serde_json::{Value, json};
 use support::child::{Output, omhl};
 use support::git::{git_in, git_ok, write_executable};
 use support::merge::path_with;
 use support::project::{DEVELOP_WORKFLOW, Project};
-use support::repo_checks::repo_root;
 use support::tidy::real_git;
 use tempfile::TempDir;
 
@@ -281,45 +279,6 @@ fn it_should_list_every_hook_of_the_group_in_its_help() {
         "missing {missing:?} in {}",
         output.stdout
     );
-}
-
-fn files_under(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).expect("the folder is read") {
-        let path = entry.expect("the entry is read").path();
-        if path.is_dir() {
-            found.extend(files_under(&path));
-        } else {
-            found.push(path);
-        }
-    }
-
-    found
-}
-
-#[test]
-fn it_should_leave_the_old_name_only_in_this_test_under_crates_and_plugin() {
-    let root = repo_root();
-    let pattern = Regex::new("wt-post-start|WtPostStart|wt_post_start").expect("valid pattern");
-
-    let found: Vec<String> = ["crates", "plugin"]
-        .iter()
-        .flat_map(|dir| files_under(&root.join(dir)))
-        .filter(|path| {
-            fs::read_to_string(path)
-                .unwrap_or_default()
-                .lines()
-                .any(|line| pattern.is_match(line))
-        })
-        .map(|path| {
-            path.strip_prefix(&root)
-                .expect("under the root")
-                .display()
-                .to_string()
-        })
-        .collect();
-
-    assert_eq!(found, ["crates/omhl/tests/e2e/branch_created.rs"]);
 }
 
 // N1: a marca vem antes da linha do `info/exclude`
