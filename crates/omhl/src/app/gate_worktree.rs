@@ -5,13 +5,14 @@ use hexlog::SemanticId;
 use serde_json::{Value, json};
 
 use super::App;
+use super::engine::Engine;
 use super::error::AppError;
 use crate::error::{OmhlError, RuleCode};
 use crate::mechanical::branch::{BranchKind, classify};
 use crate::ports::git::GitProbe;
 use crate::ports::workflow::read_workflow;
 use crate::project::marker::find_marker;
-use crate::workflow::branch_policy::BranchFormat;
+use crate::workflow::branch_policy::{BranchConfig, BranchFormat};
 use crate::workflow::config::RequireAtom;
 use crate::workflow::matrix::unsatisfied_atoms;
 use crate::workflow::work_type::effective_type;
@@ -29,7 +30,7 @@ pub(super) const REFUSAL_CODES: [&str; 5] = [
 
 pub(super) enum Decision {
     Final(Value),
-    NeedsDatabase(PendingLookup),
+    NeedsDatabase(Box<PendingLookup>),
 }
 
 pub(super) struct PendingLookup {
@@ -38,6 +39,7 @@ pub(super) struct PendingLookup {
     work_item: SemanticId,
     prefixes: BTreeMap<String, Vec<RequireAtom>>,
     format: BranchFormat,
+    branch_config: BranchConfig,
     main_dir: PathBuf,
 }
 
@@ -71,25 +73,27 @@ pub(super) fn decide(start: &Path, branch: &str) -> Result<Decision, AppError> {
         return Ok(Decision::Final(allowed(branch, "worktree-exists")));
     }
 
-    Ok(Decision::NeedsDatabase(PendingLookup {
+    Ok(Decision::NeedsDatabase(Box::new(PendingLookup {
         branch: branch.to_owned(),
         prefix,
         work_item,
         prefixes: config.prefixes,
-        format: config.branch.format,
+        format: config.branch.format.clone(),
+        branch_config: config.branch,
         main_dir,
-    }))
+    })))
 }
 
-pub(super) fn finish(app: &mut App<'_>, pending: PendingLookup) -> Result<Value, AppError> {
+pub(super) fn finish(app: &mut App<'_>, pending: Box<PendingLookup>) -> Result<Value, AppError> {
     let PendingLookup {
         branch,
         prefix,
         work_item,
         prefixes,
         format,
+        branch_config,
         main_dir,
-    } = pending;
+    } = *pending;
     if let Some(code) = app.work_item_refusal(&work_item)? {
         return Err(OmhlError::rule(code, BRANCH_POINTER).into());
     }
@@ -148,7 +152,11 @@ pub(super) fn finish(app: &mut App<'_>, pending: PendingLookup) -> Result<Value,
     };
     let missing = unsatisfied_atoms(required, &premises, spec_valid);
     if missing.is_empty() && blockers.is_empty() {
-        return Ok(allowed(&branch, "matrix-satisfied"));
+        let mut out = allowed(&branch, "matrix-satisfied");
+        if let Some(target) = Engine::resolve_target(&nesting, &work_item, &branch_config) {
+            out["base"] = json!(target);
+        }
+        return Ok(out);
     }
 
     let mut context = json!({

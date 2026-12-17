@@ -58,10 +58,10 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `close-refused` (exit 1): the gate failed. `--force` does not help here: fix each failed question, or the owner decides on `--abandon` or `--failed-delivery`. The request to the owner differs by error code: here, before the merge, say what is missing and propose the fix before asking for `--abandon`; after the merge, name the failed `refuse` questions.
 - `close-warnings` (exit 1): the gate failed only by warnings. Follow the `--force --note` bullet above on warnings; then close with `--force --note`, only with the owner's phrase.
 - `work-item-type-unknown` (exit 1): the work item has no type the project's matrix knows. Record the type with `omhl append` or name the branch with its prefix.
-- `review-base-invalid` (exit 1): `--base` does not name a commit or is the same commit as `HEAD`. Pass the merge-base that `gate-delivery` prints.
+- `review-base-invalid` (exit 1): `--base` does not name a commit, is the same commit as `HEAD`, or the target branch (the parent's `division.branch` for a child per [nested-work-items.md](../../directives-flow/references/nested-work-items.md), else `branch.integration`) has no local ref. Pass the merge-base that `gate-delivery` prints.
 - `failed-delivery-unneeded` (exit 1): no `refuse` question failed, so `--failed-delivery` has nothing to record. Close without it, or with `--force --note` when only warnings failed.
 - `delivery-not-on-work-item-branch` (exit 1): the current branch is not the work item's. Check it out and run `close` again.
-- `delivery-not-integrated` (exit 1): the evaluated commit is not in the local integration branch. Update the local integration branch (`branch.integration`) from the remote without a new commit, or ask the owner for `--abandon`.
+- `delivery-not-integrated` (exit 1): the evaluated commit is not in the local target branch (the parent's `division.branch` for a child, else `branch.integration`). Update the local target branch from the remote without a new commit, or ask the owner for `--abandon`.
 - `invalid-transition` (exit 1): the work item is already closed. A closed work item does not close again.
 - `INVALID_INPUT` (exit 1): the id has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
 - `snapshot-dirty` (exit 1): the tree has an uncommitted change. Commit and repeat.

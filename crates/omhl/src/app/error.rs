@@ -551,6 +551,17 @@ impl AppError {
         }
     }
 
+    fn refusal_owned(code: &str, pointer: &str, cause: String, next_step: String) -> AppError {
+        let mut detail = Detail::new(pointer, code, &cause);
+        detail.next_step = Some(next_step);
+        AppError {
+            code: code.to_owned(),
+            context: None,
+            message: cause,
+            details: vec![detail],
+        }
+    }
+
     pub(crate) fn refusal_with_detail(
         code: &str,
         pointer: &str,
@@ -598,14 +609,14 @@ impl AppError {
         )
     }
 
-    pub(crate) fn delivery_not_integrated() -> AppError {
-        AppError::refusal(
+    pub(crate) fn delivery_not_integrated(target: &str) -> AppError {
+        AppError::refusal_owned(
             "delivery-not-integrated",
             "/work_item",
-            Guidance {
-                cause: "the evaluated commit is not in the local integration branch",
-                next_step: "update the local integration branch from the remote without a new commit, or ask the owner for --abandon",
-            },
+            format!("the evaluated commit is not in the local target branch {target}"),
+            format!(
+                "update the local target branch {target} from the remote without a new commit, or ask the owner for --abandon"
+            ),
         )
     }
 
@@ -670,14 +681,12 @@ impl AppError {
         )
     }
 
-    pub(crate) fn review_integration_missing() -> AppError {
-        AppError::refusal(
+    pub(crate) fn review_integration_missing(target: &str) -> AppError {
+        AppError::refusal_owned(
             "review-base-invalid",
             "/base",
-            Guidance {
-                cause: "the integration branch declared in branch.integration has no local ref",
-                next_step: "create or fetch the local branch named in branch.integration, or fix branch.integration",
-            },
+            format!("the target branch {target} has no local ref"),
+            format!("create or fetch the local branch {target}, or fix branch.integration"),
         )
     }
 

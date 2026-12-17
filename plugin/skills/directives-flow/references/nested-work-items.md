@@ -31,6 +31,7 @@ When to consult: before dividing a work item into children, or when conducting a
 
 ## Execution, amendments, and failed delivery
 
+- Before starting each child, and again before opening the parent PR, bring into the parent's aggregation branch what is new in its target branch (if anything) and run the tests. Solve text-only conflicts alone and report in the summary what was joined; if a conflict forces a choice between two behaviors or the tests fail after the join, stop and take it to the owner. Do not interrupt an already-open child: it receives what is new before its own merge. When a child is also a parent, its target branch is the aggregation branch of the parent above.
 - Once all initial interviews close, start dependency-free children in parallel.
 - If a child's delivery alters an answer for another child, revisit only that point before starting the other child.
 - If a parent contract error or gap is found, take the proposed amendment to the owner at once, stating what changes and which children seem affected; pause the affected children until the owner answers, while unaffected children continue.
@@ -45,6 +46,8 @@ When to consult: before dividing a work item into children, or when conducting a
 ## Child autonomy vs owner gates
 
 - Review a child against the branch of its immediate parent, checking both its own confirmed premises and its inherited confirmed premises (skill [review](../../review/SKILL.md)).
+- Before merging an already-reviewed child, bring what entered the parent's branch since the child started and run the tests again. If there was no conflict, that is enough. If there was a conflict, the part the conflict changed goes through a new review (and only that part; the rest of the review still holds). State in the child's summary whether there was a conflict, with whom, and how it was solved. If the tests fail after the join, fix them and review only what the fix changed.
+- If a PR targets another branch, the merge of the [review](../../review/SKILL.md) skill refuses with `pull-request-base-mismatch` and names the right target. When the PR is open, fix its base on GitHub, wait for CI, and repeat the merge without asking, and report it in the summary. When the PR is already merged into the wrong place, stop and take it to the owner, undoing nothing on your own.
 - Take a child to merge into the parent's branch without asking the owner when its spec was accepted per its cycle, review passed, and CI is green; then show a short summary and advance to the next unblocked child.
 - Stop for the owner on a verdict with reservations, a parent contract change, a failure, or a check that requires the owner's confirmation; the merge of a parent is never covered by this autonomy.
 
@@ -56,5 +59,6 @@ When to consult: before dividing a work item into children, or when conducting a
 - Open the parent PR to the integration branch or, when the parent is also a child, to the aggregation branch of its own parent.
 - In the parent PR and conversation, explain what starts working, plan differences, and accepted failures or limits.
 - Wait for the owner's explicit "yes" before merging the parent PR, including when the parent is itself a child.
+- Clean each item on the machine only when it enters its own target: the child's worktree and local branch after its merge into the parent's branch, and the parent's only after its merge into its target branch. Only what is already in the target and has no uncommitted or untracked files is deleted, and the parent's local branch is never deleted while any child is still pending (`reserved` or `open`). Files that git ignores, such as `.env`, leave with the worktree. What cannot be deleted stays with the reason, and you ask the owner; a failed or skipped cleanup neither undoes nor prevents delivery.
 - If a child is abandoned, hold the parent until an amendment removes or replaces that child and redoes the dependencies that pointed to it.
 - Before abandoning a parent, show the owner the exact list of open descendants that will be lost and how to save what matters; abandon only the list the owner confirmed, and keep what was already delivered as delivered.

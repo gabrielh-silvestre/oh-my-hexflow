@@ -1246,6 +1246,8 @@ fn it_should_inherit_confirmed_grandparent_business_premise_and_keep_technical_p
     support::spec::write_valid_spec(&project, "wi-child__sub");
     support::git::git_ok(project.dir(), &["add", "-A"]);
     support::git::git_ok(project.dir(), &["commit", "-m", "add spec"]);
+    support::git::git_ok(project.dir(), &["branch", "feat/wi-p__mid"]);
+    support::git::git_ok(project.dir(), &["branch", "feat/wi-gp__root"]);
     let (gp_code, gp_stdout, gp_stderr) = support::inproc::run_cli_at(
         project.dir(),
         project.xdg(),
@@ -1295,6 +1297,7 @@ fn it_should_inherit_confirmed_grandparent_business_premise_and_keep_technical_p
             "allowed": true,
             "branch": "feat/wi-child__sub",
             "reason": "matrix-satisfied",
+            "base": "feat/wi-p__mid",
         })
     );
     assert_eq!(child_wt_stderr, "");
@@ -1326,6 +1329,7 @@ fn it_should_inherit_confirmed_grandparent_business_premise_and_keep_technical_p
             ),
         ],
     );
+    support::git::git_ok(child_feat_project.dir(), &["branch", "feat/wi-gp__root"]);
     let (tech_code, tech_stdout, tech_stderr) = support::inproc::run_cli_at(
         child_feat_project.dir(),
         child_feat_project.xdg(),
@@ -1432,4 +1436,103 @@ fn it_should_carry_head_for_zero_atom_nested_item_append_future_lists_and_refuse
         .expect_err("stale head is refused");
 
     assert_eq!(stale_err, rule(RuleCode::GateInconsistent, ""));
+}
+
+// A base da entrega de um work item aninhado é a branch do pai
+
+use support::git::git_ok;
+use support::hook::json_line;
+use support::inproc::run_cli_at;
+use support::nesting::{CHILD, PARENT_BRANCH, parent_branch_exists, project_with_child_ahead};
+use support::project::{DEVELOP_WORKFLOW, Project};
+
+#[test]
+fn it_should_evaluate_the_delivery_gate_of_a_child_against_the_parent_branch() {
+    let project = project_with_child_ahead(Some(DEVELOP_WORKFLOW));
+    git_ok(project.dir(), &["branch", PARENT_BRANCH, "main"]);
+    assert!(only_the_parent_branch_holds_the_base(&project));
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "gate-delivery", CHILD],
+        "",
+    );
+
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(json_line(&stdout)["passed"], json!(true), "{stdout}");
+}
+
+/// A `PARENT_BRANCH` existe atrás do `HEAD`, e a `develop` declarada não existe.
+fn only_the_parent_branch_holds_the_base(project: &Project) -> bool {
+    let branches = git_ok(
+        project.dir(),
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    );
+    let parent = git_ok(project.dir(), &["rev-parse", PARENT_BRANCH]);
+    let head = git_ok(project.dir(), &["rev-parse", "HEAD"]);
+
+    !branches.lines().any(|branch| branch == "develop") && parent != head
+}
+
+#[test]
+fn it_should_refuse_gate_delivery_of_a_child_without_the_local_parent_branch() {
+    let project = project_with_child_ahead(None);
+    assert!(!parent_branch_exists(&project));
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "gate-delivery", CHILD],
+        "",
+    );
+
+    assert_eq!(code, std::process::ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_eq!(
+        json_line(&stderr),
+        json!({
+            "error": {
+                "code": "review-base-invalid",
+                "message": format!("the target branch {PARENT_BRANCH} has no local ref"),
+                "details": [{
+                    "path": "/base",
+                    "code": "review-base-invalid",
+                    "message": format!("the target branch {PARENT_BRANCH} has no local ref"),
+                    "next_step": format!("create or fetch the local branch {PARENT_BRANCH}, or fix branch.integration"),
+                }],
+            }
+        })
+    );
+}
+
+#[test]
+fn it_should_name_the_target_branch_in_the_text_refusal_of_gate_delivery() {
+    let project = project_with_child_ahead(None);
+    assert!(!parent_branch_exists(&project));
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["gate-delivery", CHILD],
+        "",
+    );
+
+    assert_eq!(code, std::process::ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.starts_with(&format!(
+            "✘ review-base-invalid · the target branch {PARENT_BRANCH} has no local ref"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "create or fetch the local branch {PARENT_BRANCH}, or fix branch.integration"
+        )),
+        "{stderr}"
+    );
 }

@@ -19,7 +19,7 @@ Limits of the creation gate and of the marks:
 
 ## Output
 
-Without the `.omhl.toml` marker above the directory, the CLI exits 0 and prints nothing (the hook runs in any repository). With the marker, a JSON line on stdout, exit 0: `allowed: true`, `branch` and `reason`, which is `exempt-branch` (`main` and each branch that `.omhl/workflow.toml` declares in `[[branch.exception]]`; `develop` is exempt only when declared), `worktree-exists` (the local branch already has a worktree) or `matrix-satisfied` (the prefix was satisfied).
+Without the `.omhl.toml` marker above the directory, the CLI exits 0 and prints nothing (the hook runs in any repository). With the marker, a JSON line on stdout, exit 0: `allowed: true`, `branch` and `reason`, which is `exempt-branch` (`main` and each branch that `.omhl/workflow.toml` declares in `[[branch.exception]]`; `develop` is exempt only when declared), `worktree-exists` (the local branch already has a worktree) or `matrix-satisfied` (the prefix was satisfied). On `matrix-satisfied`, the output also carries `base` when the work item has a delivery target (the parent's `division.branch` for a child per [nested-work-items.md](nested-work-items.md), or `branch.integration` when declared); `base` is omitted when neither exists, as well as on `exempt-branch` and `worktree-exists`.
 
 ## Errors
 
