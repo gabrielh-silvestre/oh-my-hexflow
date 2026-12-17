@@ -27,7 +27,6 @@ pub mod output_agent_report;
 pub mod project;
 pub mod query;
 pub mod raw;
-pub mod repo_checks;
 pub mod report;
 pub mod run;
 pub mod runner;
