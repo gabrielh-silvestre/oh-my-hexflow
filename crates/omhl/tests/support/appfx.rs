@@ -310,6 +310,10 @@ impl AppFixture {
             work_item: work_item.to_owned(),
             reason: reason.to_owned(),
             note: note.to_owned(),
+            descendants: Vec::new(),
+            by: None,
+            question: None,
+            answer: None,
         };
 
         self.run(&Caller::cli(), &action)
