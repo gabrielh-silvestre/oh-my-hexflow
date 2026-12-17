@@ -15,10 +15,10 @@ use crate::close_adjustments::{
     plan_delivered_close_transpositions,
 };
 use crate::delivery_gate::{
-    Abandonment, CloseRefusal, FailedDelivery, Forcing, GATE_NAME, GateSnapshots,
-    PullRequestRecord, abandonment_request, anchor_questions, close_verdict, closing_request,
-    delivery_gate_questions, delivery_verdict, failed_delivery_request, project_checks_filter,
-    required_checks, requirement_questions, spec_digests,
+    AbandonDescendant, Abandonment, CloseRefusal, FailedDelivery, Forcing, GATE_NAME,
+    GateSnapshots, PullRequestRecord, abandonment_request, anchor_questions, close_verdict,
+    closing_request, delivery_gate_questions, delivery_verdict, failed_delivery_request,
+    project_checks_filter, required_checks, requirement_questions, spec_digests,
 };
 use crate::error::{OmhlError, RuleCode};
 use crate::gate::{
@@ -673,18 +673,27 @@ impl<'d> Omhl<'d> {
     }
 
     /// Não avalia o gate: o `snapshot` é o `HEAD` lido pela sonda, sem conferir a árvore.
+    #[allow(clippy::too_many_arguments)]
     pub fn abandon_work_item(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
+        current: NodeView,
+        descendants: Vec<AbandonDescendant>,
+        chain_head_seq: u64,
         author: &Author,
         snapshot: &Snapshot,
         abandonment: &Abandonment<'_>,
     ) -> Result<AppendOutcome, OmhlError> {
         let session = self.session.resolve()?;
-        let current = self.ensure_open(tenant, work_item)?;
-        let head = self.chain_head(tenant)?;
-        let request = abandonment_request(tenant, author, current, head.seq, snapshot, abandonment);
+        let request = abandonment_request(
+            tenant,
+            author,
+            current,
+            descendants,
+            chain_head_seq,
+            snapshot,
+            abandonment,
+        );
 
         self.append_closing(&request, &session)
     }

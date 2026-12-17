@@ -205,6 +205,9 @@ const CATALOG: &[Command] = &[
     Command {
         words: "close",
         codes: &[
+            "abandon-list-mismatch",
+            "abandon-list-too-long",
+            "confirmation-invalid",
             "adjustment-commit-missing",
             "adjustment-commit-not-ancestor",
             "close-refused",

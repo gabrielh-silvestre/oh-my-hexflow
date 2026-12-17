@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,7 +15,10 @@ use super::retry::RetryPolicy;
 use super::wire::append_request;
 use super::{adjustments, context, output, work_item};
 use crate::byproduct::{ByproductRetention, ByproductStore};
-use crate::delivery_gate::{Abandonment, FailedDelivery, Forcing, GateSnapshots, Integration};
+use crate::delivery_gate::{
+    AbandonConfirmation, AbandonDescendant, Abandonment, FailedDelivery, Forcing, GateSnapshots,
+    Integration, KeptBranch, branch_json,
+};
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
 use crate::gate::GateQuestion;
@@ -36,7 +40,8 @@ use crate::workflow::branch_policy::BranchConfig;
 use crate::workflow::config::{
     NativeConfig, RequireAtom, parse_evaluated_workflow, parse_workflow,
 };
-use crate::workflow::division::{ChildState, Nesting, decode_division};
+use crate::workflow::division::{ChildState, Division, Nesting, decode_division};
+use crate::workflow::gap::is_person_confirmer;
 use crate::workflow::matrix::unsatisfied_atoms;
 use crate::workflow::names::WORK_ITEM_ID_PREFIX;
 use crate::workflow::retro::{DeliveryFailure, Retro, RetroAbandonment, retro};
@@ -145,7 +150,20 @@ impl Engine<'_> {
                 work_item,
                 reason,
                 note,
-            } => self.abandon(caller, work_item, reason, note),
+                descendants,
+                by,
+                question,
+                answer,
+            } => self.abandon(
+                caller,
+                work_item,
+                reason,
+                note,
+                descendants,
+                by.as_deref(),
+                question.as_deref(),
+                answer.as_deref(),
+            ),
             Action::Verify => {
                 let report = self.omhl.verify_chain(&self.tenant, None)?;
 
@@ -535,17 +553,35 @@ impl Engine<'_> {
         Ok(Integration { reference, commit })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn abandon(
         &mut self,
         caller: &Caller,
         work_item: &str,
         reason: &str,
         note: &str,
+        descendants: &[String],
+        by: Option<&str>,
+        question: Option<&str>,
+        answer: Option<&str>,
     ) -> Result<Value, AppError> {
+        const ABANDON_DESCENDANTS_MAX: usize = 49;
+
         let work_item = parse_at(SemanticId::parse, work_item, "/work_item")?;
         bounded_text(reason, "/reason")?;
         bounded_text(note, "/note")?;
-        self.omhl.ensure_open(&self.tenant, &work_item)?;
+        let current = self.omhl.ensure_open(&self.tenant, &work_item)?;
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        let open_descendants = nesting.open_descendants(work_item.as_str());
+
+        if open_descendants.len() > ABANDON_DESCENDANTS_MAX {
+            return Err(AppError::abandon_list_too_long(&open_descendants));
+        }
+        if !exact_descendant_set(descendants, &open_descendants) {
+            return Err(AppError::abandon_list_mismatch(&open_descendants));
+        }
+        validate_abandon_confirmation(!open_descendants.is_empty(), by, question, answer)?;
+
         let head = self
             .probe
             .head_facts()
@@ -553,10 +589,40 @@ impl Engine<'_> {
             .head
             .and_then(|head| Snapshot::new(SnapshotKind::GitCommit, &head).ok())
             .ok_or_else(|| AppError::probe_failed("HEAD has no commit"))?;
-        let abandonment = Abandonment { reason, note };
+
+        let parent_branch = self.kept_branch(nesting.division(work_item.as_str()))?;
+        let mut abandon_descendants = Vec::with_capacity(open_descendants.len());
+        for &desc_id in &open_descendants {
+            let view = nesting
+                .node(desc_id)
+                .cloned()
+                .ok_or_else(|| OmhlError::rule(RuleCode::WorkItemNotFound, "/descendants"))?;
+            let branch = self.kept_branch(nesting.division(desc_id))?;
+            abandon_descendants.push(AbandonDescendant { view, branch });
+        }
+
+        let parent_view = nesting.node(work_item.as_str()).cloned().unwrap_or(current);
+        let confirmed_by = match (by, question, answer) {
+            (Some(by), Some(question), Some(answer)) if !open_descendants.is_empty() => {
+                Some(AbandonConfirmation {
+                    by,
+                    question,
+                    answer,
+                })
+            }
+            _ => None,
+        };
+        let abandonment = Abandonment {
+            reason,
+            note,
+            branch: parent_branch.clone(),
+            confirmed_by,
+        };
         let outcome = self.omhl.abandon_work_item(
             &self.tenant,
-            &work_item,
+            parent_view,
+            abandon_descendants,
+            nesting.head.seq,
             &caller.author(),
             &head,
             &abandonment,
@@ -570,10 +636,33 @@ impl Engine<'_> {
             ..Retro::default()
         };
 
+        let mut abandoned = json!({ "reason": reason, "note": note });
+        if !open_descendants.is_empty() {
+            abandoned["descendants"] = json!(open_descendants);
+        }
+        if let Some(branch) = &parent_branch {
+            abandoned["branch"] = branch_json(branch);
+        }
+
         Ok(json!({
             "outcome": output::appended(&outcome),
-            "abandoned": { "reason": reason, "note": note },
+            "abandoned": abandoned,
             "retro": output::retro(Some(&report)),
+        }))
+    }
+
+    fn kept_branch(&self, division: Option<&Division>) -> Result<Option<KeptBranch>, AppError> {
+        let Some(division) = division else {
+            return Ok(None);
+        };
+        let root = require_project_root(self.project_root.as_deref())?;
+        let commit = GitProbe::new(root)
+            .ref_commit(&format!("refs/heads/{}", division.branch))
+            .map_err(|error| AppError::probe_failed(&error.message))?;
+
+        Ok(Some(KeptBranch {
+            name: division.branch.clone(),
+            commit,
         }))
     }
 
@@ -1233,4 +1322,42 @@ fn list_with_axis_filter(
         items: matched,
         next_after_seq,
     })
+}
+
+fn exact_descendant_set(provided: &[String], expected: &[&str]) -> bool {
+    if provided.len() != expected.len() {
+        return false;
+    }
+    let provided_set: HashSet<&str> = provided.iter().map(String::as_str).collect();
+    if provided_set.len() != provided.len() {
+        return false;
+    }
+    expected.iter().all(|id| provided_set.contains(id))
+}
+
+fn validate_abandon_confirmation(
+    needs_confirmation: bool,
+    by: Option<&str>,
+    question: Option<&str>,
+    answer: Option<&str>,
+) -> Result<(), AppError> {
+    if needs_confirmation && (by.is_none() || question.is_none() || answer.is_none()) {
+        return Err(OmhlError::rule(RuleCode::ConfirmationRequired, "/confirmed_by").into());
+    }
+    if let Some(by) = by
+        && !is_person_confirmer(by)
+    {
+        return Err(OmhlError::rule(RuleCode::ConfirmationInvalid, "/by").into());
+    }
+    if let Some(question) = question
+        && question.trim().is_empty()
+    {
+        return Err(OmhlError::rule(RuleCode::ConfirmationInvalid, "/question").into());
+    }
+    if let Some(answer) = answer
+        && answer.trim().is_empty()
+    {
+        return Err(OmhlError::rule(RuleCode::ConfirmationInvalid, "/answer").into());
+    }
+    Ok(())
 }

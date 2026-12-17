@@ -119,6 +119,14 @@ pub enum ActionCommand {
         note: Option<String>,
         #[arg(long, allow_hyphen_values = true, conflicts_with = "abandon")]
         base: Option<String>,
+        #[arg(long, requires = "abandon", requires_all = ["by", "question", "answer"])]
+        descendant: Vec<String>,
+        #[arg(long, requires = "descendant")]
+        by: Option<String>,
+        #[arg(long, requires = "descendant")]
+        question: Option<String>,
+        #[arg(long, requires = "descendant")]
+        answer: Option<String>,
     },
     /// Merge the pull request of a work item through the provider and close the work item; refuses before the merge when the CI or the delivery gate does not pass.
     Merge {
@@ -999,11 +1007,19 @@ fn to_action(
             abandon: true,
             reason: Some(reason),
             note: Some(note),
+            descendant,
+            by,
+            question,
+            answer,
             ..
         } => Action::Abandon {
             work_item,
             reason,
             note,
+            descendants: descendant,
+            by,
+            question,
+            answer,
         },
         ActionCommand::Close {
             work_item,
