@@ -6,7 +6,9 @@ import type {
   Confirmation,
   GuidelineItem,
   GuidelineKind,
+  RetiredGuidelineItem,
   Snapshot,
+  Successor,
   Transposition,
 } from '../contract/snapshot.ts';
 import { ReaderError } from './error.ts';
@@ -95,6 +97,16 @@ function parseConfirmation(name: string, value: unknown): Confirmation | null {
   return { question, answer };
 }
 
+function parseRetirementReason(name: string, value: unknown): string | null {
+  if (value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new ReaderError('invalid-record', `${name}: invalid retirement_reason`);
+  }
+  return value;
+}
+
 function parseRun(name: string, value: unknown): string[] | null {
   if (value === undefined) {
     return null;
@@ -138,10 +150,11 @@ function parseRecordData(name: string, rawBody: unknown): Record<string, unknown
   return parsed['data'];
 }
 
-function projectGuideline(name: string, data: Record<string, unknown>): GuidelineItem | null {
-  if (data['force'] === 'retired') {
-    return null;
-  }
+function isRetiredByForce(data: Record<string, unknown>): boolean {
+  return data['force'] === 'retired';
+}
+
+function projectGuideline(name: string, data: Record<string, unknown>): GuidelineItem {
   const text = data['text'];
   if (typeof text !== 'string' || text.length === 0) {
     throw new ReaderError('invalid-record', `${name}: missing or invalid guideline text`);
@@ -267,6 +280,40 @@ function orderChecks(checks: readonly CheckItem[]): CheckItem[] {
   return ordered;
 }
 
+interface RetiringRecord {
+  seq: number;
+  at: string;
+}
+
+// The latest record may be a later revision, such as one that fills in an old reason.
+function readRetiringRecord(db: DatabaseSync, tenant: string, name: string): RetiringRecord {
+  const rows = db
+    .prepare(
+      `SELECT r.seq, r.at, r.retired, r.body
+       FROM records r
+       WHERE r.tenant = ? AND r.lineage_kind = 'node' AND r.lineage_key = ?
+       ORDER BY r.seq DESC`,
+    )
+    .all(tenant, name);
+
+  let retiring: RetiringRecord | null = null;
+  for (const row of rows) {
+    if (row['retired'] !== 0 || !isRetiredByForce(parseRecordData(name, row['body']))) {
+      break;
+    }
+    const seq = row['seq'];
+    const at = row['at'];
+    if (typeof seq !== 'number' || typeof at !== 'string' || Number.isNaN(Date.parse(at))) {
+      throw new ReaderError('invalid-record', `${name}: invalid retirement record`);
+    }
+    retiring = { seq, at };
+  }
+  if (retiring === null) {
+    throw new ReaderError('invalid-record', `${name}: missing retirement record`);
+  }
+  return retiring;
+}
+
 function readUserVersion(db: DatabaseSync, dbPath: string): void {
   const row = db.prepare('PRAGMA user_version').get();
   const version = isPlainRecord(row) ? row['user_version'] : undefined;
@@ -303,6 +350,7 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
         tenant: config.tenant,
         readAt: new Date().toISOString(),
         guidelines: [],
+        retiredGuidelines: [],
         checks: [],
       };
     }
@@ -323,6 +371,7 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
       .all(config.tenant);
 
     const guidelines: GuidelineItem[] = [];
+    const retiredByName = new Map<string, { item: RetiredGuidelineItem; seq: number }>();
     const checksByName = new Map<string, CheckItem>();
 
     for (const row of nodeRows) {
@@ -337,9 +386,16 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
       const nodeType = row['type'];
 
       if (nodeType === 'guideline') {
-        const projected = projectGuideline(name, data);
-        if (projected !== null) {
-          guidelines.push(projected);
+        const guideline = projectGuideline(name, data);
+        if (isRetiredByForce(data)) {
+          const { seq, at } = readRetiringRecord(db, config.tenant, name);
+          const reason = parseRetirementReason(name, data['retirement_reason']);
+          retiredByName.set(name, {
+            item: { ...guideline, retirement: { reason, at, successors: [] } },
+            seq,
+          });
+        } else {
+          guidelines.push(guideline);
         }
       } else if (nodeType === 'check') {
         checksByName.set(name, projectCheck(name, data));
@@ -348,11 +404,11 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
 
     const relationRows = db
       .prepare(
-        `SELECT r.from_id, r.to_id
+        `SELECT r.relation_type, r.from_id, r.from_origin, r.to_id
          FROM records r
          WHERE r.tenant = ?
            AND r.lineage_kind = 'relation'
-           AND r.relation_type = 'after'
+           AND r.relation_type IN ('after', 'supersedes')
            AND r.retired = 0
            AND NOT EXISTS (
              SELECT 1 FROM records s
@@ -361,11 +417,30 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
       )
       .all(config.tenant);
 
+    const inForce = new Set([...guidelines.map((item) => item.name), ...checksByName.keys()]);
+
     for (const row of relationRows) {
       if (!isPlainRecord(row)) {
         throw new ReaderError('invalid-record', `${config.dbPath}: unexpected relation row`);
       }
       const fromId = row['from_id'];
+      if (row['relation_type'] === 'supersedes') {
+        const toName = row['to_id'];
+        const target = typeof toName === 'string' ? retiredByName.get(toName) : undefined;
+        if (target === undefined) {
+          continue;
+        }
+        if (typeof fromId !== 'string' || !isSemanticId(fromId)) {
+          throw new ReaderError('invalid-record', `${target.item.name}: invalid successor`);
+        }
+        const successor: Successor = {
+          name: fromId,
+          retired: row['from_origin'] !== 'native' && !inForce.has(fromId),
+          inPanel: inForce.has(fromId) || retiredByName.has(fromId),
+        };
+        target.item.retirement.successors.push(successor);
+        continue;
+      }
       const check = typeof fromId === 'string' ? checksByName.get(fromId) : undefined;
       if (check === undefined) {
         continue;
@@ -380,6 +455,12 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
     db.exec('COMMIT');
 
     guidelines.sort((a, b) => compareStrings(a.name, b.name));
+    const retiredGuidelines = [...retiredByName.values()]
+      .sort((a, b) => b.seq - a.seq)
+      .map(({ item }) => item);
+    for (const item of retiredGuidelines) {
+      item.retirement.successors.sort((a, b) => compareStrings(a.name, b.name));
+    }
     for (const check of checksByName.values()) {
       check.after.sort((a, b) => compareStrings(a.name, b.name));
     }
@@ -389,6 +470,7 @@ export function readSnapshot(config: LaunchConfig): Snapshot {
       tenant: config.tenant,
       readAt: new Date().toISOString(),
       guidelines,
+      retiredGuidelines,
       checks,
     };
   } catch (error) {

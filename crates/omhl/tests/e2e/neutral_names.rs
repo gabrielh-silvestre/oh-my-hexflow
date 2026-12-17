@@ -320,7 +320,8 @@ fn new_production_codes() -> Vec<String> {
 }
 
 /// A lista permitida inteira: comandos e hooks, eventos, gate e códigos de erro do `int1`.
-const ALLOWED_INT1: [&str; 50] = [
+const ALLOWED_INT1: [&str; 51] = [
+    "retirement-reason-required",
     "merge",
     "post-merge",
     "branch-birth",

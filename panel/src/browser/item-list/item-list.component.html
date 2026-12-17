@@ -9,7 +9,11 @@
 @if (view.status; as status) {
   <app-item-list-status [status]="status" (retry)="retry.emit()" />
 } @else {
-  <app-item-list-groups [sections]="view.sections" (toggleItem)="toggleItem($event)" />
+  <app-item-list-groups
+    [sections]="view.sections"
+    (toggleItem)="toggleItem($event)"
+    (toggleSection)="toggleRetiredGroup()"
+  />
 }
 
 @if (view.showNativeNote) {

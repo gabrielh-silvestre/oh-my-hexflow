@@ -228,7 +228,7 @@ fn it_should_declare_the_endpoints_of_each_relation_type() {
                 false
             ),
             (names(&sources), names(&["guideline", "premise"]), true),
-            (names(&["guideline"]), names(&["guideline"]), true),
+            (names(&["guideline", "check"]), names(&["guideline"]), true),
         ]
     );
 }

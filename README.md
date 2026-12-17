@@ -140,7 +140,7 @@ A opção `--db` troca o caminho do banco, mas o
 | Comando | O que faz |
 |---|---|
 | `check retire <check-id>` | É definitivo e vale para todos os clones e branches: o id não volta. Se a branch ou a worktree é anterior ao check, faça rebase sobre a `main` (ou restaure o arquivo) em vez de aposentar |
-| `guideline retire <id> [--by <id-novo>]` | Com `--by`, grava também que a diretiva nova a supera. É definitivo e vale para todos os clones e branches |
+| `guideline retire <id> --reason "<motivo>" [--by <id-novo>]` | Grava por que a diretiva sai. Com `--by`, grava também a diretiva ou o check que ocupa o lugar dela; sem ele, avisa que nada ocupou. O `omhl get` mostra os dois. É definitivo e vale para todos os clones e branches |
 
 A interface do agente é a CLI.
 
@@ -220,6 +220,13 @@ rode `omhl load`. Detalhes em
 ## Avisos de atualização
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
+
+### Work items aninhados (`division`, `omhl tree` e `[nesting]`)
+
+Um work item pode ser dividido em filhos, cada um com spec, branch e PR próprios, entregues na branch do pai. O `.omhl/workflow.toml` aceita a tabela opcional `[nesting]` (`min_owner_answers` e `max_gaps`), e o catálogo de checks nativos passa para a versão `2.1.0`, com `checks.aggregate-verification`. O que muda para quem atualiza:
+
+1. Instale o binário novo antes de atualizar o plugin e antes de declarar `[nesting]`. Um binário anterior recusa um `workflow.toml` com essa tabela, e também recusa a `division` de um work item, o desfecho `no-amendment-needed` de uma divergência e o `omhl tree`.
+2. Sem `[nesting]`, valem os padrões do binário (`min_owner_answers = 5`, `max_gaps = 15`); o passo a passo está em [nested-work-items.md](plugin/skills/directives-flow/references/nested-work-items.md).
 
 ### Fluxo autocontido (`flow` no work item)
 

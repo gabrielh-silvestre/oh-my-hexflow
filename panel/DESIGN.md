@@ -18,6 +18,7 @@ colors:
   line-before-push: "#a677f8"
   line-before-merge: "#da734e"
   line-before-comments: "#f1e755"
+  line-retired: "#8a8f97"
 typography:
   statement:
     fontFamily: "Atkinson Hyperlegible Next, system-ui, sans-serif"
@@ -116,6 +117,7 @@ Neutros em grafite e uma cor por grupo. Os textos seguem o contraste da WCAG 2.2
 - **line-before-push:** checks antes do push.
 - **line-before-merge:** checks antes do merge.
 - **line-before-comments:** checks antes de publicar comentários de revisão.
+- **line-retired:** diretivas aposentadas na lista, de qualquer tipo. É cinza de propósito: não é cor de grupo vigente.
 
 ### Neutros e estado
 
@@ -212,6 +214,14 @@ Estrutura que os estilos esperam, com textos de exemplo:
 - Recolhido mostra uma linha da descrição. Expandido mostra o texto todo.
 - No item aberto, a estação vira um anel de 28px na cor da linha e o nome passa a peso 700, sem fundo nem contorno. A cor da linha nunca passa pelo nome nem pela seta. Decisão do dono em 2026-12-15.
 
+### Grupo das aposentadas
+
+- Vem depois dos grupos vigentes e começa recolhido. O título é um botão com a seta, o nome "Aposentadas" e a quantidade. Decisão do dono em 2026-12-16.
+- Abrir o endereço de uma aposentada abre o grupo. Se a pessoa recolher o grupo e fechar o detalhe, o foco vai para o botão dele.
+- Linha cinza, estações vazadas e nome em `text-muted`. Uma nota diz o tipo e a data: "Arquitetura, aposentada em 15/12/2026".
+- Da aposentadoria mais recente para a mais antiga. O menu não conta as aposentadas.
+- "Expandir todas" só age no que a lista mostra: com o grupo recolhido, as aposentadas ficam de fora.
+
 ### Linha
 
 - Nas diretivas, a linha junta os itens do mesmo tipo.
@@ -223,6 +233,9 @@ Estrutura que os estilos esperam, com textos de exemplo:
 ### Detalhe
 
 - Diretiva: texto, pergunta, resposta e transposição. Sem confirmação no banco, uma parada só diz isso.
+- Diretiva aposentada: "Aposentada em ..." ao lado do tipo e, depois do texto, "Motivo da aposentadoria" e "O que ficou no lugar". A linha mantém a cor do tipo.
+- O que ficou no lugar é um link. Diretiva aposentada leva "(aposentada)" depois do link; check aposentado e check nativo aparecem sem link, com "(aposentado)" e "(fora do painel)".
+- **The Interrupted Line Rule.** Quando há motivo e nada ficou no lugar, ou quando o que ficou também foi aposentado, a linha fica tracejada nessa parada e a frase ganha o tamanho `title`. Só esses casos usam a linha tracejada. Decisão do dono em 2026-12-16.
 - Check: instrução, comando e execução (bloqueia, tempo máximo, depende de). Dependência que não está no painel, como um check nativo, aparece sem link, com "(fora do painel)". Sem comando, a parada diz que o omhl não o executa. Sem tempo máximo, a linha não aparece.
 - Termo menos óbvio tem um botão de informação que abre a explicação ali mesmo.
 
@@ -243,8 +256,10 @@ Estrutura que os estilos esperam, com textos de exemplo:
 - Cada mensagem diz o que aconteceu e o que dá para fazer.
 - Nada aberto: "Escolha uma diretiva. O texto completo e a confirmação aparecem aqui." ou "Escolha um check. A instrução, o comando e as condições aparecem aqui."
 - Nenhum registro: "Nenhuma diretiva gravada" ou "Nenhum check gravado", com "Grave a primeira (o primeiro) pelo Claude Code e depois atualize o painel."
-- Item ausente ou aposentado: "Este item não está ativo", o nome completo dele e um botão para ver todos do grupo.
+- Item ausente ou check aposentado: "Este item não está ativo", o nome completo dele e um botão para ver todos do grupo.
 - Diretiva sem confirmação: "O banco não tem pergunta e resposta para esta diretiva."
+- Aposentada sem motivo no banco: "O banco não tem o motivo desta aposentadoria." Sem destino também: "O banco não registra se algo ficou no lugar."
+- Aposentada com motivo e sem destino: "Nada ficou no lugar." Com o destino aposentado: "O que ficou no lugar também foi aposentado."
 - Check sem comando: "Este check não tem comando. O omhl não o executa."
 - Fim da lista de checks: "Os checks nativos do omhl não aparecem aqui, porque não ficam no banco."
 - Primeira leitura: "Lendo o banco" no lugar da hora, linhas `skeleton` na lista e nenhuma contagem no menu.
@@ -261,7 +276,7 @@ Estrutura que os estilos esperam, com textos de exemplo:
 
 - O nome `omhl-panel` é o título 1. Lista e detalhe são título 2; grupos e partes do detalhe, título 3.
 - O aviso de falha fica sempre na página, vazio, com `role="alert"`. A hora da leitura usa `role="status"`.
-- A seta da lista e o botão de explicação informam `aria-expanded`. O item aberto usa `aria-current`.
+- A seta da lista, o botão do grupo das aposentadas e o botão de explicação informam `aria-expanded`. O item aberto usa `aria-current`.
 
 ## Do's and Don'ts
 

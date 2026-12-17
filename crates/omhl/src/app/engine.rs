@@ -24,7 +24,7 @@ use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
 use crate::gate::{GateQuestion, Question, QuestionClass};
 use crate::graphs::WORK_ITEM_TYPES;
-use crate::guideline_axes::{axis_where_fields, matches_axis_where};
+use crate::guideline_axes::{FORCE_RETIRED, axis_where_fields, force_of, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
 use crate::native::{AGGREGATE_VERIFICATION_ID, CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
 use crate::ports::git::{BlobReason, GitProbe, WorkflowSource, workflow_text};
@@ -179,7 +179,9 @@ impl Engine<'_> {
                 pre_push,
             } => self.check_run(target, *pre_commit, pre_push.as_deref()),
             Action::CheckRetire { check } => self.check_retire(check, caller.owner_override),
-            Action::GuidelineRetire { id, by } => self.guideline_retire(caller, id, by.as_deref()),
+            Action::GuidelineRetire { id, by, reason } => {
+                self.guideline_retire(caller, id, by.as_deref(), reason.as_deref())
+            }
             Action::Byproduct {
                 check,
                 work_item,
@@ -273,10 +275,18 @@ impl Engine<'_> {
         }
 
         let mut value = json!({ "node": node.as_ref().map(output::node) });
-        if node
+        if let Some(view) = node
             .as_ref()
-            .is_some_and(|view| view.type_name.as_str() == "guideline")
+            .filter(|view| view.type_name.as_str() == "guideline")
         {
+            if force_of(&view.data) == FORCE_RETIRED
+                && let Some(latest) = self
+                    .current_supersedes(None, Some(&id))?
+                    .into_iter()
+                    .max_by_key(|relation| relation.seq)
+            {
+                value["superseded_by"] = json!(latest.from);
+            }
             value["adjustments"] = json!(adjustments::adjustments_for_guideline(
                 &mut self.omhl,
                 &self.tenant,

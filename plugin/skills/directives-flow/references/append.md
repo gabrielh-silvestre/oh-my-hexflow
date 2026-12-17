@@ -85,7 +85,7 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `use-close-work-item` (exit 1): the `status` of the work item was changed to `closed` through here. Close with `omhl close`.
 - `rests-on-architecture` (exit 1): a guideline rests on a guideline of `kind` `architecture`. Rest it on a business one.
 - `rests-on-target-type` (exit 1): a guideline rests on a premise. The `rests-on` relation of a guideline accepts only a guideline.
-- `guideline-retire-by-command` (exit 1): the guideline retirement came through `append`. Use `omhl guideline retire`.
+- `guideline-retire-by-command` (exit 1): the guideline retirement, or a change of its `retirement_reason`, came through `append`. Use `omhl guideline retire`.
 - `guideline-retired` (exit 1): the record points at a guideline whose `force` is `retired`. Point the record at a guideline in force.
 - `transposition-confirmation-required` (exit 1): declaring or revoking a complete transposition needs the owner's confirmation. Add `transposition_confirmed_by` with `by` `person:<name>` and the owner's literal question and answer.
 - `transposition-confirmation-reused` (exit 1): the confirmation copies one already stored; each declaration or revocation needs a new answer from the owner. Ask the owner again and record the new literal question and answer.

@@ -5,7 +5,12 @@ use serde_json::Value;
 
 use crate::error::OmhlError;
 
-const AXIS_KEYS: [&str; 3] = ["force", "transposition", "transposition_confirmed_by"];
+const AXIS_KEYS: [&str; 4] = [
+    "force",
+    "transposition",
+    "transposition_confirmed_by",
+    "retirement_reason",
+];
 
 pub fn is_axis_only_change(older: Option<&Value>, newer: Option<&Value>) -> bool {
     match (older, newer) {

@@ -347,3 +347,112 @@ fn it_should_retire_an_orphan_check_with_owner_override_as_loader_and_keep_chain
     assert_eq!(list_code, ExitCode::SUCCESS);
     assert_eq!(json_line(&list_out)["items"], json!([]));
 }
+
+const GUIDELINE_ID: &str = "guidelines.tone";
+
+/// Projeto em que o check ficou no lugar da diretiva aposentada.
+fn project_with_check_as_destination() -> Project {
+    let project = Project::with_git("acme");
+    forge(
+        &project,
+        loader_author(),
+        vec![
+            node_item(
+                CHECK_ID,
+                "check",
+                check_data("before-commit", "Run lint", true),
+            ),
+            node_item(
+                GUIDELINE_ID,
+                "guideline",
+                json!({ "text": "Keep the code formatted", "kind": "business" }),
+            ),
+        ],
+    );
+    publish_origin_main(project.dir());
+    let (code, _, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &[
+            "guideline",
+            "retire",
+            GUIDELINE_ID,
+            "--by",
+            CHECK_ID,
+            "--reason",
+            "The check covers it",
+        ],
+        "",
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+
+    project
+}
+
+fn guideline_json(project: &Project) -> serde_json::Value {
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["get", GUIDELINE_ID, "--format", "json"],
+        "",
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+
+    json_line(&stdout)
+}
+
+#[test]
+fn it_should_warn_that_the_retired_check_was_the_destination_of_a_guideline() {
+    let project = project_with_check_as_destination();
+    let before = guideline_json(&project);
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &[
+            "check",
+            "retire",
+            CHECK_ID,
+            "--owner-override",
+            "--format",
+            "json",
+        ],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    assert_eq!(
+        json_line(&stdout),
+        json!({
+            "retired": CHECK_ID,
+            "warnings": [{
+                "code": "retired-check-was-destination",
+                "guideline": GUIDELINE_ID,
+                "message": "the check took the place of this guideline and nothing covers the rule now",
+            }],
+        })
+    );
+    assert_eq!(guideline_json(&project), before);
+}
+
+#[test]
+fn it_should_print_the_warning_of_a_destination_check_in_the_default_text() {
+    let project = project_with_check_as_destination();
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["check", "retire", CHECK_ID, "--owner-override"],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    assert_eq!(
+        stdout.trim_end(),
+        "⚠ check retire · retired checks.lint · 1 warning\n- warning · retired-check-was-destination · guidelines.tone · the check took the place of this guideline and nothing covers the rule now"
+    );
+}

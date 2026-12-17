@@ -10,6 +10,7 @@ use support::cycle::{
     self, ORPHAN_CHECK, ORPHAN_GUIDELINE, SPEC_SLUG, SUCCESSOR_GUIDELINE, State, WORK_ITEM,
     default_formats, first_line, lines_of,
 };
+use support::guideline_retire::REASON;
 use support::project::Project;
 
 // ---------------------------------------------------------------- ajudantes
@@ -86,7 +87,15 @@ default_formats!(
 default_formats!(
     guideline_retire,
     plain(cycle::retire_guidelines()),
-    &["guideline", "retire", ORPHAN_GUIDELINE],
+    &[
+        "guideline",
+        "retire",
+        ORPHAN_GUIDELINE,
+        "--reason",
+        REASON,
+        "--by",
+        SUCCESSOR_GUIDELINE
+    ],
     plain(Project::new("acme")),
     &["guideline", "retire", "guidelines.ghost-one"]
 );
@@ -257,11 +266,19 @@ fn it_should_name_the_pointer_when_the_check_is_not_stored() {
 fn it_should_print_the_retired_guideline_alone_when_there_is_no_successor() {
     let state = plain(cycle::retire_guidelines());
 
-    let text = printed(&state, None, &["guideline", "retire", ORPHAN_GUIDELINE]);
+    let text = printed(
+        &state,
+        None,
+        &["guideline", "retire", ORPHAN_GUIDELINE, "--reason", REASON],
+    );
 
     assert_eq!(
         lines_of(&text),
-        ["✔ guideline retire · retired guidelines.brief-tone"]
+        [
+            "⚠ guideline retire · retired guidelines.brief-tone · 1 warning",
+            "  reason: The model already does this on its own",
+            "- warning · retired-without-destination · nothing took the place of the guideline",
+        ]
     );
 }
 
@@ -278,12 +295,17 @@ fn it_should_print_the_successor_of_the_retired_guideline() {
             ORPHAN_GUIDELINE,
             "--by",
             SUCCESSOR_GUIDELINE,
+            "--reason",
+            REASON,
         ],
     );
 
     assert_eq!(
         lines_of(&text),
-        ["✔ guideline retire · retired guidelines.brief-tone · superseded by guidelines.kind-tone"]
+        [
+            "✔ guideline retire · retired guidelines.brief-tone · superseded by guidelines.kind-tone",
+            "  reason: The model already does this on its own",
+        ]
     );
 }
 
@@ -302,7 +324,7 @@ fn it_should_close_the_guideline_refusal_with_the_next_step() {
         [
             "✘ guideline-not-found · the id is not a current guideline stored in the repository",
             "  - /id",
-            "Next: pass the id of a current guideline whose file lived in .omhl/guidelines.",
+            "Next: pass the id of a current guideline; omhl list --type guideline shows them.",
         ]
     );
 }

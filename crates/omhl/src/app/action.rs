@@ -73,6 +73,7 @@ pub enum Action {
     GuidelineRetire {
         id: String,
         by: Option<String>,
+        reason: Option<String>,
     },
     ConsumeCommitMark,
     Byproduct {

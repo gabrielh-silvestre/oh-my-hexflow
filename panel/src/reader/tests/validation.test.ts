@@ -189,6 +189,7 @@ describe('readSnapshot of an optional field', () => {
             confirmation,
           },
         ],
+        retiredGuidelines: [],
         checks: [
           {
             name: 'checks.bare',

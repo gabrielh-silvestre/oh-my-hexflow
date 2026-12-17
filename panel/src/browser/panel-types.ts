@@ -15,13 +15,16 @@ export interface ListRowView {
   readonly isOpen: boolean;
   readonly isCurrent: boolean;
   readonly loose: boolean;
-  readonly afterNote: string | null;
+  readonly retired: boolean;
+  readonly note: string | null;
 }
 
 export interface ListSectionView {
   readonly key: string;
   readonly title: string;
   readonly count: number;
+  readonly collapsible: boolean;
+  readonly isOpen: boolean;
   readonly chains: readonly (readonly ListRowView[])[];
 }
 

@@ -68,6 +68,11 @@ a {
   --line: var(--line-before-comments);
 }
 
+/* Not a group colour: retired guidelines of any kind */
+.retired {
+  --line: var(--line-retired);
+}
+
 /* Text roles */
 .title {
   font-size: var(--size-title);
@@ -245,6 +250,43 @@ a {
   margin-left: 8px;
 }
 
+.group-title.is-collapsible {
+  padding-left: 36px;
+}
+
+.group-toggle {
+  font: inherit;
+  border: 0;
+  background: none;
+  color: inherit;
+  min-height: 40px;
+  padding: 0 12px 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease);
+}
+
+.group-toggle span {
+  margin-left: 0;
+}
+
+.group-toggle:hover,
+.group-toggle.is-hover {
+  background: var(--control-hover);
+}
+
+.group-toggle .icon {
+  color: var(--text-muted);
+  transition: transform 160ms var(--ease);
+}
+
+.group-toggle[aria-expanded='true'] .icon {
+  transform: rotate(90deg);
+}
+
 .line {
   list-style: none;
   padding: 0;
@@ -297,6 +339,15 @@ a {
 .item.loose::after {
   background: var(--surface);
   border-color: var(--line);
+}
+
+.item.is-retired::after {
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.item.is-retired .item-name {
+  color: var(--text-muted);
 }
 
 .item-toggle {
@@ -399,6 +450,7 @@ a {
 }
 
 .item.is-current .item-name {
+  color: var(--text);
   font-weight: 700;
 }
 
@@ -452,6 +504,21 @@ a {
   border: 5px solid var(--text);
 }
 
+/* Nothing covers the rule any more: the line breaks after this stop */
+.stop.is-interrupted::before {
+  background: repeating-linear-gradient(to bottom, var(--line) 0 8px, transparent 8px 16px);
+}
+
+.stop.is-interrupted::after {
+  border: 4px dashed var(--text);
+}
+
+.stop.is-interrupted .stop-statement {
+  font-size: var(--size-title);
+  line-height: 1.4;
+  font-weight: 700;
+}
+
 .stop-title {
   font-size: var(--size-interface);
   font-weight: 600;
@@ -466,6 +533,15 @@ a {
 .kind {
   color: var(--line);
   font-weight: 700;
+}
+
+.kind-state {
+  color: var(--text);
+}
+
+.kind-state::before {
+  content: '·';
+  margin-right: 4px;
 }
 
 .facts {

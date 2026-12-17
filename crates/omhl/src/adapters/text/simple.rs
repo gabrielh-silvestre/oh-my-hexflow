@@ -43,7 +43,18 @@ pub static CHECK_SWEEP_PROFILE: Profile = Profile {
 pub static CHECK_RETIRE_PROFILE: Profile = Profile {
     label: "check retire",
     nodes: None,
-    success: &[Entry::new(Region::Root, "retired", Shape::Literal)],
+    success: &[
+        Entry::new(Region::Root, "retired", Shape::Literal),
+        Entry::new(Region::Data, "code", Shape::Closed)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "guideline", Shape::Literal)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "message", Shape::Closed)
+            .under("warnings")
+            .optional(),
+    ],
     failure: &error::ENTRIES,
 };
 
@@ -53,6 +64,13 @@ pub static GUIDELINE_RETIRE_PROFILE: Profile = Profile {
     success: &[
         Entry::new(Region::Root, "retired", Shape::Literal),
         Entry::new(Region::Root, "superseded_by", Shape::Literal).optional(),
+        Entry::new(Region::Root, "reason", Shape::Literal),
+        Entry::new(Region::Data, "code", Shape::Closed)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "message", Shape::Closed)
+            .under("warnings")
+            .optional(),
     ],
     failure: &error::ENTRIES,
 };
@@ -234,6 +252,17 @@ impl Specialization for CheckSweep {
     }
 }
 
+fn warned_state(value: &Value) -> State {
+    match has_items(value, "warnings") {
+        true => State::Warning,
+        false => State::Ok,
+    }
+}
+
+fn warning_count(value: &Value) -> Option<String> {
+    has_items(value, "warnings").then(|| counted(items(value, "warnings").count(), WARNING))
+}
+
 pub struct CheckRetire;
 
 impl Specialization for CheckRetire {
@@ -241,8 +270,28 @@ impl Specialization for CheckRetire {
         &CHECK_RETIRE_PROFILE
     }
 
+    fn state(&self, value: &Value) -> State {
+        warned_state(value)
+    }
+
     fn summary(&self, value: &Value) -> Vec<String> {
-        vec![format!("retired {}", text(value, "retired"))]
+        let mut parts = vec![format!("retired {}", text(value, "retired"))];
+        parts.extend(warning_count(value));
+
+        parts
+    }
+
+    fn detail_lines(&self, value: &Value) -> Vec<Line> {
+        items(value, "warnings")
+            .map(|warning| {
+                dash(vec![
+                    WARNING.to_owned(),
+                    text(warning, "code"),
+                    text(warning, "guideline"),
+                    text(warning, "message"),
+                ])
+            })
+            .collect()
     }
 }
 
@@ -253,13 +302,33 @@ impl Specialization for GuidelineRetire {
         &GUIDELINE_RETIRE_PROFILE
     }
 
+    fn state(&self, value: &Value) -> State {
+        warned_state(value)
+    }
+
     fn summary(&self, value: &Value) -> Vec<String> {
         let mut parts = vec![format!("retired {}", text(value, "retired"))];
         if let Some(successor) = opt_text(value, "superseded_by") {
             parts.push(format!("superseded by {successor}"));
         }
+        parts.extend(warning_count(value));
 
         parts
+    }
+
+    fn detail_lines(&self, value: &Value) -> Vec<Line> {
+        let warnings = items(value, "warnings").map(|warning| {
+            dash(vec![
+                WARNING.to_owned(),
+                text(warning, "code"),
+                text(warning, "message"),
+            ])
+        });
+
+        [field(1, "reason", text(value, "reason"))]
+            .into_iter()
+            .chain(warnings)
+            .collect()
     }
 }
 
@@ -271,18 +340,12 @@ impl Specialization for HooksInstall {
     }
 
     fn state(&self, value: &Value) -> State {
-        match has_items(value, "warnings") {
-            true => State::Warning,
-            false => State::Ok,
-        }
+        warned_state(value)
     }
 
     fn summary(&self, value: &Value) -> Vec<String> {
         let mut parts = vec![counted(items(value, "scripts").count(), "script")];
-        let warnings = items(value, "warnings").count();
-        if warnings > 0 {
-            parts.push(counted(warnings, WARNING));
-        }
+        parts.extend(warning_count(value));
 
         parts
     }

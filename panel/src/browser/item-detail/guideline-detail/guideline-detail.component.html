@@ -1,11 +1,29 @@
 @let view = vm();
 <article [class]="view.kindClass">
-  <p class="kind">{{ view.kindLabel }}</p>
+  <p class="kind">
+    {{ view.kindLabel }}
+    @if (view.retirement; as retirement) {
+      <span class="kind-state">{{ retirement.dateLabel }}</span>
+    }
+  </p>
   <h2 class="title" tabindex="-1">{{ view.shortName }}</h2>
   <ol class="stops">
     <li class="stop">
       <app-formatted-text class="statement" [text]="view.text" />
     </li>
+    @if (view.retirement; as retirement) {
+      <li class="stop">
+        <h3 class="stop-title">Motivo da aposentadoria</h3>
+        <app-formatted-text class="prose" [text]="retirement.reason" />
+      </li>
+      <li class="stop" [class.is-interrupted]="retirement.interrupted">
+        <h3 class="stop-title">O que ficou no lugar</h3>
+        <app-guideline-successors
+          [statement]="retirement.statement"
+          [successors]="retirement.successors"
+        />
+      </li>
+    }
     @if (view.confirmation; as conf) {
       <li class="stop">
         <h3 class="stop-title">Pergunta</h3>

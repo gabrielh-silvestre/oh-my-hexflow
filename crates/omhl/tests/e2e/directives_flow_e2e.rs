@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use support::child::{Cmd, Output, omhl_json};
 use support::directives_flow_e2e::BRANCH;
 use support::git::{git_in, publish_origin_main};
+use support::guideline_retire::REASON;
 use support::project::Project;
 use tempfile::TempDir;
 
@@ -207,6 +208,8 @@ impl Flow {
             BUSINESS_GUIDELINE,
             "--by",
             NEW_BUSINESS_GUIDELINE,
+            "--reason",
+            REASON,
         ])
     }
 
@@ -838,7 +841,11 @@ fn it_should_report_the_retired_guideline_and_its_successor() {
 
     assert_eq!(
         report,
-        json!({ "retired": BUSINESS_GUIDELINE, "superseded_by": NEW_BUSINESS_GUIDELINE })
+        json!({
+            "retired": BUSINESS_GUIDELINE,
+            "superseded_by": NEW_BUSINESS_GUIDELINE,
+            "reason": REASON,
+        })
     );
 }
 

@@ -32,4 +32,4 @@ When the ref is gone, read the adjustment diff only inside the `merge_commit` st
 
 - `omhl append` — record adjustments and owner declarations ([append.md](append.md)).
 - `omhl close` — pin commits and write `partially-transposed`; with provider integration, the merge step listed in the review skill does the same ([review](../../review/SKILL.md)).
-- `omhl guideline retire` — retire the TOML source when it is gone from the tree ([guideline-retire.md](guideline-retire.md)).
+- `omhl guideline retire` — retire the guideline, with the reason and what took its place ([guideline-retire.md](guideline-retire.md)).
