@@ -32,7 +32,13 @@ const ACTIVE: [(&str, &[&str]); 24] = [
     ("check retire", &["check", "retire", "checks.ledger-audit"]),
     (
         "guideline retire",
-        &["guideline", "retire", "guidelines.brief-tone"],
+        &[
+            "guideline",
+            "retire",
+            "guidelines.brief-tone",
+            "--reason",
+            "the model does it",
+        ],
     ),
     (
         "byproduct",

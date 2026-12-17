@@ -12,6 +12,7 @@ use crate::workflow::gap::is_person_confirmer;
 
 const TRANSPOSITION: &str = "body/data/transposition";
 const TRANSPOSITION_CONFIRMED_BY: &str = "body/data/transposition_confirmed_by";
+const RETIREMENT_REASON: &str = "body/data/retirement_reason";
 
 pub(super) fn skips_guideline_confirmation(guard: &mut Guard<'_, '_>, node: &NodeItem<'_>) -> bool {
     if node.base.is_none() {
@@ -43,7 +44,8 @@ pub(super) fn check_guideline_axes(
     };
     check_force_change(guard, node, &current.data)?;
     check_spurious_revocation(node, &current.data)?;
-    check_transposition_change(node, &current.data)
+    check_transposition_change(node, &current.data)?;
+    check_retirement_reason(guard, node, &current.data)
 }
 
 pub(super) fn check_transposes_target(
@@ -124,6 +126,9 @@ pub(super) fn check_adjustment_work_item_open(
 fn check_guideline_creation(node: &NodeItem<'_>) -> Result<(), OmhlError> {
     if force_of(node.data) == FORCE_RETIRED {
         return Err(node.error(RuleCode::GuidelineRetireByCommand, "body/data/force"));
+    }
+    if node.has_field("retirement_reason") {
+        return Err(node.error(RuleCode::GuidelineRetireByCommand, RETIREMENT_REASON));
     }
     if transposition_of(node.data) != TRANSPOSITION_NOT {
         return Err(node.error(RuleCode::TranspositionTransitionInvalid, TRANSPOSITION));
@@ -243,6 +248,20 @@ fn check_force_change(
         return Err(node.error(RuleCode::GuidelineRetireByCommand, "base"));
     }
     Ok(())
+}
+
+fn check_retirement_reason(
+    guard: &Guard<'_, '_>,
+    node: &NodeItem<'_>,
+    current: &Value,
+) -> Result<(), OmhlError> {
+    let retiring = guard.author.client == GUIDELINE_RETIRE_CLIENT
+        && force_of(current) == FORCE_IN_FORCE
+        && force_of(node.data) == FORCE_RETIRED;
+    if retiring || node.data.get("retirement_reason") == current.get("retirement_reason") {
+        return Ok(());
+    }
+    Err(node.error(RuleCode::GuidelineRetireByCommand, RETIREMENT_REASON))
 }
 
 fn check_transposition_change(node: &NodeItem<'_>, current: &Value) -> Result<(), OmhlError> {

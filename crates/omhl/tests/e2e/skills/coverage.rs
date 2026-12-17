@@ -761,7 +761,7 @@ fn it_should_enumerate_the_options_of_the_cli() {
         ),
         ("gate-delivery", vec!["--base"]),
         ("gate-worktree", vec!["--branch"]),
-        ("guideline retire", vec!["--by"]),
+        ("guideline retire", vec!["--by", "--reason"]),
         ("hooks install", vec!["--force"]),
         (
             "list",

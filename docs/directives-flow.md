@@ -282,7 +282,11 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
 
 ### `omhl guideline retire`
 
-**Antes de retirar:** a retirada é definitiva e vale para todos os clones e branches, porque o banco é do usuário e é append-only. Retire só depois de a remoção do arquivo estar mergeada; numa branch anterior à diretiva, faça rebase sobre a `main` em vez de retirar. Retirar uma diretiva em que decisões se apoiam é aceito, e as decisões que só tinham esse apoio passam a reprovar `decisions-anchored` até ganharem outro.
+**Antes de retirar:** a retirada é definitiva e vale para todos os clones e branches, porque o banco é do usuário e é append-only. O arquivo da diretiva não precisa ter sido apagado: retire quando o dono concordar.
+
+**Motivo e destino.** O `--reason` é obrigatório: pergunte ao dono por que a diretiva sai e passe a resposta. O `--by` diz o que ocupou o lugar dela, uma diretiva em vigor ou um check gravado; sem ele, a retirada é aceita com o aviso `retired-without-destination`. Os dois aparecem no `omhl get` da diretiva retirada. Se o check que ocupou o lugar for retirado depois, o `omhl check retire` avisa com `retired-check-was-destination` que nada mais cobre a regra.
+
+Retirar uma diretiva em que decisões se apoiam é aceito, e as decisões que só tinham esse apoio passam a reprovar `decisions-anchored` até ganharem outro.
 
 ## 12. O ciclo com os agentes
 

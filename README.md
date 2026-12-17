@@ -140,7 +140,7 @@ A opção `--db` troca o caminho do banco, mas o
 | Comando | O que faz |
 |---|---|
 | `check retire <check-id>` | É definitivo e vale para todos os clones e branches: o id não volta. Se a branch ou a worktree é anterior ao check, faça rebase sobre a `main` (ou restaure o arquivo) em vez de aposentar |
-| `guideline retire <id> [--by <id-novo>]` | Com `--by`, grava também que a diretiva nova a supera. É definitivo e vale para todos os clones e branches |
+| `guideline retire <id> --reason "<motivo>" [--by <id-novo>]` | Grava por que a diretiva sai. Com `--by`, grava também a diretiva ou o check que ocupa o lugar dela; sem ele, avisa que nada ocupou. O `omhl get` mostra os dois. É definitivo e vale para todos os clones e branches |
 
 A interface do agente é a CLI.
 
