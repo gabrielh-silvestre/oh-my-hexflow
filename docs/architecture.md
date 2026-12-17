@@ -100,7 +100,7 @@ O comportamento está em [directives-flow.md](directives-flow.md). Aqui fica só
 
 ## 4. Regras de dependência
 
-Nenhum teste trava as fronteiras entre as caixas. O lint do workspace (`clippy.toml` e `[workspace.lints]` do `Cargo.toml`) barra o que consegue; o resto das fronteiras descritas na seção 3 é conferido no planejamento e na revisão do código.
+As regras exatas, com id, alcance e limite, estão em [architecture-rules.md](architecture-rules.md). Nenhum teste as confere: o lint do workspace (`clippy.toml` e `[workspace.lints]` do `Cargo.toml`) barra o que consegue, e o resto é conferido no planejamento e na revisão do código.
 
 ## 5. Pontos rasos ou com vazamento
 
