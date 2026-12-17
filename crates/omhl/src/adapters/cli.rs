@@ -67,6 +67,13 @@ pub enum ActionCommand {
     },
     /// Print one node; when the id does not exist, json prints null and the agent and human text report `node not found`.
     Get { id: String },
+    /// Print the sprint list or the structural tree of a work item.
+    Tree {
+        id: Option<String>,
+        /// Include closed sprints when listing without an id.
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
     /// Append the records of a JSON request read from stdin.
     Append {
         /// Owner only: let through the refusals that loosen a check or a work item type.
@@ -698,6 +705,7 @@ fn command_path(key: CommandKey) -> &'static str {
     match key {
         CommandKey::List => "list",
         CommandKey::Get => "get",
+        CommandKey::Tree => "tree",
         CommandKey::Append => "append",
         CommandKey::Attest => "attest",
         CommandKey::Render => "render",
@@ -767,6 +775,7 @@ fn command_key(command: &Command) -> CommandKey {
         } => CommandKey::HookMcpWriteWarning,
         Command::Action(ActionCommand::List { .. }) => CommandKey::List,
         Command::Action(ActionCommand::Get { .. }) => CommandKey::Get,
+        Command::Action(ActionCommand::Tree { .. }) => CommandKey::Tree,
         Command::Action(ActionCommand::Append { .. }) => CommandKey::Append,
         Command::Action(ActionCommand::Attest { .. }) => CommandKey::Attest,
         Command::Action(ActionCommand::Render) => CommandKey::Render,
@@ -967,6 +976,7 @@ fn to_action(
                 .collect::<Result<_, AppError>>()?,
         },
         ActionCommand::Get { id } => Action::Get { id },
+        ActionCommand::Tree { id, all } => Action::Tree { id, all },
         ActionCommand::Append { .. } => Action::Append {
             request: read_json_input(stdin)?,
         },

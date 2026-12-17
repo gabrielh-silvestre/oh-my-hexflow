@@ -161,6 +161,32 @@ impl Nesting {
         let division = self.division(parent_id)?;
         Some(division.branch.as_str())
     }
+
+    pub fn top_parents(&self) -> Vec<&str> {
+        let mut result: Vec<&str> = self
+            .nodes
+            .iter()
+            .filter(|(id, item)| item.division.is_some() && self.parent(id).is_none())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        result.sort_unstable();
+        result
+    }
+
+    pub fn waited_by(&self, id: &str) -> Vec<&str> {
+        let Some(parent_id) = self.parent(id) else {
+            return Vec::new();
+        };
+        let Some(division) = self.division(parent_id) else {
+            return Vec::new();
+        };
+        division
+            .children
+            .iter()
+            .map(|child| child.id.as_str())
+            .filter(|child_id| self.waits_for(child_id).contains(&id))
+            .collect()
+    }
 }
 
 pub fn decode_division(data: &Value) -> Option<Division> {

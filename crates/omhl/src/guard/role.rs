@@ -78,7 +78,7 @@ macro_rules! commands {
     ($($own:literal),*) => {
         &[
             $($own,)*
-            "list", "get", "render", "verify", "byproduct",
+            "list", "get", "tree", "render", "verify", "byproduct",
             "report answers", "report recurrences", "report retro", "help",
         ]
     };

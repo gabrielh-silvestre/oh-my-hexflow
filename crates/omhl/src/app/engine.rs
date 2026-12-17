@@ -115,6 +115,7 @@ impl Engine<'_> {
                 where_eq,
             ),
             Action::Get { id } => self.get(id),
+            Action::Tree { id, all } => self.tree(id.as_deref(), *all),
             Action::Append { request } => self.append(caller, request),
             Action::Attest {
                 check,
