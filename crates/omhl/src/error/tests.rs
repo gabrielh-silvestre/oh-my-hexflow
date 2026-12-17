@@ -87,6 +87,8 @@ fn it_should_render_each_rule_code_as_its_contract_string() {
         (RuleCode::DivisionBranchMismatch, "division-branch-mismatch"),
         (RuleCode::DivisionFrozen, "division-frozen"),
         (RuleCode::ParentNotEligible, "parent-not-eligible"),
+        (RuleCode::AbandonListMismatch, "abandon-list-mismatch"),
+        (RuleCode::AbandonListTooLong, "abandon-list-too-long"),
     ];
 
     let rendered: Vec<(RuleCode, &str)> = expected
@@ -145,6 +147,8 @@ fn it_should_give_every_new_rule_code_a_cause_and_a_next_step() {
         RuleCode::DivisionFrozen,
         RuleCode::ParentNotEligible,
         RuleCode::WorkItemImmutable,
+        RuleCode::AbandonListMismatch,
+        RuleCode::AbandonListTooLong,
     ];
 
     let incomplete: Vec<&str> = new_codes
