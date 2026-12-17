@@ -105,6 +105,10 @@ impl AppError {
         &self.message
     }
 
+    pub(crate) fn first_path(&self) -> Option<&str> {
+        self.details.first().map(|detail| detail.path.as_str())
+    }
+
     pub(crate) fn detail_codes(&self) -> impl Iterator<Item = &str> {
         self.details.iter().map(|detail| detail.code.as_str())
     }
@@ -286,6 +290,13 @@ impl AppError {
         AppError::plain(
             "binary-path-unreadable",
             "the path of the omhl binary cannot be read",
+        )
+    }
+
+    pub(crate) fn telemetry_unreadable() -> AppError {
+        AppError::plain(
+            ErrorCode::StoreError.as_str(),
+            "the telemetry file exists and cannot be read; check what is at its path and its permissions",
         )
     }
 

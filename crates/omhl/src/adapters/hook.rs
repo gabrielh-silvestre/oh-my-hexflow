@@ -21,19 +21,21 @@ use crate::app::{
     branch_birth as check_branch_birth, command_guard as check_command_guard, heal_branch_marks,
     merge_tool_guard as check_mcp_merge_guard, write_tool_warning as check_mcp_write_warning,
 };
-use crate::app::{ExtensionKind, Group, test_rule_parts};
+use crate::app::{ExtensionKind, Group, RunOutcome, Target, created_branches, test_rule_parts};
 use crate::project::Env;
 
 /// Nunca bloqueia: uma falha de leitura vai ao stderr, e a rede do `session-start` cobre a marca que faltou.
-pub fn branch_birth(stdin: &mut impl Read, err: &mut impl Write) -> ExitCode {
+pub fn branch_birth(stdin: &mut impl Read, err: &mut impl Write) -> RunOutcome {
     let result = read_json_input(stdin)
         .and_then(|input| bash_event(&input))
         .and_then(|event| check_branch_birth(&event));
-    if let Err(error) = result {
-        let _ = writeln!(err, "{}", error.to_json());
+    match result {
+        Ok(_) => RunOutcome::success(),
+        Err(error) => {
+            let _ = writeln!(err, "{}", error.to_json());
+            RunOutcome::refused(ExitCode::SUCCESS, &error)
+        }
     }
-
-    ExitCode::SUCCESS
 }
 
 pub fn command_guard(
@@ -41,22 +43,27 @@ pub fn command_guard(
     out: &mut impl Write,
     err: &mut impl Write,
     env: &Env<'_>,
-) -> ExitCode {
+) -> RunOutcome {
     let runner = ProcessRunner::new();
     let gh = ProviderAccess {
         runner: &runner,
         timeout: PUSH_WARNING_TIMEOUT,
     };
-    pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
-        check_command_guard(&bash_event(input)?, &gh, env).map(|outcome| guard_output(&outcome))
-    })
+    let mut branches = Vec::new();
+    let run = pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
+        let event = bash_event(input)?;
+        branches = created_branches(&event.command);
+        check_command_guard(&event, &gh, env).map(guard_decision)
+    });
+
+    run.about(branches.into_iter().map(Target::Branch).collect())
 }
 
 pub fn mcp_merge_guard(
     stdin: &mut impl Read,
     out: &mut impl Write,
     err: &mut impl Write,
-) -> ExitCode {
+) -> RunOutcome {
     // Falha fechada: o script troca a saída não zero por 2, que bloqueia o merge.
     pre_tool_use(stdin, out, err, ExitCode::from(1), |input| {
         let field = |name: &str| input["tool_input"][name].as_str().map(str::to_owned);
@@ -65,7 +72,7 @@ pub fn mcp_merge_guard(
             owner: field("owner"),
             repo: field("repo"),
         };
-        check_mcp_merge_guard(&event).map(|outcome| guard_output(&outcome))
+        check_mcp_merge_guard(&event).map(guard_decision)
     })
 }
 
@@ -73,7 +80,7 @@ pub fn mcp_write_warning(
     stdin: &mut impl Read,
     out: &mut impl Write,
     err: &mut impl Write,
-) -> ExitCode {
+) -> RunOutcome {
     let runner = ProcessRunner::new();
     let gh = ProviderAccess {
         runner: &runner,
@@ -87,7 +94,7 @@ pub fn mcp_write_warning(
             repo: field("repo"),
             branch: field("branch"),
         };
-        check_mcp_write_warning(&event, &gh).map(|outcome| guard_output(&outcome))
+        check_mcp_write_warning(&event, &gh).map(guard_decision)
     })
 }
 
@@ -99,6 +106,31 @@ fn bash_event(input: &Value) -> Result<BashEvent, AppError> {
             .unwrap_or_default()
             .to_owned(),
     })
+}
+
+/// What the hook prints, if anything, and the code its run reports.
+#[derive(Default)]
+struct Decision {
+    output: Option<Value>,
+    code: Option<String>,
+}
+
+impl Decision {
+    fn deny(code: &str, reason: &str) -> Decision {
+        Decision {
+            output: Some(
+                json!({ "permissionDecision": "deny", "permissionDecisionReason": reason }),
+            ),
+            code: Some(code.to_owned()),
+        }
+    }
+}
+
+fn guard_decision(outcome: GuardOutcome) -> Decision {
+    Decision {
+        output: guard_output(&outcome),
+        code: outcome.code,
+    }
 }
 
 /// Sem negação nem aviso, nada sai no stdout.
@@ -120,14 +152,18 @@ pub fn session_start(
     out: &mut impl Write,
     err: &mut impl Write,
     env: &Env<'_>,
-) -> ExitCode {
+) -> RunOutcome {
     match context_for_session(stdin, err, env) {
-        Ok(None) => ExitCode::SUCCESS,
-        Ok(Some((context, git_notice))) => {
+        Ok(None) => RunOutcome::success(),
+        Ok(Some(SessionContext {
+            text,
+            git_notice,
+            code,
+        })) => {
             let mut output = json!({
                 "hookSpecificOutput": {
                     "hookEventName": "SessionStart",
-                    "additionalContext": context,
+                    "additionalContext": text,
                 }
             });
             // O `additionalContext` não aparece no chat, e quem corrige o git é a pessoa.
@@ -135,11 +171,14 @@ pub fn session_start(
                 output["systemMessage"] = json!(notice);
             }
             let _ = writeln!(out, "{output}");
-            ExitCode::SUCCESS
+            RunOutcome {
+                code,
+                ..RunOutcome::success()
+            }
         }
         Err(error) => {
             let _ = writeln!(err, "{}", error.to_json());
-            ExitCode::from(1)
+            RunOutcome::refused(ExitCode::from(1), &error)
         }
     }
 }
@@ -147,7 +186,7 @@ pub fn session_start(
 const MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 
 /// Nunca bloqueia nem falha: sem idioma nem regra de teste a injetar, sai mudo com 0; uma falha ao ler as regras de teste vira aviso no contexto.
-pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>) -> ExitCode {
+pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>) -> RunOutcome {
     let input = read_json_input(stdin).ok();
     let cwd = input
         .as_ref()
@@ -196,7 +235,7 @@ pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>
         let _ = writeln!(out, "{output}");
     }
 
-    ExitCode::SUCCESS
+    RunOutcome::success()
 }
 
 fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
@@ -204,25 +243,29 @@ fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
 }
 
 /// Só a recusa de `--format agent|human` sai com 2, e vem antes de o hook rodar; a negação vai no JSON, e um erro interno antes de reconhecer a spec libera a escrita, com a linha de erro no stderr; depois do reconhecimento, a falha de git ou de leitura nega com `spec-lock-unavailable`. Quem decide o código de saída que bloqueia é o `omhl-hook.sh`, cujo ramo sem o binário sai com `exit 0` fora de projeto marcado (`docs/directives-flow.md`). Além das specs, nega a mudança do `specs.dir` no `workflow.toml` principal com spec congelada (`spec-dir-frozen`), qualquer edição sob um `.git` de projeto omhl (`git-dir-protected`) e a edição que deixaria o marcador do projeto inválido (`marker-protected`).
-pub fn spec_lock(stdin: &mut impl Read, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
+pub fn spec_lock(stdin: &mut impl Read, out: &mut impl Write, err: &mut impl Write) -> RunOutcome {
     let mut notices = Vec::new();
-    let code = pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
-        let outcome = check_spec_lock(spec_lock_event(input)?)?;
+    let mut edited = None;
+    let mut run = pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
+        let event = spec_lock_event(input)?;
+        if let SpecLockEvent::Edit { file_path, .. } = &event {
+            edited = Some(Target::SpecPath(file_path.clone()));
+        }
+        let outcome = check_spec_lock(event)?;
         notices = outcome.notices;
 
         Ok(match outcome.verdict {
-            Verdict::Allow => None,
-            Verdict::Deny { reason, .. } => {
-                Some(json!({ "permissionDecision": "deny", "permissionDecisionReason": reason }))
-            }
+            Verdict::Allow => Decision::default(),
+            Verdict::Deny { code, reason } => Decision::deny(code, &reason),
         })
     });
     // Os avisos acompanham a decisão: a negação vai no stdout e uma linha por aviso, no stderr.
     for notice in notices {
         let _ = writeln!(err, "{}", notice.to_json());
+        run.code.get_or_insert_with(|| notice.code().to_owned());
     }
 
-    code
+    run.about(edited.into_iter().collect())
 }
 
 /// Ferramenta que não edita sai antes de ler o `file_path`: o evento dela não precisa dele.
@@ -276,7 +319,7 @@ pub fn agent_role(
     err: &mut impl Write,
     env: &Env<'_>,
     groups: &[Group],
-) -> ExitCode {
+) -> RunOutcome {
     let role_env = AgentRoleEnv {
         plugin_root: env.plugin_root.map(Path::new),
         groups,
@@ -284,18 +327,19 @@ pub fn agent_role(
 
     pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         Ok(match check_agent_role(input, &role_env) {
-            RoleVerdict::Pass => None,
-            RoleVerdict::Deny { reason, .. } => {
-                Some(json!({ "permissionDecision": "deny", "permissionDecisionReason": reason }))
-            }
+            RoleVerdict::Pass => Decision::default(),
+            RoleVerdict::Deny { code, reason } => Decision::deny(code, &reason),
             RoleVerdict::Allow {
                 reason,
                 updated_input,
-            } => Some(json!({
-                "permissionDecision": "allow",
-                "permissionDecisionReason": reason,
-                "updatedInput": updated_input,
-            })),
+            } => Decision {
+                output: Some(json!({
+                    "permissionDecision": "allow",
+                    "permissionDecisionReason": reason,
+                    "updatedInput": updated_input,
+                })),
+                code: None,
+            },
         })
     })
 }
@@ -305,28 +349,38 @@ fn pre_tool_use(
     out: &mut impl Write,
     err: &mut impl Write,
     on_error: ExitCode,
-    decide: impl FnOnce(&Value) -> Result<Option<Value>, AppError>,
-) -> ExitCode {
+    decide: impl FnOnce(&Value) -> Result<Decision, AppError>,
+) -> RunOutcome {
     match read_json_input(stdin).and_then(|input| decide(&input)) {
-        Ok(None) => {}
-        Ok(Some(mut decision)) => {
-            decision["hookEventName"] = json!("PreToolUse");
-            let _ = writeln!(out, "{}", json!({ "hookSpecificOutput": decision }));
+        Ok(Decision { output, code }) => {
+            if let Some(mut output) = output {
+                output["hookEventName"] = json!("PreToolUse");
+                let _ = writeln!(out, "{}", json!({ "hookSpecificOutput": output }));
+            }
+            RunOutcome {
+                code,
+                ..RunOutcome::success()
+            }
         }
         Err(error) => {
             let _ = writeln!(err, "{}", error.to_json());
-            return on_error;
+            RunOutcome::refused(on_error, &error)
         }
     }
+}
 
-    ExitCode::SUCCESS
+struct SessionContext {
+    text: String,
+    git_notice: Option<String>,
+    /// A failure that did not keep the context from the session.
+    code: Option<String>,
 }
 
 fn context_for_session(
     stdin: &mut impl Read,
     err: &mut impl Write,
     env: &Env<'_>,
-) -> Result<Option<(String, Option<String>)>, AppError> {
+) -> Result<Option<SessionContext>, AppError> {
     let cwd = absolute_path(&read_json_input(stdin)?["cwd"])?;
     let runtime = match Runtime::discover(&cwd, None, env) {
         Ok(runtime) => runtime,
@@ -334,7 +388,8 @@ fn context_for_session(
         Err(error) => return Err(error),
     };
     // A rede da marca de nascimento: uma falha aqui não tira o contexto da sessão.
-    if let Err(error) = heal_branch_marks(&cwd) {
+    let healed = heal_branch_marks(&cwd);
+    if let Err(error) = &healed {
         let _ = writeln!(err, "{}", error.to_json());
     }
     let mut app = runtime.app()?;
@@ -357,7 +412,11 @@ fn context_for_session(
     }
     let git_notice = (!notices.is_empty()).then(|| notices.join("\n"));
 
-    Ok(Some((text, git_notice)))
+    Ok(Some(SessionContext {
+        text,
+        git_notice,
+        code: healed.err().map(|error| error.code().to_owned()),
+    }))
 }
 
 fn extension_notice(checked: &Result<Value, AppError>) -> Option<String> {

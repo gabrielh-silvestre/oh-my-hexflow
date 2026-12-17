@@ -1,3 +1,6 @@
+use std::time::Instant;
+
+use crate::ports::meter;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
@@ -64,13 +67,16 @@ impl GitHooks {
     }
 
     fn git(&self, args: &[&OsStr]) -> Result<Output, String> {
-        Command::new("git")
+        let started = Instant::now();
+        let output = Command::new("git")
             .arg("-C")
             .arg(&self.root)
             .args(args)
             .stdin(Stdio::null())
             .output()
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string());
+        meter::child("git".as_ref(), started);
+        output
     }
 
     fn git_line(&self, args: &[&OsStr]) -> Result<String, String> {

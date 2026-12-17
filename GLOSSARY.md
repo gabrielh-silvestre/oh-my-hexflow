@@ -231,3 +231,23 @@ _Avoid_: scope, limit, escopo
 **Output format**:
 A forma em que um comando do `omhl` imprime o resultado, escolhida pela opção global `--format`.
 _Avoid_: modo de saída, text (o antigo `--format text` virou `agent`)
+
+**Telemetry**:
+O registro local de cada execução do `omhl` num projeto marcado: tempos, comando, ids e código de recusa, sem o conteúdo do pedido. Fica ao lado do banco, não é record de nenhum tenant e não é enviado a lugar nenhum.
+_Avoid_: log (sozinho), métricas, analytics
+
+**Refusal**:
+A resposta em que o `omhl` não faz o que foi pedido e diz o código do motivo: um erro de comando, um erro de uso ou a negação de um hook. Um aviso que deixa a chamada passar não é uma refusal.
+_Avoid_: erro (sozinho), bloqueio
+
+**Friction**:
+O grupo das refusals que se resolvem só refazendo o pedido.
+_Avoid_: erro do usuário, ruído
+
+**Protection**:
+O grupo das refusals que pedem ao agente que mude o trabalho ou espere.
+_Avoid_: bloqueio, guarda
+
+**omhl failure**:
+O grupo das refusals em que o próprio `omhl` falhou, inclusive a negação causada por essa falha.
+_Avoid_: crash, bug

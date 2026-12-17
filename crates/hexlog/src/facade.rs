@@ -13,7 +13,7 @@ use crate::engine::model::{
     invalid_body, read_body,
 };
 use crate::engine::ports::{
-    Clock, IdGenerator, NativeNodes, RecordRow, Store, StoreReader, WriteReads,
+    Clock, IdGenerator, NativeNodes, RecordRow, Store, StoreReader, StoreTimings, WriteReads,
 };
 use crate::engine::scan::{ScannedRecord, scan_records};
 use crate::engine::snapshot::{Snapshot, SnapshotKind};
@@ -327,6 +327,11 @@ impl<'d> Hexlog<'d> {
         mut visit: impl FnMut(ScannedRecord),
     ) -> Result<(), HexlogError> {
         self.read(tenant, |reader| scan_records(reader, tenant, &mut visit))
+    }
+
+    /// Time this instance has spent waiting for the write lock and committing.
+    pub fn timings(&self) -> StoreTimings {
+        self.store.timings()
     }
 
     pub fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, HexlogError> {

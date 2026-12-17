@@ -4,6 +4,7 @@ use std::time::Duration;
 use hexlog::ErrorCode;
 
 use super::error::AppError;
+use crate::ports::meter;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 const PAUSES: [Duration; 2] = [Duration::from_millis(250), Duration::from_millis(500)];
@@ -39,7 +40,10 @@ pub(crate) fn with_retry<T>(
 ) -> Result<T, AppError> {
     for pause in &policy.pauses {
         match attempt() {
-            Err(error) if error.code() == ErrorCode::Busy.as_str() => thread::sleep(*pause),
+            Err(error) if error.code() == ErrorCode::Busy.as_str() => {
+                thread::sleep(*pause);
+                meter::retry_pause(*pause);
+            }
             done => return done,
         }
     }

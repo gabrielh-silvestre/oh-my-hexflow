@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use futures_executor::block_on;
 use serde_json::{Value, json};
 use sqlx::query::Query;
@@ -10,7 +12,7 @@ use crate::engine::model::{
 };
 use crate::engine::ports::{
     AppendPlan, BatchRow, LatestRow, LineageKind, NewRecord, QueryReads, RecordColumns, RecordRow,
-    StoredBatch, StoredRow, StoredTenant, TenantRow, VerifyReads, WriteReads,
+    StoreTimings, StoredBatch, StoredRow, StoredTenant, TenantRow, VerifyReads, WriteReads,
 };
 use crate::engine::snapshot::{Snapshot, SnapshotKind};
 use crate::error::{ErrorCode, HexlogError};
@@ -521,18 +523,29 @@ impl<'c> Tx<'c> {
 pub(super) fn run_in<T>(
     conn: &mut SqliteConnection,
     immediate: bool,
+    timings: &mut StoreTimings,
     body: impl FnOnce(&mut Tx<'_>) -> Result<T, HexlogError>,
 ) -> (Result<T, HexlogError>, bool) {
+    let started = Instant::now();
     let begun = if immediate {
         block_on(conn.begin_with(BEGIN_IMMEDIATE))
     } else {
         block_on(conn.begin())
     };
+    // Só a transação de escrita espera pelo lock e grava no disco.
+    if immediate {
+        timings.lock_wait += started.elapsed();
+    }
     match begun {
         Ok(begun) => {
             let mut tx = Tx::new(begun);
             let result = body(&mut tx);
-            tx.finish(result)
+            let finishing = Instant::now();
+            let done = tx.finish(result);
+            if immediate {
+                timings.commit += finishing.elapsed();
+            }
+            done
         }
         Err(error) => (Err(translate(&error)), !is_busy(&error)),
     }

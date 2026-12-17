@@ -10,6 +10,8 @@ use super::action::{Action, Caller};
 use super::error::AppError;
 use super::gate_worktree::{self, Decision};
 use super::git_version;
+use super::report_codes::report_codes;
+use super::report_usage::report_usage;
 use super::retry::RetryPolicy;
 use crate::facade::{OmhlDeps, SessionSource};
 use crate::ports::blob::BlobStore;
@@ -159,14 +161,14 @@ fn unresolved_db_path() -> ProjectError {
     }
 }
 
-/// Resolve os links do caminho inteiro do banco e da raiz (o `..` e o link para dentro do projeto também contam).
+/// Resolve os links do caminho inteiro e da raiz (o `..` e o link para dentro do projeto também contam).
 /// O `absolute` vem antes porque `resolve_physical` perde o `..` inicial de um caminho relativo.
-fn is_inside(db_path: &Path, root: &Path) -> Result<bool, ProjectError> {
-    let absolute = std::path::absolute(db_path).map_err(|_| unresolved_db_path())?;
-    let db = resolve_physical(&absolute).map_err(|_| unresolved_db_path())?;
+pub(super) fn is_inside(path: &Path, root: &Path) -> Result<bool, ProjectError> {
+    let absolute = std::path::absolute(path).map_err(|_| unresolved_db_path())?;
+    let physical = resolve_physical(&absolute).map_err(|_| unresolved_db_path())?;
     let root = resolve_physical(root).map_err(|_| unresolved_db_path())?;
 
-    Ok(db.starts_with(root))
+    Ok(physical.starts_with(root))
 }
 
 fn swept_json(swept: &[SweptProcess]) -> Value {
@@ -206,6 +208,18 @@ pub fn run_action(
     }
     if let Action::GateWorktree { branch } = action {
         return run_gate_worktree(start, db, env, branch);
+    }
+    // The table is compiled in: the listing needs neither a project nor a database.
+    if matches!(action, Action::ReportCodes) {
+        return Ok(report_codes());
+    }
+    // It reads only the telemetry file, so it opens no database.
+    if let Action::ReportUsage {
+        all_projects,
+        commands,
+    } = action
+    {
+        return report_usage(start, env, *all_projects, commands);
     }
     let runtime = Runtime::discover(start, db, env)?;
 
