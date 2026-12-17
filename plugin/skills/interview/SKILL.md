@@ -7,7 +7,7 @@ description: Protocol of the business interview with the owner, before the work 
 
 This skill requires `directives-flow`. If it is not loaded, load it. It carries the recording rules and the cycle ([cycle.md](../directives-flow/references/cycle.md)). The rounds of questions come before step 1 of the cycle: each business premise is born in a round, drafted by you and confirmed by the owner on the spot, and only at the end are the work item and the premises recorded; [plan-consensus](../plan-consensus/SKILL.md) covers only the technical side.
 
-You are the main session and you run the interview alone. In the flow with roles, you do not write the spec: the spec belongs to the planner (step 4 of the cycle).
+You are the main session and you run the interview alone. In a division, only the [conductor of the top](../directives-flow/references/nested-work-items.md#conductor) runs it, for all the children. In the flow with roles, you do not write the spec: the spec belongs to the planner (step 4 of the cycle).
 
 ## When to use
 
