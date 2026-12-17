@@ -81,7 +81,7 @@ fn it_should_return_no_pairs_for_other_relation_types() {
 }
 
 #[test]
-fn it_should_list_the_same_four_native_check_ids_in_the_contract_order() {
+fn it_should_list_the_same_five_native_check_ids_in_the_contract_order() {
     let native = NativeBase;
 
     let check_ids: Vec<&str> = native.checks().iter().map(|check| check.id).collect();
