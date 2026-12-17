@@ -88,6 +88,6 @@ Refusal: the guideline does not exist:
 $ omhl guideline retire guidelines.nope --reason 'The team dropped the rule.'
 2> ✘ guideline-not-found · the id is not a current guideline stored in the repository
 2>   - /id
-2> Next: pass the id of a current guideline whose file lived in .omhl/guidelines.
+2> Next: pass the id of a current guideline; omhl list --type guideline shows them.
 # exit 1
 ```

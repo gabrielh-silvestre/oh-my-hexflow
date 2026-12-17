@@ -217,8 +217,10 @@ pub enum GuidelineCommand {
         /// The current guideline or check that takes the place of the retired one.
         #[arg(long)]
         by: Option<String>,
-        /// Why the guideline leaves, in the owner's words; required.
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Why the guideline leaves, in the owner's words. Required."
+        )]
         reason: Option<String>,
     },
 }

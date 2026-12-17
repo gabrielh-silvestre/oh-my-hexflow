@@ -746,19 +746,30 @@ fn it_should_refuse_writing_the_reason_through_append() {
     let on_in_force = refused(fx.append_as_user(revision_of_tone(&fx, &in_force)));
     fx.guideline_retire(TONE, None)
         .expect("the guideline is retired");
-    let mut retired = fx.get(TONE)["data"].clone();
-    retired["retirement_reason"] = json!("another reason");
-    let on_retired = refused(fx.append_as_user(revision_of_tone(&fx, &retired)));
+    let mut changed = fx.get(TONE)["data"].clone();
+    changed["retirement_reason"] = json!("another reason");
+    let on_retired = refused(fx.append_as_user(revision_of_tone(&fx, &changed)));
+    let mut removed = fx.get(TONE)["data"].clone();
+    removed
+        .as_object_mut()
+        .expect("the data is an object")
+        .remove("retirement_reason");
+    let on_removal = refused(fx.append_as_user(revision_of_tone(&fx, &removed)));
+    let on_creation = refused(fx.append_as_user(json!({
+        "items": [node_wire(NEW, "guideline", &json!({
+            "text": "Be kind",
+            "kind": "business",
+            "retirement_reason": "written by hand",
+        }))]
+    })));
 
+    let refusals = [on_in_force, on_retired, on_removal, on_creation];
     let by_command = (
         json!("guideline-retire-by-command"),
         json!("/items/0/body/data/retirement_reason"),
     );
     assert_eq!(
-        (
-            code_and_pointer(&on_in_force),
-            code_and_pointer(&on_retired)
-        ),
-        (by_command.clone(), by_command)
+        refusals.each_ref().map(code_and_pointer),
+        [(); 4].map(|()| by_command.clone())
     );
 }

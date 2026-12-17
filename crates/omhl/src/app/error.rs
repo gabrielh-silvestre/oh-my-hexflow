@@ -487,7 +487,7 @@ impl AppError {
             pointer,
             Guidance {
                 cause: "the id is not a current guideline stored in the repository",
-                next_step: "pass the id of a current guideline whose file lived in .omhl/guidelines",
+                next_step: "pass the id of a current guideline; omhl list --type guideline shows them",
             },
         )
     }

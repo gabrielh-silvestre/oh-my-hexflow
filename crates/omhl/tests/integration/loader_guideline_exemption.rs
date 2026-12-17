@@ -22,6 +22,7 @@ const ADJ: &str = "harness-adjustments.loader-exemption-adj";
 const BASE_POINTER: &str = "/items/0/base";
 const CONFIRMED_BY_POINTER: &str = "/items/0/body/data/confirmed_by";
 const TRANSPOSITION_POINTER: &str = "/items/0/body/data/transposition";
+const RETIREMENT_REASON_POINTER: &str = "/items/0/body/data/retirement_reason";
 const INTEGRATION_WORKFLOW: &str = "version = 1\n\n[branch]\nintegration = \"develop\"\n";
 
 const GUIDELINE_RETIRE_CAUSE: &str = "a guideline can only be retired by the retire command";
@@ -531,6 +532,28 @@ fn it_should_refuse_retiring_and_transposing_loader_guideline_via_append() {
         "guideline-retire-by-command",
         GUIDELINE_RETIRE_CAUSE,
         BASE_POINTER,
+        GUIDELINE_RETIRE_NEXT,
+    );
+}
+
+#[test]
+fn it_should_refuse_a_retirement_reason_hidden_in_an_exempt_transposition() {
+    let initial = guideline_data(Some("in-force"), Some("partially-transposed"), None);
+    let mut revision = guideline_data(
+        Some("in-force"),
+        Some("transposed"),
+        Some(fresh_confirmation()),
+    );
+    revision["retirement_reason"] = json!("written by hand");
+
+    let outcomes = run_revision_all_paths(&initial, &revision);
+
+    assert_guided_rule(
+        outcomes,
+        RuleCode::GuidelineRetireByCommand,
+        "guideline-retire-by-command",
+        GUIDELINE_RETIRE_CAUSE,
+        RETIREMENT_REASON_POINTER,
         GUIDELINE_RETIRE_NEXT,
     );
 }
