@@ -112,27 +112,6 @@ fn matrix_of(role: &str) -> Option<&'static Matrix> {
     MATRICES.iter().find(|matrix| matrix.role == role)
 }
 
-type RoleMatrixRow = (
-    &'static str,
-    &'static [&'static str],
-    &'static [&'static str],
-    &'static [&'static str],
-);
-
-/// Lida de `MATRICES`, a mesma fonte da guarda; só para os testes (paridade com a doc).
-#[doc(hidden)]
-pub const ROLE_REFERENCE_MATRIX: [RoleMatrixRow; MATRICES.len()] = {
-    let mut table: [RoleMatrixRow; MATRICES.len()] = [("", &[], &[], &[]); MATRICES.len()];
-    let mut index = 0;
-    while index < MATRICES.len() {
-        let matrix = &MATRICES[index];
-        table[index] = (matrix.role, matrix.nodes, matrix.relations, matrix.retire);
-        index += 1;
-    }
-
-    table
-};
-
 pub(super) fn matrix_lists(
     role: &str,
     pick: fn(&Matrix) -> &'static [&'static str],

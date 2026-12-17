@@ -8,7 +8,6 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use support::child::omhl;
-use support::repo_checks::repo_root;
 use tempfile::TempDir;
 
 const UNIT: &str = "# Test rule: unit";
@@ -32,7 +31,10 @@ fn start_agent(project: &Path, agent_type: &str) -> String {
     let output = omhl(&["hook", "subagent-start"])
         .cwd(project)
         .env("HOME", home.path())
-        .env("CLAUDE_PLUGIN_ROOT", repo_root().join("plugin"))
+        .env(
+            "CLAUDE_PLUGIN_ROOT",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+        )
         .stdin(event)
         .run();
 

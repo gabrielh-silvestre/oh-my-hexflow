@@ -10,7 +10,7 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 ### 3.2 Aninhada: `hexlog::engine`
 
-**Profundidade.** O seam se paga porque é o que o teste `it_should_not_import_store_or_catalog_from_the_engine_sources` usa para manter o engine sem SQL.
+**Profundidade.** O seam se paga porque mantém o engine sem SQL.
 
 ### 3.5 Núcleo do domínio: `omhl::facade` (`Omhl`)
 
@@ -98,13 +98,9 @@ O comportamento está em [directives-flow.md](directives-flow.md). Aqui fica só
 
 - `app/agent_role.rs`: Não abre o banco.
 
-## 4. Regras de dependência e o teste que trava cada uma
+## 4. Regras de dependência
 
-### As skills do plugin (`crates/omhl/tests/e2e/skills/`)
-
-O `role_view` (`--lib`, `src/test_support/role_view.rs`) trava cada skill `role-<papel>` contra o `omhl-allow` do agente e o `omhl-cycle` do `cycle.md`, e a tabela "quem usa" das páginas de comando contra a projeção dos agentes. Por ser `--lib`, roda no gate local; os testes de `tests/e2e/skills/` só rodam no CI. Decisão no [ADR 0011](adr/0011-skills-por-papel-e-entrevista-antes-do-work-item.md).
-
-O `skill_examples` executa `check sweep`, que varre o `/proc` inteiro e vale para qualquer raiz da máquina. Pelo mesmo motivo ele pega o flock `omhl-process-sweep.lock`: sem ele, a varredura de um teste poderia matar o processo de outro. O flock serializa as varreduras entre as threads de um mesmo binário de teste e entre processos, inclusive outro `cargo` concorrente, desde que enxerguem o mesmo `TMPDIR`.
+As regras exatas, com id, alcance e limite, estão em [architecture-rules.md](architecture-rules.md). Nenhum teste as confere: o lint do workspace (`clippy.toml` e `[workspace.lints]` do `Cargo.toml`) cobre só a memória e parte do estilo, e o resto é conferido no planejamento e na revisão do código, pelo id da regra.
 
 ## 5. Pontos rasos ou com vazamento
 
@@ -112,7 +108,7 @@ O `skill_examples` executa `check sweep`, que varre o `/proc` inteiro e vale par
 
 1. **Vocabulário de tipos espalhado (corte).** Trade-off: `graphs` ganha interface; em troca vira o único dono do vocabulário, que o `gate` já prova que dá para isolar.
 
-2. **`app` entra no domínio por mais de uma porta (corte barato, decisão sua no segundo passo).** Corte barato: um teste que fixe o conjunto permitido de `app`. Corte maior, só se valer: mover a montagem do atestado para dentro de `Omhl`, o que acrescenta uma operação à facade e tira o conhecimento de `guard` de `app`.
+2. **`app` entra no domínio por mais de uma porta (corte barato, decisão sua no segundo passo).** Corte barato: fixar o conjunto permitido de `app` como regra em [architecture-rules.md](architecture-rules.md). Corte maior, só se valer: mover a montagem do atestado para dentro de `Omhl`, o que acrescenta uma operação à facade e tira o conhecimento de `guard` de `app`.
 
 3. **Paginação e constantes duplicadas (corte).** Corte: `Omhl` expõe uma leitura de todos os nodes de um tipo reaproveitando `HexlogSource`. Trade-off: uma operação a mais na facade, em troca de um só laço.
 
@@ -124,7 +120,7 @@ O `skill_examples` executa `check sweep`, que varre o `/proc` inteiro e vale par
 
 7. **Helpers no lugar errado (corte pequeno, em parte feito).** Corte: `render::sort_by_id` vai para `project` (que já hospeda `text.rs`).
 
-8. **Superfície pública do `hexlog` maior que o consumo (dívida consciente).** A causa é a regra de que os testes de integração usem só a API pública (`it_should_keep_integration_tests_on_the_public_api`): o que os testes de adulteração precisam vira público. Cortar exige uma feature de cargo para test support.
+8. **Superfície pública do `hexlog` maior que o consumo (dívida consciente).** A causa é a regra de que os testes de integração usem só a API pública: o que os testes de adulteração precisam vira público. Cortar exige uma feature de cargo para test support.
 
 9. **Helpers de teste copiados entre `src/test_support` e `tests/support` (dívida aceita).** O teste unitário de `src/**/tests.rs` não alcança `tests/support`, então os helpers existem nas duas pastas. Feature de cargo e `#[path]` foram descartados no plano da `perf3` (D4; decisão `perf3-test-support-copiado`). Custo: mudar um helper vale em dois arquivos, e nenhum teste confere que as cópias não derivam. Gatilho do corte: a primeira deriva de corpo achada, ou o fluxo de entrevista de fluxos que o plano reserva para deduplicar. Corte: um arquivo único de helper, junto com o corte do item 8.
 
