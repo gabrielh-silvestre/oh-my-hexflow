@@ -3,7 +3,7 @@ use crate::support;
 use serde_json::{Value, json};
 use support::child::{Output, omhl, omhl_json};
 use support::ext::ExtTree;
-use support::git::commit_marker;
+use support::git::{commit_marker, git_ok};
 use support::omhl::decision_data;
 use support::omhl::typed_work_item_data;
 use support::project::Project;
@@ -430,7 +430,15 @@ fn it_should_report_no_gaps_for_a_work_item_without_gaps() {
 
     let report = report_with(&project, &["--work-item", W2]);
 
-    assert_eq!(report, json!({ "gaps": [] }));
+    assert_eq!(report["gaps"], json!([]));
+    assert_eq!(
+        report["gap_limit"],
+        json!({ "count": 0, "max_gaps": 15, "enabled": true, "exceeded": false })
+    );
+    assert_eq!(
+        report["owner_answers"],
+        json!({ "count": 0, "min_owner_answers": 5, "enabled": true, "release": null })
+    );
 }
 
 #[test]
@@ -461,5 +469,67 @@ fn it_should_refuse_a_malformed_work_item_at_the_work_item_pointer() {
     assert_eq!(
         json_line(&output.stderr)["error"]["details"][0]["path"],
         json!("/work_item")
+    );
+}
+
+#[test]
+fn it_should_record_answers_and_read_main_policy_from_a_linked_worktree() {
+    let project = Project::with_workflow(Some(
+        "version = 1\n\n[nesting]\nmin_owner_answers = 3\nmax_gaps = 8\n",
+    ));
+    append(
+        &project,
+        vec![node(W1, "work-item", typed_work_item_data("t"))],
+    );
+    append(
+        &project,
+        vec![
+            node(
+                "interview-answers.a1",
+                "interview-answer",
+                json!({
+                    "work_item": W1,
+                    "confirmed_by": {
+                        "by": "person:ana",
+                        "question": "Who approves?",
+                        "answer": "The owner.",
+                    },
+                }),
+            ),
+            gap(GAP, W1),
+        ],
+    );
+    let worktree = project.dir().join(".worktrees/linked");
+    git_ok(
+        project.dir(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/linked",
+            ".worktrees/linked",
+        ],
+    );
+    std::fs::write(
+        worktree.join(".omhl/workflow.toml"),
+        "version = 1\n\n[nesting]\nmin_owner_answers = 99\nmax_gaps = 99\n",
+    )
+    .expect("worktree workflow.toml is written");
+
+    let output = omhl_json(&["report", "answers", "--work-item", W1])
+        .cwd(&worktree)
+        .xdg(project.xdg())
+        .run();
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    let report = json_line(&output.stdout);
+    assert_eq!(
+        report["gap_limit"],
+        json!({ "count": 1, "max_gaps": 8, "enabled": true, "exceeded": false })
+    );
+    assert_eq!(
+        report["owner_answers"],
+        json!({ "count": 1, "min_owner_answers": 3, "enabled": true, "release": null })
     );
 }

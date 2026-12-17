@@ -27,6 +27,11 @@ Text on stdout, exit 0, **even with the gate failed**: the header symbol says th
 - `no-open-contradiction`: no decision of the work item contradicts another;
 - `decisions-anchored` and `anchors-confirmed`: every decision of the work item rests (`rests-on`) on a confirmed guideline or premise.
 
+Nested work items add `requirement` questions of class `refuse`, which `--force` does not bypass ([nested-work-items.md](../../directives-flow/references/nested-work-items.md)):
+
+- on a child: `parent-open:<id>`, `parent-division-approved:<id>`, `parent-branch-exists:<id>`, `parent-spec-valid:<id>`, `dependency-delivered:<id>` and, for `feat`, `fix` and `refactor`, `owner-answers-minimum`;
+- on a parent with a division: `child-delivered:<id>` for every child in it, and `checks.aggregate-verification`, which holds with an attestation on `HEAD` recorded after the latest approved amendment.
+
 A check that failed in `check run` does not count: its question comes out with `matched 0`, as if it had never run; the cause is in `omhl byproduct`. A **manual** check (without `run`) gets the outcome of `omhl attest`; a check with `run`, of `omhl check run`. A check with `blocking = false` does not enter the gate.
 
 ## Errors
@@ -36,7 +41,7 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `work-item-not-found` (exit 1): the work item does not exist (or the id belongs to another node type). The pointer is `/work_item`. Check the id.
 - `INVALID_INPUT` (exit 1): the id has an invalid form (`semantic-id-format`). The `path` of the detail says which argument.
 - `work-item-type-unknown` (exit 1): the work item has no type the project's matrix knows. Record the type with `omhl append` or name the branch with its prefix.
-- `review-base-invalid` (exit 1): `--base` does not name a commit or is the same commit as `HEAD`. Pass the integration branch the pull request targets, the `branch.integration` of the main-directory `workflow.toml`.
+- `review-base-invalid` (exit 1): `--base` does not name a commit, is the same commit as `HEAD`, or the target branch (the parent's `division.branch` for a child per [nested-work-items.md](../../directives-flow/references/nested-work-items.md), else `branch.integration`) has no local ref. Pass the target branch the pull request targets.
 - `snapshot-dirty` (exit 1): the tree has an uncommitted change. Commit and repeat.
 - `probe-failed` (exit 1): git did not answer (outside a repository, or in one with no commits). Run inside a checkout with at least one commit.
 - `invalid-workflow-config` (exit 1): the `.omhl/workflow.toml` of the main directory is not accepted (a bad key or value, an unsupported version, a symbolic link, a file that is not UTF-8 or one above the size limit). The gate refuses before asking anything, except for the repair pull request (`--base` naming a diff that only fixes the file), and the error never turns a native check on or off. The other exception is `close --abandon` (`--abandon`), which does not evaluate the gate. Fix the file; `omhl load --dry-run` details it.

@@ -4,7 +4,7 @@ description: Fixture agent. Surfaces the premises and gaps of a work item before
 model: sonnet
 tools: Read, Grep, Glob, Bash
 omhl-allow:
-  commands: [append, list, get, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
   append:
     nodes: [premise, gap]
     relations: []

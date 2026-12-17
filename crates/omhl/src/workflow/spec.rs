@@ -12,7 +12,7 @@ const HEADING_PREFIX: &str = "## ";
 const ITEM_PREFIX: &str = "- ";
 const CITED_NAMESPACES: [&str; 2] = [PREMISE_NAMESPACE, GUIDELINE_NAMESPACE];
 const BUSINESS_KIND: &str = "business";
-const CLOSED_RESOLUTIONS: [&str; 2] = ["code-fixed", "accepted"];
+const CLOSED_RESOLUTIONS: [&str; 3] = ["code-fixed", "accepted", "no-amendment-needed"];
 
 /// Cada arquivo é todo de um vocabulário, escolhido pelo primeiro título.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -660,6 +660,9 @@ pub trait SpecFacts {
     fn gap_state(&self, gap: &str) -> GapState;
     fn divergence(&self, id: &str) -> Option<DivergenceFact>;
     fn amendment_approved(&self, work_item: &str, amendment: &str) -> bool;
+    fn in_ancestor_chain(&self, work_item: &str, owner_work_item: &str) -> bool {
+        work_item == owner_work_item
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -889,7 +892,9 @@ fn cited_business_premises<'a>(
         .filter(|id| {
             facts.confirmed(id)
                 && facts.kind(id).as_deref() == Some(BUSINESS_KIND)
-                && facts.work_item(id).as_deref() == Some(work_item)
+                && facts
+                    .work_item(id)
+                    .is_some_and(|owner| facts.in_ancestor_chain(work_item, &owner))
         })
         .collect()
 }

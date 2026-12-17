@@ -352,7 +352,7 @@ fn it_should_skip_the_fast_forward_of_a_diverged_integration_without_rewriting_i
 }
 
 #[test]
-fn it_should_skip_the_fast_forward_of_an_integration_in_use_by_another_linked_worktree() {
+fn it_should_fast_forward_an_integration_in_use_by_another_linked_worktree() {
     let fixture = TidyFixture::in_default_worktree(Remote::MergeCommit);
     fixture.git(&["switch", "-q", "-c", "other"]);
     let other = fixture.merge.scratch().join("int");
@@ -363,12 +363,12 @@ fn it_should_skip_the_fast_forward_of_an_integration_in_use_by_another_linked_wo
         &other.display().to_string(),
         "main",
     ]);
-    let before = fixture.rev("refs/heads/main");
+    assert_ne!(fixture.rev("refs/heads/main"), Some(fixture.remote_main()));
 
     let merged = fixture.merge_json(&[]);
 
-    assert!(!reason_of(&success(&merged), "fast-forward").is_empty());
-    assert_eq!(fixture.rev("refs/heads/main"), before);
+    assert_eq!(result_of(&success(&merged), "fast-forward"), json!("done"));
+    assert_eq!(fixture.rev("refs/heads/main"), Some(fixture.remote_main()));
 }
 
 #[test]

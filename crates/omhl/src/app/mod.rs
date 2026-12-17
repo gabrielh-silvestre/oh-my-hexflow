@@ -24,6 +24,7 @@ mod spec;
 mod spec_facts;
 mod test_rules;
 mod tidy;
+mod tree;
 mod wire;
 mod work_item;
 mod worktree_exclude;
@@ -50,7 +51,7 @@ pub use self::edge_hooks::{
     BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
     branch_birth, command_guard, merge_tool_guard, write_tool_warning,
 };
-pub use self::engine::{NOTE_TEXT_MAX, page_max};
+pub use self::engine::{ChildRequirement, NOTE_TEXT_MAX, ParentEligibility, page_max};
 pub const DEFAULT_PAGE_LIMIT: u32 = read::PAGE_LIMIT;
 pub use self::language::{
     LanguageRungs, language_line, resolve_language, settings_language, user_settings_language,
@@ -193,10 +194,64 @@ impl<'d> App<'d> {
         with_retry(retry, || engine.premise_facts(work_item))
     }
 
+    pub fn premise_facts_with_nesting(
+        &mut self,
+        work_item: &SemanticId,
+        nesting: &crate::workflow::division::Nesting,
+    ) -> Result<Vec<PremiseFact>, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || {
+            engine.premise_facts_with_nesting(work_item, nesting)
+        })
+    }
+
     pub fn spec_is_valid(&mut self, work_item: &SemanticId) -> Result<bool, AppError> {
         let App { engine, retry } = self;
 
         with_retry(retry, || engine.spec_is_valid(work_item))
+    }
+
+    pub fn spec_is_valid_with_nesting(
+        &mut self,
+        work_item: &SemanticId,
+        nesting: &crate::workflow::division::Nesting,
+    ) -> Result<bool, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || {
+            engine.spec_is_valid_with_nesting(work_item, nesting)
+        })
+    }
+
+    pub fn nesting(&mut self) -> Result<crate::workflow::division::Nesting, AppError> {
+        let App { engine, retry } = self;
+        let tenant = engine.tenant.clone();
+
+        with_retry(retry, || Ok(engine.omhl.nesting(&tenant)?))
+    }
+
+    pub fn parent_eligibility(
+        &mut self,
+        nesting: &crate::workflow::division::Nesting,
+        work_item: &SemanticId,
+    ) -> Result<Option<ParentEligibility>, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || engine.parent_eligibility(nesting, work_item))
+    }
+
+    pub fn child_requirements(
+        &mut self,
+        nesting: &crate::workflow::division::Nesting,
+        work_item: &SemanticId,
+        effective_type: &str,
+    ) -> Result<Vec<ChildRequirement>, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || {
+            engine.child_requirements(nesting, work_item, effective_type)
+        })
     }
 
     /// O `check run` e o `merge` cuidam das próprias tentativas: repeti-los inteiros rodaria os comandos de novo.

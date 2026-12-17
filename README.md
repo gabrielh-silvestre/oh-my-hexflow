@@ -221,6 +221,13 @@ rode `omhl load`. Detalhes em
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
 
+### Work items aninhados (`division`, `omhl tree` e `[nesting]`)
+
+Um work item pode ser dividido em filhos, cada um com spec, branch e PR próprios, entregues na branch do pai. O `.omhl/workflow.toml` aceita a tabela opcional `[nesting]` (`min_owner_answers` e `max_gaps`), e o catálogo de checks nativos passa para a versão `2.1.0`, com `checks.aggregate-verification`. O que muda para quem atualiza:
+
+1. Instale o binário novo antes de atualizar o plugin e antes de declarar `[nesting]`. Um binário anterior recusa um `workflow.toml` com essa tabela, e também recusa a `division` de um work item, o desfecho `no-amendment-needed` de uma divergência e o `omhl tree`.
+2. Sem `[nesting]`, valem os padrões do binário (`min_owner_answers = 5`, `max_gaps = 15`); o passo a passo está em [nested-work-items.md](plugin/skills/directives-flow/references/nested-work-items.md).
+
 ### Fluxo autocontido (`flow` no work item)
 
 O work item passa a aceitar o campo opcional `flow` (`"solo"` ou `"roles"`), e o `omhl append` resolve o papel `omhl:solo` nos registros de planejamento de work items `"solo"`. O que muda para quem atualiza:

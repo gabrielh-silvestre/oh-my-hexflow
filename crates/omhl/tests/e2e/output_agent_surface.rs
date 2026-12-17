@@ -5,11 +5,12 @@ use support::cycle::WORK_ITEM;
 use support::project::Project;
 use tempfile::TempDir;
 
-/// Os 24 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
-const ACTIVE: [(&str, &[&str]); 24] = [
+/// Os 25 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
+const ACTIVE: [(&str, &[&str]); 25] = [
     ("merge", &["merge", WORK_ITEM]),
     ("list", &["list"]),
     ("get", &["get", "work-items.payroll"]),
+    ("tree", &["tree"]),
     ("append", &["append"]),
     (
         "attest",

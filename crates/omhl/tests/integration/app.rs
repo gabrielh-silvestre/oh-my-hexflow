@@ -2792,6 +2792,10 @@ fn it_should_keep_the_render_unchanged_when_a_work_item_is_abandoned() {
             work_item: W1.to_owned(),
             reason: "superseded".to_owned(),
             note: "Replaced by a newer work item.".to_owned(),
+            descendants: Vec::new(),
+            by: None,
+            question: None,
+            answer: None,
         },
     );
 

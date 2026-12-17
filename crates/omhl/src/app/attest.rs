@@ -143,6 +143,11 @@ fn attest_pointers(error: OmhlError) -> OmhlError {
             code,
             pointer: attest_pointer(&pointer),
         },
+        OmhlError::RuleWithId { code, pointer, id } => OmhlError::RuleWithId {
+            code,
+            pointer: attest_pointer(&pointer),
+            id,
+        },
         OmhlError::Hexlog(mut error) => {
             for detail in &mut error.details {
                 detail.path = attest_pointer(&detail.path);

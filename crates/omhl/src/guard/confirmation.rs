@@ -18,7 +18,7 @@ const AMENDMENT: &str = "body/data/amendment";
 pub(super) fn check_confirmation(node: &NodeItem<'_>, author: &str) -> Result<(), OmhlError> {
     match node.type_name {
         "premise" => check_premise(node, author),
-        "guideline" => require_confirmation(node, None),
+        "guideline" | "interview-answer" | "answer-release" => require_confirmation(node, None),
         "divergence" => check_divergence(node),
         _ => Ok(()),
     }
@@ -57,6 +57,19 @@ fn check_divergence(node: &NodeItem<'_>) -> Result<(), OmhlError> {
         Ok(())
     } else {
         Err(node.error(RuleCode::ConfirmationInvalid, AMENDMENT))
+    }
+}
+
+pub(super) fn check_person_confirmation(
+    node: &NodeItem<'_>,
+    confirmation: &Value,
+    by_pointer: &str,
+) -> Result<(), OmhlError> {
+    let by = confirmation.get("by").and_then(Value::as_str);
+    if by.is_some_and(is_person_confirmer) && has_literal_exchange(confirmation) {
+        Ok(())
+    } else {
+        Err(node.error(RuleCode::ConfirmationInvalid, by_pointer))
     }
 }
 

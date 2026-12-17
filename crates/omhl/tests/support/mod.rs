@@ -20,6 +20,7 @@ pub mod inproc;
 pub mod legacy;
 pub mod merge;
 pub mod merge_app;
+pub mod nesting;
 pub mod omhl;
 pub mod output_agent_leaves;
 pub mod output_agent_query;

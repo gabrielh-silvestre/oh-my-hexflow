@@ -732,3 +732,163 @@ fn it_should_record_host_owner_repo_for_custom_host() {
         json!("git.example.com/acme/widgets")
     );
 }
+
+// O CI de um PR já mergeado sem a attestation
+
+/// O PR 42 `MERGED` no `HEAD` com a base `main`, sem nenhuma attestation de CI gravada.
+fn merged_pull_request_without_attestation() -> MergeCase {
+    let mut case = MergeCase::new(Some(PROVIDER_ON));
+    case.gh.set(
+        "list",
+        ok_report(&json!([pr_json(42, "MERGED", &case.head, "main", false)]).to_string()),
+    );
+    assert_eq!(
+        case.list("attestation")["items"].as_array().map(Vec::len),
+        Some(0)
+    );
+
+    case
+}
+
+#[test]
+fn it_should_read_green_ci_and_close_a_merged_pull_request_without_the_ci_attestation() {
+    let mut case = merged_pull_request_without_attestation();
+    case.gh.set(
+        "checks",
+        ok_report(
+            &json!({
+                "headRefOid": case.head,
+                "statusCheckRollup": [check_run_json("build", "COMPLETED", "SUCCESS")],
+            })
+            .to_string(),
+        ),
+    );
+
+    let result = case
+        .merge(W1, Strategy::Merge, None)
+        .expect("green CI on a merged PR closes the work item");
+
+    assert_eq!(
+        result["steps"].as_array().expect("steps array")[4],
+        json!({ "step": "ci", "result": "passed", "forced": [] })
+    );
+    assert_eq!(
+        result["steps"].as_array().expect("steps array")[7],
+        json!({ "step": "close", "result": "done" })
+    );
+    let attestations = case.list("attestation")["items"]
+        .as_array()
+        .cloned()
+        .expect("attestations array");
+    assert_eq!(attestations.len(), 1);
+    assert_eq!(attestations[0]["data"]["check"], json!(CI_GREEN));
+    assert_eq!(attestations[0]["data"]["outcome"], json!("passed"));
+    assert_eq!(case.get(W1)["data"]["status"], json!("closed"));
+    assert!(
+        !case.calls().iter().any(|call| call.argv.starts_with(&[
+            "gh".to_owned(),
+            "pr".to_owned(),
+            "merge".to_owned(),
+            "42".to_owned(),
+        ])),
+        "gh pr merge ran on an already merged pull request"
+    );
+}
+
+fn assert_no_ci_attestation_and_item_open(case: &MergeCase) {
+    assert_eq!(
+        case.list("attestation")["items"].as_array().map(Vec::len),
+        Some(0)
+    );
+    assert_eq!(case.get(W1)["data"]["status"], json!("open"));
+}
+
+#[test]
+fn it_should_refuse_with_ci_running_on_a_merged_pull_request_without_the_ci_attestation() {
+    let mut case = merged_pull_request_without_attestation();
+    case.gh.set(
+        "checks",
+        ok_report(
+            &json!({
+                "headRefOid": case.head,
+                "statusCheckRollup": [check_run_json("build", "IN_PROGRESS", "")],
+            })
+            .to_string(),
+        ),
+    );
+
+    let error = case
+        .merge(W1, Strategy::Merge, None)
+        .expect_err("running CI on a merged PR is refused");
+
+    assert_eq!(error["error"]["code"], json!("ci-running"));
+    assert_eq!(
+        error["error"]["details"][0]["next_step"],
+        json!("wait for the CI to finish and run omhl merge again")
+    );
+    assert_no_ci_attestation_and_item_open(&case);
+}
+
+#[test]
+fn it_should_refuse_with_probe_failed_when_the_ci_cannot_be_read_on_a_merged_pull_request() {
+    let mut case = merged_pull_request_without_attestation();
+    case.gh
+        .set("checks", err_report(1, "gh: connection refused"));
+
+    let error = case
+        .merge(W1, Strategy::Merge, None)
+        .expect_err("a failed CI read on a merged PR is refused");
+
+    assert_eq!(error["error"]["code"], json!("probe-failed"));
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("gh: connection refused")),
+        "{error}"
+    );
+    assert_no_ci_attestation_and_item_open(&case);
+}
+
+#[test]
+fn it_should_refuse_with_ci_not_green_on_a_merged_pull_request_even_with_force() {
+    let mut case = merged_pull_request_without_attestation();
+    case.gh.set(
+        "checks",
+        ok_report(
+            &json!({
+                "headRefOid": case.head,
+                "statusCheckRollup": [check_run_json("test", "COMPLETED", "FAILURE")],
+            })
+            .to_string(),
+        ),
+    );
+    case.gh.set(
+        "graphql",
+        ok_report(&graphql_required(&case.head, &[("test", true)]).to_string()),
+    );
+
+    let error = case
+        .merge(
+            W1,
+            Strategy::Merge,
+            Some("owner approved merging with test red"),
+        )
+        .expect_err("red CI on a merged PR is refused even with --force");
+
+    assert_eq!(error["error"]["code"], json!("ci-not-green"));
+    let next = error["error"]["details"][0]["next_step"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let close = next
+        .find("omhl close")
+        .expect("the next step names omhl close");
+    let base = next.find("--base").expect("the next step names --base");
+    let failed_delivery = next
+        .find("omhl close --failed-delivery --note")
+        .expect("the next step names the failed delivery close");
+
+    assert!(close < base && base < failed_delivery, "{next}");
+    assert!(!next.contains("--force"), "{next}");
+    assert_no_ci_attestation_and_item_open(&case);
+}

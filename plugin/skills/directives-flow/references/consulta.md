@@ -11,6 +11,7 @@ Index of the pages of the commands that read the project database. The rules tha
 |---|---|
 | Find nodes by type and filter | [list.md](list.md) |
 | Read a node by id | [get.md](get.md) |
+| Read the sprint list or structural tree of a work item | [tree.md](tree.md) |
 | Read the session context | [render.md](render.md) |
 | Verify the hash chain | [verify.md](verify.md) |
 | Regenerate the projection | [project.md](project.md) |

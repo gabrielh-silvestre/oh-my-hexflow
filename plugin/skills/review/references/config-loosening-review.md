@@ -49,8 +49,10 @@ A type the project added (a prefix not in the default table) is judged at every 
 | `[worktree]` and `worktree.dir` | never: the folder of the worktrees is neutral |
 | `specs.dir` | outside this review: a separate guard already protects it |
 | `promotion.min_work_items` | outside this review |
+| `nesting.min_owner_answers` | the effective value falls, including to `0` (a missing key counts as the default `5`) |
+| `nesting.max_gaps` | never: it only counts and warns |
 
-The native activation ids are `checks.run-tests`, `checks.ci-green-before-merge`, `checks.verify-review-comment-anchoring` and `checks.config-loosening-review`. Turning off `checks.config-loosening-review` itself is a loosening like any other.
+The native activation ids are `checks.run-tests`, `checks.ci-green-before-merge`, `checks.verify-review-comment-anchoring` and `checks.config-loosening-review`. Turning off `checks.config-loosening-review` itself is a loosening like any other. `checks.aggregate-verification` is not an activation id: `omhl` asks it of every item with a division, so `[native] checks` neither turns it on nor off, and listing it there changes nothing.
 
 The `[interview]` table (threshold and weights) is outside the brake: any edit to it is free.
 

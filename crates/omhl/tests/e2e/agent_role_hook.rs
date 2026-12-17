@@ -361,6 +361,7 @@ const ATTEST: &str = "omhl attest checks.run-tests work-items.w1 --outcome pass"
 const LEAF_SAMPLES: &[(&str, &str)] = &[
     ("list", "omhl list --type decision"),
     ("get", "omhl get work-items.w1"),
+    ("tree", "omhl tree work-items.w1"),
     ("render", "omhl render"),
     ("verify", "omhl verify"),
     ("byproduct", "omhl byproduct checks.run-tests work-items.w1"),

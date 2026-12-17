@@ -73,22 +73,58 @@ pub(super) fn abandonment(data: &Value) -> Option<RetroAbandonment> {
 
 impl Engine<'_> {
     pub(super) fn report_answers(&mut self, work_item: Option<&str>) -> Result<Value, AppError> {
-        let where_eq = match work_item {
-            None => Vec::new(),
-            Some(id) => {
-                let id = parse_at(SemanticId::parse, id, "/work_item")?;
-                self.omhl.find_work_item(&self.tenant, &id)?;
-                work_item_filter(id.as_str())?
-            }
+        let Some(raw_id) = work_item else {
+            let gaps = nodes_matching(&mut self.omhl, &self.tenant, "gap", Vec::new())?;
+            let (premises, facts) = self.load_gap_facts()?;
+            let entries: Vec<Value> = gaps
+                .iter()
+                .map(|gap| gap_entry(&facts, &premises, gap))
+                .collect();
+
+            return Ok(json!({ "gaps": entries }));
         };
-        let gaps = nodes_matching(&mut self.omhl, &self.tenant, "gap", where_eq)?;
+
+        let id = parse_at(SemanticId::parse, raw_id, "/work_item")?;
+        self.omhl.find_work_item(&self.tenant, &id)?;
+        let config = match self.project_root.as_deref() {
+            Some(root) => read_policy(root)?,
+            None => WorkflowConfig::default(),
+        };
+        let answer_facts = self.omhl.owner_answer_facts(&self.tenant, &id)?;
+        let gaps = nodes_matching(
+            &mut self.omhl,
+            &self.tenant,
+            "gap",
+            work_item_filter(id.as_str())?,
+        )?;
         let (premises, facts) = self.load_gap_facts()?;
         let entries: Vec<Value> = gaps
             .iter()
             .map(|gap| gap_entry(&facts, &premises, gap))
             .collect();
 
-        Ok(json!({ "gaps": entries }))
+        let gap_count = gaps.len();
+        let max_gaps = config.nesting.max_gaps;
+        let gap_limit_enabled = max_gaps > 0;
+        let gap_limit_exceeded = gap_limit_enabled && gap_count > max_gaps as usize;
+        let min_owner_answers = config.nesting.min_owner_answers;
+        let answers_enabled = min_owner_answers > 0;
+
+        Ok(json!({
+            "gaps": entries,
+            "gap_limit": {
+                "count": gap_count,
+                "max_gaps": max_gaps,
+                "enabled": gap_limit_enabled,
+                "exceeded": gap_limit_exceeded,
+            },
+            "owner_answers": {
+                "count": answer_facts.count,
+                "min_owner_answers": min_owner_answers,
+                "enabled": answers_enabled,
+                "release": answer_facts.release,
+            }
+        }))
     }
 
     pub(super) fn report_retro(&mut self, work_item: &str) -> Result<Value, AppError> {

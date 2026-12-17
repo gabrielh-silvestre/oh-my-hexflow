@@ -64,7 +64,7 @@ impl Guard<'_, '_> {
             return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/type"));
         }
         if base.is_none() {
-            if role.is_some() && !creation_allowed(type_name, data) {
+            if role.is_some_and(|role| !creation_allowed(role, type_name, data)) {
                 let pointer = "body/data/resolution";
                 return Err(refusal(RuleCode::RoleRecordForbidden, index, pointer));
             }

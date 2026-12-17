@@ -20,6 +20,12 @@ pub enum OmhlError {
         code: RuleCode,
         pointer: String,
     },
+    /// `Rule` com o identificador que causou a recusa para compor a mensagem.
+    RuleWithId {
+        code: RuleCode,
+        pointer: String,
+        id: String,
+    },
 }
 
 impl OmhlError {
@@ -27,6 +33,14 @@ impl OmhlError {
         OmhlError::Rule {
             code,
             pointer: pointer.to_owned(),
+        }
+    }
+
+    pub fn rule_with_id(code: RuleCode, pointer: &str, id: &str) -> OmhlError {
+        OmhlError::RuleWithId {
+            code,
+            pointer: pointer.to_owned(),
+            id: id.to_owned(),
         }
     }
 }
@@ -45,6 +59,12 @@ impl fmt::Display for OmhlError {
                 write!(f, "{}", code.as_str())
             }
             OmhlError::Rule { code, pointer } => write!(f, "{} at {pointer}", code.as_str()),
+            OmhlError::RuleWithId { code, pointer, id } if pointer.is_empty() => {
+                write!(f, "{} ({id})", code.as_str())
+            }
+            OmhlError::RuleWithId { code, pointer, id } => {
+                write!(f, "{} ({id}) at {pointer}", code.as_str())
+            }
         }
     }
 }
@@ -99,6 +119,18 @@ pub enum RuleCode {
     MixedAuthors,
     InvalidSessionId,
     ReviewBaseInvalid,
+    DivisionInvalid,
+    DivisionConfirmationReused,
+    DivisionApprovalImmutable,
+    DivisionAmendmentReserved,
+    DivisionAmendmentNotApproved,
+    DivisionChildNotAbandoned,
+    DivisionBranchMismatch,
+    DivisionFrozen,
+    ParentNotEligible,
+    WorkItemImmutable,
+    AbandonListMismatch,
+    AbandonListTooLong,
 }
 
 impl RuleCode {
@@ -150,6 +182,18 @@ impl RuleCode {
             RuleCode::MixedAuthors => "mixed-authors",
             RuleCode::InvalidSessionId => "invalid-session-id",
             RuleCode::ReviewBaseInvalid => "review-base-invalid",
+            RuleCode::DivisionInvalid => "division-invalid",
+            RuleCode::DivisionConfirmationReused => "division-confirmation-reused",
+            RuleCode::DivisionApprovalImmutable => "division-approval-immutable",
+            RuleCode::DivisionAmendmentReserved => "division-amendment-reserved",
+            RuleCode::DivisionAmendmentNotApproved => "division-amendment-not-approved",
+            RuleCode::DivisionChildNotAbandoned => "division-child-not-abandoned",
+            RuleCode::DivisionBranchMismatch => "division-branch-mismatch",
+            RuleCode::DivisionFrozen => "division-frozen",
+            RuleCode::ParentNotEligible => "parent-not-eligible",
+            RuleCode::WorkItemImmutable => "work-item-immutable",
+            RuleCode::AbandonListMismatch => "abandon-list-mismatch",
+            RuleCode::AbandonListTooLong => "abandon-list-too-long",
         }
     }
 
@@ -178,6 +222,10 @@ impl RuleCode {
             RuleCode::OriginImmutable => Some(Guidance {
                 cause: "a revision cannot add, change or drop the origin of a premise",
                 next_step: "keep the origin the premise already has, or append a new premise with the origin you need",
+            }),
+            RuleCode::WorkItemImmutable => Some(Guidance {
+                cause: "a revision cannot move an interview record to another work item",
+                next_step: "keep the original work_item, or retire the record and append the exchange to the correct open work item",
             }),
             RuleCode::OriginRequired => Some(Guidance {
                 cause: "the work item already has a decision, so a new business premise is late and must carry origin late",
@@ -255,9 +303,53 @@ impl RuleCode {
                 cause: "the new work item type asks for less than the current type, which loosens what the work item must deliver",
                 next_step: "keep the current type, or ask the owner to make the change with --owner-override, run outside Claude Code",
             }),
+            RuleCode::DivisionInvalid => Some(Guidance {
+                cause: "the division child list has an invalid id, duplicate id, cycle, unknown dependency, or collides with an existing item or another parent",
+                next_step: "fix the child list or abandon the existing item and use a new child id",
+            }),
+            RuleCode::DivisionConfirmationReused => Some(Guidance {
+                cause: "the division confirmation reuses the same question and answer pair as the stored approval",
+                next_step: "ask the owner a new question with person:<name>",
+            }),
+            RuleCode::DivisionApprovalImmutable => Some(Guidance {
+                cause: "the division plan did not change, so the stored confirmed_by cannot be dropped or altered",
+                next_step: "copy the stored division.confirmed_by into the revision",
+            }),
+            RuleCode::DivisionAmendmentReserved => Some(Guidance {
+                cause: "division.amendment is only valid after the division is frozen",
+                next_step: "omit amendment before freeze and update the plan with confirmed_by",
+            }),
+            RuleCode::DivisionAmendmentNotApproved => Some(Guidance {
+                cause: "a frozen division cannot change without a matching approved parent amendment in the same request",
+                next_step: "validate the amendment file, close any removed open children with omhl close --abandon, and send the parent divergence revision to spec-stale with that amendment together with the parent division in one omhl append; if that divergence was already sent to spec-stale alone, revise it back to open first and then send both in one omhl append",
+            }),
+            RuleCode::DivisionChildNotAbandoned => Some(Guidance {
+                cause: "a child removed from the division is still open, delivered, or failed-delivery rather than reserved or abandoned",
+                next_step: "abandon an open child with omhl close --abandon before the omhl append that removes it, or keep an already delivered or failed child in the division",
+            }),
+            RuleCode::DivisionBranchMismatch => Some(Guidance {
+                cause: "the division branch does not match the project format for this parent work item",
+                next_step: "use the parent's formatted branch",
+            }),
+            RuleCode::DivisionFrozen => Some(Guidance {
+                cause: "the work item is already frozen, branched, or has recorded children, so its division cannot be added, changed, or removed directly",
+                next_step: "finish as an ordinary item or abandon and restart a new parent for late division, or record a divergence and approved amendment for a frozen plan",
+            }),
+            RuleCode::ParentNotEligible => Some(Guidance {
+                cause: "the parent work item is not eligible to open children yet",
+                next_step: "record division.confirmed_by, create the parent branch, or fix omhl spec validate",
+            }),
             RuleCode::CheckLooseningRefused => Some(Guidance {
                 cause: "the revised check turns blocking off, removes its run or moves a blocking check out of the required events, which loosens a check already stored",
                 next_step: "keep the check blocking, with its run and on a required event, or ask the owner to retire the check and declare a new one",
+            }),
+            RuleCode::AbandonListMismatch => Some(Guidance {
+                cause: "the --descendant list does not match the current open descendants",
+                next_step: "show the updated table of open descendants to the owner and pass the new confirmation with --descendant, --by, --question, and --answer",
+            }),
+            RuleCode::AbandonListTooLong => Some(Guidance {
+                cause: "the work item has more than 49 open descendants to abandon in one call",
+                next_step: "abandon by subtrees first so each call closes at most 49 descendants",
             }),
             _ => None,
         }

@@ -1,22 +1,24 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use hexlog::{
     AppendOutcome, AppendRequest, Author, Catalog, ChainHead, ChainReport, Clock, Config, Deps,
-    Hash, Hexlog, IdGenerator, Lineage, ListFilter, NodeView, Page, PageRequest, RelationQuery,
-    RelationTypeName, RelationView, RevisionView, ScannedRecord, SemanticId, SessionLabel,
-    Snapshot, TenantId, TenantInfo, TypeName,
+    FieldName, Hash, Hexlog, IdGenerator, Lineage, ListFilter, NodeView, Page, PageRequest,
+    RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar, ScannedRecord, SemanticId,
+    SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
 };
+use serde_json::Value;
 
 use crate::close_adjustments::{
     CloseAdjustmentError, CloseAdjustmentRefusal, ClosingTransposition,
     plan_delivered_close_transpositions,
 };
 use crate::delivery_gate::{
-    Abandonment, CloseRefusal, FailedDelivery, Forcing, GATE_NAME, GateSnapshots,
-    PullRequestRecord, abandonment_request, anchor_questions, close_verdict, closing_request,
-    delivery_gate_questions, delivery_verdict, failed_delivery_request, project_checks_filter,
-    required_checks, requirement_questions, spec_digests,
+    AbandonDescendant, Abandonment, CloseRefusal, FailedDelivery, Forcing, GATE_NAME,
+    GateSnapshots, PullRequestRecord, abandonment_request, anchor_questions, close_verdict,
+    closing_request, delivery_gate_questions, delivery_verdict, failed_delivery_request,
+    project_checks_filter, required_checks, requirement_questions, spec_digests,
 };
 use crate::error::{OmhlError, RuleCode};
 use crate::gate::{
@@ -28,6 +30,8 @@ use crate::native::{CI_GREEN_ID, NativeBase};
 use crate::probe::{SnapshotProbe, TreeSource};
 use crate::projection::ProjectionState;
 use crate::workflow::config::{NativeConfig, RequireAtom};
+use crate::workflow::division::Nesting;
+use crate::workflow::nesting::{OwnerAnswerFacts, OwnerRelease};
 use crate::workflow::retro::FailedQuestion;
 use crate::{graphs, guard};
 
@@ -85,12 +89,14 @@ pub struct OmhlDeps<'d> {
 }
 
 /// O que o tipo do work item exige, lido uma vez pelo Engine sob a cabeça `head`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkRequirements {
     pub head: Option<ChainHead>,
     pub atoms: Vec<(RequireAtom, bool)>,
     /// Declaração nativa do `HEAD`, lida antes de o gate abrir a leitura consistente.
     pub evaluated: NativeConfig,
+    pub amendment_notices: Vec<GateQuestion>,
+    pub nesting_blocks: Vec<GateQuestion>,
 }
 
 impl WorkRequirements {
@@ -99,6 +105,8 @@ impl WorkRequirements {
             head: None,
             atoms: Vec::new(),
             evaluated: NativeConfig::default(),
+            amendment_notices: Vec::new(),
+            nesting_blocks: Vec::new(),
         }
     }
 }
@@ -253,6 +261,20 @@ impl<'d> Omhl<'d> {
         Ok(self.hexlog.relations(tenant, query)?)
     }
 
+    pub fn nesting(&mut self, tenant: &TenantId) -> Result<Nesting, OmhlError> {
+        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let filter = ListFilter {
+            type_name: Some(TypeName::parse("work-item")?),
+            id_prefix: None,
+            snapshot: None,
+            where_eq: Vec::new(),
+        };
+        let (head, nodes) =
+            read_consistent(&mut source, tenant, |source| source.nodes(tenant, &filter))?;
+
+        Ok(Nesting::from_nodes(head, nodes))
+    }
+
     pub fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, OmhlError> {
         Ok(self.hexlog.chain_head(tenant)?)
     }
@@ -405,6 +427,8 @@ impl<'d> Omhl<'d> {
             let mut questions = delivery_gate_questions(&required, work_item, snapshots, &digests);
             questions.extend(anchor_questions(work_item));
             questions.extend(requirement_questions(&requirements.atoms));
+            questions.extend(requirements.amendment_notices.iter().cloned());
+            questions.extend(requirements.nesting_blocks.iter().cloned());
 
             gate::evaluate(source, tenant, &questions)
         })?;
@@ -649,18 +673,27 @@ impl<'d> Omhl<'d> {
     }
 
     /// Não avalia o gate: o `snapshot` é o `HEAD` lido pela sonda, sem conferir a árvore.
+    #[allow(clippy::too_many_arguments)]
     pub fn abandon_work_item(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
+        current: NodeView,
+        descendants: Vec<AbandonDescendant>,
+        chain_head_seq: u64,
         author: &Author,
         snapshot: &Snapshot,
         abandonment: &Abandonment<'_>,
     ) -> Result<AppendOutcome, OmhlError> {
         let session = self.session.resolve()?;
-        let current = self.ensure_open(tenant, work_item)?;
-        let head = self.chain_head(tenant)?;
-        let request = abandonment_request(tenant, author, current, head.seq, snapshot, abandonment);
+        let request = abandonment_request(
+            tenant,
+            author,
+            current,
+            descendants,
+            chain_head_seq,
+            snapshot,
+            abandonment,
+        );
 
         self.append_closing(&request, &session)
     }
@@ -675,4 +708,82 @@ impl<'d> Omhl<'d> {
             _ => Err(OmhlError::rule(RuleCode::WorkItemNotFound, "/work_item")),
         }
     }
+
+    pub fn owner_answer_facts(
+        &mut self,
+        tenant: &TenantId,
+        work_item: &SemanticId,
+    ) -> Result<OwnerAnswerFacts, OmhlError> {
+        self.find_work_item(tenant, work_item)?;
+        let work_item_eq = vec![(
+            FieldName::parse("work_item")?,
+            Scalar::Str(work_item.as_str().to_owned()),
+        )];
+        let answer_filter = ListFilter {
+            type_name: Some(TypeName::parse("interview-answer")?),
+            id_prefix: None,
+            snapshot: None,
+            where_eq: work_item_eq.clone(),
+        };
+        let release_filter = ListFilter {
+            type_name: Some(TypeName::parse("answer-release")?),
+            id_prefix: None,
+            snapshot: None,
+            where_eq: work_item_eq,
+        };
+        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let (_, facts) = read_consistent(&mut source, tenant, |source| {
+            let answers = source.nodes(tenant, &answer_filter)?;
+            let mut pairs = HashSet::new();
+            for view in &answers {
+                if let (Some(question), Some(answer)) = (
+                    view.data
+                        .pointer("/confirmed_by/question")
+                        .and_then(Value::as_str),
+                    view.data
+                        .pointer("/confirmed_by/answer")
+                        .and_then(Value::as_str),
+                ) {
+                    pairs.insert((question.to_owned(), answer.to_owned()));
+                }
+            }
+            let releases = source.nodes(tenant, &release_filter)?;
+            let release = releases
+                .into_iter()
+                .max_by_key(|view| view.seq)
+                .and_then(|view| parse_owner_release(&view));
+
+            Ok(OwnerAnswerFacts {
+                count: pairs.len(),
+                release,
+            })
+        })?;
+
+        Ok(facts)
+    }
+}
+
+fn parse_owner_release(view: &NodeView) -> Option<OwnerRelease> {
+    Some(OwnerRelease {
+        id: view.id.as_str().to_owned(),
+        by: view
+            .data
+            .pointer("/confirmed_by/by")
+            .and_then(Value::as_str)?
+            .to_owned(),
+        phrase: view
+            .data
+            .pointer("/confirmed_by/answer")
+            .and_then(Value::as_str)?
+            .to_owned(),
+        reason: view.data.get("reason").and_then(Value::as_str)?.to_owned(),
+        answers: u32::try_from(view.data.get("answers").and_then(Value::as_u64)?).ok()?,
+        min_owner_answers: u32::try_from(
+            view.data.get("min_owner_answers").and_then(Value::as_u64)?,
+        )
+        .ok()?,
+        ambiguity: u32::try_from(view.data.get("ambiguity").and_then(Value::as_u64)?).ok()?,
+        ambiguity_limit: u32::try_from(view.data.get("ambiguity_limit").and_then(Value::as_u64)?)
+            .ok()?,
+    })
 }

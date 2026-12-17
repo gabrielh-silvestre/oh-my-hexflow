@@ -3,14 +3,20 @@
 
 use crate::support;
 
+use hexlog::RecordId;
 use serde_json::{Value, json};
+use support::agent_author;
+use support::forge::forge;
 use support::gh::{MERGE_COMMIT, check_run, pr, required_pages, rollup, state};
 use support::merge::{
-    CI_GREEN, MergeFixture, OWNER_NOTE, PR_ID, PROVIDER_ON, RUN_TESTS, W1, code_of, error_of,
-    json_line, node, step, step_names,
+    CI_GREEN, MergeFixture, OWNER_NOTE, PR_ID, PROVIDER_ON, RUN_TESTS, W1, W1_BRANCH, code_of,
+    error_of, json_line, node, step, step_names,
 };
+use support::nesting::{CHILD, PARENT_BRANCH, SIBLING, divided_parent, open_child};
 use support::omhl::pull_request_data;
+use support::omhl::{node_item, revision_item};
 use support::project::DEVELOP_BRANCH_TABLE;
+use support::spec::write_valid_spec;
 
 const LOGGING_CHECK: &str = r#"blocking = true
 how = "Logs that it ran."
@@ -985,19 +991,6 @@ fn it_should_refuse_a_second_run_after_success_with_invalid_transition() {
 }
 
 #[test]
-fn it_should_refuse_a_resume_without_the_ci_attestation_like_close_does() {
-    let fixture = MergeFixture::with_workflow(Some(&with_natives(&[CI_GREEN])));
-    answer_already_merged(&fixture, "main");
-
-    let merged = fixture.merge(&[]);
-
-    let error = error_of(&merged);
-    assert_eq!(error["code"], json!("close-refused"));
-    assert!(error.to_string().contains("omhl close"), "{error}");
-    assert_eq!(fixture.work_item_status(), json!("open"));
-}
-
-#[test]
 fn it_should_keep_the_next_step_of_a_gate_refusal_that_is_not_about_attestations_on_a_resume() {
     let fixture =
         MergeFixture::with_workflow(Some(&format!("{PROVIDER_ON}{DEVELOP_BRANCH_TABLE}")));
@@ -1154,4 +1147,198 @@ fn it_should_refuse_a_timed_out_merge_call_with_a_readable_message() {
     for debug in ["{", "Failed {", "Timeout"] {
         assert!(!message.contains(debug), "{debug} in {message}");
     }
+}
+
+// O primeiro `omhl merge` com a entrega presa aos checks (189)
+
+#[test]
+fn it_should_attest_the_ci_and_close_a_work_item_with_requirements_on_the_first_merge() {
+    let fixture = MergeFixture::with_workflow(Some(&with_natives(&[CI_GREEN])));
+    fixture.answer_open_pull_request();
+    assert!(fixture.ci_attestations().is_empty());
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(merged.code, Some(0), "stderr: {}", merged.stderr);
+    assert!(
+        !error_text(&merged).contains("gate-inconsistent"),
+        "{}",
+        merged.stderr
+    );
+    assert_eq!(fixture.work_item_status(), json!("closed"));
+    assert_eq!(fixture.ci_attestations().len(), 1);
+    assert_eq!(pull_request_nodes(&fixture).len(), 1);
+}
+
+fn error_text(output: &support::child::Output) -> String {
+    format!("{}{}", output.stdout, output.stderr)
+}
+
+// O CI de um PR já mergeado, no texto
+
+#[test]
+fn it_should_print_the_ci_running_refusal_of_a_merged_pull_request_in_text() {
+    let fixture = MergeFixture::new();
+    answer_already_merged(&fixture, "main");
+    fixture.gh.answer_json(
+        "checks",
+        &rollup(&fixture.head(), &[check_run("build", "IN_PROGRESS", "")]),
+    );
+
+    let merged = fixture.merge_text(&[]);
+
+    assert_text_refusal(&merged, "ci-running");
+    assert!(
+        merged
+            .stderr
+            .contains("wait for the CI to finish and run omhl merge again"),
+        "{}",
+        merged.stderr
+    );
+    assert_eq!(fixture.work_item_status(), json!("open"));
+}
+
+#[test]
+fn it_should_print_the_failed_ci_read_of_a_merged_pull_request_in_text() {
+    let fixture = MergeFixture::new();
+    answer_already_merged(&fixture, "main");
+    fixture.gh.answer("checks", "");
+    fixture.gh.exit("checks", 1);
+    fixture.gh.stderr("checks", "gh: connection refused\n");
+
+    let merged = fixture.merge_text(&[]);
+
+    assert_text_refusal(&merged, "probe-failed");
+    assert!(
+        merged.stderr.contains("gh: connection refused"),
+        "{}",
+        merged.stderr
+    );
+    assert_eq!(fixture.work_item_status(), json!("open"));
+}
+
+#[test]
+fn it_should_print_the_failed_delivery_way_out_of_a_merged_pull_request_with_red_ci() {
+    let fixture = MergeFixture::new();
+    let head = fixture.head();
+    answer_already_merged(&fixture, "main");
+    fixture.gh.answer_json(
+        "checks",
+        &rollup(&head, &[check_run("test", "COMPLETED", "FAILURE")]),
+    );
+    fixture
+        .gh
+        .answer_json("graphql", &required_pages(&head, &[&[("test", true)]]));
+
+    let merged = fixture.merge_text(&["--force", "--note", OWNER_NOTE]);
+
+    assert_text_refusal(&merged, "ci-not-green");
+    assert!(
+        merged
+            .stderr
+            .contains("omhl close --failed-delivery --note"),
+        "{}",
+        merged.stderr
+    );
+    assert_eq!(fixture.work_item_status(), json!("open"));
+}
+
+// A base do PR de um work item aninhado, no texto
+
+#[test]
+fn it_should_print_the_parent_branch_in_the_base_mismatch_of_a_child() {
+    let fixture = MergeFixture::new();
+    // gravado sem a CLI, que recusa uma divisão cujo filho já existe
+    forge(&fixture.project, agent_author(), vec![divided_parent(W1)]);
+
+    let merged = fixture.merge_text(&[]);
+
+    assert_text_refusal(&merged, "pull-request-base-mismatch");
+    assert!(
+        merged.stderr.starts_with(&format!(
+            "✘ pull-request-base-mismatch · the pull request targets main, but the target branch of the work item is {PARENT_BRANCH}"
+        )),
+        "{}",
+        merged.stderr
+    );
+    assert!(
+        merged.stderr.contains(&format!(
+            "change the base of the pull request to {PARENT_BRANCH} on GitHub and run omhl merge again"
+        )),
+        "{}",
+        merged.stderr
+    );
+    assert_eq!(fixture.work_item_status(), json!("open"));
+}
+
+// Bloqueios de um sprint, do começo de um filho ao merge do pai
+
+#[test]
+fn it_should_block_a_sprint_until_its_children_are_delivered_and_the_set_is_verified() {
+    const CHILD_BRANCH: &str = "chore/wi-child__sub";
+    let fixture = MergeFixture::new();
+    let base = success(&fixture.run_json(&["get", W1]))["node"]["record_id"]
+        .as_str()
+        .and_then(|id| RecordId::parse(id).ok())
+        .expect("the record id of the parent");
+    let parent = json!({
+        "title": "t",
+        "status": "open",
+        "type": "chore",
+        "division": {
+            "branch": W1_BRANCH,
+            "children": [
+                { "id": SIBLING, "title": "Sibling", "depends_on": [] },
+                { "id": CHILD, "title": "Child", "depends_on": [SIBLING] },
+            ],
+            "confirmed_by": { "by": "person:gabriel", "question": "Approve?", "answer": "ok" },
+        },
+    });
+    // gravado sem a CLI, que recusa dividir um work item cuja branch já existe
+    forge(
+        &fixture.project,
+        agent_author(),
+        vec![
+            revision_item(W1, "work-item", parent, &base),
+            node_item(
+                "premises.login-rule",
+                "premise",
+                json!({
+                    "text": "Users have accounts",
+                    "kind": "business",
+                    "work_item": W1,
+                    "status": "confirmed",
+                    "confirmed_by": { "by": "person:gabriel", "question": "Confirmed?", "answer": "yes" },
+                }),
+            ),
+            open_child(SIBLING, "chore"),
+            open_child(CHILD, "chore"),
+        ],
+    );
+    write_valid_spec(&fixture.project, "wi-w1__x");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "add the parent spec"]);
+    fixture.git(&["push", "-q", "origin", W1_BRANCH]);
+    fixture.answer_open_pull_request();
+    let start_child = || {
+        fixture
+            .omhl_cmd(&["gate-worktree", "--branch", CHILD_BRANCH])
+            .run()
+    };
+
+    let waiting = start_child();
+    assert_eq!(waiting.code, Some(1), "{}", waiting.stdout);
+
+    success(&fixture.run_json(&["close", SIBLING]));
+    let allowed = start_child();
+    assert_eq!(allowed.code, Some(0), "{}", allowed.stderr);
+
+    let early = fixture.merge(&[]);
+    assert_eq!(early.code, Some(1), "{}", early.stdout);
+    assert_eq!(fixture.work_item_status(), json!("open"));
+
+    success(&fixture.run_json(&["close", CHILD]));
+    fixture.attest("checks.aggregate-verification", "passed");
+    success(&fixture.merge(&[]));
+    assert_eq!(fixture.work_item_status(), json!("closed"));
 }

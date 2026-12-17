@@ -11,13 +11,15 @@ use serde_json::json;
 use support::agent_author;
 use support::forge::forge;
 use support::gh::{API_HELP_WITHOUT_SLURP, HELP_WITHOUT_PIN};
-use support::gh_mock::{GhMock, err_report, ok_report, pr_json};
+use support::gh_mock::{GhMock, MERGE_COMMIT, err_report, ok_report, pr_json, state_json};
 use support::git::git_ok;
 use support::merge::{PROVIDER_ON, W2_BRANCH};
 use support::merge_app::{
     MergeCase, ORIGIN, W1, W1_BRANCH, chore_work_item_data, dispatch_with_git, project_with_origin,
 };
+use support::nesting::{PARENT_BRANCH, commit_all, divided_parent, parent_premise};
 use support::omhl::node_item;
+use support::spec::write_valid_spec;
 
 #[test]
 fn it_should_refuse_blank_force_note_before_calling_gh() {
@@ -919,11 +921,11 @@ fn it_should_refuse_with_pull_request_base_mismatch_against_declared_integration
         json!({
             "error": {
                 "code": "pull-request-base-mismatch",
-                "message": "the pull request targets main, but the integration branch is develop",
+                "message": "the pull request targets main, but the target branch of the work item is develop",
                 "details": [{
                     "path": "/work_item",
                     "code": "pull-request-base-mismatch",
-                    "message": "the pull request targets main, but the integration branch is develop",
+                    "message": "the pull request targets main, but the target branch of the work item is develop",
                     "next_step": "change the base of the pull request to develop on GitHub and run omhl merge again",
                 }],
                 "context": {
@@ -962,11 +964,11 @@ fn it_should_refuse_with_pull_request_base_mismatch_against_provider_default_whe
         json!({
             "error": {
                 "code": "pull-request-base-mismatch",
-                "message": "the pull request targets main, but the integration branch is trunk",
+                "message": "the pull request targets main, but the target branch of the work item is trunk",
                 "details": [{
                     "path": "/work_item",
                     "code": "pull-request-base-mismatch",
-                    "message": "the pull request targets main, but the integration branch is trunk",
+                    "message": "the pull request targets main, but the target branch of the work item is trunk",
                     "next_step": "change the base of the pull request to trunk on GitHub and run omhl merge again",
                 }],
                 "context": {
@@ -982,4 +984,102 @@ fn it_should_refuse_with_pull_request_base_mismatch_against_provider_default_whe
             }
         })
     );
+}
+
+// A base do PR de um work item aninhado é a branch do pai
+
+fn child_case() -> MergeCase {
+    MergeCase::with_items(
+        Some(PROVIDER_ON),
+        vec![divided_parent(W1), parent_premise()],
+    )
+}
+
+#[test]
+fn it_should_merge_a_child_whose_pull_request_targets_the_parent_branch() {
+    let mut case = child_case();
+    write_valid_spec(&case.project, "wi-parent__epic");
+    commit_all(&case.project, "add the parent spec");
+    case.head = git_ok(case.project.dir(), &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    (case.gh, case.received) = GhMock::new(&case.head);
+    git_ok(case.project.dir(), &["branch", PARENT_BRANCH, "main"]);
+    case.gh.set(
+        "list",
+        ok_report(&json!([pr_json(42, "OPEN", &case.head, PARENT_BRANCH, false)]).to_string()),
+    );
+    case.gh.set(
+        "state",
+        ok_report(&state_json("MERGED", &case.head, PARENT_BRANCH, Some(MERGE_COMMIT)).to_string()),
+    );
+
+    let result = case
+        .merge(W1, Strategy::Merge, None)
+        .expect("a child merges into the parent branch");
+
+    assert_eq!(
+        result["steps"].as_array().expect("steps array")[..3],
+        [
+            json!({ "step": "lookup", "result": "done" }),
+            json!({ "step": "head", "result": "done" }),
+            json!({ "step": "base", "result": "done", "expected": PARENT_BRANCH, "actual": PARENT_BRANCH }),
+        ]
+    );
+    assert_eq!(case.get(W1)["data"]["status"], json!("closed"));
+}
+
+#[test]
+fn it_should_refuse_with_pull_request_base_mismatch_against_the_parent_branch_of_a_child() {
+    let case = child_case();
+
+    let error = case
+        .merge(W1, Strategy::Merge, None)
+        .expect_err("a child PR into another branch is refused");
+
+    assert_eq!(
+        error,
+        json!({
+            "error": {
+                "code": "pull-request-base-mismatch",
+                "message": format!("the pull request targets main, but the target branch of the work item is {PARENT_BRANCH}"),
+                "details": [{
+                    "path": "/work_item",
+                    "code": "pull-request-base-mismatch",
+                    "message": format!("the pull request targets main, but the target branch of the work item is {PARENT_BRANCH}"),
+                    "next_step": format!("change the base of the pull request to {PARENT_BRANCH} on GitHub and run omhl merge again"),
+                }],
+                "context": {
+                    "pr_base": "main",
+                    "expected_base": PARENT_BRANCH,
+                    "steps": [
+                        { "step": "lookup", "result": "done" },
+                        { "step": "head", "result": "done" },
+                        { "step": "base" },
+                    ],
+                    "next": format!("change the base of the pull request to {PARENT_BRANCH} on GitHub and run omhl merge again"),
+                },
+            }
+        })
+    );
+    assert_eq!(case.get(W1)["data"]["status"], json!("open"));
+}
+
+#[test]
+fn it_should_stop_for_the_owner_when_a_child_is_already_merged_into_another_branch() {
+    let mut case = child_case();
+    case.gh.set(
+        "list",
+        ok_report(&json!([pr_json(42, "MERGED", &case.head, "main", false)]).to_string()),
+    );
+
+    let error = case
+        .merge(W1, Strategy::Merge, None)
+        .expect_err("a child already merged elsewhere is refused");
+
+    let next = "stop and ask the owner: the pull request is already merged into main, and the work item stays open";
+    assert_eq!(error["error"]["code"], json!("pull-request-base-mismatch"));
+    assert_eq!(error["error"]["details"][0]["next_step"], json!(next));
+    assert_eq!(error["error"]["context"]["next"], json!(next));
+    assert_eq!(case.get(W1)["data"]["status"], json!("open"));
 }

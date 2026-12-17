@@ -9,6 +9,7 @@ fn it_should_render_each_rule_code_as_its_contract_string() {
         (RuleCode::InvalidTransition, "invalid-transition"),
         (RuleCode::WorkItemNotFound, "work-item-not-found"),
         (RuleCode::WorkItemClosed, "work-item-closed"),
+        (RuleCode::WorkItemImmutable, "work-item-immutable"),
         (RuleCode::WorkItemTypeUnknown, "work-item-type-unknown"),
         (RuleCode::TypeChangeLoosens, "type-change-loosens"),
         (RuleCode::CheckNotFound, "check-not-found"),
@@ -70,6 +71,32 @@ fn it_should_render_each_rule_code_as_its_contract_string() {
         (RuleCode::InvalidSessionId, "invalid-session-id"),
         (RuleCode::ReviewBaseInvalid, "review-base-invalid"),
         (RuleCode::CheckLooseningRefused, "check-loosening-refused"),
+        (RuleCode::DivisionInvalid, "division-invalid"),
+        (
+            RuleCode::DivisionConfirmationReused,
+            "division-confirmation-reused",
+        ),
+        (
+            RuleCode::DivisionApprovalImmutable,
+            "division-approval-immutable",
+        ),
+        (
+            RuleCode::DivisionAmendmentReserved,
+            "division-amendment-reserved",
+        ),
+        (RuleCode::DivisionBranchMismatch, "division-branch-mismatch"),
+        (RuleCode::DivisionFrozen, "division-frozen"),
+        (RuleCode::ParentNotEligible, "parent-not-eligible"),
+        (
+            RuleCode::DivisionAmendmentNotApproved,
+            "division-amendment-not-approved",
+        ),
+        (
+            RuleCode::DivisionChildNotAbandoned,
+            "division-child-not-abandoned",
+        ),
+        (RuleCode::AbandonListMismatch, "abandon-list-mismatch"),
+        (RuleCode::AbandonListTooLong, "abandon-list-too-long"),
     ];
 
     let rendered: Vec<(RuleCode, &str)> = expected
@@ -120,6 +147,18 @@ fn it_should_give_every_new_rule_code_a_cause_and_a_next_step() {
         RuleCode::RoleUnknown,
         RuleCode::InvalidSessionId,
         RuleCode::CheckLooseningRefused,
+        RuleCode::DivisionInvalid,
+        RuleCode::DivisionConfirmationReused,
+        RuleCode::DivisionApprovalImmutable,
+        RuleCode::DivisionAmendmentReserved,
+        RuleCode::DivisionBranchMismatch,
+        RuleCode::DivisionFrozen,
+        RuleCode::ParentNotEligible,
+        RuleCode::DivisionAmendmentNotApproved,
+        RuleCode::DivisionChildNotAbandoned,
+        RuleCode::WorkItemImmutable,
+        RuleCode::AbandonListMismatch,
+        RuleCode::AbandonListTooLong,
     ];
 
     let incomplete: Vec<&str> = new_codes

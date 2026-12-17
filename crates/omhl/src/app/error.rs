@@ -562,6 +562,35 @@ impl AppError {
         }
     }
 
+    fn refusal_owned(code: &str, pointer: &str, cause: String, next_step: String) -> AppError {
+        let mut detail = Detail::new(pointer, code, &cause);
+        detail.next_step = Some(next_step);
+        AppError {
+            code: code.to_owned(),
+            context: None,
+            message: cause,
+            details: vec![detail],
+        }
+    }
+
+    pub(crate) fn refusal_with_detail(
+        code: &str,
+        pointer: &str,
+        guidance: Guidance,
+        detail: &str,
+    ) -> AppError {
+        let message = format!("{} ({detail})", guidance.cause);
+        AppError {
+            code: code.to_owned(),
+            context: None,
+            message: message.clone(),
+            details: vec![Detail {
+                next_step: Some(guidance.next_step.to_owned()),
+                ..Detail::new(pointer, code, &message)
+            }],
+        }
+    }
+
     pub(crate) fn failed_delivery_unneeded(only_warn: bool) -> AppError {
         let next_step = match only_warn {
             true => {
@@ -591,14 +620,14 @@ impl AppError {
         )
     }
 
-    pub(crate) fn delivery_not_integrated() -> AppError {
-        AppError::refusal(
+    pub(crate) fn delivery_not_integrated(target: &str) -> AppError {
+        AppError::refusal_owned(
             "delivery-not-integrated",
             "/work_item",
-            Guidance {
-                cause: "the evaluated commit is not in the local integration branch",
-                next_step: "update the local integration branch from the remote without a new commit, or ask the owner for --abandon",
-            },
+            format!("the evaluated commit is not in the local target branch {target}"),
+            format!(
+                "update the local target branch {target} from the remote without a new commit, or ask the owner for --abandon"
+            ),
         )
     }
 
@@ -624,6 +653,48 @@ impl AppError {
         )
     }
 
+    pub(crate) fn division_branch_mismatch(pointer: &str, expected_format: &str) -> AppError {
+        let code = RuleCode::DivisionBranchMismatch;
+        let message = format!(
+            "the division branch does not match the project parent format ({expected_format})"
+        );
+        let mut detail = Detail::new(pointer, code.as_str(), &message);
+        detail.next_step = code.guidance().map(|g| g.next_step.to_owned());
+        AppError {
+            code: code.as_str().to_owned(),
+            message,
+            details: vec![detail],
+            context: None,
+        }
+    }
+
+    pub(crate) fn parent_not_eligible(pointer: &str, unmet: &str) -> AppError {
+        let code = RuleCode::ParentNotEligible;
+        let message = format!("the parent work item is not eligible to open children ({unmet})");
+        let mut detail = Detail::new(pointer, code.as_str(), &message);
+        detail.next_step = code.guidance().map(|g| g.next_step.to_owned());
+        AppError {
+            code: code.as_str().to_owned(),
+            message,
+            details: vec![detail],
+            context: None,
+        }
+    }
+
+    pub(crate) fn abandon_list_mismatch(open_descendants: &[&str]) -> AppError {
+        let code = RuleCode::AbandonListMismatch;
+        let guidance = code.guidance().expect("abandon-list-mismatch has guidance");
+        AppError::refusal(code.as_str(), "/descendants", guidance)
+            .with_context(json!({ "open_descendants": open_descendants }))
+    }
+
+    pub(crate) fn abandon_list_too_long(open_descendants: &[&str]) -> AppError {
+        let code = RuleCode::AbandonListTooLong;
+        let guidance = code.guidance().expect("abandon-list-too-long has guidance");
+        AppError::refusal(code.as_str(), "/descendants", guidance)
+            .with_context(json!({ "open_descendants": open_descendants }))
+    }
+
     pub(crate) fn delivery_integration_undeclared() -> AppError {
         AppError::refusal(
             "delivery-not-integrated",
@@ -635,14 +706,12 @@ impl AppError {
         )
     }
 
-    pub(crate) fn review_integration_missing() -> AppError {
-        AppError::refusal(
+    pub(crate) fn review_integration_missing(target: &str) -> AppError {
+        AppError::refusal_owned(
             "review-base-invalid",
             "/base",
-            Guidance {
-                cause: "the integration branch declared in branch.integration has no local ref",
-                next_step: "create or fetch the local branch named in branch.integration, or fix branch.integration",
-            },
+            format!("the target branch {target} has no local ref"),
+            format!("create or fetch the local branch {target}, or fix branch.integration"),
         )
     }
 
@@ -907,12 +976,20 @@ impl AppError {
     }
 
     pub(crate) fn worktree_gate_refused(path: &str, context: Value) -> AppError {
-        AppError::at_pointer(
-            "worktree-gate-refused",
-            path,
-            "the premises the branch prefix requires are missing",
-        )
-        .with_context(context)
+        let has_missing = context["missing"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
+        let has_blockers = context["blockers"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
+        let message = match (has_missing, has_blockers) {
+            (true, true) => {
+                "the work item has missing matrix requirements and parent division blockers"
+            }
+            (false, true) => "the parent division has blockers before its branch can be created",
+            _ => "the premises the branch prefix requires are missing",
+        };
+        AppError::at_pointer("worktree-gate-refused", path, message).with_context(context)
     }
 
     pub(crate) fn spec_invalid(violations: &[Violation]) -> AppError {
@@ -1090,6 +1167,12 @@ impl From<OmhlError> for AppError {
             OmhlError::Hexlog(error) => AppError::from(error),
             OmhlError::Rule { code, pointer } => match code.guidance() {
                 Some(guidance) => AppError::refusal(code.as_str(), &pointer, guidance),
+                None => AppError::unguided_rule(code.as_str(), &pointer),
+            },
+            OmhlError::RuleWithId { code, pointer, id } => match code.guidance() {
+                Some(guidance) => {
+                    AppError::refusal_with_detail(code.as_str(), &pointer, guidance, &id)
+                }
                 None => AppError::unguided_rule(code.as_str(), &pointer),
             },
         }

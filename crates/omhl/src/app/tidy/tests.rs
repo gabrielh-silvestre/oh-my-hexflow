@@ -120,7 +120,7 @@ fn in_main_checkout() -> String {
 }
 
 fn run(git: &RecordingGit) -> Vec<(TidyStage, StageResult)> {
-    tidy(git, Path::new(MAIN), BRANCH, INTEGRATION, false)
+    tidy(git, Path::new(MAIN), BRANCH, INTEGRATION, false, &[])
 }
 
 fn result_of(stages: &[(TidyStage, StageResult)], stage: TidyStage) -> StageResult {
@@ -653,7 +653,7 @@ fn it_should_delete_a_branch_merged_into_develop_while_the_main_checkout_is_on_m
         entry(LINKED, BRANCH, "")
     ));
 
-    let stages = tidy(&git, Path::new(MAIN), BRANCH, "develop", false);
+    let stages = tidy(&git, Path::new(MAIN), BRANCH, "develop", false, &[]);
 
     assert!(
         git.argvs().contains(&format!(
@@ -673,6 +673,33 @@ fn it_should_keep_the_branch_when_it_is_not_in_the_integration() {
     run(&git);
 
     assert_eq!(git.position("branch -D"), None, "{:?}", git.argvs());
+}
+
+#[test]
+fn it_should_keep_the_branch_while_children_are_still_pending() {
+    let git = RecordingGit::new(&with_linked_worktree());
+    let pending = ["feat/wi-w1__child-a", "feat/wi-w1__child-b"];
+
+    let stages = tidy(&git, Path::new(MAIN), BRANCH, INTEGRATION, false, &pending);
+
+    assert_eq!(
+        result_of(&stages, TidyStage::Branch),
+        StageResult::Skipped(format!(
+            "the branch {BRANCH} stays while children are still pending: {}",
+            pending.join(", ")
+        ))
+    );
+    assert_eq!(git.position("branch -D"), None, "{:?}", git.argvs());
+    assert_eq!(result_of(&stages, TidyStage::Worktree), StageResult::Done);
+    assert_eq!(
+        result_of(&stages, TidyStage::FastForward),
+        StageResult::Done
+    );
+    assert!(
+        git.argvs().contains(&format!("fetch origin {INTEGRATION}")),
+        "{:?}",
+        git.argvs()
+    );
 }
 
 #[test]

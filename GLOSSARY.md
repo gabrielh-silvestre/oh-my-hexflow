@@ -76,6 +76,26 @@ _Avoid_: valid session
 Um node que representa uma unidade de trabalho em qualquer escopo: commit, pull request, issue, plano ou feature inteira.
 _Avoid_: unit (não tem relação com unit test nem com o unit of work de Fowler), deliverable, change
 
+**Parent**:
+Um work item que divide sua entrega em work items filhos, integra o resultado deles na sua **aggregation branch** e só entrega ao seu alvo depois que todos os filhos da divisão atual são entregues. A branch desse work item só nasce com a aprovação literal do dono para a divisão corrente. Um work item pode ser **child** de outro e **parent** ao mesmo tempo.
+_Avoid_: epic, umbrella, parent issue
+
+**Child**:
+Um work item declarado na **division** de um **parent**, com sua própria spec, branch, revisão e entrega direcionadas à **aggregation branch** do **parent** imediato. Pode assumir os estados `reserved`, `open`, `delivered`, `failed-delivery` ou `abandoned`.
+_Avoid_: subtask, sub-issue, ticket filho
+
+**Dependency**:
+A relação declarada no campo `depends_on` de um **child** dentro de uma **division**, apontando para outros filhos da mesma divisão que precisam ser entregues (inclusive com warnings autorizados ou `failed-delivery`) antes de o dependente iniciar sua branch.
+_Avoid_: blocker, prerequisite
+
+**Aggregation branch**:
+A branch de um **parent** onde as entregas dos seus filhos são integradas antes de o **parent** abrir seu próprio PR para a branch de integração (ou para a **aggregation branch** do seu próprio **parent**).
+_Avoid_: integration branch (é a branch alvo do projeto inteiro), epic branch
+
+**Conductor**:
+O papel do agente responsável por um work item do começo ao fim, seja ele **parent** ou **child**. Por padrão cada work item tem o seu, mas um mesmo agente pode conduzir vários. É uma relação entre um agente e um work item: não é um node do grafo nem um dos agentes do plugin.
+_Avoid_: orchestrator, owner (é a pessoa que decide), main agent
+
 **Native**:
 O conteúdo de fábrica embutido no binário: o catálogo de checks nativos, cada um desligado até o projeto ligá-lo. O binário não traz diretrizes.
 _Avoid_: built-in, base, default
