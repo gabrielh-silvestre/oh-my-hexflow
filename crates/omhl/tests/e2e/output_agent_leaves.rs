@@ -11,6 +11,7 @@ use support::child::{Output, omhl as binary};
 use support::cycle::{self, Program, State, check_file, check_repo};
 use support::ext::ExtTree;
 use support::git::git_ok;
+use support::guideline_retire::REASON;
 use support::inproc::{run_inproc, run_inproc_at};
 use support::omhl::decision_data;
 use support::output_agent_leaves::{
@@ -806,11 +807,22 @@ fn check_retire_facts(value: &Value) -> Vec<String> {
 fn guideline_retire_facts(value: &Value) -> Vec<String> {
     let retired = text_at(value, "retired");
 
+    let reason = format!("  reason: {}", text_at(value, "reason"));
+
     match value["superseded_by"].as_str() {
-        Some(successor) => vec![format!(
-            "✔ guideline retire · retired {retired} · superseded by {successor}"
-        )],
-        None => vec![format!("✔ guideline retire · retired {retired}")],
+        Some(successor) => vec![
+            format!("✔ guideline retire · retired {retired} · superseded by {successor}"),
+            reason,
+        ],
+        None => vec![
+            format!("⚠ guideline retire · retired {retired} · 1 warning"),
+            reason,
+            format!(
+                "- warning · {} · {}",
+                text_at(&value["warnings"][0], "code"),
+                text_at(&value["warnings"][0], "message")
+            ),
+        ],
     }
 }
 
@@ -2023,7 +2035,13 @@ const CASES: [Case; 85] = [
     Case {
         name: "guideline retire without a successor",
         key: CommandKey::GuidelineRetire,
-        args: &["guideline", "retire", cycle::ORPHAN_GUIDELINE],
+        args: &[
+            "guideline",
+            "retire",
+            cycle::ORPHAN_GUIDELINE,
+            "--reason",
+            REASON,
+        ],
         outcome: Outcome::Success,
         error_code: None,
         exit_code: None,
@@ -2040,6 +2058,8 @@ const CASES: [Case; 85] = [
             cycle::ORPHAN_GUIDELINE,
             "--by",
             cycle::SUCCESSOR_GUIDELINE,
+            "--reason",
+            REASON,
         ],
         outcome: Outcome::Success,
         error_code: None,

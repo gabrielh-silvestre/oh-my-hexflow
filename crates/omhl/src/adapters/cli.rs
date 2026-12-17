@@ -211,12 +211,15 @@ pub enum ByproductCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum GuidelineCommand {
-    /// Retire the stored guideline whose file was deleted from the working tree.
+    /// Retire a stored guideline, recording why it leaves and what takes its place.
     Retire {
         id: String,
-        /// The guideline that supersedes the retired one.
+        /// The current guideline or check that takes the place of the retired one.
         #[arg(long)]
         by: Option<String>,
+        /// Why the guideline leaves, in the owner's words; required.
+        #[arg(long)]
+        reason: Option<String>,
     },
 }
 
@@ -642,6 +645,9 @@ fn command() -> clap::Command {
         })
         .mut_subcommand("close", |sub| sub.mut_arg("note", note_help))
         .mut_subcommand("merge", |sub| sub.mut_arg("note", note_help))
+        .mut_subcommand("guideline", |sub| {
+            sub.mut_subcommand("retire", |sub| sub.mut_arg("reason", note_help))
+        })
         .mut_subcommand("list", |sub| {
             sub.mut_arg("limit", |arg| {
                 arg.help(format!(
@@ -1047,8 +1053,8 @@ fn to_action(
             command: CheckCommand::Retire { check, .. },
         } => Action::CheckRetire { check },
         ActionCommand::Guideline {
-            command: GuidelineCommand::Retire { id, by },
-        } => Action::GuidelineRetire { id, by },
+            command: GuidelineCommand::Retire { id, by, reason },
+        } => Action::GuidelineRetire { id, by, reason },
         ActionCommand::Byproduct {
             command: Some(ByproductCommand::Prune),
             ..

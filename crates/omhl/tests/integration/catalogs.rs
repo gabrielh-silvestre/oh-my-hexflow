@@ -329,7 +329,13 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
     ),
     (
         "guideline",
-        &["text", "kind", "force", "transposition"],
+        &[
+            "text",
+            "kind",
+            "force",
+            "transposition",
+            "retirement_reason",
+        ],
         &["confirmed_by", "transposition_confirmed_by"],
     ),
     ("harness-adjustment", &["text", "work_item", "commit"], &[]),

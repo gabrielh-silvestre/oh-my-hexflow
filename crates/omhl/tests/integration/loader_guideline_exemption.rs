@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use support::delivery_gate::relation_item;
 use support::forge::forge;
 use support::git::git_ok;
+use support::guideline_retire::{REASON, no_destination_warning};
 use support::hook::json_line;
 use support::inproc::run_cli_at;
 use support::merge_app::{W1, W1_BRANCH, chore_work_item_data};
@@ -134,7 +135,15 @@ fn retired_not_transposed_project() -> (Project, String) {
         project.dir(),
         project.xdg(),
         false,
-        &["--format", "json", "guideline", "retire", LOADER_TARGET],
+        &[
+            "--format",
+            "json",
+            "guideline",
+            "retire",
+            LOADER_TARGET,
+            "--reason",
+            REASON,
+        ],
         "",
     );
     assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
@@ -595,7 +604,15 @@ fn it_should_retire_transposed_loader_guideline_via_retire_command() {
         project.dir(),
         project.xdg(),
         false,
-        &["--format", "json", "guideline", "retire", LOADER_TARGET],
+        &[
+            "--format",
+            "json",
+            "guideline",
+            "retire",
+            LOADER_TARGET,
+            "--reason",
+            REASON,
+        ],
         "",
     );
 
@@ -606,6 +623,8 @@ fn it_should_retire_transposed_loader_guideline_via_retire_command() {
         json!({
             "retired": LOADER_TARGET,
             "superseded_by": null,
+            "reason": REASON,
+            "warnings": no_destination_warning(),
         })
     );
     let node = get_guideline_node(&project, LOADER_TARGET);

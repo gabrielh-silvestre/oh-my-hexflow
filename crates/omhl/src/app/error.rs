@@ -503,13 +503,24 @@ impl AppError {
         )
     }
 
+    pub(crate) fn retirement_reason_required(pointer: &str) -> AppError {
+        AppError::refusal(
+            "retirement-reason-required",
+            pointer,
+            Guidance {
+                cause: "retiring a guideline needs the reason why it leaves",
+                next_step: "ask the owner why the guideline leaves and pass the answer in --reason",
+            },
+        )
+    }
+
     pub(crate) fn successor_not_current(pointer: &str) -> AppError {
         AppError::refusal(
             "successor-not-current",
             pointer,
             Guidance {
-                cause: "the successor is not a current guideline",
-                next_step: "pass the id of a current guideline in --by, or retire without --by",
+                cause: "the successor is not a current guideline or check",
+                next_step: "pass the id of a current guideline or check in --by, or retire without --by",
             },
         )
     }

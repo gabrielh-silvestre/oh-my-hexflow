@@ -306,6 +306,7 @@ fn it_should_record_the_session_on_a_guideline_retirement() {
     let retire = Action::GuidelineRetire {
         id: GUIDELINE.to_owned(),
         by: None,
+        reason: Some("The model already does this on its own".to_owned()),
     };
 
     fx.dispatch(&raw_session(SESSION), &retire);

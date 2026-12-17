@@ -209,8 +209,9 @@ impl AppFixture {
         }))
     }
 
-    /// Provoca as cinco recusas do comando `guideline retire`, nesta ordem: `guideline-not-found`,
-    /// `guideline-retired`, `successor-not-current`, `successor-is-self` e `supersedes-cycle`.
+    /// Provoca as seis recusas do comando `guideline retire`, nesta ordem: `guideline-not-found`,
+    /// `guideline-retired`, `successor-not-current`, `successor-is-self`, `supersedes-cycle` e
+    /// `retirement-reason-required`.
     /// Devolve o JSON de cada erro; os slugs levam `RETIRE_SLUG_MARK`.
     pub fn guideline_retire_refusals(&self) -> Vec<Value> {
         let [old, new, mid, live] = ["zq-old", "zq-new", "zq-mid", "zq-live"];
@@ -234,6 +235,7 @@ impl AppFixture {
         self.append_supersedes(&id(mid), &id(new))
             .expect("mid supersedes new");
         let cycle = self.guideline_retire(&id(old), Some(&id(new)));
+        let reason_missing = self.guideline_retire_with(&id(old), None, None);
 
         [
             not_found,
@@ -241,17 +243,29 @@ impl AppFixture {
             successor_missing,
             successor_self,
             cycle,
+            reason_missing,
         ]
         .into_iter()
         .map(|result| result.expect_err("the retirement is refused"))
         .collect()
     }
 
-    /// `omhl guideline retire <id> [--by <by>]` com o autor `cli`/`user`.
+    /// `omhl guideline retire <id> --reason <REASON> [--by <by>]` com o autor `cli`/`user`.
     pub fn guideline_retire(&self, id: &str, by: Option<&str>) -> Result<Value, Value> {
+        self.guideline_retire_with(id, by, Some(super::guideline_retire::REASON))
+    }
+
+    /// O mesmo comando com o motivo escolhido pelo teste, ou sem ele.
+    pub fn guideline_retire_with(
+        &self,
+        id: &str,
+        by: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<Value, Value> {
         let action = Action::GuidelineRetire {
             id: id.to_owned(),
             by: by.map(str::to_owned),
+            reason: reason.map(str::to_owned),
         };
 
         self.run(&Caller::cli(), &action)
@@ -379,12 +393,15 @@ impl AppFixture {
 
     /// O objeto `node` da resposta de `get`.
     pub fn get(&self, id: &str) -> Value {
-        let action = Action::Get { id: id.to_owned() };
-        let mut response = self
-            .run(&Caller::cli(), &action)
-            .unwrap_or_else(|error| panic!("get is accepted: {error}"));
+        self.get_response(id)["node"].take()
+    }
 
-        response["node"].take()
+    /// A resposta inteira do `get`, com o que fica fora do node.
+    pub fn get_response(&self, id: &str) -> Value {
+        let action = Action::Get { id: id.to_owned() };
+
+        self.run(&Caller::cli(), &action)
+            .unwrap_or_else(|error| panic!("get is accepted: {error}"))
     }
 
     fn run(&self, caller: &Caller, action: &Action) -> Result<Value, Value> {

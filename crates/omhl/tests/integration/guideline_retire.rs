@@ -3,8 +3,9 @@ use crate::support;
 use hexlog::{Author, Lineage};
 use serde_json::{Value, json};
 use support::appfx::{AppFixture, RETIRE_SLUG_MARK};
-use support::guideline_retire::{BRIEF, TONE};
-use support::omhl::{acme, decision_data, work_item_data};
+use support::guideline_retire::{BRIEF, REASON, TONE, no_destination_warning};
+use support::loader_author;
+use support::omhl::{acme, check_data, decision_data, node_item, work_item_data};
 use support::sid;
 
 /// Um work item com tipo sem átomo: o `close` não procura o branch, e a fixture não tem repositório.
@@ -324,7 +325,12 @@ fn it_should_retire_a_guideline_recorded_without_a_toml_file() {
 
     assert_eq!(
         report,
-        Ok(json!({ "retired": TONE, "superseded_by": null }))
+        Ok(json!({
+            "retired": TONE,
+            "superseded_by": null,
+            "reason": REASON,
+            "warnings": no_destination_warning(),
+        }))
     );
     assert_eq!(fx.get(TONE)["data"]["force"], json!("retired"));
 }
@@ -351,7 +357,12 @@ fn it_should_report_the_retired_id_and_no_successor() {
 
     assert_eq!(
         report,
-        Ok(json!({ "retired": TONE, "superseded_by": null }))
+        Ok(json!({
+            "retired": TONE,
+            "superseded_by": null,
+            "reason": REASON,
+            "warnings": no_destination_warning(),
+        }))
     );
 }
 
@@ -364,7 +375,7 @@ fn it_should_report_the_retired_id_and_its_successor() {
 
     assert_eq!(
         report,
-        Ok(json!({ "retired": TONE, "superseded_by": BRIEF }))
+        Ok(json!({ "retired": TONE, "superseded_by": BRIEF, "reason": REASON }))
     );
 }
 
@@ -492,7 +503,7 @@ fn it_should_retire_a_toml_backed_guideline_while_the_file_exists_on_origin_main
 
     assert_eq!(
         report,
-        Ok(json!({ "retired": TONE, "superseded_by": BRIEF }))
+        Ok(json!({ "retired": TONE, "superseded_by": BRIEF, "reason": REASON }))
     );
     assert_eq!(fx.get(TONE)["data"]["force"], json!("retired"));
     assert_eq!(fx.get(TONE)["id"], json!(TONE));
@@ -585,4 +596,169 @@ fn it_should_refuse_reactivating_a_force_retired_guideline_through_append() {
     })));
 
     assert_eq!(error["error"]["code"], json!("reactivation-unsupported"));
+}
+
+// Motivo e destino
+
+const CHECK: &str = "checks.lint";
+
+fn fixture_with_check() -> AppFixture {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    fx.forge(
+        loader_author(),
+        vec![node_item(
+            CHECK,
+            "check",
+            check_data("before-commit", "Run lint", true),
+        )],
+    );
+
+    fx
+}
+
+fn revision_of_tone(fx: &AppFixture, data: &Value) -> Value {
+    json!({
+        "items": [{
+            "base": fx.get(TONE)["record_id"],
+            "body": { "kind": "node", "id": TONE, "type": "guideline", "data": data },
+        }]
+    })
+}
+
+#[test]
+fn it_should_refuse_a_retirement_without_a_reason_and_write_nothing() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    let before = total_records(&fx);
+
+    let error = refused(fx.guideline_retire_with(TONE, None, None));
+
+    assert_eq!(
+        (code_and_pointer(&error), total_records(&fx)),
+        (
+            (json!("retirement-reason-required"), json!("/reason")),
+            before
+        )
+    );
+}
+
+#[test]
+fn it_should_refuse_a_blank_or_oversized_reason_and_write_nothing() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    let before = total_records(&fx);
+
+    let blank = refused(fx.guideline_retire_with(TONE, None, Some("   ")));
+    let oversized = refused(fx.guideline_retire_with(TONE, None, Some(&"a".repeat(501))));
+
+    let invalid = (json!("INVALID_INPUT"), json!("/reason"));
+    assert_eq!(
+        (
+            code_and_pointer(&blank),
+            code_and_pointer(&oversized),
+            total_records(&fx)
+        ),
+        (invalid.clone(), invalid, before)
+    );
+}
+
+#[test]
+fn it_should_store_a_reason_of_the_maximum_length_in_the_retired_guideline() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone"]);
+    let reason = "é".repeat(500);
+
+    fx.guideline_retire_with(TONE, None, Some(&reason))
+        .expect("the guideline is retired");
+
+    assert_eq!(fx.get(TONE)["data"]["retirement_reason"], json!(reason));
+}
+
+#[test]
+fn it_should_accept_a_current_check_as_the_destination() {
+    let fx = fixture_with_check();
+
+    let report = fx.guideline_retire(TONE, Some(CHECK));
+
+    assert_eq!(
+        report,
+        Ok(json!({ "retired": TONE, "superseded_by": CHECK, "reason": REASON }))
+    );
+    assert_eq!(
+        fx.relation_edges("supersedes"),
+        vec![(CHECK.to_owned(), TONE.to_owned())]
+    );
+}
+
+#[test]
+fn it_should_refuse_a_destination_check_that_does_not_exist() {
+    let fx = fixture_with_check();
+
+    let error = refused(fx.guideline_retire(TONE, Some("checks.ghost")));
+
+    assert_eq!(
+        code_and_pointer(&error),
+        (json!("successor-not-current"), json!("/by"))
+    );
+}
+
+#[test]
+fn it_should_read_the_destination_from_the_retired_guideline_only() {
+    let fx = fixture_with_check();
+    fx.load_orphaned_guidelines(&["brief"]);
+    fx.guideline_retire(TONE, Some(CHECK))
+        .expect("the guideline is retired");
+
+    let retired = fx.get_response(TONE);
+    let in_force = fx.get_response(BRIEF);
+
+    assert_eq!(retired["superseded_by"], json!(CHECK));
+    assert_eq!(in_force.get("superseded_by"), None);
+}
+
+#[test]
+fn it_should_read_a_guideline_retired_before_the_reason_existed() {
+    let fx = AppFixture::new();
+    fx.forge(
+        loader_author(),
+        vec![node_item(
+            TONE,
+            "guideline",
+            json!({ "text": "Be brief", "kind": "business", "force": "retired" }),
+        )],
+    );
+
+    let response = fx.get_response(TONE);
+
+    assert_eq!(response["node"]["data"]["force"], json!("retired"));
+    assert_eq!(response["node"]["data"].get("retirement_reason"), None);
+    assert_eq!(response.get("superseded_by"), None);
+}
+
+#[test]
+fn it_should_refuse_writing_the_reason_through_append() {
+    let fx = AppFixture::new();
+    fx.load_orphaned_guidelines(&["tone", "brief"]);
+    let mut in_force = fx.get(TONE)["data"].clone();
+    in_force["retirement_reason"] = json!("written by hand");
+
+    let on_in_force = refused(fx.append_as_user(revision_of_tone(&fx, &in_force)));
+    fx.guideline_retire(TONE, None)
+        .expect("the guideline is retired");
+    let mut retired = fx.get(TONE)["data"].clone();
+    retired["retirement_reason"] = json!("another reason");
+    let on_retired = refused(fx.append_as_user(revision_of_tone(&fx, &retired)));
+
+    let by_command = (
+        json!("guideline-retire-by-command"),
+        json!("/items/0/body/data/retirement_reason"),
+    );
+    assert_eq!(
+        (
+            code_and_pointer(&on_in_force),
+            code_and_pointer(&on_retired)
+        ),
+        (by_command.clone(), by_command)
+    );
 }

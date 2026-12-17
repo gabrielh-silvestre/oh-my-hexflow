@@ -338,6 +338,7 @@ const CATALOG: &[Command] = &[
             "successor-not-current",
             "supersedes-cycle",
             "guideline-retire-by-command",
+            "retirement-reason-required",
         ],
         not_on_page: &[],
         in_output: &[],

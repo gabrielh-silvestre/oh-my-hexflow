@@ -1,4 +1,4 @@
-use hexlog::{AppendItem, AppendRequest, ItemBody, Lineage, SemanticId};
+use hexlog::{AppendItem, AppendRequest, ItemBody, Lineage, NodeView, SemanticId};
 use serde_json::{Value, json};
 
 use super::action::Caller;
@@ -7,6 +7,7 @@ use super::error::AppError;
 use crate::error::{OmhlError, RuleCode};
 use crate::extensions::collect::extension_file_exists;
 use crate::extensions::model::ExtensionKind;
+use crate::guideline_axes::{FORCE_RETIRED, force_of};
 use crate::ports::git::GitProbe;
 use crate::project::layout::OMHL_DIR;
 
@@ -22,12 +23,7 @@ impl Engine<'_> {
         let root = require_project_root(self.project_root.as_deref())?.to_path_buf();
         let id = parse_at(SemanticId::parse, check, "/check")?;
         let node = self
-            .omhl
-            .get(&self.tenant, &id)?
-            .filter(|node| {
-                node.type_name.as_str() == ExtensionKind::Check.type_name()
-                    && id.as_str().starts_with(ExtensionKind::Check.id_prefix())
-            })
+            .current_check(&id)?
             .ok_or_else(|| OmhlError::rule(RuleCode::CheckNotFound, "/check"))?;
         if extension_file_exists(ExtensionKind::Check, &root, id.as_str())
             || file_on_origin_main(ExtensionKind::Check, &root, &id, "/check")?
@@ -51,9 +47,42 @@ impl Engine<'_> {
             key: None,
             items: vec![item],
         };
+        // Lido antes de gravar: um erro de leitura não pode sair depois da retirada feita.
+        let warnings = self.uncovered_guidelines(&id)?;
         self.omhl.append(&request)?;
 
-        Ok(json!({ "retired": id }))
+        let mut value = json!({ "retired": id });
+        if !warnings.is_empty() {
+            value["warnings"] = json!(warnings);
+        }
+
+        Ok(value)
+    }
+
+    pub(super) fn current_check(&mut self, id: &SemanticId) -> Result<Option<NodeView>, AppError> {
+        Ok(self.omhl.get(&self.tenant, id)?.filter(|node| {
+            node.type_name.as_str() == ExtensionKind::Check.type_name()
+                && id.as_str().starts_with(ExtensionKind::Check.id_prefix())
+        }))
+    }
+
+    fn uncovered_guidelines(&mut self, check: &SemanticId) -> Result<Vec<Value>, AppError> {
+        let mut warnings = Vec::new();
+        for relation in self.current_supersedes(Some(check), None)? {
+            let retired = self
+                .omhl
+                .get(&self.tenant, &relation.to)?
+                .is_some_and(|node| force_of(&node.data) == FORCE_RETIRED);
+            if retired {
+                warnings.push(json!({
+                    "code": "retired-check-was-destination",
+                    "guideline": relation.to,
+                    "message": "the check took the place of this guideline and nothing covers the rule now",
+                }));
+            }
+        }
+
+        Ok(warnings)
     }
 }
 
