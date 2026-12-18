@@ -1342,3 +1342,18 @@ fn it_should_block_a_sprint_until_its_children_are_delivered_and_the_set_is_veri
     success(&fixture.merge(&[]));
     assert_eq!(fixture.work_item_status(), json!("closed"));
 }
+
+#[test]
+fn it_should_merge_and_close_over_a_manual_failed_attestation_recording_the_outcome_read_from_ci() {
+    let fixture = MergeFixture::new();
+    fixture.attest(CI_GREEN, "failed");
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(merged.code, Some(0), "stderr: {}", merged.stderr);
+    assert_eq!(fixture.work_item_status(), json!("closed"));
+    let attestations = fixture.ci_attestations();
+    assert_eq!(attestations.len(), 1);
+    assert_eq!(attestations[0]["data"]["outcome"], json!("passed"));
+    assert_eq!(attestations[0]["data"]["ok"], json!(true));
+}
