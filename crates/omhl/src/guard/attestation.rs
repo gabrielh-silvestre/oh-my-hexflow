@@ -5,7 +5,7 @@ use super::append::{Guard, NodeItem, status_of};
 use super::{Origin, attestation_id};
 use crate::error::{OmhlError, RuleCode};
 use crate::mechanical::is_mechanical;
-use crate::native::NativeBase;
+use crate::native::{CI_GREEN_ID, NativeBase};
 use crate::probe::{ProbeError, ProbeOutcome};
 use hexlog::{Snapshot, SnapshotKind};
 
@@ -116,6 +116,8 @@ impl Guard<'_, '_> {
             return Ok(());
         };
         let current = self.hexlog.get(self.tenant, node.id)?;
+        // Só a escrita do merge, e só deste check, troca o resultado: o CI é a única fonte dele.
+        let merge_replaces = self.is_merge_ci() && node.field("check") == Some(CI_GREEN_ID);
         // Só o check run revisa um failed sem exit_code do próprio check run (os dois com spec_digest); attest e append crus ficam imutáveis.
         let changed = current.is_some_and(|view| {
             let stored = view.data.get("outcome").and_then(Value::as_str);
@@ -123,7 +125,7 @@ impl Guard<'_, '_> {
                 && stored == Some("failed")
                 && view.data.get("spec_digest").is_some()
                 && view.data.get("exit_code").is_none();
-            !retryable && stored != Some(outcome)
+            !retryable && !merge_replaces && stored != Some(outcome)
         });
 
         if changed {

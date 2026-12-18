@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -13,11 +15,13 @@ use omhl::ports::blob::BlobStore;
 use omhl::probe::{HeadFacts, NativeResolver, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 use omhl::runner::{CommandRunner, RunError, RunReport, RunSpec};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use support::checks::run_check_with_parent;
 use support::ext::write_check_file;
 use support::forge::forge;
 use support::git::git_ok;
 use support::hook::json_line;
+use support::inproc::run_cli_at;
 use support::omhl::{
     acme, attestation_data, attestation_id_for, check_data, closed_with_gate, node_item,
     work_item_data,
@@ -453,5 +457,253 @@ fn it_should_refuse_to_revise_a_hand_made_failed_attestation_with_outcome_immuta
     assert_eq!(
         error.to_json()["error"]["details"][0]["context"]["stored"],
         json!("failed")
+    );
+}
+
+// Fatos do programa (`program`): o que o check run grava sobre o binário que rodou
+
+/// Um script executável que sai com 0, dentro de `dir`.
+fn write_program(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, "#!/bin/sh\nexit 0\n").expect("program is written");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("program is executable");
+
+    path
+}
+
+fn sha256_hex(path: &Path) -> String {
+    let bytes = fs::read(path).expect("program is read");
+
+    Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Roda pela CLI real um check `before-push` cujo `run[0]` é `program`; devolve o projeto e o id da
+/// attestation gravada.
+fn run_real_program_check(program: &Path) -> (Project, String) {
+    let project = Project::with_git("acme");
+    git_ok(project.dir(), &["checkout", "-q", "-b", BRANCH]);
+    let mut check = check_data("before-push", "run the program", true);
+    check["run"] = json!([program.display().to_string()]);
+    check["timeout_secs"] = json!(60);
+    check["expect"] = json!([{ "exit": 0, "outcome": "passed" }]);
+    write_check_file(project.dir(), "checks.prog", &check);
+    forge(
+        &project,
+        loader_author(),
+        vec![
+            node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
+            node_item("checks.prog", "check", check),
+        ],
+    );
+
+    let (code, _, stderr) = run_check_with_parent(
+        project.dir(),
+        project.xdg(),
+        None,
+        None,
+        &["--format", "json", "check", "run", "--event", "before-push"],
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    let (_, listed, _) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "list", "--type", "attestation"],
+        "",
+    );
+    let id = json_line(&listed)["items"][0]["id"]
+        .as_str()
+        .expect("the attestation has an id")
+        .to_owned();
+
+    (project, id)
+}
+
+fn attestation_data_of(project: &Project, id: &str) -> Value {
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "get", id],
+        "",
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+
+    json_line(&stdout)["node"]["data"].clone()
+}
+
+#[test]
+fn it_should_record_the_program_with_its_real_path_and_hash_when_the_program_is_a_file() {
+    let bin = TempDir::new().expect("bin dir is created");
+    let program = write_program(bin.path(), "tool.sh");
+
+    let (project, id) = run_real_program_check(&program);
+
+    let data = attestation_data_of(&project, &id);
+    assert_eq!(
+        data["program"],
+        json!({
+            "invoked": program.display().to_string(),
+            "resolved": fs::canonicalize(&program).expect("canonical path").display().to_string(),
+            "sha256": sha256_hex(&program),
+        })
+    );
+}
+
+#[test]
+fn it_should_record_the_link_name_as_invoked_and_the_target_as_resolved_when_the_program_is_a_link()
+{
+    let bin = TempDir::new().expect("bin dir is created");
+    let target = write_program(bin.path(), "real-tool.sh");
+    let link = bin.path().join("tool-link");
+    symlink(&target, &link).expect("link is created");
+
+    let (project, id) = run_real_program_check(&link);
+
+    let data = attestation_data_of(&project, &id);
+    assert_eq!(
+        data["program"]["invoked"],
+        json!(link.display().to_string())
+    );
+    assert_eq!(
+        data["program"]["resolved"],
+        json!(
+            fs::canonicalize(&target)
+                .expect("canonical path")
+                .display()
+                .to_string()
+        )
+    );
+    assert_eq!(data["program"]["sha256"], json!(sha256_hex(&target)));
+}
+
+#[test]
+fn it_should_keep_the_command_program_as_found_without_following_the_link() {
+    let bin = TempDir::new().expect("bin dir is created");
+    let target = write_program(bin.path(), "real-tool.sh");
+    let link = bin.path().join("tool-link");
+    symlink(&target, &link).expect("link is created");
+
+    let (project, id) = run_real_program_check(&link);
+
+    let data = attestation_data_of(&project, &id);
+    assert_eq!(data["command"], json!([link.display().to_string()]));
+}
+
+#[test]
+fn it_should_record_only_invoked_and_keep_the_outcome_when_the_runner_gives_no_program_facts() {
+    let raw = RawHarness::new();
+    let root = TempDir::new().expect("root is created");
+    git_ok(root.path(), &["init", "-q"]);
+    let mut check = check_data("before-push", "run lint", true);
+    check["run"] = json!(["cargo", "clippy"]);
+    seed_lint_check(&raw, root.path(), check);
+    let (runner, _specs) = FakeRunner::new(vec![(
+        vec!["cargo".to_owned(), "clippy".to_owned()],
+        Ok(ok_run_report(Some(0))),
+    )]);
+    let probe = FakeProbe::clean(snap('a')).with_head_facts(wi_head_facts());
+
+    let report = run_before_push(&raw, root.path(), &probe, &runner).expect("check run succeeds");
+
+    assert_eq!(report["results"][0]["outcome"], json!("passed"));
+    let id = attestation_id_for(&snap('a'), "checks.lint", WORK_ITEM);
+    let data = stored_attestation_data(&raw, &probe, root.path(), &id);
+    assert_eq!(data["outcome"], json!("passed"));
+    assert_eq!(data["program"], json!({ "invoked": "cargo" }));
+    assert!(
+        report
+            .get("warnings")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "no program facts adds no warning: {report}"
+    );
+}
+
+/// Lê os dados de um node pelo `get` do app, com o mesmo banco do `run_before_push`.
+fn stored_attestation_data(
+    raw: &RawHarness,
+    probe: &dyn SnapshotProbe,
+    root: &Path,
+    id: &str,
+) -> Value {
+    let deps = OmhlDeps {
+        clock: &raw.clock,
+        ids: &raw.ids,
+        probe,
+        session: &support::NO_SESSION,
+    };
+    let mut app = App::open(&raw.db_path(), &acme(), deps, &RetryPolicy::default())
+        .expect("app opens")
+        .with_project_root(root);
+
+    app.dispatch(&Caller::cli(), &Action::Get { id: id.to_owned() })
+        .expect("get succeeds")["node"]["data"]
+        .clone()
+}
+
+#[test]
+fn it_should_show_the_program_in_the_default_text_output_of_get() {
+    let bin = TempDir::new().expect("bin dir is created");
+    let program = write_program(bin.path(), "tool.sh");
+    let (project, id) = run_real_program_check(&program);
+
+    let (code, stdout, stderr) = run_cli_at(project.dir(), project.xdg(), false, &["get", &id], "");
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    assert!(stdout.contains("program"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("invoked: {}", program.display())),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "resolved: {}",
+            fs::canonicalize(&program).expect("canonical").display()
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("sha256: {}", sha256_hex(&program))),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn it_should_show_the_program_in_the_json_output_of_get() {
+    let bin = TempDir::new().expect("bin dir is created");
+    let program = write_program(bin.path(), "tool.sh");
+    let (project, id) = run_real_program_check(&program);
+
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["--format", "json", "get", &id],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    let node = json_line(&stdout);
+    assert_eq!(
+        node["node"]["data"]["program"]["invoked"],
+        json!(program.display().to_string())
+    );
+    assert_eq!(
+        node["node"]["data"]["program"]["sha256"],
+        json!(sha256_hex(&program))
+    );
+    assert_eq!(
+        node["node"]["data"]["program"]["resolved"],
+        json!(
+            fs::canonicalize(&program)
+                .expect("canonical path")
+                .display()
+                .to_string()
+        )
     );
 }
