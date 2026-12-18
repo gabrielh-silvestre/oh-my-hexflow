@@ -615,6 +615,13 @@ fn it_should_record_only_invoked_and_keep_the_outcome_when_the_runner_gives_no_p
     let data = stored_attestation_data(&raw, &probe, root.path(), &id);
     assert_eq!(data["outcome"], json!("passed"));
     assert_eq!(data["program"], json!({ "invoked": "cargo" }));
+    assert!(
+        report
+            .get("warnings")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "no program facts adds no warning: {report}"
+    );
 }
 
 /// Lê os dados de um node pelo `get` do app, com o mesmo banco do `run_before_push`.
@@ -689,5 +696,14 @@ fn it_should_show_the_program_in_the_json_output_of_get() {
     assert_eq!(
         node["node"]["data"]["program"]["sha256"],
         json!(sha256_hex(&program))
+    );
+    assert_eq!(
+        node["node"]["data"]["program"]["resolved"],
+        json!(
+            fs::canonicalize(&program)
+                .expect("canonical path")
+                .display()
+                .to_string()
+        )
     );
 }
