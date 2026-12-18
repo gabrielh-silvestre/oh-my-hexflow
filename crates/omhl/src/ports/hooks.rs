@@ -1,7 +1,8 @@
 use std::time::Instant;
 
+use crate::ports::git::restrict_env;
 use crate::ports::meter;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -57,18 +58,38 @@ pub fn own_hooks_dir() -> Option<PathBuf> {
 
 pub struct GitHooks {
     root: PathBuf,
+    program: OsString,
 }
 
 impl GitHooks {
     pub fn new(root: &Path) -> GitHooks {
         GitHooks {
             root: root.to_path_buf(),
+            program: OsString::from("git"),
+        }
+    }
+    pub fn with_program(self, program: impl Into<OsString>) -> GitHooks {
+        GitHooks {
+            program: program.into(),
+            ..self
         }
     }
 
     fn git(&self, args: &[&OsStr]) -> Result<Output, String> {
         let started = Instant::now();
-        let output = Command::new("git")
+        let mut command = Command::new(&self.program);
+        restrict_env(&mut command);
+        // Só escolhem quais arquivos de configuração o git lê.
+        for key in [
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        let output = command
             .arg("-C")
             .arg(&self.root)
             .args(args)
