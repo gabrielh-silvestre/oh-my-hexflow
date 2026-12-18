@@ -2020,3 +2020,200 @@ fn it_should_refuse_invalid_nesting_policy_only_in_the_scoped_answers_report() {
     assert!(unscoped_json.get("gap_limit").is_none());
     assert!(unscoped_json.get("owner_answers").is_none());
 }
+
+// ---------------------------------------------------------------- `report answers`: technical fact
+
+fn fact_premise_item(id: &str, by: &str, basis: Option<&str>) -> AppendItem {
+    let mut data = json!({
+        "text": "Use UTC.",
+        "status": "confirmed",
+        "kind": "technical",
+        "work_item": WORK_ITEM,
+        "confirmed_by": { "by": by, "question": "Q1?", "answer": "Yes." },
+    });
+    if let Some(basis) = basis {
+        data["basis"] = json!(basis);
+    }
+
+    node_item(id, "premise", data)
+}
+
+/// Um gap técnico respondido por `premises.p1`, mais os `extra` itens do cenário.
+fn answered_gap_project(premise: AppendItem, extra: Vec<AppendItem>) -> Project {
+    let project = Project::new("acme");
+    let mut items = vec![
+        node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
+        gap_item("gaps.g1", WORK_ITEM, "technical"),
+        premise,
+        relation_item("answers", "premises.p1", "gaps.g1"),
+    ];
+    items.extend(extra);
+    forge(&project, agent_author(), items);
+
+    project
+}
+
+fn supporting_directive_items() -> Vec<AppendItem> {
+    vec![
+        node_item(
+            "guidelines.g1",
+            "guideline",
+            json!({
+                "text": "Guideline.",
+                "kind": "architecture",
+                "confirmed_by": { "by": "person:ana", "question": "Adopt?", "answer": "Yes." },
+            }),
+        ),
+        relation_item("supports", "guidelines.g1", "premises.p1"),
+    ]
+}
+
+fn answers_entry(project: &Project) -> Value {
+    let printed = stdout_of(project, &["--format", "json", "report", "answers"]);
+    let report: Value = serde_json::from_str(printed.trim_end()).expect("the output is JSON");
+
+    report["gaps"]
+        .as_array()
+        .expect("gaps is an array")
+        .iter()
+        .find(|gap| gap["id"] == json!("gaps.g1"))
+        .expect("the report has gaps.g1")
+        .clone()
+}
+
+fn has_no_fact(entry: &Value) -> bool {
+    entry["fact"].is_null()
+}
+
+#[test]
+fn it_should_print_technical_fact_code_in_the_agent_line_of_a_critic_premise_with_basis_code() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        vec![],
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · technical fact (code) · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_print_technical_fact_measurement_in_the_agent_line_of_a_critic_premise_with_basis_measurement()
+ {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("measurement")),
+        vec![],
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · technical fact (measurement) · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_carry_the_fact_code_and_no_criterion_false_in_the_json_answers() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        vec![],
+    );
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["fact"], json!("code"));
+    assert_eq!(entry["no_criterion"], json!(false));
+}
+
+#[test]
+fn it_should_carry_the_fact_measurement_and_no_criterion_false_in_the_json_answers() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("measurement")),
+        vec![],
+    );
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["fact"], json!("measurement"));
+    assert_eq!(entry["no_criterion"], json!(false));
+}
+
+#[test]
+fn it_should_keep_no_criterion_in_the_agent_line_of_a_premise_without_basis() {
+    let project = answered_gap_project(fact_premise_item("premises.p1", "critic", None), vec![]);
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · no criterion · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_keep_no_criterion_true_and_no_fact_in_the_json_answers_of_a_premise_without_basis() {
+    let project = answered_gap_project(fact_premise_item("premises.p1", "critic", None), vec![]);
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["no_criterion"], json!(true));
+    assert!(has_no_fact(&entry), "{entry}");
+}
+
+#[test]
+fn it_should_print_criterion_found_in_the_agent_line_when_a_directive_and_a_basis_both_back_the_answer()
+ {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        supporting_directive_items(),
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · criterion found · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_prefer_the_directive_over_the_basis_in_the_json_answers() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        supporting_directive_items(),
+    );
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["no_criterion"], json!(false));
+    assert!(has_no_fact(&entry), "{entry}");
+}
+
+#[test]
+fn it_should_keep_no_criterion_for_a_basis_on_a_premise_confirmed_by_a_person() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "person:ana", Some("code")),
+        vec![],
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · human answer · no criterion · of work-items.payroll
+"
+    );
+}

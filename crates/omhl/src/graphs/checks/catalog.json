@@ -80,6 +80,16 @@
           "timed_out": {"type": "boolean"},
           "truncated": {"type": "boolean"},
           "command": {"type": "array", "items": {"type": "string"}},
+          "program": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["invoked"],
+            "properties": {
+              "invoked": {"type": "string", "minLength": 1},
+              "resolved": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string", "minLength": 64, "maxLength": 64}
+            }
+          },
           "spec_digest": {"type": "string", "minLength": 64, "maxLength": 64},
           "byproduct": {"type": "string", "format": "attachment"}
         },

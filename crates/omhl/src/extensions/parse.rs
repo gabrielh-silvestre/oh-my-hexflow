@@ -16,6 +16,7 @@ const TEXT_MAX_CHARS: usize = 2_000;
 const EVENT_MAX_CHARS: usize = 100;
 const MATCHER_MAX_CHARS: usize = 200;
 const AFTER_MAX_ITEMS: usize = 16;
+const RESTS_ON_MAX_ITEMS: usize = 16;
 pub(crate) const GUIDELINE_KINDS: [&str; 2] = ["business", "architecture"];
 const LABEL_MAX_CHARS: usize = 40;
 
@@ -57,6 +58,8 @@ struct WhenToml {
 struct GuidelineToml {
     text: Option<String>,
     kind: Option<String>,
+    #[serde(default)]
+    rests_on: Vec<String>,
 }
 
 pub fn parse(raw: &RawExtension) -> Result<Extension, Vec<ExtensionIssue>> {
@@ -116,6 +119,7 @@ fn parse_check(raw: &RawExtension) -> Result<Extension, Vec<ExtensionIssue>> {
         path: raw.toml_path.clone(),
         data,
         after: parsed.after,
+        rests_on: Vec::new(),
     })
 }
 
@@ -259,16 +263,23 @@ fn parse_guideline(raw: &RawExtension) -> Result<Extension, Vec<ExtensionIssue>>
     let parsed: GuidelineToml = parse_toml(raw)?;
     let kind = guideline_kind(&raw.toml_path, parsed.kind).map_err(|found| vec![found])?;
     let text = text_field(raw, parsed.text, "text", TEXT_MAX_CHARS).map_err(|found| vec![found])?;
+    let id = format!("{}{}", raw.kind.id_prefix(), raw.slug);
+    let mut issues = Vec::new();
+    check_rests_on(&raw.toml_path, &id, &parsed.rests_on, &mut issues);
+    if !issues.is_empty() {
+        return Err(issues);
+    }
 
     Ok(Extension {
         kind: raw.kind,
-        id: format!("{}{}", raw.kind.id_prefix(), raw.slug),
+        id,
         path: raw.toml_path.clone(),
         data: Value::Object(Map::from_iter([
             ("text".to_owned(), Value::String(text)),
             ("kind".to_owned(), Value::String(kind)),
         ])),
         after: Vec::new(),
+        rests_on: parsed.rests_on,
     })
 }
 
@@ -405,6 +416,36 @@ fn checked(
     }
 
     Ok(text)
+}
+
+fn check_rests_on(path: &str, own_id: &str, rests_on: &[String], issues: &mut Vec<ExtensionIssue>) {
+    if rests_on.len() > RESTS_ON_MAX_ITEMS {
+        return issues.push(issue(
+            path,
+            "value-too-long",
+            format!("`rests_on` has more than {RESTS_ON_MAX_ITEMS} items"),
+        ));
+    }
+    for (index, target) in rests_on.iter().enumerate() {
+        let is_guideline_id = SemanticId::parse(target).is_ok()
+            && target
+                .strip_prefix(ExtensionKind::Guideline.id_prefix())
+                .is_some_and(|slug| !slug.is_empty());
+        let reason = if !is_guideline_id {
+            "is not a guideline id"
+        } else if target == own_id {
+            "points at the guideline itself"
+        } else if rests_on[..index].contains(target) {
+            "is repeated"
+        } else {
+            continue;
+        };
+        issues.push(issue(
+            path,
+            "value-not-allowed",
+            format!("`rests_on[{index}]` {reason}"),
+        ));
+    }
 }
 
 fn check_after(path: &str, own_id: &str, after: &[String], issues: &mut Vec<ExtensionIssue>) {

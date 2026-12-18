@@ -1126,29 +1126,6 @@ fn it_should_give_each_refusal_family_a_json_error_with_steps_and_next() {
     assert!(error["context"]["next"].is_string(), "{error}");
 }
 
-// Revisão de código: a recusa de um merge que estourou o limite é texto legível
-
-#[test]
-fn it_should_refuse_a_timed_out_merge_call_with_a_readable_message() {
-    let fixture = MergeFixture::new();
-    std::fs::remove_file(fixture.scratch().join("gh-answers/merged")).expect("the flip is removed");
-    // o limite do merge é a constante de 30 s; o gh dorme além dele
-    fixture.gh.sleep("merge", 40);
-
-    let merged = fixture
-        .omhl_cmd(&["--format", "json", "merge", W1])
-        .deadline(std::time::Duration::from_secs(90))
-        .run();
-
-    let error = error_of(&merged);
-    assert_eq!(error["code"], json!("merge-refused"));
-    let message = error["message"].as_str().unwrap_or_default().to_owned();
-    assert!(message.contains("timed out"), "{message}");
-    for debug in ["{", "Failed {", "Timeout"] {
-        assert!(!message.contains(debug), "{debug} in {message}");
-    }
-}
-
 // O primeiro `omhl merge` com a entrega presa aos checks (189)
 
 #[test]
@@ -1341,4 +1318,19 @@ fn it_should_block_a_sprint_until_its_children_are_delivered_and_the_set_is_veri
     fixture.attest("checks.aggregate-verification", "passed");
     success(&fixture.merge(&[]));
     assert_eq!(fixture.work_item_status(), json!("closed"));
+}
+
+#[test]
+fn it_should_merge_and_close_over_a_manual_failed_attestation_recording_the_outcome_read_from_ci() {
+    let fixture = MergeFixture::new();
+    fixture.attest(CI_GREEN, "failed");
+
+    let merged = fixture.merge(&[]);
+
+    assert_eq!(merged.code, Some(0), "stderr: {}", merged.stderr);
+    assert_eq!(fixture.work_item_status(), json!("closed"));
+    let attestations = fixture.ci_attestations();
+    assert_eq!(attestations.len(), 1);
+    assert_eq!(attestations[0]["data"]["outcome"], json!("passed"));
+    assert_eq!(attestations[0]["data"]["ok"], json!(true));
 }

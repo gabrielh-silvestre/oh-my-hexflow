@@ -152,6 +152,71 @@ fn it_should_print_the_origin_of_a_late_premise_in_the_agent_get() {
     );
 }
 
+const FACT_PREMISE: &str = "premises.queue-durable";
+
+fn fact_premise_project() -> Project {
+    let project = Project::new("acme");
+    let items = vec![
+        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
+        node_item(
+            FACT_PREMISE,
+            "premise",
+            json!({
+                "text": "The queue is durable.",
+                "status": "confirmed",
+                "kind": "technical",
+                "basis": "code",
+                "work_item": WORK_ITEM,
+                "confirmed_by": {
+                    "by": "critic",
+                    "question": "Is the queue durable?",
+                    "answer": "Yes, the code writes before it acks.",
+                },
+            }),
+        ),
+    ];
+    forge(&project, agent_author(), items);
+
+    project
+}
+
+#[test]
+fn it_should_print_the_basis_of_a_premise_in_the_agent_get() {
+    let project = fact_premise_project();
+
+    let stdout = stdout_of(&project, &["get", FACT_PREMISE]);
+
+    assert!(
+        stdout.lines().any(|line| line == "  basis: code"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn it_should_carry_the_basis_of_a_premise_in_the_json_get() {
+    let project = fact_premise_project();
+
+    let stdout = stdout_of(&project, &["--format", "json", "get", FACT_PREMISE]);
+
+    let printed: serde_json::Value =
+        serde_json::from_str(stdout.trim_end()).expect("the output is JSON");
+    assert_eq!(printed["node"]["data"]["basis"], json!("code"));
+}
+
+#[test]
+fn it_should_print_the_basis_of_a_premise_in_the_agent_list() {
+    let project = fact_premise_project();
+
+    let stdout = stdout_of(&project, &["list", "--type", "premise"]);
+
+    let line = stdout
+        .lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with(&format!("{FACT_PREMISE} · ")))
+        .unwrap_or_else(|| panic!("no line for {FACT_PREMISE} in:\n{stdout}"));
+    assert!(line.split(" · ").any(|field| field == "code"), "{line}");
+}
+
 #[test]
 fn it_should_print_force_transposition_kind_and_text_for_a_guideline_in_the_agent_list() {
     let project = query_project();

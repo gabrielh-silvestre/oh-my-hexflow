@@ -113,6 +113,13 @@ pub fn retro(report: Option<&Retro>) -> Value {
         .iter()
         .map(|answer| json!({ "gap": answer.gap, "answered_by": answer.answered_by }))
         .collect();
+    let technical_facts: Vec<Value> = report
+        .technical_facts
+        .iter()
+        .map(|fact| {
+            json!({ "gap": fact.gap, "answered_by": fact.answered_by, "fact": fact.fact.as_str() })
+        })
+        .collect();
     let open_gaps: Vec<Value> = report
         .open_gaps
         .iter()
@@ -123,6 +130,7 @@ pub fn retro(report: Option<&Retro>) -> Value {
         "divergences": divergences,
         "amendments": { "approved": approved, "pending": report.pending },
         "no_criterion": no_criterion,
+        "technical_facts": technical_facts,
         "open_gaps": open_gaps,
     });
     if let Some(gate_override) = &report.gate_override {

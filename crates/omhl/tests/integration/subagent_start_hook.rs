@@ -34,6 +34,20 @@ fn run_for(project: &Project, config_dir: &Path) -> (ExitCode, String, String) {
     )
 }
 
+// The managed path is swapped by the test: the real one lives under /etc.
+fn run_with_managed(
+    project: &Project,
+    config_dir: &Path,
+    managed: &Path,
+) -> (ExitCode, String, String) {
+    let mut env = hook_env();
+    env.claude.config_dir = Some(config_dir.as_os_str().to_owned());
+    env.claude.managed_settings = Some(managed.to_path_buf());
+    let stdin = subagent_payload(project.dir(), "oh-my-hexflow:analyst");
+
+    run_cli_with_env(Path::new("/"), &env, &["hook", "subagent-start"], &stdin)
+}
+
 fn subagent_payload(cwd: &Path, agent_type: &str) -> String {
     json!({
         "hook_event_name": "SubagentStart",
@@ -292,4 +306,86 @@ fn it_should_print_nothing_and_exit_zero_when_subagent_start_stdin_is_not_json()
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(stdout, "");
     assert_eq!(stderr, "");
+}
+
+#[test]
+fn it_should_prefer_the_managed_settings_over_local_project_and_user_settings() {
+    let project = Project::new("acme");
+    let config_dir = TempDir::new().expect("config dir is created");
+    let managed = TempDir::new().expect("managed dir is created");
+    write_settings(managed.path(), "managed-settings.json", "it");
+    write_settings(&project.dir().join(".claude"), "settings.local.json", "es");
+    write_settings(&project.dir().join(".claude"), "settings.json", "fr");
+    write_settings(config_dir.path(), "settings.json", "de");
+
+    let (code, stdout, stderr) = run_with_managed(
+        &project,
+        config_dir.path(),
+        &managed.path().join("managed-settings.json"),
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(json_line(&stdout), expected_language_output("it"));
+}
+
+#[test]
+fn it_should_ignore_a_symlinked_managed_settings_file() {
+    let project = Project::new("acme");
+    let config_dir = TempDir::new().expect("config dir is created");
+    let managed = TempDir::new().expect("managed dir is created");
+    write_settings(managed.path(), "real.json", "it");
+    symlink(
+        managed.path().join("real.json"),
+        managed.path().join("managed-settings.json"),
+    )
+    .expect("symlink is created");
+    write_settings(&project.dir().join(".claude"), "settings.json", "fr");
+
+    let (code, stdout, stderr) = run_with_managed(
+        &project,
+        config_dir.path(),
+        &managed.path().join("managed-settings.json"),
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(json_line(&stdout), expected_language_output("fr"));
+}
+
+#[test]
+fn it_should_fall_through_when_the_managed_settings_path_does_not_exist() {
+    let project = Project::new("acme");
+    let config_dir = TempDir::new().expect("config dir is created");
+    let managed = TempDir::new().expect("managed dir is created");
+    write_settings(config_dir.path(), "settings.json", "de");
+
+    let (code, stdout, stderr) = run_with_managed(
+        &project,
+        config_dir.path(),
+        &managed.path().join("managed-settings.json"),
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(json_line(&stdout), expected_language_output("de"));
+}
+
+#[test]
+fn it_should_not_look_for_managed_settings_when_the_environment_has_no_path() {
+    let project = Project::new("acme");
+    let config_dir = TempDir::new().expect("config dir is created");
+    write_settings(config_dir.path(), "managed-settings.json", "it");
+    write_settings(
+        &project.dir().join(".claude"),
+        "managed-settings.json",
+        "it",
+    );
+    write_settings(config_dir.path(), "settings.json", "de");
+
+    let (code, stdout, stderr) = run_for(&project, config_dir.path());
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(json_line(&stdout), expected_language_output("de"));
 }

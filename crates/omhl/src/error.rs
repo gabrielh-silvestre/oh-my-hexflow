@@ -118,6 +118,7 @@ listed_enum! {
         OriginInvalid,
         OriginImmutable,
         OriginRequired,
+        BasisNotAllowed,
         RestsOnArchitecture,
         RestsOnTargetType,
         GuidelineRetireByCommand,
@@ -182,6 +183,7 @@ impl RuleCode {
             RuleCode::OriginInvalid => "origin-invalid",
             RuleCode::OriginImmutable => "origin-immutable",
             RuleCode::OriginRequired => "origin-required",
+            RuleCode::BasisNotAllowed => "basis-not-allowed",
             RuleCode::RestsOnArchitecture => "rests-on-architecture",
             RuleCode::RestsOnTargetType => "rests-on-target-type",
             RuleCode::GuidelineRetireByCommand => "guideline-retire-by-command",
@@ -234,6 +236,10 @@ impl RuleCode {
             RuleCode::OriginInvalid => Some(Guidance {
                 cause: "only a business premise can carry origin late; a technical premise or one without kind cannot",
                 next_step: "drop origin from the premise, or set kind to business when the premise is a late business one, and append again",
+            }),
+            RuleCode::BasisNotAllowed => Some(Guidance {
+                cause: "only the critic or the solo flow can mark basis, and only on a technical premise they confirm",
+                next_step: "drop basis from the premise, or confirm a technical premise as the critic or the solo flow with basis code or measurement, and append again",
             }),
             RuleCode::OriginImmutable => Some(Guidance {
                 cause: "a revision cannot add, change or drop the origin of a premise",

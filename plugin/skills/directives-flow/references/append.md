@@ -14,6 +14,7 @@ To record in the project database: work item, premise, gap, divergence, decision
 
 - The request is a JSON on stdin: `{"key": "<text>", "items": [...]}`. `items` has one to fifty items. Each item has `body` and, optionally, `base` (the `record_id` it revises), `snapshot` and `external_id`. Any other key at the top of the request is `append-invalid`.
 - `body` is `{"kind":"node","id":"<namespace>.<name>","type":"<type>","data":{...}}`, `{"kind":"relation","relation_type":"<name>","from":"<id>","to":"<id>"}` or `{"kind":"retirement","lineage":{"kind":"relation","relation_type":"contradicts","from":"<id>","to":"<id>"}}`, which retires a current relation. The retirement requires the `base` of the relation (the current `record_id`) and no `omhl` command reads it: send the request without `base`, the answer is `FORK_REJECTED` with `not-current` and `details[0].current` is the `base`; repeat the request with that value in `base` on the item. Another error on the first call means the relation does not exist, was already retired or is yours: do not repeat. Only the verifier and the owner retire.
+- `basis` marks that the critic or the solo flow confirmed a technical premise because it read the answer in code or in a measurement; `report answers` and `report retro` show it as `technical fact`. The guard checks only the form, not the code or the measurement.
 - A `confirmed` premise carries `confirmed_by` with `by` (`person:<name>`), and verbatim `question` and `answer`, copied from the human's real answer.
 - A new or revised guideline carries `kind`: `business` or `architecture`.
 - Options: `--db <path>` (a new path creates the database) and `--project-dir <dir>` (the folder where the search for the `.omhl.toml` marker starts; it must exist).
@@ -34,7 +35,7 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 | Type | Required | Optional |
 |---|---|---|
 | `work-item` | `title`, `status` (`open`; `closed` only through `omhl close`) | `type`, `flow` (`solo`, `roles`), `division` |
-| `premise` | `text`, `status` (`assumed` or `confirmed`) | `kind` (`technical`, `business`), `origin` (`late`, only in `business`), `work_item`, `confirmed_by` |
+| `premise` | `text`, `status` (`assumed` or `confirmed`) | `kind` (`technical`, `business`), `origin` (`late`, only in `business`), `basis` (`code` or `measurement`, only on a technical `confirmed` premise the critic or the solo flow confirms), `work_item`, `confirmed_by` |
 | `guideline` | `text` | `kind` (`business`, `architecture`), `confirmed_by` |
 | `gap` | `question`, `context` | `kind` (`technical`, `business`), `work_item` |
 | `divergence` | `source_ref`, `kind` (`missing`, `partial`, `contradicts`, `unrequested`), `text`, `evidence`, `resolution` (`open`, `spec-stale`, `code-fixed`, `accepted`, `no-amendment-needed`), `work_item` | `confirmed_by`, `amendment` |
@@ -73,6 +74,7 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `kind-missing` (exit 1): a new or revised guideline without `kind`. Add `business` or `architecture`.
 - `kind-invalid` (exit 1): a guideline `kind` with another value. Use `business` or `architecture`.
 - `check-label-invalid` (exit 1): a `check` `concern` or `variant` with a character outside `a-z`, `0-9` and `-`. Use 1 to 40 characters of those.
+- `basis-not-allowed` (exit 1, at `body/data/basis`): `basis` on a premise that is not a technical `confirmed` one confirmed by the critic or the solo flow (an `assumed`, human-confirmed or business premise). Remove `basis`, or confirm the technical premise as the critic or the solo flow.
 - `origin-invalid` (exit 1): `origin` on a premise that is not a business one (technical or without `kind`). Remove the `origin`, or mark the premise as `business`.
 - `origin-immutable` (exit 1): the revision adds, changes or removes the `origin` of the premise. Keep what it already has, or record a new premise.
 - `origin-required` (exit 1): the work item already has a `decision` and the new business premise does not carry `origin: late`. On creation, add `origin: late` and record again; on a revision that makes the premise a business one, record a new premise with `origin: late`, because adding `origin` in a revision gives `origin-immutable`.

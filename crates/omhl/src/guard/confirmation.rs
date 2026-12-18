@@ -12,6 +12,7 @@ use super::role::{CRITIC, SOLO};
 const CONFIRMED_BY: &str = "body/data/confirmed_by";
 const CONFIRMED_BY_AUTHOR: &str = "body/data/confirmed_by/by";
 const AMENDMENT: &str = "body/data/amendment";
+const BASIS: &str = "body/data/basis";
 
 /// O `pattern` é proibido no catálogo, então a forma é imposta aqui.
 /// Só o `omhl:critic`, numa premissa técnica, confirma por `critic` em vez de por pessoa.
@@ -31,16 +32,29 @@ fn check_premise(node: &NodeItem<'_>, author: &str) -> Result<(), OmhlError> {
     if node.has_field("origin") && node.field("kind") != Some("business") {
         return Err(node.error(RuleCode::OriginInvalid, "body/data/origin"));
     }
+    let confirmed = node.field("status") == Some("confirmed");
+    let role_confirmation = match (author, node.field("kind")) {
+        (CRITIC, Some("technical")) if confirmed => Some(CRITIC_CONFIRMATION),
+        (SOLO, Some("technical")) if confirmed => Some(SOLO_CONFIRMATION),
+        _ => None,
+    };
+    check_basis(node, role_confirmation)?;
     // Rever se este bloqueio ainda é necessário: a instrução ao agente tem bastado para ele pedir a confirmação.
-    if node.field("status") == Some("confirmed") {
-        let role_confirmation = match (author, node.field("kind")) {
-            (CRITIC, Some("technical")) => Some(CRITIC_CONFIRMATION),
-            (SOLO, Some("technical")) => Some(SOLO_CONFIRMATION),
-            _ => None,
-        };
+    if confirmed {
         require_confirmation(node, role_confirmation)
     } else {
         forbid_field(node, "confirmed_by", CONFIRMED_BY)
+    }
+}
+
+/// O guard confere só a forma; ele não lê o código nem a medição.
+fn check_basis(node: &NodeItem<'_>, role_confirmation: Option<&str>) -> Result<(), OmhlError> {
+    if !node.has_field("basis") {
+        return Ok(());
+    }
+    match role_confirmation {
+        Some(role) if confirmer(node.data) == Some(role) => Ok(()),
+        _ => Err(node.error(RuleCode::BasisNotAllowed, BASIS)),
     }
 }
 

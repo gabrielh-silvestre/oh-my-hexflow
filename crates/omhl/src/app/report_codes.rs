@@ -734,6 +734,10 @@ fn rule_code(code: RuleCode) -> (CodeGroup, &'static str) {
             Friction,
             "This premise cannot carry an origin; send it again without the field.",
         ),
+        RuleCode::BasisNotAllowed => (
+            Friction,
+            "This premise cannot carry a basis; send it again without the field.",
+        ),
         RuleCode::OriginImmutable => (
             Friction,
             "A revision cannot change the origin of a premise; send it again with the stored one.",

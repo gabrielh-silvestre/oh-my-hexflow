@@ -9,6 +9,7 @@ use omhl::mechanical::spec::{CheckSpec, SpecError};
 use omhl::mechanical::spec_digest;
 use serde_json::{Value, json};
 use support::appfx::AppFixture;
+use support::gate::relation_item;
 use support::omhl::{OmhlHarness, acme, node_item, revision_item};
 use support::{FakeProbe, loader_author, snap};
 
@@ -1255,4 +1256,152 @@ fn it_should_not_report_a_force_retired_guideline_as_an_orphan_when_its_file_is_
     let report = loaded(&fx, false);
 
     assert_eq!(report["orphans"], json!([]));
+}
+
+// A relação rests-on declarada no TOML da diretiva
+
+fn rests_on_toml(text: &str, kind: &str, rests_on: &[&str]) -> String {
+    let quoted: Vec<String> = rests_on.iter().map(|id| format!("\"{id}\"")).collect();
+    let rests_on_line = if rests_on.is_empty() {
+        String::new()
+    } else {
+        format!("rests_on = [{}]\n", quoted.join(", "))
+    };
+
+    format!("kind = \"{kind}\"\ntext = \"{text}\"\n{rests_on_line}")
+}
+
+/// `guidelines.base` e `guidelines.child`, que declara apoiar-se na base.
+fn fixture_with_a_rests_on_edge() -> AppFixture {
+    let fx = AppFixture::new();
+    fx.ext()
+        .guideline("base", &rests_on_toml("Base rule", "business", &[]))
+        .guideline(
+            "child",
+            &rests_on_toml("Child rule", "business", &["guidelines.base"]),
+        );
+
+    fx
+}
+
+fn has_edge(entries: &Value, from: &str, to: &str) -> bool {
+    entries
+        .as_array()
+        .expect("the entries are an array")
+        .iter()
+        .any(|entry| entry["from"] == json!(from) && entry["to"] == json!(to))
+}
+
+#[test]
+fn it_should_create_the_rests_on_relation_declared_in_the_toml() {
+    let fx = fixture_with_a_rests_on_edge();
+
+    let report = loaded(&fx, false);
+
+    assert!(
+        has_edge(
+            &report["relations_created"],
+            "guidelines.child",
+            "guidelines.base"
+        ),
+        "{report}"
+    );
+    assert_eq!(
+        fx.relation_edges("rests-on"),
+        vec![("guidelines.child".to_owned(), "guidelines.base".to_owned())]
+    );
+}
+
+#[test]
+fn it_should_create_nothing_on_a_second_load_of_the_same_rests_on_files() {
+    let fx = fixture_with_a_rests_on_edge();
+    loaded(&fx, false);
+    let records_after_first = total_records(&fx);
+
+    let second = loaded(&fx, false);
+
+    assert_eq!(second["relations_created"], json!([]));
+    assert_eq!(
+        second["unchanged"],
+        json!(["guidelines.base", "guidelines.child"])
+    );
+    assert_eq!(total_records(&fx), records_after_first);
+}
+
+#[test]
+fn it_should_keep_the_rests_on_relation_live_and_list_it_as_an_orphan_when_the_toml_drops_it() {
+    let fx = fixture_with_a_rests_on_edge();
+    loaded(&fx, false);
+    let records_before = total_records(&fx);
+    fx.ext()
+        .guideline("child", &rests_on_toml("Child rule", "business", &[]));
+
+    let report = loaded(&fx, false);
+
+    assert!(
+        has_edge(
+            &report["orphan_relations"],
+            "guidelines.child",
+            "guidelines.base"
+        ),
+        "{report}"
+    );
+    assert_eq!(
+        fx.relation_edges("rests-on"),
+        vec![("guidelines.child".to_owned(), "guidelines.base".to_owned())]
+    );
+    assert_eq!(total_records(&fx), records_before);
+}
+
+#[test]
+fn it_should_count_a_hand_made_rests_on_relation_as_a_live_pair() {
+    let fx = AppFixture::new();
+    fx.ext()
+        .guideline("base", &rests_on_toml("Base rule", "business", &[]))
+        .guideline("child", &rests_on_toml("Child rule", "business", &[]));
+    loaded(&fx, false);
+    fx.forge(
+        loader_author(),
+        vec![relation_item(
+            "rests-on",
+            "guidelines.child",
+            "guidelines.base",
+        )],
+    );
+    let records_before = total_records(&fx);
+    fx.ext().guideline(
+        "child",
+        &rests_on_toml("Child rule", "business", &["guidelines.base"]),
+    );
+
+    let report = loaded(&fx, false);
+
+    assert_eq!(report["relations_created"], json!([]));
+    assert_eq!(total_records(&fx), records_before);
+}
+
+#[test]
+fn it_should_refuse_a_rests_on_target_of_kind_architecture_and_load_again_safely() {
+    let fx = AppFixture::new();
+    fx.ext()
+        .guideline("base", &rests_on_toml("Base rule", "architecture", &[]))
+        .guideline(
+            "child",
+            &rests_on_toml("Child rule", "business", &["guidelines.base"]),
+        );
+
+    let error = refused(&fx);
+
+    assert!(
+        error.to_string().contains("rests-on-architecture"),
+        "the refusal is not the architecture rule: {error}"
+    );
+    assert!(fx.relation_edges("rests-on").is_empty());
+    fx.ext()
+        .guideline("child", &rests_on_toml("Child rule", "business", &[]));
+    let retried = fx.load(false);
+    assert!(
+        retried.is_ok(),
+        "the load after the fix failed: {retried:?}"
+    );
 }

@@ -22,6 +22,7 @@ fn check_with_after(slug: &str, how: &str, after: &[&str]) -> Extension {
         path: format!(".omhl/checks/{slug}.toml"),
         data: check_data(how),
         after: after.iter().map(|id| (*id).to_owned()).collect(),
+        rests_on: Vec::new(),
     }
 }
 
@@ -36,6 +37,7 @@ fn guideline(slug: &str, text: &str) -> Extension {
         path: format!(".omhl/guidelines/{slug}.toml"),
         data: json!({"text": text}),
         after: Vec::new(),
+        rests_on: Vec::new(),
     }
 }
 
@@ -78,6 +80,7 @@ fn run(
         extensions,
         existing_nodes: nodes,
         existing_relations: relations,
+        existing_rests_on: &[],
         native_check_ids: &native_check_ids,
     })
 }

@@ -320,11 +320,12 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 12] = [
             "timed_out",
             "truncated",
             "command",
+            "program",
         ],
     ),
     (
         "premise",
-        &["text", "status", "work_item", "kind", "origin"],
+        &["text", "status", "work_item", "kind", "origin", "basis"],
         &["confirmed_by"],
     ),
     (
@@ -516,6 +517,46 @@ fn it_should_accept_the_forced_gate_of_dlv1_in_a_pull_request() {
     data["gate"]["note"] = json!("owner approved the override");
 
     let accepted = is_accepted("pull-request", &data);
+
+    assert!(accepted);
+}
+
+fn confirmed_technical_premise() -> Value {
+    let data = with(
+        confirmed("premise", confirmation()),
+        "status",
+        json!("confirmed"),
+    );
+
+    with(data, "kind", json!("technical"))
+}
+
+#[test]
+fn it_should_accept_a_premise_with_basis_code_or_measurement() {
+    let base = confirmed_technical_premise();
+
+    let accepted: Vec<bool> = ["code", "measurement"]
+        .into_iter()
+        .map(|basis| is_accepted("premise", &with(base.clone(), "basis", json!(basis))))
+        .collect();
+
+    assert_eq!(accepted, vec![true, true]);
+}
+
+#[test]
+fn it_should_refuse_a_premise_with_a_basis_outside_code_and_measurement() {
+    let data = with(confirmed_technical_premise(), "basis", json!("opinion"));
+
+    let accepted = is_accepted("premise", &data);
+
+    assert!(!accepted);
+}
+
+#[test]
+fn it_should_still_accept_a_premise_without_basis() {
+    let data = confirmed_technical_premise();
+
+    let accepted = is_accepted("premise", &data);
 
     assert!(accepted);
 }

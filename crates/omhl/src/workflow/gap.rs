@@ -58,10 +58,42 @@ fn answerer_rank(answerer: Answerer) -> AnswererRank {
     }
 }
 
+/// Como a premissa técnica do crítico ou do solo foi estabelecida.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    Code,
+    Measurement,
+}
+
+impl Basis {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Measurement => "measurement",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "code" => Some(Self::Code),
+            "measurement" => Some(Self::Measurement),
+            _ => None,
+        }
+    }
+}
+
+/// Diretiva confirmada vence o `basis`; sem nenhum dos dois, a decisão não tem critério.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Support {
+    Directive,
+    Fact(Basis),
+    None,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GapState {
     Open,
-    Answered { by: Answerer, criterion: bool },
+    Answered { by: Answerer, support: Support },
     NeedsHuman,
 }
 
@@ -76,7 +108,23 @@ pub fn gap_state(facts: &GapFacts, gap: &str) -> GapState {
 
     GapState::Answered {
         by,
-        criterion: is_supported_by_a_confirmed_directive(facts, &premise.id),
+        support: support_of(facts, premise, by),
+    }
+}
+
+fn support_of(facts: &GapFacts, premise: &Fact, by: Answerer) -> Support {
+    if is_supported_by_a_confirmed_directive(facts, &premise.id) {
+        return Support::Directive;
+    }
+    let reviewed = matches!(by, Answerer::Critic | Answerer::Solo);
+    let basis = premise
+        .data
+        .get("basis")
+        .and_then(Value::as_str)
+        .and_then(Basis::parse);
+    match basis {
+        Some(basis) if reviewed && is_confirmed_premise(&premise.data) => Support::Fact(basis),
+        _ => Support::None,
     }
 }
 

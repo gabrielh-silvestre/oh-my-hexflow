@@ -183,8 +183,6 @@ pub fn session_start(
     }
 }
 
-const MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
-
 /// Nunca bloqueia nem falha: sem idioma nem regra de teste a injetar, sai mudo com 0; uma falha ao ler as regras de teste vira aviso no contexto.
 pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>) -> RunOutcome {
     let input = read_json_input(stdin).ok();
@@ -202,7 +200,7 @@ pub fn subagent_start(stdin: &mut impl Read, out: &mut impl Write, env: &Env<'_>
         .map(PathBuf::from)
         .or_else(|| non_empty(env.home).map(|home| Path::new(home).join(".claude")));
     let project_file = |name: &str| project.as_ref().map(|dir| dir.join(".claude").join(name));
-    let managed = settings_language(Some(Path::new(MANAGED_SETTINGS)));
+    let managed = settings_language(env.claude.managed_settings.as_deref());
     let local = settings_language(project_file("settings.local.json").as_deref());
     let shared = settings_language(project_file("settings.json").as_deref());
     let personal = user_settings_language(user.map(|dir| dir.join("settings.json")).as_deref());
@@ -422,10 +420,14 @@ fn context_for_session(
 fn extension_notice(checked: &Result<Value, AppError>) -> Option<String> {
     match checked {
         Ok(report) => {
-            let notes: Vec<String> = [pending_note(report), orphan_note(report)]
-                .into_iter()
-                .flatten()
-                .collect();
+            let notes: Vec<String> = [
+                pending_note(report),
+                orphan_note(report),
+                guideline_orphan_note(report),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
 
             (!notes.is_empty()).then(|| notes.join("\n"))
         }
@@ -448,14 +450,31 @@ fn pending_note(report: &Value) -> Option<String> {
     })
 }
 
-/// Only the checks: the load report also lists guideline orphans, which `omhl check retire` does not cover.
-fn orphan_note(report: &Value) -> Option<String> {
-    let orphans: Vec<&str> = report["orphans"]
-        .as_array()?
-        .iter()
+fn orphans_of(report: &Value, kind: ExtensionKind) -> Vec<&str> {
+    report["orphans"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(Value::as_str)
-        .filter(|id| id.starts_with(ExtensionKind::Check.id_prefix()))
-        .collect();
+        .filter(|id| id.starts_with(kind.id_prefix()))
+        .collect()
+}
+
+/// Own line for guidelines: `omhl check retire` does not cover them, so the note leaves it out.
+fn guideline_orphan_note(report: &Value) -> Option<String> {
+    let orphans = orphans_of(report, ExtensionKind::Guideline);
+
+    (!orphans.is_empty()).then(|| {
+        format!(
+            "NOTE: {} guideline(s) have no file in this working tree: {}; if this branch or worktree predates the guideline, rebase it onto main (or restore the file)",
+            orphans.len(),
+            orphans.join(", ")
+        )
+    })
+}
+
+fn orphan_note(report: &Value) -> Option<String> {
+    let orphans = orphans_of(report, ExtensionKind::Check);
 
     (!orphans.is_empty()).then(|| {
         format!(

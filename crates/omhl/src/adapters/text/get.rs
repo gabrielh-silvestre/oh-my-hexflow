@@ -58,12 +58,22 @@ pub static PROFILE: Profile = Profile {
         Entry::data("attestation", "timed_out", Shape::Derived).optional(),
         Entry::data("attestation", "truncated", Shape::Derived).optional(),
         Entry::data("attestation", "command", Shape::Closed).optional(),
+        Entry::data("attestation", "invoked", Shape::Literal)
+            .under("program")
+            .optional(),
+        Entry::data("attestation", "resolved", Shape::Literal)
+            .under("program")
+            .optional(),
+        Entry::data("attestation", "sha256", Shape::Hash(64))
+            .under("program")
+            .optional(),
         Entry::data("attestation", "spec_digest", Shape::Literal).optional(),
         Entry::data("attestation", "byproduct", Shape::Literal).optional(),
         Entry::data("premise", "text", Shape::Literal),
         Entry::data("premise", "status", Shape::Closed),
         Entry::data("premise", "kind", Shape::Closed).optional(),
         Entry::data("premise", "origin", Shape::Closed).optional(),
+        Entry::data("premise", "basis", Shape::Closed).optional(),
         Entry::data("premise", "work_item", Shape::Literal).optional(),
         Entry::data("premise", "by", Shape::Closed)
             .under("confirmed_by")

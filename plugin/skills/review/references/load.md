@@ -33,6 +33,8 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 - `check-loosening-refused` (exit 1): the revised check turns blocking off, removes its run or moves a blocking check out of the required events. Keep it blocking, with its run and on a required event, or ask the owner to retire it and declare a new one.
 - `owner-override` (exit 1): `--owner-override` was passed inside Claude Code (`CLAUDECODE=1`). Nothing is read from stdin and nothing is recorded. The owner runs it in a terminal outside Claude Code.
 
+A guideline file may list `rests_on` (up to 16 guideline ids, not itself, no repeats; a violation is `value-too-long` or `value-not-allowed` with `rests_on[<index>]` in the message). `load` writes one `rests-on` relation per item, counted with the other relations and skipped when the pair is already live. Removing an item from the file leaves the relation in the graph and lists it as an orphan relation. In `extensions-invalid`, the code `unknown-rests-on-target` means the target is neither declared in the files nor a guideline in the store, and nothing is written. The warning `rests-on-target-retired` means the target is retired, and no relation is planned. The guard still refuses a target that is not a guideline or is an architecture guideline (`rests-on-target-type`, `rests-on-architecture`), which can leave a `load-partial` report; run `omhl load` again.
+
 A `.omhl/workflow.toml` that cannot be read or parsed is not an error of this command: the load goes on with the default configuration, exits 0 and reports a warning with the code `invalid-workflow-config`, the path `.omhl/workflow.toml` and the reason in the message. Fix the file.
 
 ## Examples
