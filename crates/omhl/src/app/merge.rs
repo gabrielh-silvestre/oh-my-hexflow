@@ -445,7 +445,7 @@ impl Engine<'_> {
             return Err(merge_pending());
         }
         if let Some((result, note)) = pending_ci {
-            self.attest(
+            self.attest_merge_ci(
                 caller,
                 CI_GREEN_ID,
                 work_item.as_str(),

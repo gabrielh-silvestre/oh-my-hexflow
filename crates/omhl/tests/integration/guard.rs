@@ -44,6 +44,7 @@ const STATUS_POINTER: &str = "/items/0/body/data/status";
 const SUITE: &str = "checks.test-suite";
 const READ_DIFF: &str = "checks.read-diff";
 const W1: &str = "work-items.w1";
+const CI_GREEN: &str = "checks.ci-green-before-merge";
 const RUN_POINTER: &str = "/items/0/body/data/run";
 const BASE_POINTER: &str = "/items/0/base";
 const CHECK_POINTER: &str = "/items/0/body/data/check";
@@ -477,6 +478,55 @@ fn it_should_refuse_changing_the_outcome_of_an_attestation() {
     );
 
     let error = refusal(&mut omhl, vec![with_snapshot(failed, &snap('a'))]);
+
+    assert_eq!(
+        error,
+        rule(RuleCode::OutcomeImmutable, "/items/0/body/data/outcome")
+    );
+}
+
+#[test]
+fn it_should_accept_the_merge_write_changing_the_outcome_of_the_ci_green_attestation() {
+    let harness = OmhlHarness::new(FakeProbe::clean(snap('a')));
+    let mut omhl = harness.open();
+    seed_pull_request(&mut omhl);
+    let attestation = attestation_item(&snap('a'), CI_GREEN, PR_7);
+    let id = attestation_id_for(&snap('a'), CI_GREEN, PR_7);
+    let base = append_ok(&mut omhl, vec![attestation]).records[0]
+        .id
+        .clone();
+    let failed = revision_item(
+        &id,
+        "attestation",
+        attestation_data(CI_GREEN, PR_7, "failed", false),
+        &base,
+    );
+
+    let result = omhl.append_merge_ci(&request(vec![with_snapshot(failed, &snap('a'))]));
+
+    assert_eq!(result.map(|outcome| outcome.records.len()), Ok(1));
+}
+
+#[test]
+fn it_should_refuse_the_merge_write_changing_the_outcome_of_another_check() {
+    let harness = OmhlHarness::new(FakeProbe::clean(snap('a')));
+    let mut omhl = harness.open();
+    seed_pull_request(&mut omhl);
+    let attestation = attestation_item(&snap('a'), RUN_TESTS, PR_7);
+    let id = attestation_id_for(&snap('a'), RUN_TESTS, PR_7);
+    let base = append_ok(&mut omhl, vec![attestation]).records[0]
+        .id
+        .clone();
+    let failed = revision_item(
+        &id,
+        "attestation",
+        attestation_data(RUN_TESTS, PR_7, "failed", false),
+        &base,
+    );
+
+    let error = omhl
+        .append_merge_ci(&request(vec![with_snapshot(failed, &snap('a'))]))
+        .expect_err("the merge write may only change the CI attestation");
 
     assert_eq!(
         error,
@@ -3979,5 +4029,29 @@ fn it_should_show_basis_not_allowed_on_the_append_text_output() {
         &json_err,
         "basis-not-allowed",
         "/items/0/body/data/basis",
+    );
+}
+
+#[test]
+fn it_should_refuse_an_attestation_whose_program_lacks_invoked() {
+    let harness = OmhlHarness::new(FakeProbe::clean(snap('a')));
+    let mut omhl = harness.open();
+    seed_pull_request(&mut omhl);
+    let id = attestation_id_for(&snap('a'), RUN_TESTS, PR_7);
+    let mut data = attestation_data(RUN_TESTS, PR_7, "passed", true);
+    data["program"] = json!({ "resolved": "/usr/bin/true" });
+    let item = with_snapshot(node_item(&id, "attestation", data), &snap('a'));
+
+    let error = omhl
+        .append(&request(vec![item]))
+        .expect_err("a program without invoked is refused by the schema");
+
+    let OmhlError::Hexlog(refusal) = error else {
+        panic!("the schema refuses the record: {error:?}");
+    };
+    assert_eq!(refusal.details[0].code, "required");
+    assert_eq!(
+        refusal.details[0].path,
+        "/items/0/body/data/program/invoked"
     );
 }

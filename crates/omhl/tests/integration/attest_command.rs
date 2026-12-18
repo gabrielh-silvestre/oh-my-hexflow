@@ -2,13 +2,17 @@ use std::fs;
 use std::process::ExitCode;
 
 use crate::support;
+use omhl::app::action::Action;
+use omhl::provider::Strategy;
 use serde_json::{Value, json};
 use support::agent_author;
 use support::forge::forge;
+use support::gh_mock::{err_report, ok_report, state_json};
 use support::git::git_ok;
 use support::hook::json_line;
 use support::inproc::run_cli_at;
-use support::merge_app::commit_workflow;
+use support::merge::{CI_GREEN, PROVIDER_ON, W1};
+use support::merge_app::{MergeCase, commit_workflow};
 use support::omhl::{check_data, node_item, work_item_data};
 use support::project::Project;
 
@@ -391,6 +395,90 @@ fn it_should_refuse_changing_the_outcome_at_the_same_commit_through_attest() {
     assert_eq!(code, ExitCode::from(1));
     assert_eq!(stdout, "");
     assert_refusal(&stderr, "outcome-immutable", "/outcome");
+}
+
+/// Um merge de CI verde sobre um atestado manual `failed`, parado na recusa do `gh pr merge`: o
+/// work item continua aberto e o resultado lido do CI fica gravado.
+fn merged_over_a_manual_failed_attestation() -> MergeCase {
+    let mut case = MergeCase::new(Some(PROVIDER_ON));
+    case.gh.set("merge", err_report(1, "merge blocked"));
+    case.gh.set(
+        "state",
+        ok_report(&state_json("OPEN", &case.head, "main", None).to_string()),
+    );
+    let (code, _, stderr) = run_cli_at(
+        case.project.dir(),
+        case.project.xdg(),
+        false,
+        &["attest", CI_GREEN, W1, "--outcome", "failed"],
+        "",
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    let error = case
+        .merge(W1, Strategy::Merge, None)
+        .expect_err("the gh merge is refused after the attestation");
+    assert_eq!(error["error"]["code"], json!("merge-refused"));
+
+    case
+}
+
+#[test]
+fn it_should_refuse_attest_with_another_outcome_after_a_merge_replaced_the_outcome() {
+    let case = merged_over_a_manual_failed_attestation();
+
+    let (code, stdout, stderr) = run_cli_at(
+        case.project.dir(),
+        case.project.xdg(),
+        false,
+        &[
+            "--format",
+            "json",
+            "attest",
+            CI_GREEN,
+            W1,
+            "--outcome",
+            "failed",
+        ],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_refusal(&stderr, "outcome-immutable", "/outcome");
+}
+
+#[test]
+fn it_should_refuse_a_raw_append_with_another_outcome_after_a_merge_replaced_the_outcome() {
+    let case = merged_over_a_manual_failed_attestation();
+    let stored = case.list("attestation");
+    let node = &stored["items"][0];
+    let request = json!({
+        "items": [{
+            "body": {
+                "kind": "node",
+                "id": node["id"],
+                "type": "attestation",
+                "data": {
+                    "check": CI_GREEN,
+                    "work_item": W1,
+                    "outcome": "failed",
+                    "ok": false,
+                },
+            },
+            "snapshot": node["snapshot"],
+            "base": node["record_id"],
+        }]
+    });
+
+    let error = case
+        .app_dispatch(&Action::Append { request })
+        .expect_err("a raw append cannot change the outcome");
+
+    assert_eq!(error["error"]["code"], json!("outcome-immutable"));
+    assert_eq!(
+        error["error"]["details"][0]["path"],
+        json!("/items/0/body/data/outcome")
+    );
 }
 
 #[test]

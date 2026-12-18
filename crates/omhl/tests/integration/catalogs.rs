@@ -320,6 +320,7 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 12] = [
             "timed_out",
             "truncated",
             "command",
+            "program",
         ],
     ),
     (
