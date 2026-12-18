@@ -40,7 +40,7 @@ const FETCH_KEPT_ENV: [&str; 13] = [
 /// as configurações da pessoa. Qualquer outra (um token, por exemplo) não chega ao git.
 const LOCAL_KEPT_ENV: [&str; 4] = ["PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR"];
 /// Só o `fetch` fala com o remoto: conexão e credencial da pessoa valem nele e em nenhuma outra chamada.
-const FETCH_CONNECTION_ENV: [&str; 12] = [
+const FETCH_CONNECTION_ENV: [&str; 11] = [
     "SSH_AUTH_SOCK",
     "http_proxy",
     "https_proxy",
@@ -52,7 +52,6 @@ const FETCH_CONNECTION_ENV: [&str; 12] = [
     "NO_PROXY",
     "GH_TOKEN",
     "GITHUB_TOKEN",
-    "SSH_AGENT_PID",
 ];
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
