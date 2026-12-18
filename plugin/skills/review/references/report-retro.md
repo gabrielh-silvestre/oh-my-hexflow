@@ -66,7 +66,7 @@ $ omhl report retro work-items.w1
 - no criterion · gaps.limit · answered by premises.p1
 Next: propose one improvement per item to the owner and change nothing without the answer.
 $ omhl report retro work-items.w1 --format json
-{"retro":{"amendments":{"approved":[],"pending":[]},"divergences":[{"ids":["divergences.limit"],"kind":"missing","resolution":"open"}],"no_criterion":[{"answered_by":"premises.p1","gap":"gaps.limit"}],"open_gaps":[]}}
+{"retro":{"amendments":{"approved":[],"pending":[]},"divergences":[{"ids":["divergences.limit"],"kind":"missing","resolution":"open"}],"no_criterion":[{"answered_by":"premises.p1","gap":"gaps.limit"}],"open_gaps":[],"technical_facts":[]}}
 ```
 
 With a retro, outside a git repository, the command refuses:

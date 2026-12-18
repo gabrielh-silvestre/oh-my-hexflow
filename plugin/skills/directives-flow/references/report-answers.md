@@ -23,11 +23,12 @@ Text on stdout, exit 0: `✔ report answers · N gaps` and one line per live gap
 
 - `open`: no premise answers it. Only these three fields.
 - `answered`: there is an answer. The gap gains `answered_by` (the premise; in the text, `by <premise>`), `answerer` (in the text, `<answerer> answer`), `author` (who recorded the answer; JSON only) and `no_criterion` (in the text, `no criterion` or `criterion found`).
+
 The support of an `answered` gap is read in this order: a confirmed directive that backs the answering premise gives `criterion found`; else a `basis` (`code` or `measurement`) on a premise confirmed by the critic or the solo flow gives `technical fact (<basis>)` and the JSON key `fact` (with `no_criterion: false`); else `no criterion`. A premise recorded before `basis` existed stays `no criterion`, and a directive beats the basis.
 
 - `needs-human`: the answer contradicts a confirmed guideline and no person confirmed it; an answer confirmed only by the critic stays here. The gap keeps counting as open in the validator and in the retro, until the human decides.
 
-`answerer` is `human` when a person confirmed the answering premise (`confirmed`, with `confirmed_by.by` as `person:<name>` and a name of at least 3 visible characters), `critic` when the critic confirmed it (`confirmed_by.by` equal to `critic`) and `autonomous` in any other case. `no_criterion` is `true` when no confirmed guideline supports the answer; these answers enter the retro. With more than one answer, the one of the strongest answerer counts, `human` over `critic` over `autonomous`, whatever the recording order.
+`answerer` is `human` when a person confirmed the answering premise (`confirmed`, with `confirmed_by.by` as `person:<name>` and a name of at least 3 visible characters), `critic` when the critic confirmed it (`confirmed_by.by` equal to `critic`) and `autonomous` in any other case. `no_criterion` is `true` when neither a confirmed directive nor a `basis` supports the answer (a technical fact has `no_criterion: false`); only these answers enter the retro as no-criterion gaps, and the facts enter it as technical facts. With more than one answer, the one of the strongest answerer counts, `human` over `critic` over `autonomous`, whatever the recording order.
 
 An answer is the `answers` relation from a premise to the gap, recorded with `omhl append`. To support the answer, record the `supports` relation from a confirmed guideline to the premise.
 
