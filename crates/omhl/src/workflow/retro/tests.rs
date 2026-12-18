@@ -1,5 +1,5 @@
 use crate::gate::QuestionClass;
-use crate::workflow::gap::{Answerer, GapState};
+use crate::workflow::gap::{Answerer, GapState, Support};
 use crate::workflow::retro::{
     AnsweredGap, ApprovedAmendment, DeliveryFailure, DivergenceFact, DivergenceGroup,
     FailedQuestion, GapFact, OpenGap, Retro, RetroFacts, retro,
@@ -40,7 +40,11 @@ fn gap_fact(id: &str, state: GapState, answered_by: Option<&str>) -> GapFact {
 fn answered(criterion: bool) -> GapState {
     GapState::Answered {
         by: Answerer::Autonomous,
-        criterion,
+        support: if criterion {
+            Support::Directive
+        } else {
+            Support::None
+        },
     }
 }
 

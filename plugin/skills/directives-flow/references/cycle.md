@@ -8,7 +8,7 @@ In the **flow with roles**, the cycle has ten steps.
 
 1. **Work item.** The main session records `work-items.<id>` with `omhl append`, with the chosen prefix and slug.
 2. **Analyst.** `oh-my-hexflow:analyst` records `assumed` premises and gaps, each gap with `kind` (`technical` or `business`).
-3. **Confirmation.** What is business goes to the human, who confirms inside the session. What is technical goes to the critic (`oh-my-hexflow:critic`). A gap without `kind` goes to the human.
+3. **Confirmation.** What is business goes to the human, who confirms inside the session. What is technical goes to the critic (`oh-my-hexflow:critic`). When the critic confirms it because it read the answer in code or in a measurement, it sets `basis` (`code` or `measurement`) on the premise. A gap without `kind` goes to the human.
 4. **Planner.** `oh-my-hexflow:planner` creates the spec with `omhl spec init` and writes it in `.omhl/specs/wi-<id>__<slug>/`; it validates it with `omhl spec validate` until it passes.
 5. **Architect.** `oh-my-hexflow:architect` records each `decision` with `rests-on` to the anchor. It does not answer a gap: the answer is a premise.
 6. **Critic.** `oh-my-hexflow:critic` records, for each architect decision it evaluates, a `decision` of its own with `rests-on` and links it, to the architect decision, with a `supports` or `contradicts`; it confirms a technical premise and answers a `technical` gap.

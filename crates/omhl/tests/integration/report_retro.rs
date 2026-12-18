@@ -3,12 +3,16 @@ use crate::support;
 use std::fs;
 use std::process::ExitCode;
 
+use hexlog::AppendItem;
 use serde_json::{Value, json};
+use support::agent_author;
 use support::check_run_tree::node_wire;
+use support::forge::forge;
+use support::gate::relation_item;
 use support::git::git_ok;
 use support::hook::json_line;
 use support::inproc::run_cli_at;
-use support::omhl::work_item_data;
+use support::omhl::{node_item, work_item_data};
 use support::project::Project;
 use support::spec::write_valid_spec;
 
@@ -238,6 +242,7 @@ fn it_should_group_divergences_and_list_amendments_and_open_gaps_in_retro() {
                     "pending": ["emenda-02.md"],
                 },
                 "no_criterion": [],
+                "technical_facts": [],
                 "open_gaps": [{ "gap": "gaps.g1", "state": "open" }],
             }
         })
@@ -301,6 +306,7 @@ fn it_should_include_a_no_criterion_entry_for_a_gap_answered_without_a_confirmed
                 "divergences": [],
                 "amendments": { "approved": [], "pending": [] },
                 "no_criterion": [{ "gap": "gaps.g1", "answered_by": "premises.p1" }],
+                "technical_facts": [],
                 "open_gaps": [],
             }
         })
@@ -372,6 +378,7 @@ fn it_should_include_gate_override_in_retro_after_a_forced_close() {
                 "divergences": [],
                 "amendments": { "approved": [], "pending": [] },
                 "no_criterion": [],
+                "technical_facts": [],
                 "open_gaps": [],
                 "gate_override": {
                     "note": "owner approved",
@@ -419,6 +426,7 @@ fn it_should_include_delivery_failure_in_retro_after_a_failed_delivery_close() {
                 "divergences": [],
                 "amendments": { "approved": [], "pending": [] },
                 "no_criterion": [],
+                "technical_facts": [],
                 "open_gaps": [],
                 "delivery_failure": {
                     "note": "CI pending",
@@ -468,6 +476,7 @@ fn it_should_include_abandonment_in_retro_after_an_abandoned_close() {
                 "divergences": [],
                 "amendments": { "approved": [], "pending": [] },
                 "no_criterion": [],
+                "technical_facts": [],
                 "open_gaps": [],
                 "abandonment": {
                     "reason": "superseded",
@@ -597,4 +606,244 @@ fn it_should_refuse_retro_for_a_malformed_work_item_id() {
     let error = json_line(&stderr);
     assert_eq!(error["error"]["code"], json!("INVALID_INPUT"));
     assert_eq!(error["error"]["details"][0]["path"], json!("/work_item"));
+}
+
+// ---------------------------------------------------------------- fatos técnicos
+
+const INTEGRATION_WORKFLOW: &str = "version = 1\n\n[branch]\nintegration = \"develop\"\n";
+
+fn technical_gap(id: &str) -> AppendItem {
+    node_item(
+        id,
+        "gap",
+        json!({ "question": "Q?", "context": "C.", "work_item": W1, "kind": "technical" }),
+    )
+}
+
+/// Premissa técnica confirmada por `by`; `basis` é o marcador do fato, ausente nas premissas antigas.
+fn technical_premise(id: &str, by: &str, basis: Option<&str>) -> AppendItem {
+    let mut data = json!({
+        "text": "The queue is durable.",
+        "status": "confirmed",
+        "kind": "technical",
+        "work_item": W1,
+        "confirmed_by": { "by": by, "question": "Is it durable?", "answer": "Yes." },
+    });
+    if let Some(basis) = basis {
+        data["basis"] = json!(basis);
+    }
+
+    node_item(id, "premise", data)
+}
+
+fn answered_by(premise: &str, gap: &str) -> AppendItem {
+    relation_item("answers", premise, gap)
+}
+
+fn forge_work_item(project: &Project, mut items: Vec<AppendItem>) {
+    items.insert(0, node_item(W1, "work-item", work_item_data("task")));
+    forge(project, agent_author(), items);
+}
+
+/// Um fato (`code`) e uma resposta humana sem critério, cada um no seu gap.
+fn project_with_a_fact_and_a_no_criterion_gap() -> Project {
+    let project = Project::with_git("acme");
+    forge_work_item(
+        &project,
+        vec![
+            technical_gap("gaps.g1"),
+            technical_gap("gaps.g2"),
+            technical_premise("premises.p1", "critic", Some("code")),
+            technical_premise("premises.p2", "person:ana", None),
+            answered_by("premises.p1", "gaps.g1"),
+            answered_by("premises.p2", "gaps.g2"),
+        ],
+    );
+
+    project
+}
+
+fn project_with_only_a_fact() -> Project {
+    let project = Project::with_git("acme");
+    forge_work_item(
+        &project,
+        vec![
+            technical_gap("gaps.g1"),
+            technical_premise("premises.p1", "critic", Some("measurement")),
+            answered_by("premises.p1", "gaps.g1"),
+        ],
+    );
+
+    project
+}
+
+fn project_with_an_old_premise() -> Project {
+    let project = Project::with_git("acme");
+    forge_work_item(
+        &project,
+        vec![
+            technical_gap("gaps.g1"),
+            technical_premise("premises.p1", "critic", None),
+            answered_by("premises.p1", "gaps.g1"),
+        ],
+    );
+
+    project
+}
+
+fn retro_text(project: &Project) -> String {
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["report", "retro", W1],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+
+    stdout
+}
+
+fn retro_json(project: &Project) -> Value {
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["report", "retro", W1, "--format", "json"],
+        "",
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+
+    json_line(&stdout)
+}
+
+fn has_line(text: &str, fragment: &str) -> bool {
+    text.lines().any(|line| line.contains(fragment))
+}
+
+#[test]
+fn it_should_list_technical_facts_apart_from_no_criterion_in_the_text_retro() {
+    let project = project_with_a_fact_and_a_no_criterion_gap();
+
+    let text = retro_text(&project);
+
+    assert!(
+        has_line(&text, "technical fact · gaps.g1 · answered by premises.p1"),
+        "{text}"
+    );
+    assert!(
+        has_line(&text, "no criterion · gaps.g2 · answered by premises.p2"),
+        "{text}"
+    );
+    assert!(
+        !has_line(&text, "no criterion · gaps.g1"),
+        "the fact leaked into no criterion: {text}"
+    );
+}
+
+#[test]
+fn it_should_list_technical_facts_apart_from_no_criterion_in_the_json_retro() {
+    let project = project_with_a_fact_and_a_no_criterion_gap();
+
+    let printed = retro_json(&project);
+
+    assert_eq!(
+        printed["retro"]["technical_facts"],
+        json!([{ "gap": "gaps.g1", "answered_by": "premises.p1", "fact": "code" }])
+    );
+    assert_eq!(
+        printed["retro"]["no_criterion"],
+        json!([{ "gap": "gaps.g2", "answered_by": "premises.p2" }])
+    );
+}
+
+#[test]
+fn it_should_print_no_retro_in_text_when_the_only_answered_gaps_are_technical_facts() {
+    let project = project_with_only_a_fact();
+
+    let text = retro_text(&project);
+
+    assert_eq!(text.trim_end(), "✔ report retro · none");
+}
+
+#[test]
+fn it_should_return_a_null_json_retro_when_the_only_answered_gaps_are_technical_facts() {
+    let project = project_with_only_a_fact();
+
+    let printed = retro_json(&project);
+
+    assert_eq!(printed, json!({ "retro": null }));
+}
+
+#[test]
+fn it_should_keep_a_premise_without_basis_in_no_criterion_in_the_text_retro() {
+    let project = project_with_an_old_premise();
+
+    let text = retro_text(&project);
+
+    assert!(
+        has_line(&text, "no criterion · gaps.g1 · answered by premises.p1"),
+        "{text}"
+    );
+    assert!(!has_line(&text, "technical fact"), "{text}");
+}
+
+#[test]
+fn it_should_keep_a_premise_without_basis_in_no_criterion_in_the_json_retro() {
+    let project = project_with_an_old_premise();
+
+    let printed = retro_json(&project);
+
+    assert_eq!(
+        printed["retro"]["no_criterion"],
+        json!([{ "gap": "gaps.g1", "answered_by": "premises.p1" }])
+    );
+    assert_eq!(printed["retro"]["technical_facts"], json!([]));
+}
+
+/// O fato entra no retro que o `close` imprime; a entrega falha para que o retro exista.
+fn close_with_a_fact(format: &[&str]) -> String {
+    let project = Project::with_workflow(Some(INTEGRATION_WORKFLOW));
+    forge_work_item(
+        &project,
+        vec![
+            technical_gap("gaps.g1"),
+            technical_premise("premises.p1", "critic", Some("code")),
+            answered_by("premises.p1", "gaps.g1"),
+        ],
+    );
+    git_ok(project.dir(), &["branch", "develop"]);
+    git_ok(project.dir(), &["switch", "-q", "-c", "feat/wi-w1__login"]);
+    let mut args = vec!["close", W1, "--failed-delivery", "--note", "CI pending"];
+    args.extend_from_slice(format);
+
+    let (code, stdout, stderr) = run_cli_at(project.dir(), project.xdg(), false, &args, "");
+
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+
+    stdout
+}
+
+#[test]
+fn it_should_print_the_technical_fact_group_in_the_text_retro_of_close() {
+    let text = close_with_a_fact(&[]);
+
+    assert!(
+        has_line(&text, "technical fact · gaps.g1 · answered by premises.p1"),
+        "{text}"
+    );
+}
+
+#[test]
+fn it_should_carry_the_technical_facts_in_the_json_retro_of_close() {
+    let stdout = close_with_a_fact(&["--format", "json"]);
+
+    assert_eq!(
+        json_line(&stdout)["retro"]["technical_facts"],
+        json!([{ "gap": "gaps.g1", "answered_by": "premises.p1", "fact": "code" }])
+    );
 }

@@ -1,6 +1,6 @@
 use crate::test_support::omhl::decision_data;
 use crate::workflow::gap::{
-    Answerer, Edge, Fact, GapFacts, GapState, answered_by, gap_state, is_confirmed_premise,
+    Answerer, Edge, Fact, GapFacts, GapState, Support, answered_by, gap_state, is_confirmed_premise,
 };
 use serde_json::{Value, json};
 
@@ -122,7 +122,12 @@ fn state_of(nodes: Vec<Fact>, edges: Vec<Edge>) -> GapState {
 }
 
 fn answered(by: Answerer, criterion: bool) -> GapState {
-    GapState::Answered { by, criterion }
+    let support = if criterion {
+        Support::Directive
+    } else {
+        Support::None
+    };
+    GapState::Answered { by, support }
 }
 
 #[test]
