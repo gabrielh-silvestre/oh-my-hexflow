@@ -8,6 +8,7 @@ Este arquivo é a casa de quem desenvolve o plugin e do que vale só para este r
 - [plugin/examples/README.md](plugin/examples/README.md): arquivos de check e de diretiva prontos para copiar.
 - [docs/architecture.md](docs/architecture.md): o mapa dos módulos.
 - [AGENTS.md](AGENTS.md): as instruções do agente que trabalha neste repositório.
+- [docs/refusal-runbook.md](docs/refusal-runbook.md): como medir se as recusas do `omhl` protegem ou só atrapalham.
 
 ## Convenções
 
