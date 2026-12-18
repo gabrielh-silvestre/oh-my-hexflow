@@ -88,6 +88,7 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 - **`omhl::provider`**. A porta do provedor de hospedagem: o `omhl merge` e os hooks de borda chamam o provedor só pelo trait.
 - **`app/edge_hooks`**. Os hooks de borda do Claude Code: marca de nascimento, portão de criação, avisos de push, guardas de merge e aviso de escrita pelo MCP.
 - **`app/tidy`**. A arrumação do clone depois de o `omhl merge` fechar o work item: nada é forçado, o que o `git` recusa vira um aviso.
+- **`app/merge`**. O `omhl merge`: do PR achado pela branch até o fechamento do work item com o nó do PR, sempre pelo provedor da porta.
 - **`app/worktree_exclude`**. Garante que a pasta das worktrees ligadas não apareça como não rastreada no diretório principal.
 
 ### 3.24 Fluxo de diretivas e premissas: `omhl::workflow` e as ports novas

@@ -290,7 +290,7 @@ Retirar uma diretiva em que decisões se apoiam é aceito, e as decisões que s�
 
 ## 12. O ciclo com os agentes
 
-O ciclo abaixo é o da seção 1 com os papéis nomeados e a volta de consenso. A sessão principal chama um agente por vez, como `oh-my-hexflow:<papel>`.
+O ciclo desta seção é o da seção 1 com os papéis nomeados e a volta de consenso. A sessão principal chama um agente por vez, como `oh-my-hexflow:<papel>`.
 
 **Antes do passo 1.** Em `feat` e `fix`, a sessão principal conduz a entrevista de negócio com o dono (skill [`interview`](../plugin/skills/interview/SKILL.md)): rodadas de perguntas até a ambiguidade chegar a 20% por padrão, e só então o passo 1 grava o work item e as premissas de negócio confirmadas. Nos outros prefixos a entrevista só roda a pedido do dono. O estado das rodadas fica em `.omhl/notes/`, fora do banco e fora da spec.
 
@@ -300,44 +300,7 @@ O ciclo abaixo é o da seção 1 com os papéis nomeados e a volta de consenso. 
 
 ### Os passos do ciclo
 
-1. **Work item.** A sessão principal grava `work-items.<id>` com `omhl append`, com o prefixo e o slug escolhidos.
-2. **Analyst.**
-3. **Confirmação.** O que é de negócio vai ao humano, que confirma dentro da sessão.
-4. **Planner.**
-5. **Architect.**
-6. **Critic.**
-7. **Consenso.** A volta 1 são os passos 5 e 6; sem aceite, o architect (e o planner, se a spec muda) revê e o critic julga de novo, em um máximo de voltas no total (o limite está na skill `plan-consensus`). O aceite é o veredito `ACCEPT`; `ACCEPT-WITH-RESERVATIONS` vai ao dono com as reservas. Na última volta permitida sem aceite, a sessão principal para e mostra o impasse ao dono. Os `contradicts` seguem vigentes: o dono os retira num terminal fora do Claude Code, ou manda revisar e o verifier os retira. O veredito do critic circula só na mensagem entre os agentes e não vai ao grafo.
-8. **Spec e worktree.** Com o aceite, o `oh-my-hexflow:verifier` retira os `contradicts` resolvidos; um `FAIL` ou `INCOMPLETE` dele conta como volta sem aceite. Então vêm a conferência final com `omhl spec validate`, o `omhl gate-worktree`, a worktree e a implementação.
-9. **Revisão.** A sessão principal corrige o código das divergências abertas; um desvio que o dono aceita não é correção, e só a resposta dele grava `accepted`.
-10. **PR e fechamento.** O PR leva no corpo a tabela das decisões do critic; depois vem o `omhl gate-delivery`. Com `[provider]` ligado, o `omhl merge` faz o merge do PR e fecha o work item; sem ele, uma pessoa faz o merge e o fechamento é `omhl close`. Os dois modos seguem a skill [`review`](../plugin/skills/review/SKILL.md), passo 8.
-
-```mermaid
-flowchart TD
-  P1["1 Work item - sessão principal"] --> P2["2 analyst: premissas e gaps"]
-  P2 --> P3["3 Confirmação: negócio ao humano, técnico ao critic"]
-  P3 --> P4["4 planner: spec e spec validate"]
-  P4 --> P5["5 architect: decision e rests-on"]
-  P5 --> P6["6 critic: supports ou contradicts"]
-  P6 --> P7{"7 Aceite do critic?"}
-  P7 -- "sim" --> P8A["8 verifier: retira contradicts resolvidos"]
-  P7 -- "não" --> LIM{"limite de voltas feito?"}
-  P8A -- "FAIL ou INCOMPLETE" --> LIM
-  LIM -- "não, e a spec não muda" --> P5
-  LIM -- "não, e a spec muda" --> P4
-  LIM -- "sim" --> ESC["Impasse: a sessão principal para e escala ao dono"]
-  P8A -- "ok" --> P8B["8 spec validate, gate-worktree, worktree e implementação"]
-  P8B --> P9["9 code-reviewer e security-reviewer"]
-  P9 --> FIX0["9 Corrigir o código das divergências"]
-  FIX0 --> V9["9 verifier: fecha divergências e retira contradicts"]
-  V9 -- "FAIL" --> FIX0
-  V9 -- "ok" --> P10["10 PR com a tabela do critic"]
-  P10 --> GP["gate-delivery"]
-  GP -- "com [provider]" --> MG["omhl merge: merge e fechamento"]
-  GP -- "sem [provider]" --> PM["merge por uma pessoa"]
-  PM --> CL["omhl close"]
-```
-
-`ACCEPT-WITH-RESERVATIONS` fica fora do diagrama: vai ao dono com as reservas, e ele decide.
+Os passos, o bloco `omhl-cycle`, o caminho leve e o fluxo autocontido têm um só dono: o [`cycle.md`](../plugin/skills/directives-flow/references/cycle.md). Esta página não os repete, para que uma mudança no ciclo se faça num lugar só. Os limites de voltas estão nas skills [`plan-consensus`](../plugin/skills/plan-consensus/SKILL.md) e [`review`](../plugin/skills/review/SKILL.md).
 
 ### O que cada passo grava
 
