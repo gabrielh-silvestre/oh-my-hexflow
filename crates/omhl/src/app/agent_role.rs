@@ -19,6 +19,8 @@ const PRINTING_PROGRAMS: [&str; 2] = ["declare", "typeset"];
 const AGENT_FILE_MAX_BYTES: u64 = 64 * 1024;
 const OWNER_OVERRIDE: &str = "--owner-override";
 const MAX_BODY_DEPTH: usize = 3;
+/// A partir deste nível de aninhamento a troca de papel não é negada: o bash a roda num subshell, e `(( ))` é o limite aceito.
+const DENIAL_LEVEL_LIMIT: usize = 2;
 const MAPFILE_VALUED_OPTIONS: [char; 7] = ['d', 'n', 'O', 's', 'u', 'C', 'c'];
 const READ_VALUED_OPTIONS: [char; 8] = ['a', 'd', 'i', 'n', 'N', 'p', 't', 'u'];
 
@@ -139,12 +141,15 @@ fn has_owner_override(line: &CommandLine, depth: usize) -> bool {
 
 /// A primeira mudança de `OMHL_ROLE` que algum comando faz: como prefixo (também depois de embrulho) ou como argumento de `export` e afins.
 fn role_change(line: &CommandLine) -> Option<RoleChange> {
-    line.commands.iter().find_map(|simple| {
-        let (prefix, program, args) = simple.split();
+    line.commands
+        .iter()
+        .filter(|simple| simple.level() < DENIAL_LEVEL_LIMIT)
+        .find_map(|simple| {
+            let (prefix, program, args) = simple.split();
 
-        prefix_role_change(prefix)
-            .or_else(|| program.and_then(|program| builtin_role_change(program, args)))
-    })
+            prefix_role_change(prefix)
+                .or_else(|| program.and_then(|program| builtin_role_change(program, args)))
+        })
 }
 
 /// As palavras antes do programa: o valor de `env -u` / `--unset` tira o papel, `OMHL_ROLE=` em qualquer palavra o atribui.

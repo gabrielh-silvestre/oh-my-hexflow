@@ -241,7 +241,7 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
 - A razão de uma retirada de `contradicts` pelo verifier não fica no grafo. A razão fica na mensagem dele e na coluna de evidência da tabela do PR.
 - O hook `agent-role` protege contra o erro do agente, não contra a má-fé. Limites conhecidos, um por linha:
   - Formas montadas de propósito mudam o `OMHL_ROLE` sem negação: o nome montado por expansão (`declare "$N"=x`), o laço `for OMHL_ROLE in ...` e a expansão `${OMHL_ROLE:=valor}`.
-  - Substituições aninhadas e grafias que só o zsh aceita não são relidas.
+  - Uma substituição ou grupo dentro de outro (`echo $(echo $(printf -v OMHL_ROLE x))`) não é relido para o papel, e as grafias que só o zsh aceita também não.
   - A crase aninhada e escapada (`` `echo \`...\`` ``) não é relida (N8).
   - A substituição sem fechamento (`$(` sem `)`) não é relida (M15).
   - As grafias indexadas do nome do papel (`OMHL_ROLE[0]=x`, `read 'OMHL_ROLE[0]'`, `unset 'OMHL_ROLE[0]'`, `printf -v 'OMHL_ROLE[0]'`) não são negadas.
