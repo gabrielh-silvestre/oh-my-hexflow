@@ -515,3 +515,131 @@ fn it_should_refuse_invalid_fix_declarations_in_load_dry_run_with_extensions_inv
         );
     }
 }
+
+// rests_on de uma diretiva
+
+fn write_guideline(project: &Project, slug: &str, body: &str) {
+    let dir = project.dir().join(".omhl/guidelines");
+    fs::create_dir_all(&dir).expect("guidelines dir created");
+    fs::write(dir.join(format!("{slug}.toml")), body).expect("guideline toml written");
+}
+
+fn guideline_with_rests_on(items: &[&str]) -> String {
+    let quoted: Vec<String> = items.iter().map(|item| format!("\"{item}\"")).collect();
+
+    format!(
+        "kind = \"business\"\ntext = \"Be brief\"\nrests_on = [{}]\n",
+        quoted.join(", ")
+    )
+}
+
+/// O primeiro detalhe da recusa `extensions-invalid` impressa no stderr.
+fn first_detail(stderr: &str) -> Value {
+    let error = json_line(stderr);
+    assert_eq!(error["error"]["code"], json!("extensions-invalid"));
+
+    error["error"]["details"][0].clone()
+}
+
+fn assert_rests_on_refusal(detail: &Value, path: &str, code: &str, item: &str) {
+    assert_eq!(detail["path"], json!(path));
+    assert_eq!(detail["code"], json!(code));
+    let message = detail["message"]
+        .as_str()
+        .expect("the detail has a message");
+    assert!(message.contains(item), "unexpected message: {message}");
+}
+
+#[test]
+fn it_should_accept_a_guideline_with_a_rests_on_list() {
+    let project = Project::new("acme");
+    write_guideline(&project, "a", "kind = \"business\"\ntext = \"Base\"\n");
+    write_guideline(&project, "b", &guideline_with_rests_on(&["guidelines.a"]));
+
+    let (code, stdout, stderr) = run_load(&project, true);
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    assert_eq!(
+        json_line(&stdout)["created"],
+        json!(["guidelines.a", "guidelines.b"])
+    );
+}
+
+#[test]
+fn it_should_refuse_a_guideline_with_more_than_16_rests_on_targets() {
+    let project = Project::new("acme");
+    let targets: Vec<String> = (0..17).map(|n| format!("guidelines.t{n}")).collect();
+    let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
+    write_guideline(&project, "many", &guideline_with_rests_on(&targets));
+
+    let (code, stdout, stderr) = run_load(&project, false);
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_rests_on_refusal(
+        &first_detail(&stderr),
+        ".omhl/guidelines/many.toml",
+        "value-too-long",
+        "rests_on",
+    );
+}
+
+#[test]
+fn it_should_refuse_a_rests_on_item_that_is_not_a_guideline_id() {
+    let project = Project::new("acme");
+    write_guideline(
+        &project,
+        "bad",
+        &guideline_with_rests_on(&["guidelines.a", "premises.p"]),
+    );
+
+    let (code, stdout, stderr) = run_load(&project, false);
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_rests_on_refusal(
+        &first_detail(&stderr),
+        ".omhl/guidelines/bad.toml",
+        "value-not-allowed",
+        "rests_on[1]",
+    );
+}
+
+#[test]
+fn it_should_refuse_a_guideline_that_rests_on_itself() {
+    let project = Project::new("acme");
+    write_guideline(&project, "me", &guideline_with_rests_on(&["guidelines.me"]));
+
+    let (code, stdout, stderr) = run_load(&project, false);
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_rests_on_refusal(
+        &first_detail(&stderr),
+        ".omhl/guidelines/me.toml",
+        "value-not-allowed",
+        "rests_on[0]",
+    );
+}
+
+#[test]
+fn it_should_refuse_a_repeated_rests_on_item() {
+    let project = Project::new("acme");
+    write_guideline(
+        &project,
+        "twice",
+        &guideline_with_rests_on(&["guidelines.a", "guidelines.a"]),
+    );
+
+    let (code, stdout, stderr) = run_load(&project, false);
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(stdout, "");
+    assert_rests_on_refusal(
+        &first_detail(&stderr),
+        ".omhl/guidelines/twice.toml",
+        "value-not-allowed",
+        "rests_on[1]",
+    );
+}

@@ -1192,3 +1192,96 @@ fn it_should_report_the_older_answer_between_critic_and_solo_answers() {
         assert_eq!(entry["answered_by"], json!(PREMISE), "{name}");
     }
 }
+
+// ---------------------------------------------------------------- basis da premissa
+
+const BASIS_NOT_ALLOWED: &str = "basis-not-allowed";
+
+fn with_basis(data: Value, basis: &str) -> Value {
+    with_field(data, "basis", json!(basis))
+}
+
+fn assert_basis_refused(error: &Value) {
+    assert_eq!(code_of(error), BASIS_NOT_ALLOWED);
+    assert!(
+        paths_of(error)
+            .iter()
+            .any(|path| path.ends_with("body/data/basis")),
+        "no path points at the basis: {error}"
+    );
+}
+
+#[test]
+fn it_should_accept_basis_on_a_technical_premise_confirmed_by_solo() {
+    let fx = solo_fixture();
+    let data = with_basis(
+        confirmed_by(premise("technical", Some(W1)), "solo"),
+        "measurement",
+    );
+
+    fx.append_as_session(request(vec![node("premises.fact", "premise", &data)]))
+        .expect("the premise with basis is appended");
+
+    assert_eq!(
+        fx.get("premises.fact")["data"]["basis"],
+        json!("measurement")
+    );
+}
+
+#[test]
+fn it_should_accept_basis_on_a_technical_premise_confirmed_by_the_critic() {
+    let fx = fixture_with_work_item(Some("roles"));
+    let data = with_basis(
+        confirmed_by(premise("technical", Some(W1)), "critic"),
+        "code",
+    );
+
+    fx.append_as_role(
+        "omhl:critic",
+        request(vec![node("premises.fact", "premise", &data)]),
+    )
+    .expect("the premise with basis is appended");
+
+    assert_eq!(fx.get("premises.fact")["data"]["basis"], json!("code"));
+}
+
+#[test]
+fn it_should_refuse_basis_on_an_assumed_premise() {
+    let fx = fixture_with_work_item(Some("roles"));
+    let data = with_basis(premise("technical", Some(W1)), "code");
+
+    let error = fx
+        .append_as_role(
+            "omhl:analyst",
+            request(vec![node("premises.fact", "premise", &data)]),
+        )
+        .expect_err("the append is refused");
+
+    assert_basis_refused(&error);
+}
+
+#[test]
+fn it_should_refuse_basis_on_a_technical_premise_confirmed_by_a_person() {
+    let fx = fixture_with_work_item(Some("roles"));
+    let data = with_basis(
+        confirmed_by(premise("technical", Some(W1)), "person:ana"),
+        "code",
+    );
+
+    let error = refusal_of(&fx, &request(vec![node("premises.fact", "premise", &data)]));
+
+    assert_basis_refused(&error);
+}
+
+#[test]
+fn it_should_refuse_basis_on_a_business_premise() {
+    let fx = fixture_with_work_item(Some("roles"));
+    let data = with_basis(
+        confirmed_by(premise("business", Some(W1)), "person:ana"),
+        "measurement",
+    );
+
+    let error = refusal_of(&fx, &request(vec![node("premises.fact", "premise", &data)]));
+
+    assert_basis_refused(&error);
+}

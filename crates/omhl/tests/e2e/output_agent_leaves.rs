@@ -1399,6 +1399,10 @@ fn retro_summary_text(retro: &Value) -> String {
             "no-criterion gap",
         ),
         (
+            retro["technical_facts"].as_array().map_or(0, Vec::len),
+            "technical fact",
+        ),
+        (
             retro["open_gaps"].as_array().map_or(0, Vec::len),
             "open gap",
         ),
@@ -1438,6 +1442,16 @@ fn retro_facts_of_close(retro: &Value) -> Vec<String> {
             "- no criterion · {} · answered by {}",
             text_at(answer, "gap"),
             text_at(answer, "answered_by")
+        ));
+    }
+    for fact in retro["technical_facts"]
+        .as_array()
+        .expect("technical_facts is a list")
+    {
+        facts.push(format!(
+            "- technical fact · {} · answered by {}",
+            text_at(fact, "gap"),
+            text_at(fact, "answered_by")
         ));
     }
     facts.push(format!(

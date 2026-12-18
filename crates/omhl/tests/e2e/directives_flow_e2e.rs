@@ -893,6 +893,7 @@ fn it_should_close_with_a_retro_that_carries_the_approved_amendment() {
                 "pending": [],
             },
             "no_criterion": [{ "gap": GAP, "answered_by": GAP_ANSWER }],
+            "technical_facts": [],
             "open_gaps": [],
         })
     );

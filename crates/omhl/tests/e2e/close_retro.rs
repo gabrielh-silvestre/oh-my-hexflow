@@ -343,6 +343,7 @@ fn it_should_return_a_retro_object_when_a_work_item_closes_with_a_divergence() {
             "divergences": [{ "kind": "partial", "resolution": "open", "ids": [DIVERGENCE] }],
             "amendments": no_amendments(),
             "no_criterion": [],
+            "technical_facts": [],
             "open_gaps": [],
         })
     );
@@ -479,6 +480,7 @@ fn it_should_return_a_retro_that_lists_an_answer_without_criterion_even_without_
             "divergences": [],
             "amendments": no_amendments(),
             "no_criterion": [{ "gap": GAP, "answered_by": ANSWER }],
+            "technical_facts": [],
             "open_gaps": [],
         })
     );
@@ -528,6 +530,7 @@ fn it_should_list_a_gap_whose_answer_contradicts_a_directive_as_open_with_the_ne
             "divergences": [{ "kind": "partial", "resolution": "open", "ids": [DIVERGENCE] }],
             "amendments": no_amendments(),
             "no_criterion": [],
+            "technical_facts": [],
             "open_gaps": [{ "gap": GAP, "state": "needs-human" }],
         })
     );
@@ -736,6 +739,7 @@ fn it_should_print_the_retro_of_an_open_work_item_with_a_divergence() {
             "divergences": [{ "kind": "partial", "resolution": "open", "ids": [DIVERGENCE] }],
             "amendments": no_amendments(),
             "no_criterion": [],
+            "technical_facts": [],
             "open_gaps": [],
         } })
     );
