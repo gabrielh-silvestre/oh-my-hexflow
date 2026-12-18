@@ -214,13 +214,19 @@ fn preserve_guideline_axes(data: &mut Value, stored: &Value) {
     }
 }
 
-fn resolve_guideline_target(id: &str, context: &Context) -> Target {
-    if let Some(&skipped) = context.declared.get(id) {
-        return if skipped {
+fn declared_target(id: &str, context: &Context) -> Option<Target> {
+    context.declared.get(id).map(|&skipped| {
+        if skipped {
             Target::Retired
         } else {
             Target::Live
-        };
+        }
+    })
+}
+
+fn resolve_guideline_target(id: &str, context: &Context) -> Target {
+    if let Some(target) = declared_target(id, context) {
+        return target;
     }
     match context.nodes.get(id) {
         Some(node) if node.type_name == ExtensionKind::Guideline.type_name() => {
@@ -235,12 +241,8 @@ fn resolve_guideline_target(id: &str, context: &Context) -> Target {
 }
 
 fn resolve_target(id: &str, context: &Context) -> Target {
-    if let Some(&skipped) = context.declared.get(id) {
-        return if skipped {
-            Target::Retired
-        } else {
-            Target::Live
-        };
+    if let Some(target) = declared_target(id, context) {
+        return target;
     }
     if context.natives.iter().any(|native| native == id) {
         return Target::Live;
