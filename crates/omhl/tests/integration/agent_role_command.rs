@@ -708,3 +708,38 @@ fn it_should_not_deny_the_documented_limit_of_a_role_assignment_through_a_defaul
 
     assert_allowed(None, &stdin);
 }
+
+#[test]
+fn it_should_not_deny_the_documented_limit_of_a_role_assignment_through_an_arithmetic_command() {
+    let stdin = bash_call("(( OMHL_ROLE=1 ))", None);
+
+    assert_allowed(None, &stdin);
+}
+
+#[test]
+fn it_should_not_deny_the_documented_limit_of_a_role_assignment_through_nested_substitutions() {
+    let stdin = bash_call("echo $(echo $(printf -v OMHL_ROLE x))", None);
+
+    assert_allowed(None, &stdin);
+}
+
+#[test]
+fn it_should_deny_a_role_assignment_one_substitution_deep() {
+    let stdin = bash_call("echo $(printf -v OMHL_ROLE x)", None);
+
+    assert_denied(None, &stdin, "role-assignment", ROLE_ASSIGNMENT_REASON);
+}
+
+#[test]
+fn it_should_deny_a_role_assignment_one_group_deep() {
+    let stdin = bash_call("(export OMHL_ROLE=1)", None);
+
+    assert_denied(None, &stdin, "role-assignment", ROLE_ASSIGNMENT_REASON);
+}
+
+#[test]
+fn it_should_not_deny_the_documented_limit_of_a_role_prefix_two_substitutions_deep() {
+    let stdin = bash_call("echo $(echo $(OMHL_ROLE=x true))", None);
+
+    assert_allowed(None, &stdin);
+}

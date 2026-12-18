@@ -122,6 +122,7 @@ impl Project {
                 plugin_option_language: language.map(Into::into),
                 project_dir: None,
                 config_dir: Some(self.home.path().join(".claude").into_os_string()),
+                managed_settings: None,
             },
         };
         let mut out = Vec::new();
