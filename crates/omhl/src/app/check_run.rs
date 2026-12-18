@@ -33,7 +33,7 @@ use crate::mechanical::spec::{CheckSpec, Outcome, snapshot_for, spec_digest};
 use crate::native::{NativeBase, RUN_TESTS_ID};
 use crate::ports::git::WorkflowSource;
 use crate::probe::{NativeRefusal, ProbeError, ProbeOutcome, TreeSource};
-use crate::runner::{CommandRunner, RunError, RunErrorKind, RunReport, RunSpec};
+use crate::runner::{CommandRunner, ProgramFacts, RunError, RunErrorKind, RunReport, RunSpec};
 use crate::workflow::branch_policy::ExceptionMode;
 use crate::workflow::config::{NativeConfig, NativeRun, native_run_digest};
 
@@ -543,14 +543,14 @@ impl Engine<'_> {
             return Ok(judged.verdict(judged.failed(&message, Some(context)), snapshot));
         };
 
-        self.store_and_record(scope, &judged, program, work_item, snapshot)
+        self.store_and_record(scope, &judged, &program, work_item, snapshot)
     }
 
     fn store_and_record(
         &mut self,
         scope: &Scope<'_>,
         judged: &Judged<'_>,
-        program: Option<PathBuf>,
+        program: &FoundProgram,
         work_item: &SemanticId,
         snapshot: &Snapshot,
     ) -> Result<Step, AppError> {
@@ -872,13 +872,19 @@ impl Judged<'_> {
     }
 }
 
+/// O que se soube do programa antes da execução, no mesmo instante do `command[0]`.
+struct FoundProgram {
+    path: Option<PathBuf>,
+    facts: ProgramFacts,
+}
+
 fn run_command(
     runner: &dyn CommandRunner,
     scope: &Scope<'_>,
     check: &PlannedCheck,
     spec: &CheckSpec,
     snapshot: &Snapshot,
-) -> Result<(Option<PathBuf>, RunReport), Miss> {
+) -> Result<(FoundProgram, RunReport), Miss> {
     let request = RunSpec {
         argv: spec.run.clone(),
         cwd: scope.cwd.to_path_buf(),
@@ -888,7 +894,12 @@ fn run_command(
         env_remove: HOOK_GIT_ENV.iter().map(|name| (*name).to_owned()).collect(),
         max_stream_bytes: MAX_STREAM_BYTES,
     };
-    let program = runner.resolve_program(&request);
+    let path = runner.resolve_program(&request);
+    let facts = path
+        .as_deref()
+        .map(|found| runner.program_facts(found))
+        .unwrap_or_default();
+    let program = FoundProgram { path, facts };
 
     runner
         .run(&request)
@@ -1224,7 +1235,7 @@ fn byproduct_blob(report: &RunReport, redactor: &Redactor) -> Vec<u8> {
 fn run_attestation_data(
     check: &PlannedCheck,
     spec: &CheckSpec,
-    program: Option<PathBuf>,
+    program: &FoundProgram,
     work_item: &SemanticId,
     outcome: Outcome,
     report: &RunReport,
@@ -1238,10 +1249,20 @@ fn run_attestation_data(
         Some(byproduct.as_str()),
     );
     let mut command = spec.run.clone();
-    if let (Some(first), Some(program)) = (command.first_mut(), program) {
-        *first = program.to_string_lossy().into_owned();
+    if let (Some(first), Some(path)) = (command.first_mut(), &program.path) {
+        *first = path.to_string_lossy().into_owned();
     }
     data["command"] = json!(command);
+    if let Some(invoked) = spec.run.first() {
+        let mut fields = json!({ "invoked": invoked });
+        if let Some(resolved) = &program.facts.resolved {
+            fields["resolved"] = json!(resolved.to_string_lossy());
+        }
+        if let Some(sha256) = &program.facts.sha256 {
+            fields["sha256"] = json!(sha256);
+        }
+        data["program"] = fields;
+    }
     data["spec_digest"] = json!(check.spec_digest);
 
     with_run_fields(data, report)

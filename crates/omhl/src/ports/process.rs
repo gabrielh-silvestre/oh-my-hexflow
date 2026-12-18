@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::ports::meter;
-use crate::runner::{CommandRunner, RunError, RunReport, RunSpec};
+use crate::runner::{CommandRunner, ProgramFacts, RunError, RunReport, RunSpec};
 
 pub struct ProcessRunner {
     parent_pid: Option<u32>,
@@ -38,6 +38,38 @@ impl CommandRunner for ProcessRunner {
     fn resolve_program(&self, spec: &RunSpec) -> Option<PathBuf> {
         platform::resolve_program(spec)
     }
+
+    fn program_facts(&self, found: &Path) -> ProgramFacts {
+        ProgramFacts {
+            resolved: std::fs::canonicalize(found).ok(),
+            sha256: file_sha256(found),
+        }
+    }
+}
+
+/// Lê em blocos: o executável nunca entra inteiro na memória.
+fn file_sha256(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let mut hex = String::with_capacity(64);
+    for byte in hasher.finalize().iter() {
+        // Escrever em `String` não falha.
+        let _ = write!(hex, "{byte:02x}");
+    }
+
+    Some(hex)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

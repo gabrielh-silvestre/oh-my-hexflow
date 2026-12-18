@@ -18,6 +18,14 @@ use crate::loader_guideline::only_axis_fields_changed;
 use crate::mechanical::is_mechanical;
 use crate::probe::{ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 
+/// Quem pediu a escrita: só o chamador em processo escolhe, nunca o corpo do pedido.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteOrigin {
+    Default,
+    OwnerOverride,
+    MergeCi,
+}
+
 pub(crate) const LOADER_CLIENT: &str = "loader";
 
 pub(crate) const GUIDELINE_RETIRE_CLIENT: &str = "guideline-retire";
@@ -83,7 +91,7 @@ pub(super) struct Guard<'a, 'd> {
     pub(super) tenant: &'a TenantId,
     pub(super) author: &'a Author,
     probe: &'a dyn SnapshotProbe,
-    owner_override: bool,
+    origin: WriteOrigin,
     probed: Option<Result<ProbeOutcome, ProbeError>>,
     probed_index_tree: Option<Result<ProbeOutcome, ProbeError>>,
     pub(super) batch: HashMap<SemanticId, Endpoint>,
@@ -94,7 +102,7 @@ pub(crate) fn check_append(
     hexlog: &mut Hexlog<'_>,
     probe: &dyn SnapshotProbe,
     req: &AppendRequest,
-    owner_override: bool,
+    origin: WriteOrigin,
 ) -> Result<(), OmhlError> {
     super::division::check_batch_collisions(req)?;
     let mut guard = Guard {
@@ -102,7 +110,7 @@ pub(crate) fn check_append(
         tenant: &req.tenant,
         author: &req.author,
         probe,
-        owner_override,
+        origin,
         probed: None,
         probed_index_tree: None,
         batch: HashMap::new(),
@@ -363,7 +371,7 @@ impl Guard<'_, '_> {
         if is_mechanical(&current.data) {
             return Err(node.error(RuleCode::CheckRunAuthor, "base"));
         }
-        if !self.owner_override && check_loosens(&current.data, node.data) {
+        if !self.owner_override() && check_loosens(&current.data, node.data) {
             return Err(node.error(RuleCode::CheckLooseningRefused, "base"));
         }
 
@@ -396,6 +404,14 @@ impl Guard<'_, '_> {
     ) -> Result<(), OmhlError> {
         super::transposition::check_transposes_target(self, index, to)?;
         super::transposition::check_adjustment_work_item_open(self, index, from)
+    }
+
+    pub(super) fn owner_override(&self) -> bool {
+        self.origin == WriteOrigin::OwnerOverride
+    }
+
+    pub(super) fn is_merge_ci(&self) -> bool {
+        self.origin == WriteOrigin::MergeCi
     }
 
     pub(super) fn endpoint_of(&mut self, id: &SemanticId) -> Result<Option<Endpoint>, OmhlError> {
@@ -438,7 +454,7 @@ impl Guard<'_, '_> {
             ));
         }
         if self.author.client != LOADER_CLIENT
-            && !self.owner_override
+            && !self.owner_override()
             && current.type_name.as_str() == "check"
         {
             return Err(OmhlError::rule(RuleCode::CheckLooseningRefused, &pointer));

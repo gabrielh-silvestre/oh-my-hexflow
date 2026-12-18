@@ -187,7 +187,7 @@ impl<'d> Omhl<'d> {
     }
 
     pub fn append(&mut self, req: &AppendRequest) -> Result<AppendOutcome, OmhlError> {
-        self.append_checked(req, false)
+        self.append_checked(req, guard::WriteOrigin::Default)
     }
 
     /// Passa pela recusa de afrouxar ou aposentar um check; as demais regras da guarda valem.
@@ -195,16 +195,21 @@ impl<'d> Omhl<'d> {
         &mut self,
         req: &AppendRequest,
     ) -> Result<AppendOutcome, OmhlError> {
-        self.append_checked(req, true)
+        self.append_checked(req, guard::WriteOrigin::OwnerOverride)
+    }
+
+    /// Escrita do merge: só ela troca o resultado do atestado do CI; as demais regras da guarda valem.
+    pub fn append_merge_ci(&mut self, req: &AppendRequest) -> Result<AppendOutcome, OmhlError> {
+        self.append_checked(req, guard::WriteOrigin::MergeCi)
     }
 
     fn append_checked(
         &mut self,
         req: &AppendRequest,
-        owner_override: bool,
+        origin: guard::WriteOrigin,
     ) -> Result<AppendOutcome, OmhlError> {
         let session = self.session.resolve()?;
-        guard::check_append(&mut self.hexlog, self.probe, req, owner_override)?;
+        guard::check_append(&mut self.hexlog, self.probe, req, origin)?;
 
         Ok(self.hexlog.append_with_session(req, &session)?)
     }
