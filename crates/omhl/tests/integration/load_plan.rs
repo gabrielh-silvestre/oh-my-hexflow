@@ -421,3 +421,70 @@ fn it_should_count_the_created_rests_on_relation_in_the_text_load() {
     assert!(stdout.contains("1 relation"), "{stdout}");
     assert!(stdout.contains("guidelines.child"), "{stdout}");
 }
+
+const GUIDELINE_ORPHAN_NOTE: &str = "NOTE: 1 guideline(s) have no file in this working tree: guidelines.tone; if this branch or worktree predates the guideline, rebase it onto main (or restore the file)";
+
+fn session_start_context(project: &Project) -> String {
+    let payload = json!({ "cwd": project.dir().to_string_lossy() }).to_string();
+    let (code, stdout, stderr) = run_cli_at(
+        project.dir(),
+        project.xdg(),
+        false,
+        &["hook", "session-start"],
+        &payload,
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stderr, "");
+    json_line(&stdout)["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("additionalContext string")
+        .to_owned()
+}
+
+fn load_then_remove_guideline(project: &Project) {
+    commit_marker(project.dir());
+    let file = project.dir().join(".omhl/guidelines/tone.toml");
+    std::fs::create_dir_all(file.parent().expect("guidelines dir")).expect("dir is created");
+    std::fs::write(&file, "kind = \"business\"\ntext = \"Keep tone brief.\"\n")
+        .expect("guideline file is written");
+    let (code, _, stderr) = run_cli_at(project.dir(), project.xdg(), false, &["load"], "");
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    std::fs::remove_file(&file).expect("guideline file is removed");
+}
+
+#[test]
+fn it_should_list_an_orphaned_guideline_in_the_session_start_note() {
+    let project = Project::new("acme");
+    load_then_remove_guideline(&project);
+
+    let context = session_start_context(&project);
+
+    assert!(
+        context.contains(&format!("\n{GUIDELINE_ORPHAN_NOTE}\n")),
+        "context: {context}"
+    );
+    assert!(!context.contains("check(s) have no file"), "{context}");
+}
+
+#[test]
+fn it_should_keep_the_check_line_next_to_the_guideline_line_in_the_session_start_note() {
+    let project = Project::new("acme");
+    load_then_remove_guideline(&project);
+    forge(
+        &project,
+        loader_author(),
+        vec![node_item(
+            "checks.orphan-check",
+            "check",
+            check_data("before-commit", "Run check.", true),
+        )],
+    );
+
+    let context = session_start_context(&project);
+
+    assert!(
+        context.contains(&format!("\n{ORPHAN_NOTE}\n{GUIDELINE_ORPHAN_NOTE}\n")),
+        "context: {context}"
+    );
+}

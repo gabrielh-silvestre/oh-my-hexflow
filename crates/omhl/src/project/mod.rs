@@ -25,7 +25,11 @@ pub struct ClaudeEnv {
     pub plugin_option_language: Option<std::ffi::OsString>,
     pub project_dir: Option<std::ffi::OsString>,
     pub config_dir: Option<std::ffi::OsString>,
+    /// Nunca vem de variável de ambiente: o degrau gerenciado tem de valer sobre os outros.
+    pub managed_settings: Option<std::path::PathBuf>,
 }
+
+const MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 
 impl ClaudeEnv {
     pub fn from_process() -> ClaudeEnv {
@@ -33,6 +37,7 @@ impl ClaudeEnv {
             plugin_option_language: std::env::var_os("CLAUDE_PLUGIN_OPTION_LANGUAGE"),
             project_dir: std::env::var_os("CLAUDE_PROJECT_DIR"),
             config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),
+            managed_settings: Some(MANAGED_SETTINGS.into()),
         }
     }
 }
