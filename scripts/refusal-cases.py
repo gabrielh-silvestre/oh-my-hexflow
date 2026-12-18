@@ -159,10 +159,11 @@ def refusals(args):
                 continue
             after = calls[at + 1:]
             again = next((c for c in after if call["action"] and c["action"] == call["action"]), None)
-            # Custo: quantas chamadas até a mesma ação passar.
-            passed = next((n for n, c in enumerate(after, 1)
-                           if call["action"] and c["action"] == call["action"] and not c["code"]), None)
-            found.append({**call, "passed": passed, "group": codes[call["code"]], "after": after[:FOLLOWING], "again": again})
+            # Sem nova tentativa que passe, a recusa custou só a própria chamada: contar
+            # apenas as que voltaram deixaria um caso solto definir a mediana do código.
+            cost = next((n for n, c in enumerate(after, 1)
+                           if call["action"] and c["action"] == call["action"] and not c["code"]), 1)
+            found.append({**call, "cost": cost, "group": codes[call["code"]], "after": after[:FOLLOWING], "again": again})
     return sorted(found, key=lambda c: c["at"]), tries
 
 
@@ -186,14 +187,13 @@ def count(args):
     print("| Group | Refusals |\n|---|---|")
     for group, total in groups.most_common():
         print(f"| {group} | {total} |")
-    print("\n| Code | Group | Refusals | Transcripts | passed next | refused again | no retry | Median calls until it passes |\n|---|---|---|---|---|---|---|---|")
+    print("\n| Code | Group | Refusals | Transcripts | passed next | refused again | no retry | Median cost (calls) |\n|---|---|---|---|---|---|---|---|")
     by_code = collections.defaultdict(list)
     for case in found:
         by_code[case["code"]].append(case)
     for code, cases in sorted(by_code.items(), key=lambda i: -len(i[1])):
         ends = collections.Counter(map(outcome, cases))
-        costs = [c["passed"] for c in cases if c["passed"]]
-        cost = statistics.median_low(costs) if costs else "-"
+        cost = statistics.median_low(c["cost"] for c in cases)
         print(f"| {code} | {cases[0]['group']} | {len(cases)} | {len({c['file'] for c in cases})} "
               f"| {ends['passed next']} | {ends['refused again']} | {ends['no retry']} | {cost} |")
     print(f"\nattempts: start {tries['start']} · merge {tries['merge']}")

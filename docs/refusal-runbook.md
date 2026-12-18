@@ -23,7 +23,7 @@ O [grupo do código](telemetry.md#grupos-das-recusas) não decide o veredito. El
 | Telemetria (`omhl report usage`) | Contagem por comando, código e versão | Recusa de hook é só contada; veja [o que não dá para observar](telemetry.md#o-que-não-dá-para-observar) |
 | Transcripts do Claude Code | O pedido, a recusa e o que o agente fez em seguida | Só sessões do Claude, e só enquanto o Claude Code guarda os arquivos |
 
-O [scripts/refusal-cases.py](../scripts/refusal-cases.py) lê os transcripts deste projeto e das worktrees dele. Ele não altera nada e não envia nada.
+O [scripts/refusal-cases.py](../scripts/refusal-cases.py) lê os transcripts deste projeto e das worktrees dele. Ele não altera o repositório nem o banco e não envia nada; só soma à telemetria a própria chamada ao `omhl report codes`.
 
 ## Passo a passo
 
@@ -38,7 +38,7 @@ omhl report usage
 scripts/refusal-cases.py count --since 2026-12-01 --until 2026-12-17
 ```
 
-O `count` mostra, por código, quantas recusas houve, o que veio depois e a mediana de chamadas até a mesma ação passar. O fim da saída traz as barreiras do início do código e do merge.
+O `count` mostra, por código, quantas recusas houve, o que veio depois e o custo mediano: quantas chamadas até a mesma ação passar, ou 1 quando ela não passou mais. O fim da saída traz as barreiras do início do código e do merge.
 
 ### 3. Escolha as recusas frequentes
 
@@ -65,7 +65,7 @@ O `same values` compara os valores dos pedidos de `omhl append`, sem os nomes da
 
 Ordene as candidatas por custo contra ganho:
 
-- **Custo:** número de recusas × proporção de injustas × mediana de chamadas até passar.
+- **Custo:** número de recusas × proporção de injustas × custo mediano do `count`.
 - **Ganho:** o erro real que a trava evitou nos casos lidos. Descreva-o; não invente um número. Sem nenhum caso, escreva que não houve.
 
 Uma candidata só muda por decisão do dono.
@@ -80,7 +80,7 @@ Salve em `.ignore/reports/`, no checkout principal. O relatório cita as convers
 
 ## Limites
 
-- A contagem reconhece a recusa pelo cabeçalho que o `omhl` imprime. Uma recusa cuja saída o agente filtrou ou jogou fora não aparece.
+- A contagem reconhece a recusa pelo cabeçalho que o `omhl` imprime. Uma recusa cuja saída o agente filtrou ou jogou fora, ou pedida com `--format json`, não aparece.
 - Uma recusa lida depois, na saída de um comando em segundo plano, conta no momento da leitura.
 - "Passou" quer dizer que a próxima ação do mesmo tipo passou, mesmo com outro alvo.
 - O custo indireto das travas, como rodadas de revisão e emendas de spec, fica de fora.
