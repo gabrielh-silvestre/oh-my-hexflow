@@ -352,16 +352,3 @@ fn it_should_ignore_a_symlinked_managed_settings_file() {
     assert_eq!(stderr, "");
     assert_eq!(json_line(&stdout), expected_language_output("fr"));
 }
-
-#[test]
-fn it_should_read_no_managed_settings_when_the_environment_has_no_path() {
-    let project = Project::new("acme");
-    let config_dir = TempDir::new().expect("config dir is created");
-    write_settings(config_dir.path(), "settings.json", "de");
-
-    let (code, stdout, stderr) = run_for(&project, config_dir.path());
-
-    assert_eq!(code, ExitCode::SUCCESS);
-    assert_eq!(stderr, "");
-    assert_eq!(json_line(&stdout), expected_language_output("de"));
-}

@@ -729,3 +729,10 @@ fn it_should_deny_a_role_assignment_one_substitution_deep() {
 
     assert_denied(None, &stdin, "role-assignment", ROLE_ASSIGNMENT_REASON);
 }
+
+#[test]
+fn it_should_deny_a_role_assignment_one_group_deep() {
+    let stdin = bash_call("(export OMHL_ROLE=1)", None);
+
+    assert_denied(None, &stdin, "role-assignment", ROLE_ASSIGNMENT_REASON);
+}
