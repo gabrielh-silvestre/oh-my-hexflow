@@ -3959,3 +3959,25 @@ fn it_should_keep_the_history_of_a_no_amendment_needed_answer_that_no_amendment_
     });
     assert_eq!(history, vec![answer, reopened]);
 }
+
+#[test]
+fn it_should_show_basis_not_allowed_on_the_append_text_output() {
+    let project = Project::new("acme");
+    cli_append_ok(
+        &project,
+        &[cli_node(W1, "work-item", &work_item_data("First"))],
+    );
+    let mut data = premise_data("The queue is durable", Some(W1));
+    data["kind"] = json!("technical");
+    data["basis"] = json!("measurement");
+
+    let (text, json_err) =
+        cli_append_refusal(&project, &[cli_node("premises.fact", "premise", &data)]);
+
+    assert_refusal_code_and_pointer(
+        &text,
+        &json_err,
+        "basis-not-allowed",
+        "/items/0/body/data/basis",
+    );
+}
