@@ -78,6 +78,16 @@ $ omhl report answers --format json
 {"gaps":[{"answered_by":"premises.p1","answerer":"human","author":{"agent":"claude","client":"cli"},"id":"gaps.limit","no_criterion":true,"state":"answered","work_item":"work-items.w1"},{"id":"gaps.fmt","state":"open","work_item":"work-items.w1"}]}
 ```
 
+A gap answered by a technical premise the critic confirmed with `basis` `code`, and no confirmed directive behind it, reads as a technical fact (the work item and ids here are illustrative):
+
+```text
+$ omhl report answers
+✔ report answers · 1 gaps
+gaps.g1 · answered · by premises.p1 · critic answer · technical fact (code) · of work-items.payroll
+$ omhl report answers --format json
+{"gaps":[{"answered_by":"premises.p1","answerer":"critic","author":{"agent":"claude","client":"cli"},"fact":"code","id":"gaps.g1","no_criterion":false,"state":"answered","work_item":"work-items.payroll"}]}
+```
+
 Refusal: the work item does not exist and the id is malformed:
 
 ```omhl-example fixture=project

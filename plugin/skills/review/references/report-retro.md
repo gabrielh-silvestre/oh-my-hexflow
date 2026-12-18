@@ -69,6 +69,18 @@ $ omhl report retro work-items.w1 --format json
 {"retro":{"amendments":{"approved":[],"pending":[]},"divergences":[{"ids":["divergences.limit"],"kind":"missing","resolution":"open"}],"no_criterion":[{"answered_by":"premises.p1","gap":"gaps.limit"}],"open_gaps":[],"technical_facts":[]}}
 ```
 
+With a divergence and a technical fact, the retro lists the fact after the no-criterion lines and counts it in the header (the work item and ids here are illustrative):
+
+```text
+$ omhl report retro work-items.payroll
+✔ report retro · 1 divergence · 1 technical fact
+- divergence · missing · open · divergences.limit
+- technical fact · gaps.g1 · answered by premises.p1
+Next: propose one improvement per item to the owner and change nothing without the answer.
+$ omhl report retro work-items.payroll --format json
+{"retro":{"amendments":{"approved":[],"pending":[]},"divergences":[{"ids":["divergences.limit"],"kind":"missing","resolution":"open"}],"no_criterion":[],"open_gaps":[],"technical_facts":[{"answered_by":"premises.p1","fact":"code","gap":"gaps.g1"}]}}
+```
+
 With a retro, outside a git repository, the command refuses:
 
 ```omhl-example fixture=project
