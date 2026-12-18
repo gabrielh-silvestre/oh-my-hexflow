@@ -1,9 +1,11 @@
 use crate::support;
-use serde_json::json;
+use hexlog::AppendRequest;
+use serde_json::{Value, json};
 use support::agent_author;
-use support::forge::forge;
+use support::forge::{forge, with_forged_hexlog};
+use support::gate::{relation_item, retirement_item};
 use support::inproc::{run_inproc, run_inproc_at};
-use support::omhl::{node_item, work_item_data};
+use support::omhl::{acme, node_item, work_item_data};
 use support::output_agent_query::first_line;
 use support::project::Project;
 use support::query::{
@@ -404,6 +406,127 @@ data
   work_item: work-items.payroll
 "
     );
+}
+
+const ANCHORED_DECISION: &str = "decisions.async-export";
+const ANCHORED_PREMISE: &str = "premises.lossless-export";
+const ANCHORED_GUIDELINE: &str = "guidelines.export-in-background";
+const BASE_PREMISE: &str = "premises.no-record-lost";
+const BASE_GUIDELINE: &str = "guidelines.integrity-first";
+
+/// Cada tipo que pode se apoiar em outro nó, com o vínculo gravado na ordem da lista.
+fn anchored_items() -> Vec<hexlog::AppendItem> {
+    let premise = |text: &str| json!({ "text": text, "status": "assumed", "kind": "technical", "work_item": WORK_ITEM });
+    let guideline = |text: &str| json!({ "text": text, "kind": "business" });
+
+    vec![
+        node_item(WORK_ITEM, "work-item", work_item_data("Report export")),
+        node_item(BASE_PREMISE, "premise", premise("No record is lost.")),
+        node_item(BASE_GUIDELINE, "guideline", guideline("Integrity first.")),
+        node_item(
+            ANCHORED_PREMISE,
+            "premise",
+            premise("The export is lossless."),
+        ),
+        node_item(
+            ANCHORED_GUIDELINE,
+            "guideline",
+            guideline("Export in background."),
+        ),
+        node_item(
+            ANCHORED_DECISION,
+            "decision",
+            json!({
+                "text": "Export in background.",
+                "work_item": WORK_ITEM,
+                "evidence": [{ "source": "docs/export.md", "summary": "The doc shows the size." }],
+            }),
+        ),
+        relation_item("rests-on", ANCHORED_DECISION, BASE_PREMISE),
+        relation_item("rests-on", ANCHORED_DECISION, BASE_GUIDELINE),
+        relation_item("rests-on", ANCHORED_PREMISE, BASE_GUIDELINE),
+        relation_item("rests-on", ANCHORED_GUIDELINE, BASE_GUIDELINE),
+    ]
+}
+
+fn anchored_project() -> Project {
+    let project = Project::new("acme");
+    forge(&project, agent_author(), anchored_items());
+
+    project
+}
+
+fn json_get(project: &Project, id: &str) -> Value {
+    let stdout = stdout_of(project, &["--format", "json", "get", id]);
+
+    serde_json::from_str(&stdout).expect("valid JSON")
+}
+
+#[test]
+fn it_should_list_in_the_json_get_what_each_type_of_node_rests_on() {
+    let project = anchored_project();
+
+    let decision = json_get(&project, ANCHORED_DECISION);
+    let premise = json_get(&project, ANCHORED_PREMISE);
+    let guideline = json_get(&project, ANCHORED_GUIDELINE);
+
+    assert_eq!(decision["rests_on"], json!([BASE_PREMISE, BASE_GUIDELINE]));
+    assert_eq!(premise["rests_on"], json!([BASE_GUIDELINE]));
+    assert_eq!(guideline["rests_on"], json!([BASE_GUIDELINE]));
+}
+
+#[test]
+fn it_should_print_what_a_decision_rests_on_after_its_data_in_the_agent_get() {
+    let project = anchored_project();
+
+    let stdout = stdout_of(&project, &["get", ANCHORED_DECISION]);
+
+    assert!(
+        stdout.ends_with(&format!(
+            "  work_item: {WORK_ITEM}\nrests_on\n  {BASE_PREMISE}\n  {BASE_GUIDELINE}\n"
+        )),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn it_should_omit_rests_on_from_the_get_of_a_node_that_rests_on_nothing() {
+    let project = anchored_project();
+
+    let payload = json_get(&project, BASE_PREMISE);
+    let text = stdout_of(&project, &["get", BASE_PREMISE]);
+
+    assert!(payload.get("rests_on").is_none(), "{payload}");
+    assert!(!text.contains("rests_on"), "{text}");
+}
+
+#[test]
+fn it_should_leave_a_retired_link_out_of_what_the_decision_rests_on() {
+    let project = Project::new("acme");
+    with_forged_hexlog(&project, |hexlog| {
+        let mut append = |items| {
+            hexlog
+                .append(&AppendRequest {
+                    tenant: acme(),
+                    author: agent_author(),
+                    key: None,
+                    items,
+                })
+                .expect("the forged append is accepted")
+        };
+        let recorded = append(anchored_items());
+        let first_link = &recorded.records[6].id;
+        append(vec![retirement_item(
+            "rests-on",
+            ANCHORED_DECISION,
+            BASE_PREMISE,
+            first_link,
+        )]);
+    });
+
+    let payload = json_get(&project, ANCHORED_DECISION);
+
+    assert_eq!(payload["rests_on"], json!([BASE_GUIDELINE]));
 }
 
 #[test]
