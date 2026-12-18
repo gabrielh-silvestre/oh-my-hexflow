@@ -20,7 +20,7 @@ pub const API_HELP_WITHOUT_SLURP: &str = "Usage: gh api <endpoint> [flags]\n    
 /// O `oid` do commit de merge que a releitura devolve.
 pub const MERGE_COMMIT: &str = "9999999999999999999999999999999999999999";
 
-// Cada resposta é um arquivo `<nome>` (stdout), `<nome>.err` (stderr), `<nome>.exit` e `<nome>.sleep`.
+// Cada resposta é um arquivo `<nome>` (stdout), `<nome>.err` (stderr) e `<nome>.exit`.
 // `merged` existe só para virar o `state` quando o `pr merge` roda (o GitHub mergeou).
 const SCRIPT: &str = r#"#!/bin/sh
 A="@ANSWERS@"
@@ -31,7 +31,6 @@ for a in "$@"; do printf '%s\n' "$a"; done > "$L/$n/argv"
 env > "$L/$n/env"
 printf 'gh %s\n' "$*" >> "@ORDER@"
 answer() {
-  if [ -f "$A/$1.sleep" ]; then sleep "$(cat "$A/$1.sleep")"; fi
   if [ -f "$A/$1.err" ]; then cat "$A/$1.err" >&2; fi
   if [ -f "$A/$1" ]; then cat "$A/$1"; fi
   if [ -f "$A/$1.exit" ]; then exit "$(cat "$A/$1.exit")"; fi
@@ -152,14 +151,6 @@ impl FakeGh {
 
     pub fn stderr(&self, name: &str, text: &str) {
         fs::write(self.answers.join(format!("{name}.err")), text).expect("the stderr is written");
-    }
-
-    pub fn sleep(&self, name: &str, seconds: u32) {
-        fs::write(
-            self.answers.join(format!("{name}.sleep")),
-            seconds.to_string(),
-        )
-        .expect("the sleep is written");
     }
 
     /// As chamadas na ordem em que aconteceram.

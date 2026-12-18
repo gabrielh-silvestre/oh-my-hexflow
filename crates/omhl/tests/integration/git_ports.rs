@@ -229,3 +229,62 @@ fn it_should_detect_the_build_dir_through_a_symlink_outside_any_tagged_folder() 
 
     assert!(found);
 }
+
+// Ambiente repassado ao git
+
+/// Roda `call` com um `git` falso que grava o ambiente que recebeu e devolve o que ele viu.
+/// A variável da sessão é uma que o `cargo test` põe no processo: o teste não pode criar uma
+/// (`set_var` é `unsafe` e o código inseguro é proibido).
+fn environment_seen_by_git(call: impl FnOnce(&Path, &Path)) -> String {
+    assert!(
+        std::env::var_os(SESSION_VARIABLE).is_some(),
+        "the test needs {SESSION_VARIABLE} in the session"
+    );
+    let tools = TempDir::new().expect("temp dir");
+    let seen = tools.path().join("seen-env");
+    let program =
+        support::git::fake_program(tools.path(), &format!("env > '{}'\nexit 1", seen.display()));
+    call(tools.path(), &program);
+
+    fs::read_to_string(seen).expect("the fake git recorded its environment")
+}
+
+const SESSION_VARIABLE: &str = "CARGO_MANIFEST_DIR";
+
+fn assert_session_stays_out(seen: &str) {
+    assert!(
+        !seen.contains(&format!("{SESSION_VARIABLE}=")),
+        "the session variable reached git:\n{seen}"
+    );
+    assert!(seen.contains("PATH="), "git must keep PATH:\n{seen}");
+    assert!(seen.contains("HOME="), "git must keep HOME:\n{seen}");
+}
+
+#[test]
+fn it_should_not_pass_the_session_environment_to_the_probe_git() {
+    let seen = environment_seen_by_git(|dir, program| {
+        let _ = GitProbe::new(dir).with_program(program).show_prefix();
+    });
+
+    assert_session_stays_out(&seen);
+}
+
+#[test]
+fn it_should_not_pass_the_session_environment_to_the_hooks_git() {
+    let seen = environment_seen_by_git(|dir, program| {
+        let _ = GitHooks::new(dir)
+            .with_program(program)
+            .configured_hooks_path();
+    });
+
+    assert_session_stays_out(&seen);
+}
+
+#[test]
+fn it_should_not_pass_the_session_environment_to_the_test_support_git() {
+    let seen = environment_seen_by_git(|dir, program| {
+        let _ = support::git::git_in_program(program, dir, &["status"]);
+    });
+
+    assert_session_stays_out(&seen);
+}

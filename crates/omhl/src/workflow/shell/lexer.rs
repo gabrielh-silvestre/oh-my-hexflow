@@ -8,6 +8,8 @@ use super::{MAX_COMMAND_BYTES, ReadError};
 /// Os comandos simples na ordem de leitura (cada um é a lista das suas palavras, sem aspas) e se algum separador apareceu.
 pub(super) struct Lexed {
     pub(super) commands: Vec<Vec<String>>,
+    /// Quantos grupos ou substituições abertos cercam cada comando, na mesma ordem de `commands`.
+    pub(super) levels: Vec<usize>,
     pub(super) separated: bool,
     /// Em que caractere começa a primeira palavra do primeiro comando.
     pub(super) first_start: Option<usize>,
@@ -24,6 +26,7 @@ pub(super) fn lex(source: &str) -> Result<Lexed, ReadError> {
     let mut lexer = Lexer {
         cursor: Cursor::new(source),
         commands: Vec::new(),
+        levels: Vec::new(),
         current: Vec::new(),
         word: None,
         word_start: 0,
@@ -42,6 +45,7 @@ pub(super) fn lex(source: &str) -> Result<Lexed, ReadError> {
 
     Ok(Lexed {
         commands: lexer.commands,
+        levels: lexer.levels,
         separated: lexer.separated,
         first_start: lexer.first_start,
         executes_heredoc: lexer.executes_heredoc,
@@ -67,6 +71,7 @@ impl WordBuilder {
 struct Lexer {
     cursor: Cursor,
     commands: Vec<Vec<String>>,
+    levels: Vec<usize>,
     current: Vec<String>,
     word: Option<WordBuilder>,
     /// Caractere em que a palavra em andamento começou.
@@ -158,6 +163,7 @@ impl Lexer {
         self.end_word();
         if !self.current.is_empty() {
             self.commands.push(mem::take(&mut self.current));
+            self.levels.push(self.depth);
         }
     }
 

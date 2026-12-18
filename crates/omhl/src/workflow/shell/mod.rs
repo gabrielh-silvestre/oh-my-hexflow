@@ -34,11 +34,17 @@ pub struct CommandLine {
 pub struct SimpleCommand {
     words: Vec<String>,
     resolved: Resolved,
+    level: usize,
 }
 
 impl SimpleCommand {
     pub fn program(&self) -> Option<&str> {
         self.resolved.program_at.map(|at| basename(&self.words[at]))
+    }
+
+    /// Quantos grupos ou substituições abertos cercam o comando; 0 é o nível de cima.
+    pub fn level(&self) -> usize {
+        self.level
     }
 
     pub fn words(&self) -> &[String] {
@@ -106,9 +112,11 @@ pub fn read_command(command: &str) -> Result<CommandLine, ReadError> {
     let commands = lexed
         .commands
         .into_iter()
-        .map(|words| SimpleCommand {
+        .zip(lexed.levels)
+        .map(|(words, level)| SimpleCommand {
             resolved: wrapper::resolve(&words),
             words,
+            level,
         })
         .collect();
 
