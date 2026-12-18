@@ -24,6 +24,7 @@ Text on stdout, exit 0. Without a retro it prints `✔ report retro · none`: th
 - `divergences`: the ids grouped by `kind` and `resolution`.
 - `amendments`: `approved` (amendments cited by a `spec-stale` divergence) and `pending` (amendment files that no divergence cites).
 - `no_criterion`: the gaps answered without a guideline backing the answer (`gap` and `answered_by`).
+- `technical_facts`: the gaps answered by a premise the critic or the solo flow confirmed with `basis` (`code` or `measurement`) and no confirmed directive (`gap`, `answered_by` and `fact`); always present, `[]` when empty. In the text, `- technical fact · <gap> · answered by <premise>` after the no-criterion lines, and the header counts `technical fact` after `no-criterion gap`. Facts alone do not produce a retro: a work item whose only answered gaps are facts prints `✔ report retro · none`.
 - `open_gaps`: the `open` and `needs-human` gaps.
 
 The retro carries only ids and file names, never the text of a divergence, spec or amendment. Propose the improvements as described in [fechamento.md](fechamento.md).

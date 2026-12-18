@@ -278,6 +278,8 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
 
 `rests-on` diz em que um node se apoia.
 
+Uma diretriz declara as diretrizes em que se apoia na chave opcional `rests_on` do TOML (até 16 ids `guidelines.<slug>`), e `omhl load` grava a relação. Recarregar sem mudança não cria nada; remover um item do TOML não retira a relação, só a lista como relação órfã.
+
 `rests-on` e `supports` são relações distintas, em direções opostas.
 
 ### `omhl guideline retire`
