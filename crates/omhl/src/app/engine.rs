@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use hexlog::{
     AppendItem, AppendRequest, FieldName, HexlogError, ItemBody, Limits, Lineage, ListFilter,
-    NodeView, Page, PageRequest, Scalar, SemanticId, Snapshot, SnapshotKind, TenantId,
+    NodeView, Page, PageRequest, RelationQuery, RelationTypeName, Scalar, SemanticId, Snapshot,
+    SnapshotKind, TenantId,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +24,7 @@ use crate::delivery_gate::{
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Omhl, WorkRequirements};
 use crate::gate::{GateQuestion, Question, QuestionClass};
-use crate::graphs::WORK_ITEM_TYPES;
+use crate::graphs::{self, WORK_ITEM_TYPES};
 use crate::guideline_axes::{FORCE_RETIRED, axis_where_fields, force_of, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
 use crate::native::{AGGREGATE_VERIFICATION_ID, CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
@@ -276,6 +277,19 @@ impl Engine<'_> {
         }
 
         let mut value = json!({ "node": node.as_ref().map(output::node) });
+        if node.is_some() {
+            let query = RelationQuery {
+                relation_type: Some(RelationTypeName::parse(graphs::RESTS_ON_RELATION)?),
+                from: Some(id.clone()),
+                to: None,
+                include_retired: false,
+            };
+            let mut relations = self.omhl.relations(&self.tenant, &query)?;
+            relations.sort_by_key(|relation| relation.seq);
+            if !relations.is_empty() {
+                value["rests_on"] = json!(relations.iter().map(|r| &r.to).collect::<Vec<_>>());
+            }
+        }
         if let Some(view) = node
             .as_ref()
             .filter(|view| view.type_name.as_str() == "guideline")

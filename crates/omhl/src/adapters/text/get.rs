@@ -254,6 +254,7 @@ impl Specialization for Get {
                 value,
             }));
         }
+        push_id_block(&mut lines, value, "rests_on");
         if let Some(adjustments) = value["adjustments"].as_array()
             && !adjustments.is_empty()
         {
@@ -280,24 +281,7 @@ impl Specialization for Get {
             }
         }
 
-        if let Some(chain) = value["ancestor_chain"].as_array()
-            && !chain.is_empty()
-        {
-            lines.push(Line::Item {
-                depth: 0,
-                marker: Marker::None,
-                parts: vec!["ancestor_chain".to_owned()],
-                join: Join::Dot,
-            });
-            for entry in chain {
-                if let Some(id) = entry.as_str() {
-                    lines.push(Line::Raw {
-                        depth: 1,
-                        text: id.to_owned(),
-                    });
-                }
-            }
-        }
+        push_id_block(&mut lines, value, "ancestor_chain");
 
         lines
     }
@@ -311,4 +295,20 @@ impl Specialization for Get {
             false => Closing::None,
         }
     }
+}
+
+fn push_id_block(lines: &mut Vec<Line>, value: &Value, key: &str) {
+    let Some(ids) = value[key].as_array().filter(|ids| !ids.is_empty()) else {
+        return;
+    };
+    lines.push(Line::Item {
+        depth: 0,
+        marker: Marker::None,
+        parts: vec![key.to_owned()],
+        join: Join::Dot,
+    });
+    lines.extend(ids.iter().filter_map(Value::as_str).map(|id| Line::Raw {
+        depth: 1,
+        text: id.to_owned(),
+    }));
 }
