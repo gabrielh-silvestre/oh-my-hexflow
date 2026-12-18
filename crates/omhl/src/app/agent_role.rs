@@ -19,7 +19,7 @@ const PRINTING_PROGRAMS: [&str; 2] = ["declare", "typeset"];
 const AGENT_FILE_MAX_BYTES: u64 = 64 * 1024;
 const OWNER_OVERRIDE: &str = "--owner-override";
 const MAX_BODY_DEPTH: usize = 3;
-/// A partir deste nível de aninhamento (substituição dentro de substituição, `(( ))`) nenhuma troca de papel é negada: é o limite aceito, qualquer que seja a forma.
+/// A partir deste nível de aninhamento (substituição dentro de substituição, `(( ))`) nenhuma troca de papel é negada, nem o prefixo `OMHL_ROLE=x cmd`: é o limite aceito, porque o guarda é freio e não cofre.
 const DENIAL_LEVEL_LIMIT: usize = 2;
 const MAPFILE_VALUED_OPTIONS: [char; 7] = ['d', 'n', 'O', 's', 'u', 'C', 'c'];
 const READ_VALUED_OPTIONS: [char; 8] = ['a', 'd', 'i', 'n', 'N', 'p', 't', 'u'];

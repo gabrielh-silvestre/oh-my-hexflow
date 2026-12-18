@@ -736,3 +736,10 @@ fn it_should_deny_a_role_assignment_one_group_deep() {
 
     assert_denied(None, &stdin, "role-assignment", ROLE_ASSIGNMENT_REASON);
 }
+
+#[test]
+fn it_should_not_deny_the_documented_limit_of_a_role_prefix_two_substitutions_deep() {
+    let stdin = bash_call("echo $(echo $(OMHL_ROLE=x true))", None);
+
+    assert_allowed(None, &stdin);
+}
