@@ -12,7 +12,9 @@ use crate::facade::Omhl;
 use crate::gate::QuestionClass;
 use crate::ports::workflow::read_policy;
 use crate::workflow::config::WorkflowConfig;
-use crate::workflow::gap::{Answerer, Edge, Fact, GapFacts, GapState, answered_by, gap_state};
+use crate::workflow::gap::{
+    Answerer, Edge, Fact, GapFacts, GapState, Support, answered_by, gap_state,
+};
 use crate::workflow::recurrence::{Premise, recurrences};
 use crate::workflow::retro::{
     DeliveryFailure, DivergenceFact, FailedQuestion, GapFact, GateOverride, RetroAbandonment,
@@ -171,7 +173,7 @@ impl Engine<'_> {
                 matches!(
                     gap.state,
                     GapState::Answered {
-                        criterion: false,
+                        support: Support::None,
                         ..
                     }
                 )
@@ -335,14 +337,17 @@ fn gap_entry(facts: &GapFacts, premises: &[NodeView], gap: &NodeView) -> Value {
         entry["answered_by"] = json!(premise.id);
         entry["author"] = output::author(&premise.author);
     }
-    if let GapState::Answered { by, criterion } = state {
+    if let GapState::Answered { by, support } = state {
         entry["answerer"] = json!(match by {
             Answerer::Human => "human",
             Answerer::Critic => "critic",
             Answerer::Solo => "solo",
             Answerer::Autonomous => "autonomous",
         });
-        entry["no_criterion"] = json!(!criterion);
+        entry["no_criterion"] = json!(support == Support::None);
+        if let Support::Fact(basis) = support {
+            entry["fact"] = json!(basis.as_str());
+        }
     }
 
     entry

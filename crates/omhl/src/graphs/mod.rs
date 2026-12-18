@@ -7,6 +7,7 @@ pub const WORK_ITEM_TYPE: &str = "work-item";
 pub const WORK_ITEM_TYPES: [&str; 2] = [WORK_ITEM_TYPE, "pull-request"];
 pub const ATTESTATION_TYPE: &str = "attestation";
 pub const AFTER_RELATION: &str = "after";
+pub const RESTS_ON_RELATION: &str = "rests-on";
 
 pub const PREMISE_NAMESPACE: &str = "premises";
 pub const GUIDELINE_NAMESPACE: &str = "guidelines";

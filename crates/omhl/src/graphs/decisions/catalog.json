@@ -12,6 +12,7 @@
           "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
           "kind": {"enum": ["technical", "business"]},
           "origin": {"enum": ["late"]},
+          "basis": {"enum": ["code", "measurement"]},
           "confirmed_by": {
             "type": "object",
             "additionalProperties": false,

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::workflow::config::{SpecsConfig, WorkflowConfig};
-use crate::workflow::gap::{Answerer, GapState};
+use crate::workflow::gap::{Answerer, GapState, Support};
 use crate::workflow::spec::{
     AmendmentState, DivergenceFact, SpecFacts, SpecFile, amendment_divergence_mismatch,
     amendment_state, is_amendment_id, validate_graph, validate_spec,
@@ -1022,7 +1022,7 @@ fn amendment_violations(lines: &[&str], facts: &FakeFacts) -> Vec<String> {
 fn answered() -> GapState {
     GapState::Answered {
         by: Answerer::Human,
-        criterion: true,
+        support: Support::Directive,
     }
 }
 

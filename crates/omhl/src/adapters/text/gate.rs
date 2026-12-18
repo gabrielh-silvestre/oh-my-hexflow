@@ -111,6 +111,15 @@ pub static CLOSE_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "answered_by", Shape::Literal)
             .under("no_criterion")
             .optional(),
+        Entry::new(Region::Data, "gap", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "answered_by", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "fact", Shape::Closed)
+            .under("technical_facts")
+            .optional(),
         Entry::new(Region::Data, "note", Shape::Literal)
             .under("delivery_failure")
             .optional(),

@@ -66,11 +66,13 @@ fn reconcile(
         .collect();
     let existing_nodes = existing_nodes(omhl, tenant, extensions, &natives)?;
     let loader_guideline_ids = loader_guideline_ids(omhl, tenant, &existing_nodes)?;
-    let existing_relations = existing_relations(omhl, tenant)?;
+    let after_relations = existing_relations(omhl, tenant, graphs::AFTER_RELATION)?;
+    let rests_on_relations = existing_relations(omhl, tenant, graphs::RESTS_ON_RELATION)?;
     let input = PlanInput {
         extensions,
         existing_nodes: &existing_nodes,
-        existing_relations: &existing_relations,
+        existing_relations: &after_relations,
+        existing_rests_on: &rests_on_relations,
         native_check_ids: &natives,
     };
 
@@ -118,7 +120,9 @@ fn existing_nodes(
     let mut ids: Vec<&str> = extensions
         .iter()
         .flat_map(|extension| {
-            std::iter::once(extension.id.as_str()).chain(extension.after.iter().map(String::as_str))
+            std::iter::once(extension.id.as_str())
+                .chain(extension.after.iter().map(String::as_str))
+                .chain(extension.rests_on.iter().map(String::as_str))
         })
         .filter(|id| !nodes.iter().any(|node| node.id == *id) && !natives.iter().any(|n| n == id))
         .collect();
@@ -187,9 +191,10 @@ fn retired_node(
 fn existing_relations(
     omhl: &mut Omhl<'_>,
     tenant: &TenantId,
+    relation_type: &str,
 ) -> Result<Vec<ExistingRelation>, AppError> {
     let query = RelationQuery {
-        relation_type: Some(RelationTypeName::parse(graphs::AFTER_RELATION)?),
+        relation_type: Some(RelationTypeName::parse(relation_type)?),
         from: None,
         to: None,
         include_retired: true,
@@ -217,6 +222,7 @@ fn report(tenant: &TenantId, dry_run: bool, plan: &Plan, scanned: &[ExtensionIss
     let orphan_relations: Vec<Value> = plan
         .orphan_relations
         .iter()
+        .chain(&plan.orphan_rests_on)
         .map(|(from, to)| json!({ "from": from, "to": to }))
         .collect();
     let mut warnings: Vec<&ExtensionIssue> = scanned.iter().chain(&plan.warnings).collect();
@@ -246,7 +252,8 @@ fn split_changes(changes: &[PlannedChange]) -> [Vec<Value>; 3] {
         match change {
             PlannedChange::CreateNode { id, .. } => split[0].push(json!(id)),
             PlannedChange::ReviseNode { id, .. } => split[1].push(json!(id)),
-            PlannedChange::CreateRelation { from, to, .. } => {
+            PlannedChange::CreateRelation { from, to, .. }
+            | PlannedChange::CreateRestsOn { from, to, .. } => {
                 split[2].push(json!({ "from": from, "to": to }));
             }
         }
@@ -273,7 +280,8 @@ fn check_schema(omhl: &Omhl<'_>, changes: &[PlannedChange]) -> Result<(), AppErr
                 path,
                 ..
             } => (type_name, data, path),
-            PlannedChange::CreateRelation { path, .. } => {
+            PlannedChange::CreateRelation { path, .. }
+            | PlannedChange::CreateRestsOn { path, .. } => {
                 files.push(path.clone());
                 continue;
             }
@@ -379,9 +387,16 @@ fn into_item(change: PlannedChange) -> Result<(AppendItem, String), AppError> {
             Some(RecordId::parse(&base)?),
             path,
         ),
-        PlannedChange::CreateRelation { from, to, path } => {
-            (relation_body(&from, &to)?, None, path)
-        }
+        PlannedChange::CreateRelation { from, to, path } => (
+            relation_body(graphs::AFTER_RELATION, &from, &to)?,
+            None,
+            path,
+        ),
+        PlannedChange::CreateRestsOn { from, to, path } => (
+            relation_body(graphs::RESTS_ON_RELATION, &from, &to)?,
+            None,
+            path,
+        ),
     };
     let item = AppendItem {
         body,
@@ -393,9 +408,9 @@ fn into_item(change: PlannedChange) -> Result<(AppendItem, String), AppError> {
     Ok((item, path))
 }
 
-fn relation_body(from: &str, to: &str) -> Result<ItemBody, AppError> {
+fn relation_body(relation_type: &str, from: &str, to: &str) -> Result<ItemBody, AppError> {
     Ok(ItemBody::Relation {
-        relation_type: RelationTypeName::parse(graphs::AFTER_RELATION)?,
+        relation_type: RelationTypeName::parse(relation_type)?,
         from: SemanticId::parse(from)?,
         to: SemanticId::parse(to)?,
     })

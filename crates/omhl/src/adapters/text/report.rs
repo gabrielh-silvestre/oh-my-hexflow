@@ -27,6 +27,9 @@ pub static ANSWERS_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "no_criterion", Shape::Derived)
             .under("gaps")
             .optional(),
+        Entry::new(Region::Data, "fact", Shape::Closed)
+            .under("gaps")
+            .optional(),
         Entry::new(Region::Data, "count", Shape::Literal)
             .under("gap_limit")
             .optional(),
@@ -144,6 +147,15 @@ pub static RETRO_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "answered_by", Shape::Literal)
             .under("no_criterion")
             .optional(),
+        Entry::new(Region::Data, "gap", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "answered_by", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "fact", Shape::Closed)
+            .under("technical_facts")
+            .optional(),
         Entry::new(Region::Data, "note", Shape::Literal)
             .under("delivery_failure")
             .optional(),
@@ -255,7 +267,14 @@ fn gap_facts(gap: &Value) -> Vec<Fact> {
     facts.extend(optional_fact(gap, "answerer", "answerer", |answerer| {
         format!("{answerer} answer")
     }));
-    if let Some(no_criterion) = gap["no_criterion"].as_bool() {
+    if let Some(fact) = opt_text(gap, "fact") {
+        let label = format!("technical fact ({fact})");
+        facts.push(Fact {
+            label: "criterion",
+            agent: label.clone(),
+            human: label,
+        });
+    } else if let Some(no_criterion) = gap["no_criterion"].as_bool() {
         facts.push(Fact {
             label: "criterion",
             agent: match no_criterion {
@@ -338,6 +357,7 @@ impl Specialization for Retro {
                 "pending amendment",
             ),
             (items(retro, "no_criterion").count(), "no-criterion gap"),
+            (items(retro, "technical_facts").count(), "technical fact"),
             (items(retro, "open_gaps").count(), "open gap"),
             (
                 usize::from(retro["gate_override"].is_object()),
@@ -387,6 +407,13 @@ impl Specialization for Retro {
                 format!("answered by {}", text(answer, "answered_by")),
             ])
         });
+        let technical_facts = items(retro, "technical_facts").map(|answer| {
+            dash(vec![
+                "technical fact".to_owned(),
+                text(answer, "gap"),
+                format!("answered by {}", text(answer, "answered_by")),
+            ])
+        });
         let open_gaps = items(retro, "open_gaps").map(|gap| {
             dash(vec![
                 "open gap".to_owned(),
@@ -430,6 +457,7 @@ impl Specialization for Retro {
             .chain(approved)
             .chain(pending)
             .chain(no_criterion)
+            .chain(technical_facts)
             .chain(open_gaps)
             .chain(forced)
             .collect()

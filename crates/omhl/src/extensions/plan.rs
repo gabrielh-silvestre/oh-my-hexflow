@@ -30,6 +30,7 @@ pub struct PlanInput<'a> {
     pub extensions: &'a [Extension],
     pub existing_nodes: &'a [ExistingNode],
     pub existing_relations: &'a [ExistingRelation],
+    pub existing_rests_on: &'a [ExistingRelation],
     pub native_check_ids: &'a [String],
 }
 
@@ -53,6 +54,11 @@ pub enum PlannedChange {
         to: String,
         path: String,
     },
+    CreateRestsOn {
+        from: String,
+        to: String,
+        path: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +74,7 @@ pub struct Plan {
     pub skipped: Vec<Skipped>,
     pub orphans: Vec<String>,
     pub orphan_relations: Vec<(String, String)>,
+    pub orphan_rests_on: Vec<(String, String)>,
     pub warnings: Vec<ExtensionIssue>,
 }
 
@@ -84,6 +91,8 @@ struct Context<'a> {
     natives: &'a [String],
     live: HashSet<(&'a str, &'a str)>,
     retired: HashSet<(&'a str, &'a str)>,
+    rests_on_live: HashSet<(&'a str, &'a str)>,
+    rests_on_retired: HashSet<(&'a str, &'a str)>,
 }
 
 pub fn plan(input: &PlanInput) -> Result<Plan, Vec<ExtensionIssue>> {
@@ -118,6 +127,8 @@ pub fn plan_with_loader_guideline_ids(
         natives: input.native_check_ids,
         live: relation_pairs(input.existing_relations, false),
         retired: relation_pairs(input.existing_relations, true),
+        rests_on_live: relation_pairs(input.existing_rests_on, false),
+        rests_on_retired: relation_pairs(input.existing_rests_on, true),
     };
 
     plan_relations(&extensions, &context, &mut plan)?;
@@ -126,7 +137,8 @@ pub fn plan_with_loader_guideline_ids(
         &context.declared,
         loader_guideline_ids,
     );
-    plan.orphan_relations = orphan_relations(&extensions, input.existing_relations);
+    plan.orphan_relations = orphan_relations(&extensions, input.existing_relations, |e| &e.after);
+    plan.orphan_rests_on = orphan_relations(&extensions, input.existing_rests_on, |e| &e.rests_on);
     plan.warnings
         .sort_by(|a, b| (&a.path, &a.message).cmp(&(&b.path, &b.message)));
     Ok(plan)
@@ -202,6 +214,26 @@ fn preserve_guideline_axes(data: &mut Value, stored: &Value) {
     }
 }
 
+fn resolve_guideline_target(id: &str, context: &Context) -> Target {
+    if let Some(&skipped) = context.declared.get(id) {
+        return if skipped {
+            Target::Retired
+        } else {
+            Target::Live
+        };
+    }
+    match context.nodes.get(id) {
+        Some(node) if node.type_name == ExtensionKind::Guideline.type_name() => {
+            if node.retired || guideline_force_retired(node) {
+                Target::Retired
+            } else {
+                Target::Live
+            }
+        }
+        _ => Target::Unknown,
+    }
+}
+
 fn resolve_target(id: &str, context: &Context) -> Target {
     if let Some(&skipped) = context.declared.get(id) {
         return if skipped {
@@ -226,6 +258,7 @@ fn plan_relations(
     plan: &mut Plan,
 ) -> Result<(), Vec<ExtensionIssue>> {
     let mut creations: Vec<(&str, &str, &str)> = Vec::new();
+    let mut rests_on_creations: Vec<(&str, &str, &str)> = Vec::new();
     let mut errors = Vec::new();
 
     for extension in extensions
@@ -233,13 +266,25 @@ fn plan_relations(
         .filter(|e| !context.declared[e.id.as_str()])
     {
         plan_after_targets(extension, context, plan, &mut creations, &mut errors);
+        plan_rests_on_targets(
+            extension,
+            context,
+            plan,
+            &mut rests_on_creations,
+            &mut errors,
+        );
     }
 
     if !errors.is_empty() {
         errors.sort_by(|a, b| (&a.path, &a.message).cmp(&(&b.path, &b.message)));
         return Err(errors);
     }
-    push_relation_creations(creations, plan);
+    push_relation_creations(creations, plan, |from, to, path| {
+        PlannedChange::CreateRelation { from, to, path }
+    });
+    push_relation_creations(rests_on_creations, plan, |from, to, path| {
+        PlannedChange::CreateRestsOn { from, to, path }
+    });
     Ok(())
 }
 
@@ -277,19 +322,52 @@ fn plan_after_targets<'e>(
     }
 }
 
-fn push_relation_creations(mut creations: Vec<(&str, &str, &str)>, plan: &mut Plan) {
+fn plan_rests_on_targets<'e>(
+    extension: &'e Extension,
+    context: &Context,
+    plan: &mut Plan,
+    creations: &mut Vec<(&'e str, &'e str, &'e str)>,
+    errors: &mut Vec<ExtensionIssue>,
+) {
+    for target in &extension.rests_on {
+        let pair = (extension.id.as_str(), target.as_str());
+        let issue = |code, message| ExtensionIssue {
+            path: extension.path.clone(),
+            code,
+            message,
+            next_step: None,
+        };
+        match resolve_guideline_target(target, context) {
+            Target::Unknown => errors.push(issue(
+                "unknown-rests-on-target",
+                format!("{target} is not declared or live as a guideline in the store"),
+            )),
+            Target::Retired => plan.warnings.push(issue(
+                "rests-on-target-retired",
+                format!("{target} is retired; no relation planned"),
+            )),
+            Target::Live if context.rests_on_live.contains(&pair) => {}
+            Target::Live if context.rests_on_retired.contains(&pair) => plan.warnings.push(issue(
+                "relation-retired",
+                format!("the relation to {target} is retired; no relation planned"),
+            )),
+            Target::Live => creations.push((pair.0, pair.1, extension.path.as_str())),
+        }
+    }
+}
+
+fn push_relation_creations(
+    mut creations: Vec<(&str, &str, &str)>,
+    plan: &mut Plan,
+    build: impl Fn(String, String, String) -> PlannedChange,
+) {
     creations.sort();
     creations.dedup_by_key(|(from, to, _)| (*from, *to));
-    plan.changes
-        .extend(
-            creations
-                .into_iter()
-                .map(|(from, to, path)| PlannedChange::CreateRelation {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    path: path.to_owned(),
-                }),
-        );
+    plan.changes.extend(
+        creations
+            .into_iter()
+            .map(|(from, to, path)| build(from.to_owned(), to.to_owned(), path.to_owned())),
+    );
 }
 
 fn relation_pairs(relations: &[ExistingRelation], retired: bool) -> HashSet<(&str, &str)> {
@@ -318,10 +396,11 @@ fn orphan_nodes(
 fn orphan_relations(
     extensions: &[&Extension],
     relations: &[ExistingRelation],
+    targets: impl Fn(&Extension) -> &Vec<String>,
 ) -> Vec<(String, String)> {
     let declared: HashSet<(&str, &str)> = extensions
         .iter()
-        .flat_map(|e| e.after.iter().map(|to| (e.id.as_str(), to.as_str())))
+        .flat_map(|e| targets(e).iter().map(|to| (e.id.as_str(), to.as_str())))
         .collect();
     let mut orphans: Vec<(String, String)> = relations
         .iter()
