@@ -1,9 +1,11 @@
 use std::fs;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use crate::support;
 use hexlog::{Snapshot, SnapshotKind};
 use omhl::provider::Strategy;
+use omhl::runner::RunReport;
 use serde_json::{Value, json};
 use support::agent_author;
 use support::gh_mock::{MERGE_COMMIT, err_report, ok_report, pr_json, state_json};
@@ -618,6 +620,37 @@ fn it_should_refuse_with_merge_refused_showing_gh_error_first_when_both_merge_an
             "GitHub did not merge the pull request: merge boom; the state read that followed also failed: probe-failed at /snapshot: gh failed: network down"
         )
     );
+}
+
+#[test]
+fn it_should_refuse_a_timed_out_merge_call_with_a_readable_message() {
+    let mut case = MergeCase::new(Some(PROVIDER_ON));
+    case.gh.set(
+        "merge",
+        Ok(RunReport {
+            exit_code: None,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            timed_out: true,
+            truncated: false,
+            duration: Duration::from_secs(30),
+        }),
+    );
+    case.gh.set(
+        "state",
+        ok_report(&state_json("OPEN", &case.head, "main", None).to_string()),
+    );
+
+    let error = case
+        .merge(W1, Strategy::Merge, None)
+        .expect_err("a timed out merge call that left the PR open is refused");
+
+    assert_eq!(error["error"]["code"], json!("merge-refused"));
+    let message = error["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("timed out"), "{message}");
+    for debug in ["{", "Failed {", "Timeout"] {
+        assert!(!message.contains(debug), "{debug} in {message}");
+    }
 }
 
 #[test]
