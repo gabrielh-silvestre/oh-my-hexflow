@@ -972,10 +972,10 @@ fn it_should_ask_the_plain_question_and_one_sealed_question_per_digest_when_the_
                 RUN_TESTS,
                 occurred_question(RUN_TESTS, &tree('c'), QuestionClass::Refuse)
             ),
-            sealed_question(RUN_TESTS, &tree('c'), &forced),
+            with_native_how(RUN_TESTS, sealed_question(RUN_TESTS, &tree('c'), &forced)),
             relabeled(
                 "spec-digest-match:checks.run-tests@head",
-                sealed_question(RUN_TESTS, &tree('c'), &head)
+                with_native_how(RUN_TESTS, sealed_question(RUN_TESTS, &tree('c'), &head))
             ),
             no_open_contradiction_question(),
         ]
@@ -1003,7 +1003,7 @@ fn it_should_label_the_plain_question_with_head_when_only_the_evaluated_declarat
             ),
             relabeled(
                 "spec-digest-match:checks.run-tests@head",
-                sealed_question(RUN_TESTS, &tree('c'), &digest)
+                with_native_how(RUN_TESTS, sealed_question(RUN_TESTS, &tree('c'), &digest))
             ),
             no_open_contradiction_question(),
         ]

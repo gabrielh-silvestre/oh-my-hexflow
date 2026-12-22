@@ -213,6 +213,7 @@ fn it_should_keep_parsing_and_require_digest_for_invalid_native_run_at_head_in_g
                     "label": "spec-digest-match:checks.run-tests@head",
                     "matched": 0,
                     "omitted": 0,
+                    "next_step": "run the project's test suite and confirm it passes before creating a commit",
                     "passed": false,
                 },
                 {
@@ -373,6 +374,7 @@ fn it_should_not_meet_the_head_digest_question_with_an_attestation_of_the_table_
                     "label": "spec-digest-match:checks.run-tests@head",
                     "matched": 0,
                     "omitted": 0,
+                    "next_step": "run the project's test suite and confirm it passes before creating a commit",
                     "passed": false,
                 },
                 {

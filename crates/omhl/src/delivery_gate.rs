@@ -201,7 +201,7 @@ pub fn delivery_gate_questions(
                 check.as_str().to_owned()
             };
             let plain = GateQuestion {
-                next_step: NativeBase.find(check.as_str()).map(|native| native.how),
+                next_step: native_text(check),
                 ..GateQuestion::new(
                     plain_label,
                     occurred(check, work_item, snapshot, None),
@@ -229,11 +229,18 @@ fn sealed_question(
     snapshot: &Snapshot,
     digest: &str,
 ) -> GateQuestion {
-    GateQuestion::new(
-        label,
-        occurred(check, work_item, snapshot, Some(digest)),
-        QuestionClass::Refuse,
-    )
+    GateQuestion {
+        next_step: native_text(check),
+        ..GateQuestion::new(
+            label,
+            occurred(check, work_item, snapshot, Some(digest)),
+            QuestionClass::Refuse,
+        )
+    }
+}
+
+fn native_text(check: &SemanticId) -> Option<&'static str> {
+    NativeBase.find(check.as_str()).map(|native| native.how)
 }
 
 // Um check mecânico ou o CI verde do merge recusa sem `--force`; os demais são aviso.

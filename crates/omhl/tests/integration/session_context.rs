@@ -111,8 +111,6 @@ fn spec_folder(project: &Project, folder: &str) -> PathBuf {
     fs::canonicalize(dir).expect("the spec folder resolves")
 }
 
-// CA-001
-
 #[test]
 fn it_should_name_no_check_decision_premise_gap_or_divergence_in_the_context() {
     let project = repo();
@@ -171,8 +169,6 @@ fn it_should_name_no_check_decision_premise_gap_or_divergence_in_the_context() {
     }
     assert!(text.contains("work-items.w1"), "{text}");
 }
-
-// CA-002 e CA-005
 
 #[test]
 fn it_should_list_the_guidelines_in_force_by_kind_and_id_with_the_pending_mark_and_no_text() {
@@ -242,8 +238,6 @@ fn it_should_count_an_architecture_guideline_as_a_listed_id_for_the_get_line() {
     assert_eq!(text.lines().last(), Some(GET_HINT), "{text}");
 }
 
-// CA-003
-
 fn two_open_items(project: &Project) {
     seed(
         project,
@@ -311,8 +305,6 @@ fn it_should_show_a_closed_work_item_of_the_branch_with_its_status() {
     assert!(lines.contains(&"- status: closed"), "{text}");
     assert!(!text.contains("work-items.w2"), "{text}");
 }
-
-// CA-004
 
 fn open_section(text: &str) -> Option<Vec<&str>> {
     section(text, "Open work items")
@@ -468,8 +460,6 @@ fn it_should_continue_a_title_with_a_line_break_on_an_indented_line() {
     );
 }
 
-// CA-006
-
 fn many_open_items(project: &Project, count: usize) {
     let title = "t".repeat(200);
     let mut items = vec![guideline(
@@ -522,8 +512,6 @@ fn it_should_print_no_left_out_line_when_every_open_work_item_fits() {
     assert!(!text.contains("left out"), "{text}");
     assert_eq!(rendered["omitted"], json!(0));
 }
-
-// CA-007
 
 #[test]
 fn it_should_warn_and_drop_the_spec_line_when_the_workflow_is_not_accepted() {
