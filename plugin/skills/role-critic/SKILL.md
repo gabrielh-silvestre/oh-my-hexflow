@@ -27,10 +27,12 @@ stages:
     records: {nodes: [decision], relations: [supports, contradicts, rests-on], retire: []}
   - stage: 7
     repeats: 6
-unused: [render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
 ```
 
 For the test levels that are on (the `# Test rule: <level>` sections injected at start): refuse a spec that lacks their test plan, and let a project guideline win over a conflicting native test rule. In deliberate mode, judge the expanded test plan against those rules; observability stays a separate item.
+
+When you confirm a technical premise (`confirmed_by.by` = `critic`) because you read the answer in code or in a measurement, set `basis` to `code` or `measurement` on that premise. Leave `basis` out when the confirmation is a judgment, so the gap stays a decision with no criterion. The guard checks only the form (a technical `confirmed` premise confirmed by the critic or the solo flow), not the code or the measurement: `basis-not-allowed` refuses it anywhere else.
 
 When judging an amendment draft, check the draft, before the amendment file exists, and that no stale statement of the spec (the part or earlier amendments) was left out.
 

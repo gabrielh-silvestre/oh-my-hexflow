@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::gap::GapState;
+use super::gap::{Basis, GapState, Support};
 use super::names::FILE_SUFFIX;
 use super::spec::SPEC_STALE;
 use crate::gate::QuestionClass;
@@ -54,6 +54,7 @@ pub struct Retro {
     pub approved: Vec<ApprovedAmendment>,
     pub pending: Vec<String>,
     pub no_criterion: Vec<AnsweredGap>,
+    pub technical_facts: Vec<TechnicalFact>,
     pub open_gaps: Vec<OpenGap>,
     pub gate_override: Option<GateOverride>,
     pub delivery_failure: Option<DeliveryFailure>,
@@ -86,6 +87,13 @@ pub struct AnsweredGap {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TechnicalFact {
+    pub gap: String,
+    pub answered_by: String,
+    pub fact: Basis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenGap {
     pub gap: String,
     pub state: GapState,
@@ -99,7 +107,7 @@ pub fn retro(facts: &RetroFacts) -> Option<Retro> {
             matches!(
                 gap.state,
                 GapState::Answered {
-                    criterion: false,
+                    support: Support::None,
                     ..
                 }
             )
@@ -109,6 +117,21 @@ pub fn retro(facts: &RetroFacts) -> Option<Retro> {
                 gap: gap.id.clone(),
                 answered_by: gap.answered_by.clone()?,
             })
+        })
+        .collect::<Vec<_>>();
+    let technical_facts = facts
+        .gaps
+        .iter()
+        .filter_map(|gap| match gap.state {
+            GapState::Answered {
+                support: Support::Fact(fact),
+                ..
+            } => Some(TechnicalFact {
+                gap: gap.id.clone(),
+                answered_by: gap.answered_by.clone()?,
+                fact,
+            }),
+            _ => None,
         })
         .collect::<Vec<_>>();
     if facts.divergences.is_empty()
@@ -140,6 +163,7 @@ pub fn retro(facts: &RetroFacts) -> Option<Retro> {
         approved,
         pending,
         no_criterion,
+        technical_facts,
         open_gaps,
         gate_override: facts.gate_override.clone(),
         delivery_failure: facts.delivery_failure.clone(),

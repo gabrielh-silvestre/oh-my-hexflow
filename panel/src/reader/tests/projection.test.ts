@@ -1,4 +1,4 @@
-import type { CheckItem, GuidelineItem } from '../../contract/snapshot.ts';
+import type { CheckItem, GuidelineItem, RetiredGuidelineItem } from '../../contract/snapshot.ts';
 import {
   check,
   createTempProject,
@@ -64,6 +64,13 @@ const naming: GuidelineItem = {
   text: 'Names are neutral',
   transposition: 'partially-transposed',
 };
+const forcedOut: RetiredGuidelineItem = {
+  ...commitPolicy,
+  name: 'guidelines.forced-out',
+  text: 'Retired by force',
+  transposition: 'not-transposed',
+  retirement: { reason: null, at: '2026-12-15T10:00:00.123456789Z', successors: [] },
+};
 const guidelineNames = [english.name, commitPolicy.name, naming.name];
 const checkNames = ['checks.format', 'checks.lint', 'checks.typecheck'];
 
@@ -101,6 +108,7 @@ const overlapping: readonly RecordSpec[] = [
 const expectedAlpha: ExpectedSnapshot = {
   tenant: 'alpha',
   guidelines: [english, commitPolicy, naming],
+  retiredGuidelines: [forcedOut],
   checks: [
     checkItem('format', 'before-commit'),
     checkItem('lint', 'before-commit', [{ name: 'checks.typecheck', inPanel: true }]),
@@ -110,6 +118,7 @@ const expectedAlpha: ExpectedSnapshot = {
 const expectedBeta: ExpectedSnapshot = {
   tenant: 'beta',
   guidelines: [{ ...commitPolicy, text: 'Beta text', transposition: 'not-transposed' }],
+  retiredGuidelines: [],
   checks: [checkItem('lint', 'before-commit')],
 };
 
@@ -129,6 +138,7 @@ const root = { name: push('root'), inPanel: true };
 const expectedOrdered: ExpectedSnapshot = {
   tenant: 'gamma',
   guidelines: [],
+  retiredGuidelines: [],
   checks: [
     checkItem('commit', 'before-commit'),
     checkItem('push-root', 'before-push'),
@@ -182,12 +192,6 @@ describe('readSnapshot projection', () => {
     expect(snapshot.checks.map((item) => item.name)).toStrictEqual(checkNames);
   });
 
-  it('should omit a guideline whose force is retired', () => {
-    const snapshot = readAlpha();
-
-    expect(snapshot.guidelines.map((item) => item.name)).toStrictEqual(guidelineNames);
-  });
-
   it('should omit an after relation whose latest record is a retirement', () => {
     const project = createTempProject();
     onTestFinished(() => {
@@ -215,6 +219,7 @@ describe('readSnapshot projection', () => {
       {
         tenant: 'alpha',
         guidelines: [],
+        retiredGuidelines: [],
         checks: [
           checkItem('root', 'before-commit'),
           checkItem('aaa', 'before-commit', [{ name: 'checks.root', inPanel: true }]),
@@ -285,6 +290,7 @@ describe('readSnapshot check ordering', () => {
       {
         tenant: 'gamma',
         guidelines: [],
+        retiredGuidelines: [],
         checks: [
           checkItem('root', 'before-push'),
           checkItem('aaa', 'before-push', [{ name: name('root'), inPanel: true }]),

@@ -10,7 +10,7 @@ use super::output;
 use crate::delivery_gate::required_checks;
 use crate::error::{OmhlError, RuleCode};
 use crate::graphs;
-use crate::guard::{Origin, attestation_id};
+use crate::guard::{Origin, WriteOrigin, attestation_id};
 use crate::native::NativeBase;
 
 pub const ATTEST_OUTCOMES: [&str; 3] = ["passed", "passed_with_warning", "failed"];
@@ -24,6 +24,44 @@ impl Engine<'_> {
         work_item: &str,
         outcome: &str,
         note: Option<&str>,
+    ) -> Result<Value, AppError> {
+        self.attest_from(
+            caller,
+            check,
+            work_item,
+            outcome,
+            note,
+            WriteOrigin::Default,
+        )
+    }
+
+    /// Só o merge usa esta entrada: o resultado lido do CI substitui o atestado à mão.
+    pub(super) fn attest_merge_ci(
+        &mut self,
+        caller: &Caller,
+        check: &str,
+        work_item: &str,
+        outcome: &str,
+        note: Option<&str>,
+    ) -> Result<Value, AppError> {
+        self.attest_from(
+            caller,
+            check,
+            work_item,
+            outcome,
+            note,
+            WriteOrigin::MergeCi,
+        )
+    }
+
+    fn attest_from(
+        &mut self,
+        caller: &Caller,
+        check: &str,
+        work_item: &str,
+        outcome: &str,
+        note: Option<&str>,
+        origin: WriteOrigin,
     ) -> Result<Value, AppError> {
         if !ATTEST_OUTCOMES.contains(&outcome) {
             return Err(AppError::invalid_arguments(
@@ -57,7 +95,11 @@ impl Engine<'_> {
             key: None,
             items: vec![item],
         };
-        let appended = self.omhl.append(&request).map_err(attest_pointers)?;
+        let appended = match origin {
+            WriteOrigin::MergeCi => self.omhl.append_merge_ci(&request),
+            _ => self.omhl.append(&request),
+        }
+        .map_err(attest_pointers)?;
 
         Ok(response(attestation, data, output::appended(&appended)))
     }
@@ -142,6 +184,11 @@ fn attest_pointers(error: OmhlError) -> OmhlError {
         OmhlError::Rule { code, pointer } => OmhlError::Rule {
             code,
             pointer: attest_pointer(&pointer),
+        },
+        OmhlError::RuleWithId { code, pointer, id } => OmhlError::RuleWithId {
+            code,
+            pointer: attest_pointer(&pointer),
+            id,
         },
         OmhlError::Hexlog(mut error) => {
             for detail in &mut error.details {

@@ -6,10 +6,11 @@ use serde_json::Value;
 
 use super::append::{GUIDELINE_RETIRE_CLIENT, Guard};
 use super::role::{
-    CLAUDE, CRITIC, Revision, contradicts_retirement_allowed, creation_allowed, known_role,
+    CLAUDE, CRITIC, Revision, SOLO, contradicts_retirement_allowed, creation_allowed, known_role,
     matrix_lists, node_allowed, revision_allowed,
 };
 use crate::error::{OmhlError, RuleCode};
+use crate::workflow::gap::{SOLO_CONFIRMATION, is_person_confirmer};
 
 const CONTRADICTS: &str = "contradicts";
 const ANSWERS: &str = "answers";
@@ -63,7 +64,7 @@ impl Guard<'_, '_> {
             return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/type"));
         }
         if base.is_none() {
-            if role.is_some() && !creation_allowed(type_name, data) {
+            if role.is_some_and(|role| !creation_allowed(role, type_name, data)) {
                 let pointer = "body/data/resolution";
                 return Err(refusal(RuleCode::RoleRecordForbidden, index, pointer));
             }
@@ -128,11 +129,48 @@ impl Guard<'_, '_> {
         if !own {
             return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/from"));
         }
-        if role == CRITIC && relation_type == ANSWERS {
-            return self.check_critic_answer(index, to);
+        if relation_type == ANSWERS {
+            if role == CRITIC {
+                return self.check_critic_answer(index, to);
+            }
+            if role == SOLO {
+                return self.check_solo_answer(index, from, to);
+            }
         }
 
         Ok(())
+    }
+
+    fn check_solo_answer(
+        &mut self,
+        index: usize,
+        from: &SemanticId,
+        to: &SemanticId,
+    ) -> Result<(), OmhlError> {
+        let Some(source) = self.endpoint_of(from)? else {
+            return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/from"));
+        };
+        let Some(by) = source.confirmer.as_deref() else {
+            return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/from"));
+        };
+        let Some(target) = self.endpoint_of(to)? else {
+            return Ok(());
+        };
+        if target.type_name != "gap"
+            || source.work_item != target.work_item
+            || source.work_item.is_none()
+        {
+            return Err(refusal(RuleCode::RoleAnswerForbidden, index, "body/to"));
+        }
+        let allowed = is_person_confirmer(by)
+            || (by == SOLO_CONFIRMATION
+                && source.kind.as_deref() == Some("technical")
+                && target.kind.as_deref() == Some("technical"));
+        if allowed {
+            Ok(())
+        } else {
+            Err(refusal(RuleCode::RoleAnswerForbidden, index, "body/to"))
+        }
     }
 
     fn check_critic_answer(&mut self, index: usize, to: &SemanticId) -> Result<(), OmhlError> {

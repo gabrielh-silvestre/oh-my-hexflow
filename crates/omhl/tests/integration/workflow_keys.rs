@@ -2,6 +2,8 @@ use std::fs;
 use std::process::ExitCode;
 
 use crate::support;
+use omhl::ports::workflow::read_policy;
+use omhl::workflow::config::NestingConfig;
 use serde_json::json;
 use support::agent_author;
 use support::forge::forge;
@@ -324,4 +326,94 @@ fn it_should_refuse_gate_delivery_when_provider_name_is_not_github() {
         &["--format", "json", "gate-delivery", "work-items.missing"],
         "provider.name must be one of: github at line 4, column 8",
     );
+}
+
+#[test]
+fn it_should_apply_independent_nesting_defaults_from_read_policy() {
+    let cases = [
+        (
+            None,
+            NestingConfig {
+                min_owner_answers: 5,
+                max_gaps: 15,
+            },
+        ),
+        (
+            Some("version = 1\n\n[nesting]\nmin_owner_answers = 2\n"),
+            NestingConfig {
+                min_owner_answers: 2,
+                max_gaps: 15,
+            },
+        ),
+        (
+            Some("version = 1\n\n[nesting]\nmax_gaps = 8\n"),
+            NestingConfig {
+                min_owner_answers: 5,
+                max_gaps: 8,
+            },
+        ),
+    ];
+
+    for (toml, expected) in cases {
+        let project = Project::with_workflow(toml);
+        let config = read_policy(project.dir()).expect("policy reads nesting defaults");
+        assert_eq!(config.nesting, expected);
+    }
+}
+
+#[test]
+fn it_should_disable_only_the_zeroed_nesting_limit_from_read_policy() {
+    let cases = [
+        (
+            "version = 1\n\n[nesting]\nmin_owner_answers = 0\n",
+            NestingConfig {
+                min_owner_answers: 0,
+                max_gaps: 15,
+            },
+        ),
+        (
+            "version = 1\n\n[nesting]\nmax_gaps = 0\n",
+            NestingConfig {
+                min_owner_answers: 5,
+                max_gaps: 0,
+            },
+        ),
+    ];
+
+    for (toml, expected) in cases {
+        let project = Project::with_workflow(Some(toml));
+        let config = read_policy(project.dir()).expect("policy reads zero limit");
+        assert_eq!(config.nesting, expected);
+    }
+}
+
+#[test]
+fn it_should_refuse_invalid_and_unknown_nesting_keys_from_read_policy() {
+    let cases = [
+        (
+            "version = 1\n\n[nesting]\nmin_owner_answers = -1\n",
+            &["nesting.min_owner_answers", "4294967295"][..],
+        ),
+        (
+            "version = 1\n\n[nesting]\nmax_gaps = \"15\"\n",
+            &["nesting.max_gaps", "4294967295"][..],
+        ),
+        (
+            "version = 1\n\n[nesting]\nunknown = 3\n",
+            &["unknown", "min_owner_answers", "max_gaps"][..],
+        ),
+    ];
+
+    for (toml, needles) in cases {
+        let project = Project::with_workflow(Some(toml));
+        let error = read_policy(project.dir()).expect_err("invalid nesting is refused");
+        assert_eq!(error.code, "invalid-workflow-config");
+        for needle in needles {
+            assert!(
+                error.message.contains(needle),
+                "missing `{needle}` in: {}",
+                error.message
+            );
+        }
+    }
 }

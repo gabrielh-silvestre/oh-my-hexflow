@@ -1,5 +1,6 @@
 mod base;
 mod check_run;
+mod codes;
 mod doc;
 mod error;
 mod gate;
@@ -15,6 +16,8 @@ mod simple;
 mod spec_validate;
 #[cfg(test)]
 mod tests;
+mod tree;
+mod usage;
 mod verify;
 mod vocab;
 
@@ -40,6 +43,7 @@ pub enum Layout {
 pub enum CommandKey {
     List,
     Get,
+    Tree,
     Append,
     Attest,
     Render,
@@ -65,6 +69,8 @@ pub enum CommandKey {
     ReportRecurrences,
     ReportRetro,
     ReportSessions,
+    ReportCodes,
+    ReportUsage,
     HookSessionStart,
     HookSpecLock,
     HookAgentRole,
@@ -77,9 +83,10 @@ pub enum CommandKey {
 }
 
 impl CommandKey {
-    pub const ALL: [CommandKey; 36] = [
+    pub const ALL: [CommandKey; 39] = [
         Self::List,
         Self::Get,
+        Self::Tree,
         Self::Append,
         Self::Attest,
         Self::Render,
@@ -105,6 +112,8 @@ impl CommandKey {
         Self::ReportRecurrences,
         Self::ReportRetro,
         Self::ReportSessions,
+        Self::ReportCodes,
+        Self::ReportUsage,
         Self::HookSessionStart,
         Self::HookSpecLock,
         Self::HookAgentRole,
@@ -130,11 +139,14 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
         CommandKey::Verify => Some(&BaseRenderer(verify::Verify)),
         CommandKey::List => Some(&BaseRenderer(list::List)),
         CommandKey::Get => Some(&BaseRenderer(get::Get)),
+        CommandKey::Tree => Some(&BaseRenderer(tree::Tree)),
         CommandKey::Render => Some(&render::Render),
         CommandKey::ReportAnswers => Some(&BaseRenderer(report::Answers)),
         CommandKey::ReportRecurrences => Some(&BaseRenderer(report::Recurrences)),
         CommandKey::ReportRetro => Some(&BaseRenderer(report::Retro)),
         CommandKey::ReportSessions => Some(&BaseRenderer(sessions::Sessions)),
+        CommandKey::ReportCodes => Some(&BaseRenderer(codes::Codes)),
+        CommandKey::ReportUsage => Some(&BaseRenderer(usage::Usage)),
         CommandKey::Project => Some(&BaseRenderer(simple::Project)),
         CommandKey::CheckSweep => Some(&BaseRenderer(simple::CheckSweep)),
         CommandKey::CheckRetire => Some(&BaseRenderer(simple::CheckRetire)),
@@ -171,11 +183,14 @@ pub fn profile_for(key: CommandKey) -> &'static Profile {
         CommandKey::CheckRun => &check_run::PROFILE,
         CommandKey::List => &list::PROFILE,
         CommandKey::Get => &get::PROFILE,
+        CommandKey::Tree => &tree::PROFILE,
         CommandKey::Render => &render::PROFILE,
         CommandKey::ReportAnswers => &report::ANSWERS_PROFILE,
         CommandKey::ReportRecurrences => &report::RECURRENCES_PROFILE,
         CommandKey::ReportRetro => &report::RETRO_PROFILE,
         CommandKey::ReportSessions => &sessions::PROFILE,
+        CommandKey::ReportCodes => &codes::PROFILE,
+        CommandKey::ReportUsage => &usage::PROFILE,
         CommandKey::Project => &simple::PROJECT_PROFILE,
         CommandKey::CheckSweep => &simple::CHECK_SWEEP_PROFILE,
         CommandKey::CheckRetire => &simple::CHECK_RETIRE_PROFILE,
@@ -250,6 +265,7 @@ pub fn deferred(key: CommandKey) -> bool {
         | CommandKey::GateWorktree => true,
         CommandKey::List
         | CommandKey::Get
+        | CommandKey::Tree
         | CommandKey::Append
         | CommandKey::Attest
         | CommandKey::Render
@@ -271,6 +287,8 @@ pub fn deferred(key: CommandKey) -> bool {
         | CommandKey::ReportAnswers
         | CommandKey::ReportRecurrences
         | CommandKey::ReportRetro
-        | CommandKey::ReportSessions => false,
+        | CommandKey::ReportSessions
+        | CommandKey::ReportCodes
+        | CommandKey::ReportUsage => false,
     }
 }

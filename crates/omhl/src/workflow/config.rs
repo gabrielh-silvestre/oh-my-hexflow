@@ -17,6 +17,7 @@ use crate::project::text::{position_at, toml_error_position};
 use crate::workflow::branch_policy::{
     BranchConfig, BranchFormat, ExceptionMode, ExceptionRule, is_valid_branch_name,
 };
+pub use crate::workflow::nesting::NestingConfig;
 
 const SUPPORTED_VERSION: u32 = 1;
 pub const INVALID_WORKFLOW_CONFIG: &str = "invalid-workflow-config";
@@ -35,6 +36,7 @@ pub struct WorkflowConfig {
     pub provider: Option<ProviderConfig>,
     pub worktree: WorktreeConfig,
     pub tests: TestsConfig,
+    pub nesting: NestingConfig,
 }
 
 /// `Project` guarda o caminho como escrito no TOML, relativo ao repositório.
@@ -242,6 +244,7 @@ impl Default for WorkflowConfig {
             provider: None,
             worktree: WorktreeConfig::default(),
             tests: TestsConfig::default(),
+            nesting: NestingConfig::default(),
         }
     }
 }
@@ -261,6 +264,30 @@ struct RawWorkflow {
     provider: Option<RawProvider>,
     worktree: Option<RawWorktree>,
     tests: Option<toml::Table>,
+    nesting: Option<BTreeMap<String, Spanned<toml::Value>>>,
+    // Lida à parte por `telemetry_enabled`; aqui só para o carregamento recusar o que não conhece.
+    #[expect(dead_code, reason = "parsed only to be validated")]
+    telemetry: Option<RawTelemetry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTelemetry {
+    enabled: Option<bool>,
+}
+
+/// Looks at the `telemetry` key only, so an error elsewhere in the file does not matter. Anything
+/// that cannot be read as a yes is a no.
+pub(crate) fn telemetry_enabled(text: &str) -> bool {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return false;
+    };
+    table.get("telemetry").is_none_or(|value| {
+        value
+            .clone()
+            .try_into::<RawTelemetry>()
+            .is_ok_and(|raw| raw.enabled.unwrap_or(true))
+    })
 }
 
 #[derive(Deserialize)]
@@ -400,6 +427,54 @@ fn is_usable_specs_dir(dir: &str) -> bool {
         (Some(OMHL_DIR), Some(child)) => !RESERVED_OMHL_SUBTREES.contains(&child),
         _ => true,
     }
+}
+
+fn parse_nesting(
+    path: &Path,
+    text: &str,
+    table: BTreeMap<String, Spanned<toml::Value>>,
+) -> Result<NestingConfig, ProjectError> {
+    let mut config = NestingConfig::default();
+    for (key, spanned) in table {
+        match key.as_str() {
+            "min_owner_answers" => {
+                config.min_owner_answers = parse_nesting_limit(path, text, &key, &spanned)?;
+            }
+            "max_gaps" => {
+                config.max_gaps = parse_nesting_limit(path, text, &key, &spanned)?;
+            }
+            _ => {
+                return Err(invalid_at(
+                    path,
+                    text,
+                    spanned.span(),
+                    &format!("nesting.{key} is not a known key; use min_owner_answers or max_gaps"),
+                ));
+            }
+        }
+    }
+    Ok(config)
+}
+
+fn parse_nesting_limit(
+    path: &Path,
+    text: &str,
+    key: &str,
+    spanned: &Spanned<toml::Value>,
+) -> Result<u32, ProjectError> {
+    if let toml::Value::Integer(raw) = *spanned.as_ref()
+        && let Ok(limit) = u32::try_from(raw)
+    {
+        return Ok(limit);
+    }
+    Err(invalid_at(
+        path,
+        text,
+        spanned.span(),
+        &format!(
+            "nesting.{key} must be a nonnegative integer no greater than 4294967295 (0 disables that limit)"
+        ),
+    ))
 }
 
 pub const TEST_KEYS: [&str; 4] = ["unit", "integration", "e2e", "writing"];
@@ -782,6 +857,9 @@ fn parse_with(path: &Path, bytes: &[u8], lenient: bool) -> Result<WorkflowConfig
     }
     if let Some(tests) = raw.tests {
         config.tests = parse_tests(tests).map_err(|reason| invalid(path, reason))?;
+    }
+    if let Some(nesting) = raw.nesting {
+        config.nesting = parse_nesting(path, text, nesting)?;
     }
     for (prefix, table) in raw.prefix.unwrap_or_default() {
         // O projeto soma os átomos aos padrões do tipo: uma lista vazia não os tira.

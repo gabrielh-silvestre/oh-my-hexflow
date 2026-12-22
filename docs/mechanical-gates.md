@@ -36,7 +36,7 @@ As chaves `blocking`, `how`, `after` e `when` estão em [extensions-and-projecti
 
 ### O programa gravado na attestation
 
-O `command[0]` da attestation é o programa montado a partir do `run`: o caminho em que o `omhl` achou o executável (no `PATH` ou relativo à pasta do check), sem seguir links. Um caminho relativo no `run` resolve contra a pasta em que o check roda, não contra a pasta de quem chamou o `omhl`. O destino do link e o sha256 do binário não são gravados. Nada lê esse campo, e acrescentar um campo à attestation muda o schema e o catálogo.
+O `command[0]` da attestation é o programa montado a partir do `run`: o caminho em que o `omhl` achou o executável (no `PATH` ou relativo à pasta do check), sem seguir links. Um caminho relativo no `run` resolve contra a pasta em que o check roda, não contra a pasta de quem chamou o `omhl`. O objeto opcional `program` da attestation diz qual binário rodou: `invoked` é o nome como está em `run[0]`, `resolved` é o caminho canônico, depois de seguir links, e `sha256` é o hash desse arquivo. A gravação é de melhor esforço: o que não pôde ser lido fica de fora, e o veredito do check não muda. Os fatos são lidos antes da execução, junto com o `command[0]`. Attestation sem `program`, como as antigas e as de `omhl attest` e do merge, segue válida.
 
 ### Submódulo sujo no `before-commit`
 

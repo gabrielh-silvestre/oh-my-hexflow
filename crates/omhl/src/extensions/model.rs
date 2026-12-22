@@ -55,4 +55,5 @@ pub struct Extension {
     pub path: String,
     pub data: serde_json::Value,
     pub after: Vec<String>,
+    pub rests_on: Vec<String>,
 }

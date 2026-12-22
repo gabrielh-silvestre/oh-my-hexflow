@@ -20,6 +20,12 @@ pub enum OmhlError {
         code: RuleCode,
         pointer: String,
     },
+    /// `Rule` com o identificador que causou a recusa para compor a mensagem.
+    RuleWithId {
+        code: RuleCode,
+        pointer: String,
+        id: String,
+    },
 }
 
 impl OmhlError {
@@ -27,6 +33,14 @@ impl OmhlError {
         OmhlError::Rule {
             code,
             pointer: pointer.to_owned(),
+        }
+    }
+
+    pub fn rule_with_id(code: RuleCode, pointer: &str, id: &str) -> OmhlError {
+        OmhlError::RuleWithId {
+            code,
+            pointer: pointer.to_owned(),
+            id: id.to_owned(),
         }
     }
 }
@@ -45,63 +59,99 @@ impl fmt::Display for OmhlError {
                 write!(f, "{}", code.as_str())
             }
             OmhlError::Rule { code, pointer } => write!(f, "{} at {pointer}", code.as_str()),
+            OmhlError::RuleWithId { code, pointer, id } if pointer.is_empty() => {
+                write!(f, "{} ({id})", code.as_str())
+            }
+            OmhlError::RuleWithId { code, pointer, id } => {
+                write!(f, "{} ({id}) at {pointer}", code.as_str())
+            }
         }
     }
 }
 
 impl std::error::Error for OmhlError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuleCode {
-    IdNamespace,
-    UseCloseWorkItem,
-    InvalidTransition,
-    WorkItemNotFound,
-    WorkItemClosed,
-    WorkItemTypeUnknown,
-    TypeChangeLoosens,
-    CheckLooseningRefused,
-    CheckNotFound,
-    AttestationIdMismatch,
-    AttestationIdTooLong,
-    SnapshotNotHead,
-    SnapshotDirty,
-    ProbeFailed,
-    OutcomeImmutable,
-    ReactivationUnsupported,
-    WhereEqTooMany,
-    WhereEqValueTooLong,
-    GateInconsistent,
-    SnapshotTreeMismatch,
-    CheckRunAuthor,
-    AttestationIncomplete,
-    ConfirmationRequired,
-    ConfirmationInvalid,
-    KindMissing,
-    KindInvalid,
-    CheckLabelInvalid,
-    OriginInvalid,
-    OriginImmutable,
-    OriginRequired,
-    RestsOnArchitecture,
-    RestsOnTargetType,
-    GuidelineRetireByCommand,
-    GuidelineRetired,
-    TranspositionConfirmationRequired,
-    TranspositionConfirmationReused,
-    TranspositionTransitionInvalid,
-    AdjustmentCommitInvalid,
-    RoleUnknown,
-    RoleRecordForbidden,
-    RoleRevisionForbidden,
-    RoleAnswerForbidden,
-    RoleRetirementForbidden,
-    InvalidSessionId,
-    ReviewBaseInvalid,
+/// The list comes from the declaration itself, so a new variant cannot be left out of it.
+macro_rules! listed_enum {
+    ($(#[$meta:meta])* pub enum $name:ident { $($variant:ident,)+ }) => {
+        $(#[$meta])*
+        pub enum $name {
+            $($variant,)+
+        }
+
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$variant,)+];
+        }
+    };
+}
+
+listed_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RuleCode {
+        IdNamespace,
+        UseCloseWorkItem,
+        InvalidTransition,
+        WorkItemNotFound,
+        WorkItemClosed,
+        WorkItemTypeUnknown,
+        TypeChangeLoosens,
+        CheckLooseningRefused,
+        CheckNotFound,
+        AttestationIdMismatch,
+        AttestationIdTooLong,
+        SnapshotNotHead,
+        SnapshotDirty,
+        ProbeFailed,
+        OutcomeImmutable,
+        ReactivationUnsupported,
+        WhereEqTooMany,
+        WhereEqValueTooLong,
+        GateInconsistent,
+        SnapshotTreeMismatch,
+        CheckRunAuthor,
+        AttestationIncomplete,
+        ConfirmationRequired,
+        ConfirmationInvalid,
+        KindMissing,
+        KindInvalid,
+        CheckLabelInvalid,
+        OriginInvalid,
+        OriginImmutable,
+        OriginRequired,
+        BasisNotAllowed,
+        RestsOnArchitecture,
+        RestsOnTargetType,
+        GuidelineRetireByCommand,
+        GuidelineRetired,
+        TranspositionConfirmationRequired,
+        TranspositionConfirmationReused,
+        TranspositionTransitionInvalid,
+        AdjustmentCommitInvalid,
+        RoleUnknown,
+        RoleRecordForbidden,
+        RoleRevisionForbidden,
+        RoleAnswerForbidden,
+        RoleRetirementForbidden,
+        MixedAuthors,
+        InvalidSessionId,
+        ReviewBaseInvalid,
+        DivisionInvalid,
+        DivisionConfirmationReused,
+        DivisionApprovalImmutable,
+        DivisionAmendmentReserved,
+        DivisionAmendmentNotApproved,
+        DivisionChildNotAbandoned,
+        DivisionBranchMismatch,
+        DivisionFrozen,
+        ParentNotEligible,
+        WorkItemImmutable,
+        AbandonListMismatch,
+        AbandonListTooLong,
+    }
 }
 
 impl RuleCode {
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             RuleCode::IdNamespace => "id-namespace",
             RuleCode::UseCloseWorkItem => "use-close-work-item",
@@ -133,6 +183,7 @@ impl RuleCode {
             RuleCode::OriginInvalid => "origin-invalid",
             RuleCode::OriginImmutable => "origin-immutable",
             RuleCode::OriginRequired => "origin-required",
+            RuleCode::BasisNotAllowed => "basis-not-allowed",
             RuleCode::RestsOnArchitecture => "rests-on-architecture",
             RuleCode::RestsOnTargetType => "rests-on-target-type",
             RuleCode::GuidelineRetireByCommand => "guideline-retire-by-command",
@@ -146,8 +197,21 @@ impl RuleCode {
             RuleCode::RoleRevisionForbidden => "role-revision-forbidden",
             RuleCode::RoleAnswerForbidden => "role-answer-forbidden",
             RuleCode::RoleRetirementForbidden => "role-retirement-forbidden",
+            RuleCode::MixedAuthors => "mixed-authors",
             RuleCode::InvalidSessionId => "invalid-session-id",
             RuleCode::ReviewBaseInvalid => "review-base-invalid",
+            RuleCode::DivisionInvalid => "division-invalid",
+            RuleCode::DivisionConfirmationReused => "division-confirmation-reused",
+            RuleCode::DivisionApprovalImmutable => "division-approval-immutable",
+            RuleCode::DivisionAmendmentReserved => "division-amendment-reserved",
+            RuleCode::DivisionAmendmentNotApproved => "division-amendment-not-approved",
+            RuleCode::DivisionChildNotAbandoned => "division-child-not-abandoned",
+            RuleCode::DivisionBranchMismatch => "division-branch-mismatch",
+            RuleCode::DivisionFrozen => "division-frozen",
+            RuleCode::ParentNotEligible => "parent-not-eligible",
+            RuleCode::WorkItemImmutable => "work-item-immutable",
+            RuleCode::AbandonListMismatch => "abandon-list-mismatch",
+            RuleCode::AbandonListTooLong => "abandon-list-too-long",
         }
     }
 
@@ -173,9 +237,17 @@ impl RuleCode {
                 cause: "only a business premise can carry origin late; a technical premise or one without kind cannot",
                 next_step: "drop origin from the premise, or set kind to business when the premise is a late business one, and append again",
             }),
+            RuleCode::BasisNotAllowed => Some(Guidance {
+                cause: "only the critic or the solo flow can mark basis, and only on a technical premise they confirm",
+                next_step: "drop basis from the premise, or confirm a technical premise as the critic or the solo flow with basis code or measurement, and append again",
+            }),
             RuleCode::OriginImmutable => Some(Guidance {
                 cause: "a revision cannot add, change or drop the origin of a premise",
                 next_step: "keep the origin the premise already has, or append a new premise with the origin you need",
+            }),
+            RuleCode::WorkItemImmutable => Some(Guidance {
+                cause: "a revision cannot move an interview record to another work item",
+                next_step: "keep the original work_item, or retire the record and append the exchange to the correct open work item",
             }),
             RuleCode::OriginRequired => Some(Guidance {
                 cause: "the work item already has a decision, so a new business premise is late and must carry origin late",
@@ -214,24 +286,28 @@ impl RuleCode {
                 next_step: "declare transposed only from partially-transposed and revoke only from transposed; the close writes partially-transposed",
             }),
             RuleCode::RoleUnknown => Some(Guidance {
-                cause: "OMHL_ROLE must be one of the seven omhl roles and is only accepted under Claude Code",
-                next_step: "unset OMHL_ROLE, or set it to a valid omhl role while running under Claude Code",
+                cause: "OMHL_ROLE accepts only the seven hook-managed agent roles and is only accepted under Claude Code",
+                next_step: "unset OMHL_ROLE, or set it to one of the seven hook-managed agent roles while running under Claude Code",
             }),
             RuleCode::RoleRecordForbidden => Some(Guidance {
                 cause: "the role is not allowed to record this node or relation type, or this content (a divergence is created open), or the relation origin does not exist or is not its own",
                 next_step: "append only the types and content the role may write, or leave this record to the role that owns it",
             }),
             RuleCode::RoleRevisionForbidden => Some(Guidance {
-                cause: "the role may only revise nodes it recorded, and never change a premise or gap kind, accept a divergence, or move a contradicted node out of its work item; a confirmed premise or a closed divergence is not revised again",
+                cause: "the role may only revise nodes it recorded (or confirm an assumed premise when allowed), and never change a premise or gap kind, close a divergence, or move a contradicted node out of its work item; a confirmed premise or a closed divergence is not revised again",
                 next_step: "append a new node of your own instead, or ask the owner to make the change",
             }),
             RuleCode::RoleAnswerForbidden => Some(Guidance {
-                cause: "the critic answers only a gap whose kind is technical; a business gap, a gap without kind or a node that is not a gap is not its to answer",
-                next_step: "leave the gap to the owner, or point the answers relation at a technical gap",
+                cause: "the critic answers only a technical gap, and solo answers a business or untyped gap only from a person-confirmed premise",
+                next_step: "leave the gap to the owner, confirm the premise with a person, or point the answers relation at a technical gap",
             }),
             RuleCode::RoleRetirementForbidden => Some(Guidance {
                 cause: "this caller may not retire this node or relation",
                 next_step: "ask the verifier or the owner to retire the contradicts relation; nobody retires what they recorded",
+            }),
+            RuleCode::MixedAuthors => Some(Guidance {
+                cause: "the batch mixes records of the solo role with records of the main session",
+                next_step: "send one append request per author",
             }),
             RuleCode::InvalidSessionId => Some(Guidance {
                 cause: concat!(
@@ -249,9 +325,53 @@ impl RuleCode {
                 cause: "the new work item type asks for less than the current type, which loosens what the work item must deliver",
                 next_step: "keep the current type, or ask the owner to make the change with --owner-override, run outside Claude Code",
             }),
+            RuleCode::DivisionInvalid => Some(Guidance {
+                cause: "the division child list has an invalid id, duplicate id, cycle, unknown dependency, or collides with an existing item or another parent",
+                next_step: "fix the child list or abandon the existing item and use a new child id",
+            }),
+            RuleCode::DivisionConfirmationReused => Some(Guidance {
+                cause: "the division confirmation reuses the same question and answer pair as the stored approval",
+                next_step: "ask the owner a new question with person:<name>",
+            }),
+            RuleCode::DivisionApprovalImmutable => Some(Guidance {
+                cause: "the division plan did not change, so the stored confirmed_by cannot be dropped or altered",
+                next_step: "copy the stored division.confirmed_by into the revision",
+            }),
+            RuleCode::DivisionAmendmentReserved => Some(Guidance {
+                cause: "division.amendment is only valid after the division is frozen",
+                next_step: "omit amendment before freeze and update the plan with confirmed_by",
+            }),
+            RuleCode::DivisionAmendmentNotApproved => Some(Guidance {
+                cause: "a frozen division cannot change without a matching approved parent amendment in the same request",
+                next_step: "validate the amendment file, close any removed open children with omhl close --abandon, and send the parent divergence revision to spec-stale with that amendment together with the parent division in one omhl append; if that divergence was already sent to spec-stale alone, revise it back to open first and then send both in one omhl append",
+            }),
+            RuleCode::DivisionChildNotAbandoned => Some(Guidance {
+                cause: "a child removed from the division is still open, delivered, or failed-delivery rather than reserved or abandoned",
+                next_step: "abandon an open child with omhl close --abandon before the omhl append that removes it, or keep an already delivered or failed child in the division",
+            }),
+            RuleCode::DivisionBranchMismatch => Some(Guidance {
+                cause: "the division branch does not match the project format for this parent work item",
+                next_step: "use the parent's formatted branch",
+            }),
+            RuleCode::DivisionFrozen => Some(Guidance {
+                cause: "the work item is already frozen, branched, or has recorded children, so its division cannot be added, changed, or removed directly",
+                next_step: "finish as an ordinary item or abandon and restart a new parent for late division, or record a divergence and approved amendment for a frozen plan",
+            }),
+            RuleCode::ParentNotEligible => Some(Guidance {
+                cause: "the parent work item is not eligible to open children yet",
+                next_step: "record division.confirmed_by, create the parent branch, or fix omhl spec validate",
+            }),
             RuleCode::CheckLooseningRefused => Some(Guidance {
                 cause: "the revised check turns blocking off, removes its run or moves a blocking check out of the required events, which loosens a check already stored",
                 next_step: "keep the check blocking, with its run and on a required event, or ask the owner to retire the check and declare a new one",
+            }),
+            RuleCode::AbandonListMismatch => Some(Guidance {
+                cause: "the --descendant list does not match the current open descendants",
+                next_step: "show the updated table of open descendants to the owner and pass the new confirmation with --descendant, --by, --question, and --answer",
+            }),
+            RuleCode::AbandonListTooLong => Some(Guidance {
+                cause: "the work item has more than 49 open descendants to abandon in one call",
+                next_step: "abandon by subtrees first so each call closes at most 49 descendants",
             }),
             _ => None,
         }

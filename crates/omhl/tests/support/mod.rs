@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-pub mod agent_examples;
 pub mod appfx;
 pub mod busy;
 pub mod check_run_tree;
@@ -10,7 +9,6 @@ pub mod cycle;
 pub mod delivery_gate;
 pub mod directives_flow_e2e;
 pub mod ext;
-pub mod fences;
 pub mod forge;
 pub mod gate;
 pub mod gh;
@@ -22,6 +20,7 @@ pub mod inproc;
 pub mod legacy;
 pub mod merge;
 pub mod merge_app;
+pub mod nesting;
 pub mod omhl;
 pub mod output_agent_leaves;
 pub mod output_agent_query;
@@ -29,7 +28,6 @@ pub mod output_agent_report;
 pub mod project;
 pub mod query;
 pub mod raw;
-pub mod repo_checks;
 pub mod report;
 pub mod run;
 pub mod runner;

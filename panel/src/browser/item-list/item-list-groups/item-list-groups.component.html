@@ -1,10 +1,26 @@
 @let view = vm();
 @for (section of view; track section.key) {
   <section [class]="`group ${section.key}`">
-    <h3 class="group-title">
-      {{ section.title }}<span>{{ section.count }}</span>
-    </h3>
-    @for (chain of section.chains; track $index) {
+    @if (section.collapsible) {
+      <h3 class="group-title is-collapsible">
+        <button
+          class="group-toggle"
+          type="button"
+          [attr.aria-expanded]="section.isOpen"
+          (click)="toggleSection.emit()"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+          {{ section.title }}<span>{{ section.count }}</span>
+        </button>
+      </h3>
+    } @else {
+      <h3 class="group-title">
+        {{ section.title }}<span>{{ section.count }}</span>
+      </h3>
+    }
+    @for (chain of section.isOpen ? section.chains : []; track $index) {
       <ol class="line">
         @for (row of chain; track row.name) {
           <li
@@ -12,6 +28,7 @@
             [class.is-open]="row.isOpen"
             [class.is-current]="row.isCurrent"
             [class.loose]="row.loose"
+            [class.is-retired]="row.retired"
           >
             <button
               class="item-toggle"
@@ -31,7 +48,7 @@
               [attr.aria-current]="row.isCurrent ? 'true' : null"
             >{{ row.shortName }}</a>
             <app-formatted-text class="item-text" [text]="row.text" [collapsed]="!row.isOpen" />
-            @if (row.afterNote; as note) {
+            @if (row.note; as note) {
               <p class="item-after">{{ note }}</p>
             }
           </li>

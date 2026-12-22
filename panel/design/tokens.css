@@ -110,6 +110,7 @@
   --line-before-push: #a677f8;
   --line-before-merge: #da734e;
   --line-before-comments: #f1e755;
+  --line-retired: #8a8f97;
   --sans: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
   --mono: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
   --size-statement: 1.75rem;

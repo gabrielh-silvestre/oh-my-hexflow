@@ -111,6 +111,15 @@ pub static CLOSE_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "answered_by", Shape::Literal)
             .under("no_criterion")
             .optional(),
+        Entry::new(Region::Data, "gap", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "answered_by", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "fact", Shape::Closed)
+            .under("technical_facts")
+            .optional(),
         Entry::new(Region::Data, "note", Shape::Literal)
             .under("delivery_failure")
             .optional(),
@@ -125,6 +134,15 @@ pub static CLOSE_PROFILE: Profile = Profile {
             .optional(),
         Entry::new(Region::Data, "note", Shape::Literal)
             .under("abandonment")
+            .optional(),
+        Entry::new(Region::Data, "descendants", Shape::Literal)
+            .under("abandoned")
+            .optional(),
+        Entry::new(Region::Data, "name", Shape::Literal)
+            .under("branch")
+            .optional(),
+        Entry::new(Region::Data, "commit", Shape::Literal)
+            .under("branch")
             .optional(),
         Entry::new(Region::Data, "gap", Shape::Literal)
             .under("open_gaps")
@@ -312,6 +330,22 @@ fn closed_header(value: &Value) -> Line {
     }
 }
 
+fn cascade_abandonment_lines(abandoned: &Value) -> Vec<Line> {
+    let mut lines: Vec<Line> = items(abandoned, "descendants")
+        .filter_map(Value::as_str)
+        .map(|id| super::doc::dash(vec![format!("abandoned with it {}", one_line(id))]))
+        .collect();
+    if abandoned["branch"].is_object() {
+        let name = text(&abandoned["branch"], "name");
+        let line = match opt_text(&abandoned["branch"], "commit") {
+            Some(commit) => format!("branch kept {name} {commit}"),
+            None => format!("branch kept {name}"),
+        };
+        lines.push(super::doc::dash(vec![line]));
+    }
+    lines
+}
+
 /// O abandono não avalia o gate: só a retro dele vai ao terminal.
 fn is_abandonment(value: &Value) -> bool {
     value["abandoned"].is_object()
@@ -346,7 +380,9 @@ impl Specialization for Close {
 
     fn detail_lines(&self, value: &Value) -> Vec<Line> {
         if is_abandonment(value) {
-            return Retro.detail_lines(value);
+            let mut lines = Retro.detail_lines(value);
+            lines.extend(cascade_abandonment_lines(&value["abandoned"]));
+            return lines;
         }
         let outcome = &value["outcome"];
         let mut lines = question_lines(&value["report"], None);

@@ -1,19 +1,38 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use super::child::private_data;
 use tempfile::TempDir;
 
 /// Roda o `git` real com o ambiente neutralizado: toda variável `GIT_*` herdada sai, o
 /// `~/.gitconfig` e a configuração do sistema não entram, autor e committer são fixos.
 pub fn git_in(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new("git");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(&key);
+    git_in_program("git", dir, args)
+}
+
+/// Variáveis da sessão que o `git` dos testes recebe; qualquer outra (um token, por exemplo) não chega a ele.
+const KEPT_ENV: [&str; 4] = ["PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR"];
+
+/// O `Command` de um programa `git` com o ambiente vazio, só com as variáveis de `KEPT_ENV`.
+fn restricted_git(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear();
+    for key in KEPT_ENV {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
         }
     }
     command
+}
+
+/// `git_in` com outro programa no lugar do `git`; o teste do ambiente repassado usa um `git` falso.
+pub fn git_in_program(program: impl AsRef<OsStr>, dir: &Path, args: &[&str]) -> Output {
+    let data = private_data();
+    let mut command = restricted_git(program);
+    command
+        .env("XDG_DATA_HOME", data.path())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Test Author")
@@ -54,13 +73,10 @@ pub fn publish_origin_main(dir: &Path) {
     let scratch = TempDir::new().expect("the scratch index directory is created");
     let index = scratch.path().join("index");
     let with_index = |args: &[&str]| {
-        let mut command = Command::new("git");
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("GIT_") {
-                command.env_remove(&key);
-            }
-        }
+        let data = private_data();
+        let mut command = restricted_git("git");
         let output = command
+            .env("XDG_DATA_HOME", data.path())
             .env("GIT_INDEX_FILE", &index)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -109,12 +125,7 @@ pub fn git_command_with_env(
     home: &Path,
     args: &[&str],
 ) -> Command {
-    let mut command = Command::new("git");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(&key);
-        }
-    }
+    let mut command = restricted_git("git");
     command
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")

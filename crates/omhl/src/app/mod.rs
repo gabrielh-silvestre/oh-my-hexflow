@@ -16,13 +16,19 @@ mod hooks;
 mod language;
 mod load;
 mod merge;
+mod outcome;
 mod read;
 mod report;
+mod report_codes;
 mod report_sessions;
+mod report_usage;
+mod solo_author;
 mod spec;
 mod spec_facts;
+mod telemetry;
 mod test_rules;
 mod tidy;
+mod tree;
 mod wire;
 mod work_item;
 mod worktree_exclude;
@@ -47,18 +53,21 @@ pub use self::attest::ATTEST_OUTCOMES;
 pub use self::byproduct_tail::{TAIL_DEFAULT, TAIL_MAX};
 pub use self::edge_hooks::{
     BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
-    branch_birth, command_guard, merge_tool_guard, write_tool_warning,
+    branch_birth, command_guard, created_branches, merge_tool_guard, write_tool_warning,
 };
-pub use self::engine::{NOTE_TEXT_MAX, page_max};
+pub use self::engine::{ChildRequirement, NOTE_TEXT_MAX, ParentEligibility, page_max};
 pub const DEFAULT_PAGE_LIMIT: u32 = read::PAGE_LIMIT;
 pub use self::language::{
     LanguageRungs, language_line, resolve_language, settings_language, user_settings_language,
 };
 pub use self::list_filter::ID_PREFIX_MAX;
 pub use self::merge::MERGE_CODES;
+pub use self::outcome::{RunOutcome, Target};
+pub use self::report_codes::{CodeGroup, USAGE_ERROR, code_has_group};
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,
 };
+pub use self::telemetry::{Invocation, RunClock, record_run};
 pub use self::test_rules::{TEST_ROLE_NAMES, test_rule_parts};
 pub use crate::guard::{WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX};
 pub use crate::ports::process::ProcessRunner;
@@ -78,6 +87,7 @@ use self::retry::{RetryPolicy, with_retry};
 use crate::byproduct::{ByproductRetention, ByproductStore};
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Omhl, OmhlDeps};
+use crate::ports::meter;
 use crate::probe::{CommitMark, NativeResolver};
 use crate::runner::CommandRunner;
 use crate::workflow::matrix::PremiseFact;
@@ -192,10 +202,64 @@ impl<'d> App<'d> {
         with_retry(retry, || engine.premise_facts(work_item))
     }
 
+    pub fn premise_facts_with_nesting(
+        &mut self,
+        work_item: &SemanticId,
+        nesting: &crate::workflow::division::Nesting,
+    ) -> Result<Vec<PremiseFact>, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || {
+            engine.premise_facts_with_nesting(work_item, nesting)
+        })
+    }
+
     pub fn spec_is_valid(&mut self, work_item: &SemanticId) -> Result<bool, AppError> {
         let App { engine, retry } = self;
 
         with_retry(retry, || engine.spec_is_valid(work_item))
+    }
+
+    pub fn spec_is_valid_with_nesting(
+        &mut self,
+        work_item: &SemanticId,
+        nesting: &crate::workflow::division::Nesting,
+    ) -> Result<bool, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || {
+            engine.spec_is_valid_with_nesting(work_item, nesting)
+        })
+    }
+
+    pub fn nesting(&mut self) -> Result<crate::workflow::division::Nesting, AppError> {
+        let App { engine, retry } = self;
+        let tenant = engine.tenant.clone();
+
+        with_retry(retry, || Ok(engine.omhl.nesting(&tenant)?))
+    }
+
+    pub fn parent_eligibility(
+        &mut self,
+        nesting: &crate::workflow::division::Nesting,
+        work_item: &SemanticId,
+    ) -> Result<Option<ParentEligibility>, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || engine.parent_eligibility(nesting, work_item))
+    }
+
+    pub fn child_requirements(
+        &mut self,
+        nesting: &crate::workflow::division::Nesting,
+        work_item: &SemanticId,
+        effective_type: &str,
+    ) -> Result<Vec<ChildRequirement>, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || {
+            engine.child_requirements(nesting, work_item, effective_type)
+        })
     }
 
     /// O `check run` e o `merge` cuidam das próprias tentativas: repeti-los inteiros rodaria os comandos de novo.
@@ -211,9 +275,13 @@ impl<'d> App<'d> {
 
 fn ensure_tenant(omhl: &mut Omhl<'_>, tenant: &TenantId) -> Result<(), AppError> {
     match omhl.chain_head(tenant) {
-        Ok(_) => Ok(()),
+        Ok(head) => {
+            meter::records(head.seq);
+            Ok(())
+        }
         Err(OmhlError::Hexlog(error)) if error.code == ErrorCode::TenantNotFound => {
             omhl.ensure_tenant(tenant)?;
+            meter::records(0);
             Ok(())
         }
         Err(error) => Err(error.into()),

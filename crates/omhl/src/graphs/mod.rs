@@ -1,10 +1,13 @@
 use hexlog::{Catalog, Detail, ErrorCode, HexlogError, RelationTypeDef, TypeDef};
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 pub const WORK_ITEM_TYPE: &str = "work-item";
 pub const WORK_ITEM_TYPES: [&str; 2] = [WORK_ITEM_TYPE, "pull-request"];
 pub const ATTESTATION_TYPE: &str = "attestation";
 pub const AFTER_RELATION: &str = "after";
+pub const RESTS_ON_RELATION: &str = "rests-on";
 
 pub const PREMISE_NAMESPACE: &str = "premises";
 pub const GUIDELINE_NAMESPACE: &str = "guidelines";
@@ -20,6 +23,8 @@ pub fn namespace_of(type_name: &str) -> Option<&'static str> {
         "decision" => Some("decisions"),
         "gap" => Some(GAP_NAMESPACE),
         "divergence" => Some(DIVERGENCE_NAMESPACE),
+        "interview-answer" => Some("interview-answers"),
+        "answer-release" => Some("answer-releases"),
         "harness-adjustment" => Some("harness-adjustments"),
         "attestation" => Some("attestations"),
         "work-item" | "pull-request" => Some("work-items"),
@@ -47,6 +52,30 @@ fn definitions() -> Result<(Vec<TypeDef>, Vec<RelationTypeDef>), HexlogError> {
     }
 
     Ok((types, relations))
+}
+
+/// Every property the built-in schemas declare, at any depth.
+pub(crate) fn property_names() -> BTreeSet<String> {
+    fn collect(value: &Value, names: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::Object(properties)) = map.get("properties") {
+                    names.extend(properties.keys().cloned());
+                }
+                map.values().for_each(|inner| collect(inner, names));
+            }
+            Value::Array(items) => items.iter().for_each(|inner| collect(inner, names)),
+            _ => {}
+        }
+    }
+    let mut names = BTreeSet::new();
+    for source in SOURCES {
+        if let Ok(file) = serde_json::from_str(source) {
+            collect(&file, &mut names);
+        }
+    }
+
+    names
 }
 
 pub fn catalog() -> Result<Catalog, HexlogError> {

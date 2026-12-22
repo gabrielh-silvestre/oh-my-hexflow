@@ -671,12 +671,12 @@ fn it_should_ignore_local_develop_worktree_workflow_and_same_named_tag_in_gate_d
         json!({
             "error": {
                 "code": "review-base-invalid",
-                "message": "the integration branch declared in branch.integration has no local ref",
+                "message": "the target branch integ has no local ref",
                 "details": [{
                     "path": "/base",
                     "code": "review-base-invalid",
-                    "message": "the integration branch declared in branch.integration has no local ref",
-                    "next_step": "create or fetch the local branch named in branch.integration, or fix branch.integration",
+                    "message": "the target branch integ has no local ref",
+                    "next_step": "create or fetch the local branch integ, or fix branch.integration",
                 }],
             }
         })
@@ -733,12 +733,12 @@ fn it_should_ignore_local_develop_worktree_workflow_and_same_named_tag_in_close(
         json!({
             "error": {
                 "code": "delivery-not-integrated",
-                "message": "the evaluated commit is not in the local integration branch",
+                "message": "the evaluated commit is not in the local target branch integ",
                 "details": [{
                     "path": "/work_item",
                     "code": "delivery-not-integrated",
-                    "message": "the evaluated commit is not in the local integration branch",
-                    "next_step": "update the local integration branch from the remote without a new commit, or ask the owner for --abandon",
+                    "message": "the evaluated commit is not in the local target branch integ",
+                    "next_step": "update the local target branch integ from the remote without a new commit, or ask the owner for --abandon",
                 }],
             }
         })

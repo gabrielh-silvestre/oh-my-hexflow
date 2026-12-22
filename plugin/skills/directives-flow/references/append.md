@@ -14,6 +14,7 @@ To record in the project database: work item, premise, gap, divergence, decision
 
 - The request is a JSON on stdin: `{"key": "<text>", "items": [...]}`. `items` has one to fifty items. Each item has `body` and, optionally, `base` (the `record_id` it revises), `snapshot` and `external_id`. Any other key at the top of the request is `append-invalid`.
 - `body` is `{"kind":"node","id":"<namespace>.<name>","type":"<type>","data":{...}}`, `{"kind":"relation","relation_type":"<name>","from":"<id>","to":"<id>"}` or `{"kind":"retirement","lineage":{"kind":"relation","relation_type":"contradicts","from":"<id>","to":"<id>"}}`, which retires a current relation. The retirement requires the `base` of the relation (the current `record_id`) and no `omhl` command reads it: send the request without `base`, the answer is `FORK_REJECTED` with `not-current` and `details[0].current` is the `base`; repeat the request with that value in `base` on the item. Another error on the first call means the relation does not exist, was already retired or is yours: do not repeat. Only the verifier and the owner retire.
+- `basis` marks that the critic or the solo flow confirmed a technical premise because it read the answer in code or in a measurement; `report answers` and `report retro` show it as `technical fact`. The guard checks only the form, not the code or the measurement.
 - A `confirmed` premise carries `confirmed_by` with `by` (`person:<name>`), and verbatim `question` and `answer`, copied from the human's real answer.
 - A new or revised guideline carries `kind`: `business` or `architecture`.
 - Options: `--db <path>` (a new path creates the database) and `--project-dir <dir>` (the folder where the search for the `.omhl.toml` marker starts; it must exist).
@@ -33,16 +34,27 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 
 | Type | Required | Optional |
 |---|---|---|
-| `work-item` | `title`, `status` (`open`; `closed` only through `omhl close`) | `type` |
-| `premise` | `text`, `status` (`assumed` or `confirmed`) | `kind` (`technical`, `business`), `origin` (`late`, only in `business`), `work_item`, `confirmed_by` |
+| `work-item` | `title`, `status` (`open`; `closed` only through `omhl close`) | `type`, `flow` (`solo`, `roles`), `division` |
+| `premise` | `text`, `status` (`assumed` or `confirmed`) | `kind` (`technical`, `business`), `origin` (`late`, only in `business`), `basis` (`code` or `measurement`, only on a technical `confirmed` premise the critic or the solo flow confirms), `work_item`, `confirmed_by` |
 | `guideline` | `text` | `kind` (`business`, `architecture`), `confirmed_by` |
 | `gap` | `question`, `context` | `kind` (`technical`, `business`), `work_item` |
-| `divergence` | `source_ref`, `kind` (`missing`, `partial`, `contradicts`, `unrequested`), `text`, `evidence`, `resolution` (`open`, `spec-stale`, `code-fixed`, `accepted`), `work_item` | `confirmed_by`, `amendment` |
+| `divergence` | `source_ref`, `kind` (`missing`, `partial`, `contradicts`, `unrequested`), `text`, `evidence`, `resolution` (`open`, `spec-stale`, `code-fixed`, `accepted`, `no-amendment-needed`), `work_item` | `confirmed_by`, `amendment` |
 | `decision` | `text`, `evidence` | `work_item` |
+| `interview-answer` | `work_item`, `confirmed_by` | — |
+| `answer-release` | `work_item`, `confirmed_by`, `reason`, `answers`, `min_owner_answers`, `ambiguity`, `ambiguity_limit` | — |
 
 Record the `type` when creating the work item, in `data.type`; it picks what the prefix requires.
 
 `evidence` is a list of 1 to 20 items `{"source": "...", "summary": "..."}`. `confirmed_by` is `{"by": "person:<name>", "question": "...", "answer": "..."}`.
+
+`division` on a `work-item` is `{"branch": "<parent-branch>", "children": [{"id": "work-items.<name>", "title": "...", "depends_on": ["work-items.<sibling>"]}], "confirmed_by": {...}, "amendment": "amendment-NN"}` (`amendment` is `amendment-NN` or `emenda-NN`, valid only after freeze, and replaces `confirmed_by` in an amended division). Rules for `division`:
+
+- **Separate appends**: record the parent's `division` and `confirmed_by` in an earlier `append` before the request that opens any listed child. Reserving and opening the same id in one request, or two parents reserving the same id, is refused.
+- **Owner approval and plan comparison**: the plan is `{branch, children}`. A proposed `division` may be recorded without `confirmed_by`. On an unchanged plan, a stored `confirmed_by` must come back identical, and a missing `confirmed_by` may be added once (even after freeze). On a changed plan before freeze, omit `confirmed_by` (proposal) or provide `confirmed_by` (`by: person:<name>`) with a new `(question, answer)` pair.
+- **Freeze**: adding a first `division`, changing `{branch, children}`, or removing `division` is refused once a local branch classifies as the parent, a spec `.frozen` mark exists, or any listed child is already recorded, except that the `children` of a frozen `division` may change with a new `amendment` (`amendment-NN` or `emenda-NN`) alongside a matching parent `divergence` revision to `spec-stale` in the same `append` (and every removed child is `reserved` or `abandoned`). No amendment changes `branch`. Before freeze, removing `division` is allowed so the item continues as an ordinary work item.
+- **Opening a listed child**: the reserved id must open as a `work-item` whose parent is open, has an approved `division`, has that exact `division.branch` in local git branches, and passes `omhl spec validate`.
+
+`interview-answer` (id `interview-answers.<name>`) and `answer-release` (id `answer-releases.<name>`) require an open `work_item` persisted by an earlier append and `confirmed_by` with `by` as `person:<name>` (plugin roles are refused; only the main session transcribes them; in a division, the one of the [conductor of the top](nested-work-items.md#conductor)). In `answer-release`, `confirmed_by.question` is the literal release request, `confirmed_by.answer` is the owner's literal phrase, `answers` is an integer `0..4294967295`, `min_owner_answers` is `1..4294967295`, and `ambiguity` and `ambiguity_limit` are percent integers `0..100` (the session derives `ambiguity_limit` as `interview.threshold * 100` rounded to the nearest integer). Correct either record by revision (`base` = current `record_id`), keeping the original `work_item` (even if that item is now closed), never by appending a second node for the same question; to withdraw a release or move a misfiled record, retire the record and append to the correct open work item.
 
 ## Output
 
@@ -58,14 +70,16 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `input-too-deep` (exit 1): the JSON has too much nesting. Flatten the structure.
 - `append-invalid` (exit 1): an unknown key or a field with the wrong shape. The `path` points at the field (for example, `base` lives on the item, not in the `body`).
 - `confirmation-required` (exit 1): a `confirmed` premise, guideline or `spec-stale` divergence without `confirmed_by`. Ask the human and record the verbatim question and answer.
-- `confirmation-invalid` (exit 1): the `by` does not start with `person:` or the name has fewer than 3 visible characters (except `"by": "critic"` recorded by `omhl:critic` on a `technical` premise), or the `confirmed_by` came on a record that does not admit it (for example, `confirmed_by` or `amendment` on a divergence that is not in `spec-stale`). Fix the field.
+- `confirmation-invalid` (exit 1): the `by` does not start with `person:` or the name has fewer than 3 visible characters (except `"by": "critic"` recorded by `omhl:critic` or `"by": "solo"` recorded by `omhl:solo` on a `technical` premise), or the `confirmed_by` came on a record that does not admit it (for example, `confirmed_by` or `amendment` on a divergence that is not in `spec-stale`). Fix the field.
 - `kind-missing` (exit 1): a new or revised guideline without `kind`. Add `business` or `architecture`.
 - `kind-invalid` (exit 1): a guideline `kind` with another value. Use `business` or `architecture`.
 - `check-label-invalid` (exit 1): a `check` `concern` or `variant` with a character outside `a-z`, `0-9` and `-`. Use 1 to 40 characters of those.
+- `basis-not-allowed` (exit 1, at `body/data/basis`): `basis` on a premise that is not a technical `confirmed` one confirmed by the critic or the solo flow (an `assumed`, human-confirmed or business premise). Remove `basis`, or confirm the technical premise as the critic or the solo flow.
 - `origin-invalid` (exit 1): `origin` on a premise that is not a business one (technical or without `kind`). Remove the `origin`, or mark the premise as `business`.
 - `origin-immutable` (exit 1): the revision adds, changes or removes the `origin` of the premise. Keep what it already has, or record a new premise.
 - `origin-required` (exit 1): the work item already has a `decision` and the new business premise does not carry `origin: late`. On creation, add `origin: late` and record again; on a revision that makes the premise a business one, record a new premise with `origin: late`, because adding `origin` in a revision gives `origin-immutable`.
-- `work-item-not-found` (exit 1): the `work_item` of the premise, gap or divergence does not exist. Record the work item first.
+- `work-item-not-found` (exit 1): the `work_item` of the premise, gap, divergence, interview answer or answer release does not exist. Record the work item first.
+- `work-item-immutable` (exit 1): a revision changes the `work_item` of an `interview-answer` or `answer-release`. Keep the original `work_item`, or retire the record and append the exchange to the correct open work item.
 - `type-change-loosens` (exit 1): the new work item type asks for less than the current one. Keep the current type, or ask the owner to change it with `--owner-override`, outside Claude Code.
 - `check-loosening-refused` (exit 1): the revised check loosens a check already stored. Keep it blocking, with its run and on a required event, or ask the owner to retire it and declare a new one.
 - `owner-override` (exit 1): `--owner-override` was passed inside Claude Code (`CLAUDECODE=1`). Nothing is read from stdin and nothing is recorded. The owner runs it in a terminal outside Claude Code.
@@ -73,17 +87,18 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `use-close-work-item` (exit 1): the `status` of the work item was changed to `closed` through here. Close with `omhl close`.
 - `rests-on-architecture` (exit 1): a guideline rests on a guideline of `kind` `architecture`. Rest it on a business one.
 - `rests-on-target-type` (exit 1): a guideline rests on a premise. The `rests-on` relation of a guideline accepts only a guideline.
-- `guideline-retire-by-command` (exit 1): the guideline retirement came through `append`. Use `omhl guideline retire`.
+- `guideline-retire-by-command` (exit 1): the guideline retirement, or a change of its `retirement_reason`, came through `append`. Use `omhl guideline retire`.
 - `guideline-retired` (exit 1): the record points at a guideline whose `force` is `retired`. Point the record at a guideline in force.
 - `transposition-confirmation-required` (exit 1): declaring or revoking a complete transposition needs the owner's confirmation. Add `transposition_confirmed_by` with `by` `person:<name>` and the owner's literal question and answer.
 - `transposition-confirmation-reused` (exit 1): the confirmation copies one already stored; each declaration or revocation needs a new answer from the owner. Ask the owner again and record the new literal question and answer.
 - `transposition-transition-invalid` (exit 1): this change of transposition is not allowed through `append`. Declare `transposed` only from `partially-transposed` and revoke only from `transposed`; close writes `partially-transposed`.
 - `adjustment-commit-invalid` (exit 1): a harness adjustment `commit` must be 40 to 64 lowercase hexadecimal characters. Pin the full lowercase SHA of the commit that made the adjustment.
-- `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven roles, or was set outside Claude Code. Fix or remove the variable.
+- `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven hook-managed agent roles, or was set outside Claude Code. Fix or remove the variable.
 - `role-record-forbidden` (exit 1): the role records a node type or relation that is not its own, a divergence created outside `open`, or a relation from a node of another role or a nonexistent one. Record only what the role line allows.
-- `role-revision-forbidden` (exit 1): the role revises a node of another, an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
-- `role-answer-forbidden` (exit 1): the critic links `answers` to a target that is not a `technical` gap. Leave the gap to the owner.
+- `role-revision-forbidden` (exit 1): the role revises a node of another (outside allowed premise confirmation), an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
+- `role-answer-forbidden` (exit 1): the critic links `answers` to a target that is not a `technical` gap, or `solo` answers a business or untyped gap without a person-confirmed premise. Leave the gap to the owner, confirm the premise with a person, or point at a technical gap.
 - `role-retirement-forbidden` (exit 1): the caller cannot retire this node or relation, or the `contradicts` is its own. Ask the verifier or the owner.
+- `mixed-authors` (exit 1): the batch mixes records of the solo role with records of the main session. Send one append request per author.
 - `INVALID_INPUT` (exit 1): a value of the request has an invalid form for the database (for example, a malformed semantic id, `batch-size` with an empty batch or one of more than 50 items, or `idempotency-key-format`). The `path` and the `code` of the detail say which.
 - `INVALID_RECORD` (exit 1): the `data` does not match the schema of the table above, or the relation points to a nonexistent node. Each violation comes in `details`, with `code` (`required`, `enum`, `additional-properties`, `min-length`, `endpoint-not-found`, among others) and the `path` of the field; the `message` does not carry the valid values, look at the table. Fix all the listed fields at once.
 - `FORK_REJECTED` (exit 1): `not-current` means the `base` is not the current record of the id; use the `current` of the detail as the new `base` (if `retired` is `true`, the record was retired: stop and warn). `lineage-in-batch`: two items of the same id in the batch; merge them.
@@ -99,6 +114,15 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `input-unreadable` (exit 1): stdin could not be read. Check what is piped to the command.
 - `id-namespace` (exit 1): the node id is outside the namespace of its type (e.g. `premises.` for a premise). Fix the id prefix.
 - `reactivation-unsupported` (exit 1): the `base` points to a retired node; a retired node cannot be revived. Record a new node with a new id.
+- `division-invalid` (exit 1): the `division.children` list has an invalid id, duplicate id, dependency cycle, unknown or self dependency, or collides with an existing item or another parent. Fix the child list, or abandon the existing item and use a new child id.
+- `division-confirmation-reused` (exit 1): `division.confirmed_by` reuses the same `(question, answer)` pair as the stored approval on a changed plan. Ask the owner a new question with `person:<name>`.
+- `division-approval-immutable` (exit 1): the division plan did not change, so the stored `confirmed_by` and `amendment` cannot be dropped or altered. Copy the stored `division.confirmed_by` and `division.amendment` into the revision.
+- `division-amendment-reserved` (exit 1): `division.amendment` is only valid after the division is frozen. Omit `amendment` before freeze and update the plan with `confirmed_by`.
+- `division-amendment-not-approved` (exit 1): a frozen division cannot change without a matching approved parent amendment in the same request. Validate the amendment file, close any removed open children with `omhl close --abandon`, and send the parent `divergence` revision to `spec-stale` with that `amendment` together with the parent `division` in one `omhl append` (or revise the divergence back to `open` first if it was already sent alone).
+- `division-child-not-abandoned` (exit 1): a child removed from a frozen division is still `open`, `delivered`, or `failed-delivery` rather than `reserved` or `abandoned`. Abandon an open child with `omhl close --abandon` before the `omhl append` that removes it, or keep an already delivered or failed child in the division.
+- `division-branch-mismatch` (exit 1): `division.branch` does not match the project branch format for the parent work item. Use the parent's formatted branch.
+- `division-frozen` (exit 1): the work item already has a local branch, a spec `.frozen` mark, or a recorded child, so a late first division, plan change, or removal is refused. Finish as an ordinary item or abandon and restart a new parent for late division, or record a divergence and approved amendment to change the children of a frozen plan; its `branch` never changes.
+- `parent-not-eligible` (exit 1): the parent is not yet eligible to open a reserved child. Record `division.confirmed_by`, create the parent branch, or fix `omhl spec validate` on the parent.
 
 ## Examples
 

@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::error::{OWNER_OVERRIDE_CODE, OWNER_OVERRIDE_REFUSAL};
-use crate::guard::{ROLE_PREFIX, ROLE_VARIABLE, known_role};
+use crate::guard::{ROLE_PREFIX, ROLE_VARIABLE, known_agent_role};
 use crate::ports::files::read_regular_utf8;
 use crate::workflow::omhl_leaf::{Group, resolve_leaf};
 use crate::workflow::role_allow::{RoleAllow, parse_role_allow};
@@ -19,6 +19,8 @@ const PRINTING_PROGRAMS: [&str; 2] = ["declare", "typeset"];
 const AGENT_FILE_MAX_BYTES: u64 = 64 * 1024;
 const OWNER_OVERRIDE: &str = "--owner-override";
 const MAX_BODY_DEPTH: usize = 3;
+/// A partir deste nível de aninhamento (substituição dentro de substituição, `(( ))`) nenhuma troca de papel é negada, nem o prefixo `OMHL_ROLE=x cmd`: é o limite aceito, porque o guarda é freio e não cofre.
+const DENIAL_LEVEL_LIMIT: usize = 2;
 const MAPFILE_VALUED_OPTIONS: [char; 7] = ['d', 'n', 'O', 's', 'u', 'C', 'c'];
 const READ_VALUED_OPTIONS: [char; 8] = ['a', 'd', 'i', 'n', 'N', 'p', 't', 'u'];
 
@@ -139,12 +141,15 @@ fn has_owner_override(line: &CommandLine, depth: usize) -> bool {
 
 /// A primeira mudança de `OMHL_ROLE` que algum comando faz: como prefixo (também depois de embrulho) ou como argumento de `export` e afins.
 fn role_change(line: &CommandLine) -> Option<RoleChange> {
-    line.commands.iter().find_map(|simple| {
-        let (prefix, program, args) = simple.split();
+    line.commands
+        .iter()
+        .filter(|simple| simple.level() < DENIAL_LEVEL_LIMIT)
+        .find_map(|simple| {
+            let (prefix, program, args) = simple.split();
 
-        prefix_role_change(prefix)
-            .or_else(|| program.and_then(|program| builtin_role_change(program, args)))
-    })
+            prefix_role_change(prefix)
+                .or_else(|| program.and_then(|program| builtin_role_change(program, args)))
+        })
 }
 
 /// As palavras antes do programa: o valor de `env -u` / `--unset` tira o papel, `OMHL_ROLE=` em qualquer palavra o atribui.
@@ -334,7 +339,7 @@ fn ported_agent_verdict(
     if reaching.is_empty() {
         return RoleVerdict::Pass;
     }
-    if known_role(&agent_name(role)).is_none() {
+    if known_agent_role(&agent_name(role)).is_none() {
         return deny(
             "role-unknown",
             "this plugin agent has no omhl role matrix; it cannot run omhl",

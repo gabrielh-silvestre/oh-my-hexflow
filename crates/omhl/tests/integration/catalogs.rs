@@ -297,7 +297,7 @@ fn field_set(fields: &[&str]) -> BTreeSet<String> {
 }
 
 /// Os campos de cada tipo do catálogo: os de texto, que o `where` compara, e os outros.
-const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
+const WHERE_FIELDS: [(&str, &[&str], &[&str]); 12] = [
     (
         "check",
         &["how", "concern", "variant"],
@@ -320,16 +320,23 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
             "timed_out",
             "truncated",
             "command",
+            "program",
         ],
     ),
     (
         "premise",
-        &["text", "status", "work_item", "kind", "origin"],
+        &["text", "status", "work_item", "kind", "origin", "basis"],
         &["confirmed_by"],
     ),
     (
         "guideline",
-        &["text", "kind", "force", "transposition"],
+        &[
+            "text",
+            "kind",
+            "force",
+            "transposition",
+            "retirement_reason",
+        ],
         &["confirmed_by", "transposition_confirmed_by"],
     ),
     ("harness-adjustment", &["text", "work_item", "commit"], &[]),
@@ -349,8 +356,8 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
     ),
     (
         "work-item",
-        &["title", "status", "type"],
-        &["abandonment", "delivery_failure", "gate"],
+        &["flow", "title", "status", "type"],
+        &["abandonment", "delivery_failure", "division", "gate"],
     ),
     (
         "pull-request",
@@ -366,6 +373,18 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 10] = [
             "merge_commit",
         ],
         &["abandonment", "delivery_failure", "gate", "number"],
+    ),
+    ("interview-answer", &["work_item"], &["confirmed_by"]),
+    (
+        "answer-release",
+        &["work_item", "reason"],
+        &[
+            "confirmed_by",
+            "answers",
+            "min_owner_answers",
+            "ambiguity",
+            "ambiguity_limit",
+        ],
     ),
 ];
 
@@ -498,6 +517,46 @@ fn it_should_accept_the_forced_gate_of_dlv1_in_a_pull_request() {
     data["gate"]["note"] = json!("owner approved the override");
 
     let accepted = is_accepted("pull-request", &data);
+
+    assert!(accepted);
+}
+
+fn confirmed_technical_premise() -> Value {
+    let data = with(
+        confirmed("premise", confirmation()),
+        "status",
+        json!("confirmed"),
+    );
+
+    with(data, "kind", json!("technical"))
+}
+
+#[test]
+fn it_should_accept_a_premise_with_basis_code_or_measurement() {
+    let base = confirmed_technical_premise();
+
+    let accepted: Vec<bool> = ["code", "measurement"]
+        .into_iter()
+        .map(|basis| is_accepted("premise", &with(base.clone(), "basis", json!(basis))))
+        .collect();
+
+    assert_eq!(accepted, vec![true, true]);
+}
+
+#[test]
+fn it_should_refuse_a_premise_with_a_basis_outside_code_and_measurement() {
+    let data = with(confirmed_technical_premise(), "basis", json!("opinion"));
+
+    let accepted = is_accepted("premise", &data);
+
+    assert!(!accepted);
+}
+
+#[test]
+fn it_should_still_accept_a_premise_without_basis() {
+    let data = confirmed_technical_premise();
+
+    let accepted = is_accepted("premise", &data);
 
     assert!(accepted);
 }

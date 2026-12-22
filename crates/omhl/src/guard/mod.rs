@@ -1,6 +1,7 @@
 mod append;
 mod attestation;
 mod confirmation;
+mod division;
 mod filter;
 mod origin;
 mod rests_on;
@@ -10,11 +11,11 @@ mod transposition;
 
 use hexlog::{SemanticId, Snapshot};
 
-pub(crate) use self::append::{GUIDELINE_RETIRE_CLIENT, check_append, status_of};
+pub(crate) use self::append::{GUIDELINE_RETIRE_CLIENT, WriteOrigin, check_append, status_of};
 pub(crate) use self::attestation::probe_refusal;
 pub(crate) use self::filter::{check_question_filters, check_where_eq};
-pub(crate) use self::role::known_role;
-pub use self::role::{ROLE_PREFIX, ROLE_REFERENCE_COMMANDS, ROLE_REFERENCE_MATRIX, ROLE_VARIABLE};
+pub(crate) use self::role::{CLAUDE, SOLO, known_agent_role, known_role};
+pub use self::role::{ROLE_PREFIX, ROLE_REFERENCE_COMMANDS, ROLE_VARIABLE};
 use crate::error::{OmhlError, RuleCode};
 
 pub const WHERE_EQ_PAIRS_MAX: usize = 8;

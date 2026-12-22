@@ -24,6 +24,7 @@ Text on stdout, exit 0. Without a retro it prints `✔ report retro · none`: th
 - `divergences`: the ids grouped by `kind` and `resolution`.
 - `amendments`: `approved` (amendments cited by a `spec-stale` divergence) and `pending` (amendment files that no divergence cites).
 - `no_criterion`: the gaps answered without a guideline backing the answer (`gap` and `answered_by`).
+- `technical_facts`: the gaps answered by a premise the critic or the solo flow confirmed with `basis` (`code` or `measurement`) and no confirmed directive (`gap`, `answered_by` and `fact`); always present, `[]` when empty. In the text, `- technical fact · <gap> · answered by <premise>` after the no-criterion lines, and the header counts `technical fact` after `no-criterion gap`. Facts alone do not produce a retro: a work item whose only answered gaps are facts prints `✔ report retro · none`.
 - `open_gaps`: the `open` and `needs-human` gaps.
 
 The retro carries only ids and file names, never the text of a divergence, spec or amendment. Propose the improvements as described in [fechamento.md](fechamento.md).
@@ -65,7 +66,19 @@ $ omhl report retro work-items.w1
 - no criterion · gaps.limit · answered by premises.p1
 Next: propose one improvement per item to the owner and change nothing without the answer.
 $ omhl report retro work-items.w1 --format json
-{"retro":{"amendments":{"approved":[],"pending":[]},"divergences":[{"ids":["divergences.limit"],"kind":"missing","resolution":"open"}],"no_criterion":[{"answered_by":"premises.p1","gap":"gaps.limit"}],"open_gaps":[]}}
+{"retro":{"amendments":{"approved":[],"pending":[]},"divergences":[{"ids":["divergences.limit"],"kind":"missing","resolution":"open"}],"no_criterion":[{"answered_by":"premises.p1","gap":"gaps.limit"}],"open_gaps":[],"technical_facts":[]}}
+```
+
+With a divergence and a technical fact, the retro lists the fact after the no-criterion lines and counts it in the header (the work item and ids here are illustrative):
+
+```text
+$ omhl report retro work-items.payroll
+✔ report retro · 1 divergence · 1 technical fact
+- divergence · missing · open · divergences.limit
+- technical fact · gaps.g1 · answered by premises.p1
+Next: propose one improvement per item to the owner and change nothing without the answer.
+$ omhl report retro work-items.payroll --format json
+{"retro":{"amendments":{"approved":[],"pending":[]},"divergences":[{"ids":["divergences.limit"],"kind":"missing","resolution":"open"}],"no_criterion":[],"open_gaps":[],"technical_facts":[{"answered_by":"premises.p1","fact":"code","gap":"gaps.g1"}]}}
 ```
 
 With a retro, outside a git repository, the command refuses:

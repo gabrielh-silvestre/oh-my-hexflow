@@ -76,6 +76,26 @@ _Avoid_: valid session
 Um node que representa uma unidade de trabalho em qualquer escopo: commit, pull request, issue, plano ou feature inteira.
 _Avoid_: unit (não tem relação com unit test nem com o unit of work de Fowler), deliverable, change
 
+**Parent**:
+Um work item que divide sua entrega em work items filhos, integra o resultado deles na sua **aggregation branch** e só entrega ao seu alvo depois que todos os filhos da divisão atual são entregues. A branch desse work item só nasce com a aprovação literal do dono para a divisão corrente. Um work item pode ser **child** de outro e **parent** ao mesmo tempo.
+_Avoid_: epic, umbrella, parent issue
+
+**Child**:
+Um work item declarado na **division** de um **parent**, com sua própria spec, branch, revisão e entrega direcionadas à **aggregation branch** do **parent** imediato.
+_Avoid_: subtask, sub-issue, ticket filho
+
+**Dependency**:
+A relação declarada no campo `depends_on` de um **child** dentro de uma **division**, apontando para outros filhos da mesma divisão que precisam ser entregues (inclusive com warnings autorizados ou `failed-delivery`) antes de o dependente iniciar sua branch.
+_Avoid_: blocker, prerequisite
+
+**Aggregation branch**:
+A branch de um **parent** onde as entregas dos seus filhos são integradas antes de o **parent** abrir seu próprio PR para a branch de integração (ou para a **aggregation branch** do seu próprio **parent**).
+_Avoid_: integration branch (é a branch alvo do projeto inteiro), epic branch
+
+**Conductor**:
+O papel do agente responsável por um work item do começo ao fim, seja ele **parent** ou **child**. Por padrão cada work item tem o seu, mas um mesmo agente pode conduzir vários. É uma relação entre um agente e um work item: não é um node do grafo nem um dos agentes do plugin.
+_Avoid_: orchestrator, owner (é a pessoa que decide), main agent
+
 **Native**:
 O conteúdo de fábrica embutido no binário: o catálogo de checks nativos, cada um desligado até o projeto ligá-lo. O binário não traz diretrizes.
 _Avoid_: built-in, base, default
@@ -211,3 +231,23 @@ _Avoid_: scope, limit, escopo
 **Output format**:
 A forma em que um comando do `omhl` imprime o resultado, escolhida pela opção global `--format`.
 _Avoid_: modo de saída, text (o antigo `--format text` virou `agent`)
+
+**Telemetry**:
+O registro local de cada execução do `omhl` num projeto marcado: tempos, comando, ids e código de recusa, sem o conteúdo do pedido. Fica ao lado do banco, não é record de nenhum tenant e não é enviado a lugar nenhum.
+_Avoid_: log (sozinho), métricas, analytics
+
+**Refusal**:
+A resposta em que o `omhl` não faz o que foi pedido e diz o código do motivo: um erro de comando, um erro de uso ou a negação de um hook. Um aviso que deixa a chamada passar não é uma refusal.
+_Avoid_: erro (sozinho), bloqueio
+
+**Friction**:
+O grupo das refusals que se resolvem só refazendo o pedido.
+_Avoid_: erro do usuário, ruído
+
+**Protection**:
+O grupo das refusals que pedem ao agente que mude o trabalho ou espere.
+_Avoid_: bloqueio, guarda
+
+**omhl failure**:
+O grupo das refusals em que o próprio `omhl` falhou, inclusive a negação causada por essa falha.
+_Avoid_: crash, bug

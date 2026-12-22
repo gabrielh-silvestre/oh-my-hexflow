@@ -17,7 +17,7 @@ Retiring a check is the owner's task: the agent never runs it. To discard for go
 
 ## Output
 
-Text on stdout, exit 0: `✔ check retire · retired <id>`. With `--format json` it is a JSON line, `{"retired":"<id>"}`. The database is append-only: the command deletes nothing, it records a retirement record (author `loader`) and the chain stays valid. Afterwards, the check disappears from `check run`, from the warning and from the delivery gate. An `omhl load` with the file back reports the id in `skipped` and does not recreate it; to bring the check back, use another file name.
+Text on stdout, exit 0: `✔ check retire · retired <id>`. With `--format json` it is a JSON line, `{"retired":"<id>"}`. When the check had taken the place of a retired guideline, the retirement still succeeds, but the first line starts with `⚠` and counts the warnings, and each guideline gets the line `- warning · retired-check-was-destination · <guideline> · the check took the place of this guideline and nothing covers the rule now`; the JSON then carries `warnings` (a list with `code`, `guideline` and `message`). The guideline does not change, and its `omhl get` keeps showing the check in `superseded_by`. The database is append-only: the command deletes nothing, it records a retirement record (author `loader`) and the chain stays valid. Afterwards, the check disappears from `check run`, from the warning and from the delivery gate. An `omhl load` with the file back reports the id in `skipped` and does not recreate it; to bring the check back, use another file name.
 
 ## Errors
 

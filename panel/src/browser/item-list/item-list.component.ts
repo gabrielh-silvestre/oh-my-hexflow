@@ -1,9 +1,16 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 
-import type { CheckItem, GuidelineItem, SnapshotError } from '../../contract/snapshot';
+import type {
+  CheckItem,
+  GuidelineItem,
+  RetiredGuidelineItem,
+  SnapshotError,
+} from '../../contract/snapshot';
 import type { GroupKind, ListRowView, ListSectionView } from '../panel-types';
 import { CHECK_EVENTS, GUIDELINE_KINDS } from '../panel-types';
 import { SnapshotState } from '../snapshot/snapshot-state';
+import { formatDay } from '../utils/format-day';
+import { guidelineKindLabel } from '../utils/guideline-kind-label';
 import { itemSuffix } from '../utils/item-suffix';
 import { ItemListGroupsComponent } from './item-list-groups/item-list-groups.component';
 import type { ListStatusView } from './item-list-status/item-list-status.component';
@@ -32,6 +39,7 @@ export class ItemListComponent {
 
   readonly group = input.required<GroupKind>();
   readonly guidelines = input.required<readonly GuidelineItem[]>();
+  readonly retiredGuidelines = input.required<readonly RetiredGuidelineItem[]>();
   readonly checks = input.required<readonly CheckItem[]>();
   readonly currentName = input<string | null>(null);
   readonly loading = input<boolean>(false);
@@ -39,24 +47,29 @@ export class ItemListComponent {
   readonly error = input<SnapshotError | null>(null);
   readonly retry = output();
 
-  private readonly activeNames = computed<readonly string[]>(() =>
-    this.group() === 'checks'
-      ? this.checks().map((item) => item.name)
-      : this.guidelines().map((item) => item.name),
-  );
+  private readonly listedNames = computed<readonly string[]>(() => {
+    if (this.group() === 'checks') {
+      return this.checks().map((item) => item.name);
+    }
+    const retired = this.state.retiredGroupOpen() ? this.retiredGuidelines() : [];
+    return [...this.guidelines(), ...retired].map((item) => item.name);
+  });
 
   protected readonly vm = computed<ItemListView>(() => {
     const group = this.group();
     const isInitialLoading = this.loading() && !this.hasSnapshot();
     const err = this.error();
-    const names = this.activeNames();
+    const names = this.listedNames();
     const opened = this.state.expanded();
     const allOpen = names.length > 0 && names.every((name) => opened.has(name));
 
     const sections =
       group === 'checks'
         ? this.buildCheckSections(this.checks(), opened, this.currentName())
-        : this.buildGuidelineSections(this.guidelines(), opened, this.currentName());
+        : [
+            ...this.buildGuidelineSections(this.guidelines(), opened, this.currentName()),
+            ...this.buildRetiredSections(this.retiredGuidelines(), opened, this.currentName()),
+          ];
 
     let status: ListStatusView | null = null;
     if (isInitialLoading) {
@@ -90,8 +103,12 @@ export class ItemListComponent {
     this.state.toggleExpanded(name);
   }
 
+  protected toggleRetiredGroup(): void {
+    this.state.retiredGroupOpen.update((open) => !open);
+  }
+
   protected toggleAll(): void {
-    const names = this.activeNames();
+    const names = this.listedNames();
     const opened = this.state.expanded();
     const shouldClose = names.length > 0 && names.every((name) => opened.has(name));
     this.state.setExpandedAll(names, !shouldClose);
@@ -141,15 +158,49 @@ export class ItemListComponent {
         isOpen: opened.has(item.name),
         isCurrent: item.name === current,
         loose: false,
-        afterNote: null,
+        retired: false,
+        note: null,
       }));
       return {
         key: sec.key,
         title: sec.label,
         count: filtered.length,
+        collapsible: false,
+        isOpen: true,
         chains: [rows],
       };
     }).filter((sec) => sec.count > 0);
+  }
+
+  private buildRetiredSections(
+    items: readonly RetiredGuidelineItem[],
+    opened: ReadonlySet<string>,
+    current: string | null,
+  ): readonly ListSectionView[] {
+    if (items.length === 0) {
+      return [];
+    }
+    const rows = items.map((item): ListRowView => ({
+      group: 'guidelines',
+      name: item.name,
+      shortName: itemSuffix('guidelines', item.name),
+      text: item.text,
+      isOpen: opened.has(item.name),
+      isCurrent: item.name === current,
+      loose: false,
+      retired: true,
+      note: `${guidelineKindLabel(item.kind)}, aposentada em ${formatDay(item.retirement.at)}`,
+    }));
+    return [
+      {
+        key: 'retired',
+        title: 'Aposentadas',
+        count: items.length,
+        collapsible: true,
+        isOpen: this.state.retiredGroupOpen(),
+        chains: [rows],
+      },
+    ];
   }
 
   private buildCheckSections(
@@ -169,16 +220,16 @@ export class ItemListComponent {
           isOpen: opened.has(item.name),
           isCurrent: item.name === current,
           loose,
-          afterNote: this.formatAfterNote(
-            item,
-            index > 0 ? chainItems[index - 1]?.name : undefined,
-          ),
+          retired: false,
+          note: this.formatAfterNote(item, index > 0 ? chainItems[index - 1]?.name : undefined),
         }));
       });
       return {
         key: sec.key,
         title: sec.label,
         count: filtered.length,
+        collapsible: false,
+        isOpen: true,
         chains,
       };
     }).filter((sec) => sec.count > 0);

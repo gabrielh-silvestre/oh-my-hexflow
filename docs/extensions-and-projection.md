@@ -13,7 +13,7 @@ omhl load
 
 Retire com `omhl check retire <check-id>` (só para check cujo arquivo sumiu; é definitivo e vale para todos os clones e branches, então só depois de a remoção do arquivo estar mergeada). Trocar de branch não perde nada.
 
-A diretiva órfã sai com `omhl guideline retire <guideline-id>`, com `--by <id-novo>` quando outra a substitui. Vale o mesmo cuidado.
+A diretiva sai com `omhl guideline retire <guideline-id> --reason "<motivo>"`, com `--by <id-novo>` quando outra diretiva ou um check ocupa o lugar dela. O arquivo não precisa ter sido apagado, mas a retirada também é definitiva e vale para todos os clones e branches.
 
 ## Projeção (banco para arquivo)
 

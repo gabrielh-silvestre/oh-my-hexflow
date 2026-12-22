@@ -12,6 +12,7 @@
           "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
           "kind": {"enum": ["technical", "business"]},
           "origin": {"enum": ["late"]},
+          "basis": {"enum": ["code", "measurement"]},
           "confirmed_by": {
             "type": "object",
             "additionalProperties": false,
@@ -45,6 +46,7 @@
             }
           },
           "force": {"enum": ["in-force", "retired"]},
+          "retirement_reason": {"type": "string", "minLength": 1, "maxLength": 500},
           "transposition": {"enum": ["not-transposed", "partially-transposed", "transposed"]},
           "transposition_confirmed_by": {
             "type": "object",
@@ -136,7 +138,7 @@
               }
             }
           },
-          "resolution": {"enum": ["open", "spec-stale", "code-fixed", "accepted"]},
+          "resolution": {"enum": ["open", "spec-stale", "code-fixed", "accepted", "no-amendment-needed"]},
           "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
           "confirmed_by": {
             "type": "object",
@@ -151,6 +153,61 @@
           "amendment": {"type": "string", "minLength": 1, "maxLength": 100}
         }
       }
+    },
+    {
+      "name": "interview-answer",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["work_item", "confirmed_by"],
+        "properties": {
+          "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
+          "confirmed_by": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["by", "question", "answer"],
+            "properties": {
+              "by": {"type": "string", "minLength": 1, "maxLength": 100},
+              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "answer-release",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work_item",
+          "confirmed_by",
+          "reason",
+          "answers",
+          "min_owner_answers",
+          "ambiguity",
+          "ambiguity_limit"
+        ],
+        "properties": {
+          "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
+          "confirmed_by": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["by", "question", "answer"],
+            "properties": {
+              "by": {"type": "string", "minLength": 1, "maxLength": 100},
+              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
+            }
+          },
+          "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "answers": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+          "min_owner_answers": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+          "ambiguity": {"type": "integer", "minimum": 0, "maximum": 100},
+          "ambiguity_limit": {"type": "integer", "minimum": 0, "maximum": 100}
+        }
+      }
     }
   ],
   "relations": [
@@ -158,7 +215,7 @@
     {"name": "contradicts", "from": ["premise", "guideline", "decision"], "to": ["premise", "guideline", "decision"]},
     {"name": "answers", "from": ["decision", "premise"], "to": ["premise", "gap"]},
     {"name": "rests-on", "from": ["decision", "premise", "guideline"], "to": ["guideline", "premise"], "acyclic": true},
-    {"name": "supersedes", "from": ["guideline"], "to": ["guideline"], "acyclic": true},
+    {"name": "supersedes", "from": ["guideline", "check"], "to": ["guideline"], "acyclic": true},
     {"name": "transposes", "from": ["harness-adjustment"], "to": ["guideline"], "acyclic": true}
   ]
 }

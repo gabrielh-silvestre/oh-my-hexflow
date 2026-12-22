@@ -75,6 +75,8 @@ O plugin foi testado só no Linux e no WSL.
 
    Ele imprime o endereço e tenta abrir o navegador; se não abrir, use o endereço do terminal. `Ctrl+C` encerra. Para atualizar, rode o comando de instalação de novo.
 
+Para usar num projeto o que já está na `develop` e ainda não virou versão, veja [Instalação experimental](docs/experimental-install.md).
+
 ### Avisos de início de sessão
 
 O plugin avisa no início da sessão, com o comando para corrigir, nos casos abaixo:
@@ -94,8 +96,9 @@ Skills de orquestração dos agentes, em `plugin/skills/`:
 
 As skills `role-*` não são chamadas pela sessão: são as vistas por papel, pré-carregadas pelos agentes do plugin.
 
-O ciclo passo a passo, com o diagrama, está em
-[docs/directives-flow.md](docs/directives-flow.md), seção 12.
+O ciclo passo a passo, com os dois fluxos (fluxo com papéis e fluxo autocontido) e o diagrama, está em
+[docs/directives-flow.md](docs/directives-flow.md), seção 12, e em
+[cycle.md](plugin/skills/directives-flow/references/cycle.md).
 
 ## Marcar um projeto
 
@@ -137,7 +140,7 @@ A opção `--db` troca o caminho do banco, mas o
 | Comando | O que faz |
 |---|---|
 | `check retire <check-id>` | É definitivo e vale para todos os clones e branches: o id não volta. Se a branch ou a worktree é anterior ao check, faça rebase sobre a `main` (ou restaure o arquivo) em vez de aposentar |
-| `guideline retire <id> [--by <id-novo>]` | Com `--by`, grava também que a diretiva nova a supera. É definitivo e vale para todos os clones e branches |
+| `guideline retire <id> --reason "<motivo>" [--by <id-novo>]` | Grava por que a diretiva sai. Com `--by`, grava também a diretiva ou o check que ocupa o lugar dela; sem ele, avisa que nada ocupou. O `omhl get` mostra os dois. É definitivo e vale para todos os clones e branches |
 
 A interface do agente é a CLI.
 
@@ -149,6 +152,13 @@ Arquivos prontos para copiar para o `.omhl/` do projeto estão em
 [plugin/examples/README.md](plugin/examples/README.md); o que o plugin impõe, o
 que é opcional e o que é só deste repositório está em
 [docs/plugin-and-project-boundary.md](docs/plugin-and-project-boundary.md).
+
+## Telemetria local
+
+O `omhl` registra, só nesta máquina, os comandos e hooks que rodam num projeto
+marcado; nada é enviado. O `omhl report usage` mostra como os agentes o usam:
+o que é recusado, o que se repete e o que demora. O que é guardado, onde, como desligar e como apagar
+estão em [docs/telemetry.md](docs/telemetry.md).
 
 ## Fluxo por diretivas e premissas
 
@@ -218,6 +228,17 @@ rode `omhl load`. Detalhes em
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
 
+### v0.6.0: work items aninhados, fluxo autocontido e telemetria local
+
+Um work item pode ser dividido em filhos, cada um com spec, branch e PR próprios, entregues na branch do pai; o passo a passo está em [nested-work-items.md](plugin/skills/directives-flow/references/nested-work-items.md). O work item também passa a aceitar o campo opcional `flow` (`"solo"` ou `"roles"`), e o `omhl` passa a registrar telemetria na máquina. O que muda para quem atualiza:
+
+1. Instale o binário v0.6.0 antes de atualizar o plugin. Um binário anterior recusa o que o plugin novo grava e chama: o campo `flow`, a `division` de um work item, o desfecho `no-amendment-needed` de uma divergência, o `basis` de uma premissa técnica e o `omhl tree`.
+2. Só depois dele declare as chaves novas: a tabela `[nesting]` ou `[telemetry]` no `.omhl/workflow.toml` e `rests_on` no TOML de uma diretriz. Um binário anterior recusa cada uma.
+3. Use o binário novo em tudo o que abre o mesmo banco: um binário anterior não lê um registro com campo que não conhece e falha com `invalid-body` ([architecture.md](docs/architecture.md)).
+4. A telemetria local vem ligada em todo projeto marcado e nada é enviado. Para desligar, declare `enabled = false` em `[telemetry]`; o que é guardado está em [telemetry.md](docs/telemetry.md).
+5. O `omhl guideline retire` passa a exigir `--reason "<motivo>"`: ajuste os scripts que o chamam.
+6. O `git` que o `omhl` chama recebe um ambiente reduzido; no `fetch` seguem o agente SSH, os proxies e o token do GitHub. Um credential helper ou uma configuração de rede que dependa de outra variável precisa passar para o gitconfig.
+
 ### v0.5.0: correção automática no commit e checks fora do contexto
 
 Checks mecânicos de `before-commit` passam a aceitar o campo opcional `fix`, e o hook `pre-commit` passa `--pre-commit`. Os checks mecânicos saem do contexto da sessão e do `omhl render`. O que muda para quem atualiza:
@@ -272,7 +293,7 @@ O evento, o comando e o gate agora se chamam `before-push`, `gate-delivery` e `d
 5. O limiar e os pesos da entrevista vivem em `[interview]`.
 6. O comando do nativo `checks.run-tests` vive em `[native.run]`. Depois do merge de uma mudança desse comando, ou de uma ativação com comando, as outras worktrees abertas falham no `spec-digest-match` do nativo até o próximo commit ali rodar `check run`.
 7. O binário anterior recusa `[interview]`, `[native.run]` e `before-push`.
-8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.5.0`, igual à versão do workspace.
+8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` acompanha a versão do workspace.
 
 ### O `close` recusa mais e o `require` acrescenta
 

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::child::{Output as Child, omhl_json};
 use support::git::git_in;
-use support::omhl::{acme, work_item_data};
+use support::omhl::{acme, typed_work_item_data, work_item_data};
 use support::project::Project;
 use support::{EmptyNative, FixedClock, SeqIds, sid};
 
@@ -164,10 +164,26 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// (`source_ref` `CMP-001`).
 struct Fixture {
     project: Project,
+    /// O `append` e o `get` rodam como a sessão principal sob o Claude Code.
+    main_session: bool,
 }
 
 impl Fixture {
     fn new() -> Fixture {
+        Fixture::seed(work_item_data("t"), false)
+    }
+
+    /// O `w1` no fluxo `solo`, gravado pela sessão principal sob o Claude Code.
+    fn solo() -> Fixture {
+        let mut data = work_item_data("t");
+        data["flow"] = json!("solo");
+
+        Fixture::seed(data, true)
+    }
+
+    /// O repositório, o work item `w1` a partir de `data`, a premissa e a divergência aberta; com
+    /// `main_session`, cada `omhl` roda como a sessão principal sob o Claude Code.
+    fn seed(data: Value, main_session: bool) -> Fixture {
         let project = Project::new("acme");
         for args in [
             &["init", "-b", "main"][..],
@@ -179,8 +195,11 @@ impl Fixture {
             let output = git_in(project.dir(), args);
             assert!(output.status.success(), "git {args:?} failed");
         }
-        let fixture = Fixture { project };
-        fixture.append(vec![node(W1, "work-item", work_item_data("t"))]);
+        let fixture = Fixture {
+            project,
+            main_session,
+        };
+        fixture.append(vec![node(W1, "work-item", data)]);
         let premise = json!({
             "text": "t", "kind": "business", "work_item": W1,
             "status": "confirmed", "confirmed_by": confirmed_by(),
@@ -195,29 +214,42 @@ impl Fixture {
 
     /// A spec do `w1` com `parte-01.md` válida e `emenda-01.md` válida para `DIVERGENCE`.
     fn with_spec() -> Fixture {
-        let fixture = Fixture::new();
-        fixture.write("parte-01.md", &valid_part());
-        fixture.write("emenda-01.md", &valid_amendment());
+        Fixture::new().with_spec_files()
+    }
 
-        fixture
+    /// `solo` com a spec do `w1`.
+    fn solo_with_spec() -> Fixture {
+        Fixture::solo().with_spec_files()
+    }
+
+    fn with_spec_files(self) -> Fixture {
+        self.write("parte-01.md", &valid_part());
+        self.write("emenda-01.md", &valid_amendment());
+
+        self
+    }
+
+    /// O comando dado na pasta do projeto, como a sessão principal quando a fixture é `solo`.
+    fn command(&self, args: &[&str]) -> support::child::Cmd {
+        let cmd = omhl_json(args)
+            .cwd(self.project.dir())
+            .xdg(self.project.xdg());
+
+        match self.main_session {
+            true => cmd.env("CLAUDECODE", "1"),
+            false => cmd,
+        }
     }
 
     fn run(&self, args: &[&str]) -> Child {
-        omhl_json(args)
-            .cwd(self.project.dir())
-            .xdg(self.project.xdg())
-            .run()
+        self.command(args).run()
     }
 
     fn try_append(&self, items: Vec<Value>) -> Child {
         let mut request = json!({});
         request["items"] = Value::Array(items);
 
-        omhl_json(&["append"])
-            .cwd(self.project.dir())
-            .xdg(self.project.xdg())
-            .stdin(request.to_string())
-            .run()
+        self.command(&["append"]).stdin(request.to_string()).run()
     }
 
     fn append(&self, items: Vec<Value>) {
@@ -260,10 +292,15 @@ impl Fixture {
     }
 
     fn current_record(&self, id: &str) -> Value {
+        self.node_of(id)["record_id"].clone()
+    }
+
+    /// O objeto `node` da resposta de `get`.
+    fn node_of(&self, id: &str) -> Value {
         let current = self.run(&["get", id]);
         assert_eq!(current.code, Some(0), "stderr: {}", current.stderr);
 
-        json_line(&current.stdout)["node"]["record_id"].clone()
+        json_line(&current.stdout)["node"].clone()
     }
 
     /// A revisão de aprovação da divergência `id`: `spec-stale` com `base`, `amendment` e `confirmed_by`.
@@ -698,4 +735,188 @@ fn it_should_show_an_english_amendment_as_approved_after_the_approval() {
         amendments_of(&output),
         json!([{ "name": "amendment-01.md", "state": "approved", "violations": [] }])
     );
+}
+
+// Fluxo `solo`: a sessão principal abre a divergência e o dono decide o desfecho `spec-stale`
+
+/// O `append` de uma aprovação `spec-stale` da divergência, como a sessão principal.
+type SoloApproval = Box<dyn Fn(&Fixture) -> Child>;
+
+fn assert_refused_with(output: &Child, code: &str) {
+    assert_eq!(output.code, Some(1), "stdout: {}", output.stdout);
+    assert!(output.stdout.is_empty(), "stdout stays empty");
+    assert_eq!(
+        error_of(output)["code"],
+        json!(code),
+        "error: {}",
+        output.stderr
+    );
+}
+
+/// A fixture com a spec do `w1` no fluxo `solo`, com a divergência aberta pela sessão como `omhl:solo`.
+fn open_solo_divergence() -> Fixture {
+    let fixture = Fixture::solo_with_spec();
+    assert_eq!(fixture.node_of(W1)["data"]["flow"], json!("solo"));
+    assert_eq!(
+        fixture.node_of(DIVERGENCE)["author"]["agent"],
+        json!("omhl:solo")
+    );
+    assert_eq!(
+        fixture.node_of(DIVERGENCE)["data"]["resolution"],
+        json!("open")
+    );
+
+    fixture
+}
+
+#[test]
+fn it_should_store_as_claude_the_spec_stale_approval_of_a_solo_divergence() {
+    let fixture = open_solo_divergence();
+
+    let output = fixture.try_append(vec![fixture.approval("emenda-01")]);
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    let approved = fixture.node_of(DIVERGENCE);
+    assert_eq!(approved["author"]["agent"], json!("claude"));
+    assert_eq!(approved["data"]["resolution"], json!("spec-stale"));
+    assert_eq!(approved["data"]["amendment"], json!("emenda-01"));
+}
+
+#[test]
+fn it_should_keep_the_refusals_of_a_spec_stale_approval_of_a_solo_divergence() {
+    let cases: Vec<(&str, SoloApproval, &str)> = vec![
+        (
+            "without confirmed_by",
+            Box::new(|fixture| {
+                let approval = fixture.approval("emenda-01");
+                fixture.try_append(vec![without(approval, "confirmed_by")])
+            }),
+            "confirmation-required",
+        ),
+        (
+            "without amendment",
+            Box::new(|fixture| {
+                let approval = fixture.approval("emenda-01");
+                fixture.try_append(vec![without(approval, "amendment")])
+            }),
+            "confirmation-required",
+        ),
+        (
+            "valid amendment on a settled divergence",
+            Box::new(|fixture| {
+                fixture.append(vec![fixture.approval("emenda-01")]);
+                fixture.try_append(vec![fixture.approval("emenda-01")])
+            }),
+            "amendment-divergence-not-open",
+        ),
+        (
+            "changed finding field",
+            Box::new(|fixture| {
+                let mut approval = fixture.approval("emenda-01");
+                approval["body"]["data"]["text"] = json!("outro achado");
+                fixture.try_append(vec![approval])
+            }),
+            "role-revision-forbidden",
+        ),
+    ];
+
+    for (name, approval_of, code) in cases {
+        let fixture = open_solo_divergence();
+
+        let output = approval_of(&fixture);
+
+        assert_refused_with(&output, code);
+        assert_eq!(
+            fixture.node_of(DIVERGENCE)["author"]["agent"],
+            json!(if code == "amendment-divergence-not-open" {
+                "claude"
+            } else {
+                "omhl:solo"
+            }),
+            "{name}: the refused approval changes no author"
+        );
+    }
+}
+
+#[test]
+fn it_should_block_an_open_child_delivery_until_it_answers_the_parent_amendment() {
+    const CHILD: &str = "work-items.child";
+    const BRANCH: &str = "feat/wi-w1__login";
+    let notice = format!("amendment-notice:{DIVERGENCE}");
+    let mut parent = work_item_data("Parent");
+    parent["division"] = json!({
+        "branch": BRANCH,
+        "children": [{ "id": CHILD, "title": "Child", "depends_on": [] }],
+        "confirmed_by": confirmed_by(),
+    });
+    let fixture = Fixture::seed(parent.clone(), false).with_spec_files();
+    for args in [
+        &["add", "-A"][..],
+        &["commit", "-m", "add spec"],
+        &["branch", BRANCH],
+    ] {
+        let output = git_in(fixture.project.dir(), args);
+        assert!(output.status.success(), "git {args:?} failed");
+    }
+    fixture.append(vec![node(
+        CHILD,
+        "work-item",
+        typed_work_item_data("Child"),
+    )]);
+    assert_eq!(fixture.node_of(CHILD)["data"]["status"], json!("open"));
+
+    let validated = fixture.validate();
+    assert_eq!(validated.code, Some(0), "stderr: {}", validated.stderr);
+    assert_eq!(
+        amendments_of(&validated)[0]["violations"],
+        json!([]),
+        "{}",
+        validated.stdout
+    );
+    let mut amended = parent;
+    amended["division"]["children"]
+        .as_array_mut()
+        .expect("children is an array")
+        .push(json!({ "id": "work-items.next", "title": "Next", "depends_on": [] }));
+    let division = amended["division"]
+        .as_object_mut()
+        .expect("the division is an object");
+    division.remove("confirmed_by");
+    division.insert("amendment".to_owned(), json!("emenda-01"));
+    let mut revision = node(W1, "work-item", amended);
+    revision["base"] = fixture.current_record(W1);
+    fixture.append(vec![fixture.approval("emenda-01"), revision]);
+
+    let blocked = support::child::omhl(&["gate-delivery", CHILD])
+        .cwd(fixture.project.dir())
+        .xdg(fixture.project.xdg())
+        .run();
+    assert_eq!(blocked.code, Some(0), "stderr: {}", blocked.stderr);
+    assert!(blocked.stdout.contains("not passed"), "{}", blocked.stdout);
+    assert!(
+        blocked.stdout.contains(&format!("✘ {notice}")),
+        "{}",
+        blocked.stdout
+    );
+
+    let mut answer = divergence_data("no-amendment-needed");
+    answer["work_item"] = json!(CHILD);
+    answer["source_ref"] = json!(DIVERGENCE);
+    answer["kind"] = json!("missing");
+    answer["evidence"] = json!([{
+        "source": ".omhl/specs/wi-w1__login/emenda-01.md",
+        "summary": "the parent change does not reach this child",
+    }]);
+    fixture.append(vec![node("divergences.child-answer", "divergence", answer)]);
+
+    let gate = fixture.run(&["gate-delivery", CHILD]);
+    assert!(!gate.stdout.is_empty(), "stderr: {}", gate.stderr);
+    let report = json_line(&gate.stdout);
+    let question = report["questions"]
+        .as_array()
+        .expect("questions is an array")
+        .iter()
+        .find(|question| question["label"] == json!(notice))
+        .unwrap_or_else(|| panic!("the notice is listed: {report}"));
+    assert_eq!(question["passed"], json!(true), "{report}");
 }

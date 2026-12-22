@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use support::delivery_gate::relation_item;
 use support::forge::forge;
 use support::git::git_ok;
+use support::guideline_retire::{REASON, no_destination_warning};
 use support::hook::json_line;
 use support::inproc::run_cli_at;
 use support::merge_app::{W1, W1_BRANCH, chore_work_item_data};
@@ -21,6 +22,7 @@ const ADJ: &str = "harness-adjustments.loader-exemption-adj";
 const BASE_POINTER: &str = "/items/0/base";
 const CONFIRMED_BY_POINTER: &str = "/items/0/body/data/confirmed_by";
 const TRANSPOSITION_POINTER: &str = "/items/0/body/data/transposition";
+const RETIREMENT_REASON_POINTER: &str = "/items/0/body/data/retirement_reason";
 const INTEGRATION_WORKFLOW: &str = "version = 1\n\n[branch]\nintegration = \"develop\"\n";
 
 const GUIDELINE_RETIRE_CAUSE: &str = "a guideline can only be retired by the retire command";
@@ -134,7 +136,15 @@ fn retired_not_transposed_project() -> (Project, String) {
         project.dir(),
         project.xdg(),
         false,
-        &["--format", "json", "guideline", "retire", LOADER_TARGET],
+        &[
+            "--format",
+            "json",
+            "guideline",
+            "retire",
+            LOADER_TARGET,
+            "--reason",
+            REASON,
+        ],
         "",
     );
     assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
@@ -527,6 +537,28 @@ fn it_should_refuse_retiring_and_transposing_loader_guideline_via_append() {
 }
 
 #[test]
+fn it_should_refuse_a_retirement_reason_hidden_in_an_exempt_transposition() {
+    let initial = guideline_data(Some("in-force"), Some("partially-transposed"), None);
+    let mut revision = guideline_data(
+        Some("in-force"),
+        Some("transposed"),
+        Some(fresh_confirmation()),
+    );
+    revision["retirement_reason"] = json!("written by hand");
+
+    let outcomes = run_revision_all_paths(&initial, &revision);
+
+    assert_guided_rule(
+        outcomes,
+        RuleCode::GuidelineRetireByCommand,
+        "guideline-retire-by-command",
+        GUIDELINE_RETIRE_CAUSE,
+        RETIREMENT_REASON_POINTER,
+        GUIDELINE_RETIRE_NEXT,
+    );
+}
+
+#[test]
 fn it_should_refuse_reactivating_retired_transposed_loader_guideline_via_append() {
     let initial = guideline_data(
         Some("retired"),
@@ -595,7 +627,15 @@ fn it_should_retire_transposed_loader_guideline_via_retire_command() {
         project.dir(),
         project.xdg(),
         false,
-        &["--format", "json", "guideline", "retire", LOADER_TARGET],
+        &[
+            "--format",
+            "json",
+            "guideline",
+            "retire",
+            LOADER_TARGET,
+            "--reason",
+            REASON,
+        ],
         "",
     );
 
@@ -606,6 +646,8 @@ fn it_should_retire_transposed_loader_guideline_via_retire_command() {
         json!({
             "retired": LOADER_TARGET,
             "superseded_by": null,
+            "reason": REASON,
+            "warnings": no_destination_warning(),
         })
     );
     let node = get_guideline_node(&project, LOADER_TARGET);

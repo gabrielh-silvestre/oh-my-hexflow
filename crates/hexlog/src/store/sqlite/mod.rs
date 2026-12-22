@@ -5,7 +5,7 @@ use futures_executor::block_on;
 use sqlx::Connection;
 use sqlx::sqlite::SqliteConnection;
 
-use crate::engine::ports::{AppendPlan, Store, StoreReader, TenantRow, WriteReads};
+use crate::engine::ports::{AppendPlan, Store, StoreReader, StoreTimings, TenantRow, WriteReads};
 use crate::error::HexlogError;
 use crate::ids::{Hash, TenantId};
 
@@ -20,6 +20,7 @@ pub(crate) struct SqliteStore {
     conn: Option<SqliteConnection>,
     db_path: PathBuf,
     busy_timeout: Duration,
+    timings: StoreTimings,
 }
 
 impl SqliteStore {
@@ -28,7 +29,12 @@ impl SqliteStore {
             conn: Some(ddl::open(db_path, busy_timeout)?),
             db_path: db_path.to_owned(),
             busy_timeout,
+            timings: StoreTimings::default(),
         })
+    }
+
+    pub(crate) fn timings(&self) -> StoreTimings {
+        self.timings
     }
 
     /// `close` espera a thread da conexão terminar; o `drop` sozinho deixa o arquivo preso por um instante.
@@ -47,7 +53,7 @@ impl SqliteStore {
             Some(conn) => conn,
             None => ddl::connect(&self.db_path, self.busy_timeout)?,
         };
-        let (outcome, broken) = run_in(self.conn.insert(conn), immediate, body);
+        let (outcome, broken) = run_in(self.conn.insert(conn), immediate, &mut self.timings, body);
         if broken {
             self.discard_connection();
         }

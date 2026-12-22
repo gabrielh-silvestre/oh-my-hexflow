@@ -21,7 +21,7 @@
   <div class="message">
     <h2 class="title" tabindex="-1">Este item não está ativo</h2>
     <p>
-      <b>{{ view.inactiveFullName }}</b> não existe no banco ou foi {{ view.inactiveWord }}.
+      <b>{{ view.inactiveFullName }}</b> {{ view.inactiveReason }}
     </p>
     <button class="button" type="button" (click)="closeDetail.emit()">{{ view.backLabel }}</button>
   </div>

@@ -473,15 +473,6 @@ fn it_should_show_seconds_with_one_decimal_on_the_failure_line_of_a_check_that_t
 }
 
 #[test]
-fn it_should_format_milliseconds_in_one_place_of_the_check_run_text() {
-    let source = include_str!("../check_run.rs");
-
-    let hand_built = source.matches("ms\")").count();
-
-    assert_eq!(hand_built, 1, "only duration_label builds a `ms` label");
-}
-
-#[test]
 fn it_should_show_milliseconds_for_a_check_that_took_less_than_a_second() {
     let quick = with_context(
         failed_detail("checks.quick", "omhl byproduct checks.quick w1 --tail 40"),

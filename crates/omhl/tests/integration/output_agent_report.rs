@@ -1024,6 +1024,8 @@ fn it_should_filter_answers_by_an_open_work_item() {
     assert_eq!(
         printed,
         "✔ report answers · 1 gap
+1 of 15 gaps
+0 owner answers (minimum per child: 5)
 gaps.first · open · of work-items.payroll
 "
     );
@@ -1047,6 +1049,8 @@ fn it_should_filter_answers_by_a_closed_work_item() {
     assert_eq!(
         printed,
         "✔ report answers · 1 gap
+1 of 15 gaps
+0 owner answers (minimum per child: 5)
 gaps.closed-wi · open · of work-items.payroll
 "
     );
@@ -1697,4 +1701,519 @@ fn it_should_include_the_git_hooks_notice_in_session_start_context_and_system_me
         .expect("systemMessage is a string");
     assert!(context.contains(GIT_HOOKS_MISSING_NOTICE), "{context}");
     assert_eq!(system_message, GIT_HOOKS_MISSING_NOTICE);
+}
+
+fn interview_answer_item(id: &str, work_item: &str, question: &str, answer: &str) -> AppendItem {
+    node_item(
+        id,
+        "interview-answer",
+        json!({
+            "work_item": work_item,
+            "confirmed_by": {
+                "by": "person:gabriel",
+                "question": question,
+                "answer": answer,
+            },
+        }),
+    )
+}
+
+fn answer_release_item(
+    id: &str,
+    work_item: &str,
+    phrase: &str,
+    answers: u32,
+    min_owner_answers: u32,
+    ambiguity: u32,
+    ambiguity_limit: u32,
+) -> AppendItem {
+    node_item(
+        id,
+        "answer-release",
+        json!({
+            "work_item": work_item,
+            "confirmed_by": {
+                "by": "person:gabriel",
+                "question": "Release minimum owner answers?",
+                "answer": phrase,
+            },
+            "reason": "Remaining questions are clear.",
+            "answers": answers,
+            "min_owner_answers": min_owner_answers,
+            "ambiguity": ambiguity,
+            "ambiguity_limit": ambiguity_limit,
+        }),
+    )
+}
+
+fn scoped_answers_json(project: &Project, work_item: &str) -> Value {
+    let raw = stdout_of(
+        project,
+        &[
+            "--format",
+            "json",
+            "report",
+            "answers",
+            "--work-item",
+            work_item,
+        ],
+    );
+    serde_json::from_str(raw.trim_end()).expect("valid JSON output")
+}
+
+fn seed_work_item_with_gaps(project: &Project, gap_count: usize) {
+    let mut items = vec![node_item(WORK_ITEM, "work-item", work_item_data("Payroll"))];
+    for idx in 1..=gap_count {
+        items.push(gap_item(&format!("gaps.g{idx}"), WORK_ITEM, "business"));
+    }
+    forge(project, agent_author(), items);
+}
+
+#[test]
+fn it_should_show_both_summaries_in_scoped_answers_text_and_json() {
+    let project = Project::new("acme");
+    forge(
+        &project,
+        agent_author(),
+        vec![node_item(WORK_ITEM, "work-item", work_item_data("Payroll"))],
+    );
+
+    let json_out = scoped_answers_json(&project, WORK_ITEM);
+    let agent = stdout_of(&project, &["report", "answers", "--work-item", WORK_ITEM]);
+    let human = stdout_of(
+        &project,
+        &[
+            "--format",
+            "human",
+            "report",
+            "answers",
+            "--work-item",
+            WORK_ITEM,
+        ],
+    );
+
+    assert_eq!(json_out["gaps"], json!([]));
+    assert_eq!(
+        json_out["gap_limit"],
+        json!({ "count": 0, "max_gaps": 15, "enabled": true, "exceeded": false })
+    );
+    assert_eq!(
+        json_out["owner_answers"],
+        json!({ "count": 0, "min_owner_answers": 5, "enabled": true, "release": null })
+    );
+    assert!(json_out["owner_answers"].get("missing").is_none());
+    assert!(
+        agent.contains("0 of 15 gaps\n0 owner answers (minimum per child: 5)\n"),
+        "{agent}"
+    );
+    assert!(
+        human.contains("0 of 15 gaps\n\n0 owner answers (minimum per child: 5)\n"),
+        "{human}"
+    );
+}
+
+#[test]
+fn it_should_show_fifteen_gaps_inside_and_sixteen_above_the_limit_in_json_and_text() {
+    let at_limit = Project::new("acme");
+    seed_work_item_with_gaps(&at_limit, 15);
+    let over_limit = Project::new("acme");
+    seed_work_item_with_gaps(&over_limit, 16);
+
+    let at_json = scoped_answers_json(&at_limit, WORK_ITEM);
+    let at_text = stdout_of(&at_limit, &["report", "answers", "--work-item", WORK_ITEM]);
+    let over_json = scoped_answers_json(&over_limit, WORK_ITEM);
+    let over_text = stdout_of(
+        &over_limit,
+        &["report", "answers", "--work-item", WORK_ITEM],
+    );
+
+    assert_eq!(
+        at_json["gap_limit"],
+        json!({ "count": 15, "max_gaps": 15, "enabled": true, "exceeded": false })
+    );
+    assert!(at_text.contains("15 of 15 gaps\n"), "{at_text}");
+    assert!(
+        at_text.contains("gaps.g15 · open · of work-items.payroll\n"),
+        "{at_text}"
+    );
+    assert_eq!(
+        over_json["gap_limit"],
+        json!({ "count": 16, "max_gaps": 15, "enabled": true, "exceeded": true })
+    );
+    assert!(
+        over_text.contains("16 gaps, over the limit of 15\n"),
+        "{over_text}"
+    );
+}
+
+#[test]
+fn it_should_show_zero_limits_as_off_in_scoped_answers_json_and_text() {
+    let gaps_off = Project::with_workflow(Some("version = 1\n\n[nesting]\nmax_gaps = 0\n"));
+    seed_work_item_with_gaps(&gaps_off, 16);
+    let min_off = Project::with_workflow(Some("version = 1\n\n[nesting]\nmin_owner_answers = 0\n"));
+    forge(
+        &min_off,
+        agent_author(),
+        vec![
+            node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
+            interview_answer_item("interview-answers.a1", WORK_ITEM, "Q1?", "A1"),
+        ],
+    );
+
+    let gaps_json = scoped_answers_json(&gaps_off, WORK_ITEM);
+    let gaps_text = stdout_of(&gaps_off, &["report", "answers", "--work-item", WORK_ITEM]);
+    let min_json = scoped_answers_json(&min_off, WORK_ITEM);
+    let min_text = stdout_of(&min_off, &["report", "answers", "--work-item", WORK_ITEM]);
+
+    assert_eq!(
+        gaps_json["gap_limit"],
+        json!({ "count": 16, "max_gaps": 0, "enabled": false, "exceeded": false })
+    );
+    assert!(gaps_text.contains("16 gaps, limit off\n"), "{gaps_text}");
+    assert_eq!(
+        min_json["owner_answers"],
+        json!({ "count": 1, "min_owner_answers": 0, "enabled": false, "release": null })
+    );
+    assert!(
+        min_text.contains("1 owner answers, minimum off\n"),
+        "{min_text}"
+    );
+}
+
+#[test]
+fn it_should_show_a_stored_release_in_scoped_answers_json_and_text() {
+    let with_min = Project::new("acme");
+    forge(
+        &with_min,
+        agent_author(),
+        vec![
+            node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
+            interview_answer_item("interview-answers.a1", WORK_ITEM, "Q1?", "A1"),
+            interview_answer_item("interview-answers.a2", WORK_ITEM, "Q2?", "A2"),
+            answer_release_item(
+                "answer-releases.r1",
+                WORK_ITEM,
+                "Proceed anyway",
+                2,
+                5,
+                35,
+                20,
+            ),
+        ],
+    );
+    let min_off = Project::with_workflow(Some("version = 1\n\n[nesting]\nmin_owner_answers = 0\n"));
+    forge(
+        &min_off,
+        agent_author(),
+        vec![
+            node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
+            answer_release_item(
+                "answer-releases.r1",
+                WORK_ITEM,
+                "Proceed anyway",
+                2,
+                5,
+                35,
+                20,
+            ),
+        ],
+    );
+
+    let with_min_json = scoped_answers_json(&with_min, WORK_ITEM);
+    let with_min_text = stdout_of(&with_min, &["report", "answers", "--work-item", WORK_ITEM]);
+    let min_off_json = scoped_answers_json(&min_off, WORK_ITEM);
+    let min_off_text = stdout_of(&min_off, &["report", "answers", "--work-item", WORK_ITEM]);
+
+    assert_eq!(
+        with_min_json["owner_answers"],
+        json!({
+            "count": 2,
+            "min_owner_answers": 5,
+            "enabled": true,
+            "release": {
+                "id": "answer-releases.r1",
+                "by": "person:gabriel",
+                "phrase": "Proceed anyway",
+                "reason": "Remaining questions are clear.",
+                "answers": 2,
+                "min_owner_answers": 5,
+                "ambiguity": 35,
+                "ambiguity_limit": 20,
+            }
+        })
+    );
+    assert!(
+        with_min_text.contains("2 of 5, released by the owner, ambiguity 35% (limit 20%)\n"),
+        "{with_min_text}"
+    );
+    assert_eq!(min_off_json["owner_answers"]["enabled"], json!(false));
+    assert_eq!(
+        min_off_json["owner_answers"]["release"]["id"],
+        json!("answer-releases.r1")
+    );
+    assert!(
+        min_off_text.contains(
+            "2 of 5, released by the owner, ambiguity 35% (limit 20%) · current minimum off\n"
+        ),
+        "{min_off_text}"
+    );
+}
+
+#[test]
+fn it_should_refuse_invalid_nesting_policy_only_in_the_scoped_answers_report() {
+    let project =
+        Project::with_workflow(Some("version = 1\n\n[nesting]\nmin_owner_answers = -1\n"));
+    forge(
+        &project,
+        agent_author(),
+        vec![
+            node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
+            gap_item("gaps.g1", WORK_ITEM, "business"),
+        ],
+    );
+
+    let scoped_text = run_inproc(
+        &project,
+        &["report", "answers", "--work-item", WORK_ITEM],
+        "",
+    );
+    let scoped_json = run_inproc(
+        &project,
+        &[
+            "--format",
+            "json",
+            "report",
+            "answers",
+            "--work-item",
+            WORK_ITEM,
+        ],
+        "",
+    );
+    let unscoped_text = stdout_of(&project, ANSWERS);
+    let unscoped_json: Value = serde_json::from_str(
+        stdout_of(&project, &["--format", "json", "report", "answers"]).trim_end(),
+    )
+    .expect("valid unscoped JSON");
+
+    assert_eq!(scoped_text.stdout, "");
+    assert!(
+        scoped_text.stderr.contains("invalid-workflow-config")
+            && scoped_text.stderr.contains("nesting.min_owner_answers"),
+        "{}",
+        scoped_text.stderr
+    );
+    assert_eq!(scoped_json.stdout, "");
+    let json_err: Value =
+        serde_json::from_str(scoped_json.stderr.trim_end()).expect("valid JSON error");
+    assert_eq!(json_err["error"]["code"], json!("invalid-workflow-config"));
+    assert!(
+        json_err["error"]["message"]
+            .as_str()
+            .expect("message")
+            .contains("nesting.min_owner_answers"),
+        "{json_err}"
+    );
+    assert_eq!(
+        unscoped_text,
+        "✔ report answers · 1 gap\ngaps.g1 · open · of work-items.payroll\n"
+    );
+    assert!(unscoped_json.get("gap_limit").is_none());
+    assert!(unscoped_json.get("owner_answers").is_none());
+}
+
+// ---------------------------------------------------------------- `report answers`: technical fact
+
+fn fact_premise_item(id: &str, by: &str, basis: Option<&str>) -> AppendItem {
+    let mut data = json!({
+        "text": "Use UTC.",
+        "status": "confirmed",
+        "kind": "technical",
+        "work_item": WORK_ITEM,
+        "confirmed_by": { "by": by, "question": "Q1?", "answer": "Yes." },
+    });
+    if let Some(basis) = basis {
+        data["basis"] = json!(basis);
+    }
+
+    node_item(id, "premise", data)
+}
+
+/// Um gap técnico respondido por `premises.p1`, mais os `extra` itens do cenário.
+fn answered_gap_project(premise: AppendItem, extra: Vec<AppendItem>) -> Project {
+    let project = Project::new("acme");
+    let mut items = vec![
+        node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
+        gap_item("gaps.g1", WORK_ITEM, "technical"),
+        premise,
+        relation_item("answers", "premises.p1", "gaps.g1"),
+    ];
+    items.extend(extra);
+    forge(&project, agent_author(), items);
+
+    project
+}
+
+fn supporting_directive_items() -> Vec<AppendItem> {
+    vec![
+        node_item(
+            "guidelines.g1",
+            "guideline",
+            json!({
+                "text": "Guideline.",
+                "kind": "architecture",
+                "confirmed_by": { "by": "person:ana", "question": "Adopt?", "answer": "Yes." },
+            }),
+        ),
+        relation_item("supports", "guidelines.g1", "premises.p1"),
+    ]
+}
+
+fn answers_entry(project: &Project) -> Value {
+    let printed = stdout_of(project, &["--format", "json", "report", "answers"]);
+    let report: Value = serde_json::from_str(printed.trim_end()).expect("the output is JSON");
+
+    report["gaps"]
+        .as_array()
+        .expect("gaps is an array")
+        .iter()
+        .find(|gap| gap["id"] == json!("gaps.g1"))
+        .expect("the report has gaps.g1")
+        .clone()
+}
+
+fn has_no_fact(entry: &Value) -> bool {
+    entry["fact"].is_null()
+}
+
+#[test]
+fn it_should_print_technical_fact_code_in_the_agent_line_of_a_critic_premise_with_basis_code() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        vec![],
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · technical fact (code) · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_print_technical_fact_measurement_in_the_agent_line_of_a_critic_premise_with_basis_measurement()
+ {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("measurement")),
+        vec![],
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · technical fact (measurement) · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_carry_the_fact_code_and_no_criterion_false_in_the_json_answers() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        vec![],
+    );
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["fact"], json!("code"));
+    assert_eq!(entry["no_criterion"], json!(false));
+}
+
+#[test]
+fn it_should_carry_the_fact_measurement_and_no_criterion_false_in_the_json_answers() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("measurement")),
+        vec![],
+    );
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["fact"], json!("measurement"));
+    assert_eq!(entry["no_criterion"], json!(false));
+}
+
+#[test]
+fn it_should_keep_no_criterion_in_the_agent_line_of_a_premise_without_basis() {
+    let project = answered_gap_project(fact_premise_item("premises.p1", "critic", None), vec![]);
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · no criterion · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_keep_no_criterion_true_and_no_fact_in_the_json_answers_of_a_premise_without_basis() {
+    let project = answered_gap_project(fact_premise_item("premises.p1", "critic", None), vec![]);
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["no_criterion"], json!(true));
+    assert!(has_no_fact(&entry), "{entry}");
+}
+
+#[test]
+fn it_should_print_criterion_found_in_the_agent_line_when_a_directive_and_a_basis_both_back_the_answer()
+ {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        supporting_directive_items(),
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · critic answer · criterion found · of work-items.payroll
+"
+    );
+}
+
+#[test]
+fn it_should_prefer_the_directive_over_the_basis_in_the_json_answers() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "critic", Some("code")),
+        supporting_directive_items(),
+    );
+
+    let entry = answers_entry(&project);
+
+    assert_eq!(entry["no_criterion"], json!(false));
+    assert!(has_no_fact(&entry), "{entry}");
+}
+
+#[test]
+fn it_should_keep_no_criterion_for_a_basis_on_a_premise_confirmed_by_a_person() {
+    let project = answered_gap_project(
+        fact_premise_item("premises.p1", "person:ana", Some("code")),
+        vec![],
+    );
+
+    let printed = stdout_of(&project, ANSWERS);
+
+    assert_eq!(
+        printed,
+        "✔ report answers · 1 gap
+gaps.g1 · answered · by premises.p1 · human answer · no criterion · of work-items.payroll
+"
+    );
 }

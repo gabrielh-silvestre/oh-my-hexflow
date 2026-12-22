@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::base::{Entry, NodeContainer, Profile, Region, Shape, Specialization};
-use super::doc::{Closing, Join, Line, Marker, scalar_fields, text};
+use super::doc::{Closing, Join, Line, Marker, field, opt_text, scalar_fields, text};
 use super::error;
 use super::vocab::{State, seq_label};
 
@@ -19,6 +19,7 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Root, "shadowed", Shape::Derived),
         Entry::new(Region::Root, "record_id", Shape::Literal),
         Entry::new(Region::Root, "external_id", Shape::Literal).optional(),
+        Entry::new(Region::Root, "superseded_by", Shape::Literal).optional(),
         Entry::new(Region::Author, "agent", Shape::Literal),
         Entry::new(Region::Author, "client", Shape::Closed),
         Entry::new(Region::Author, "model", Shape::Literal).optional(),
@@ -57,12 +58,22 @@ pub static PROFILE: Profile = Profile {
         Entry::data("attestation", "timed_out", Shape::Derived).optional(),
         Entry::data("attestation", "truncated", Shape::Derived).optional(),
         Entry::data("attestation", "command", Shape::Closed).optional(),
+        Entry::data("attestation", "invoked", Shape::Literal)
+            .under("program")
+            .optional(),
+        Entry::data("attestation", "resolved", Shape::Literal)
+            .under("program")
+            .optional(),
+        Entry::data("attestation", "sha256", Shape::Hash(64))
+            .under("program")
+            .optional(),
         Entry::data("attestation", "spec_digest", Shape::Literal).optional(),
         Entry::data("attestation", "byproduct", Shape::Literal).optional(),
         Entry::data("premise", "text", Shape::Literal),
         Entry::data("premise", "status", Shape::Closed),
         Entry::data("premise", "kind", Shape::Closed).optional(),
         Entry::data("premise", "origin", Shape::Closed).optional(),
+        Entry::data("premise", "basis", Shape::Closed).optional(),
         Entry::data("premise", "work_item", Shape::Literal).optional(),
         Entry::data("premise", "by", Shape::Closed)
             .under("confirmed_by")
@@ -75,6 +86,7 @@ pub static PROFILE: Profile = Profile {
             .optional(),
         Entry::data("guideline", "text", Shape::Literal),
         Entry::data("guideline", "force", Shape::Closed),
+        Entry::data("guideline", "retirement_reason", Shape::Literal).optional(),
         Entry::data("guideline", "transposition", Shape::Closed),
         Entry::data("guideline", "kind", Shape::Closed).optional(),
         Entry::data("guideline", "by", Shape::Closed)
@@ -226,6 +238,9 @@ impl Specialization for Get {
                 value,
             })
             .collect();
+        if let Some(destination) = opt_text(value, "superseded_by") {
+            lines.push(field(1, "superseded_by", destination));
+        }
         if !data.is_empty() {
             lines.push(Line::Item {
                 depth: 0,
@@ -239,6 +254,7 @@ impl Specialization for Get {
                 value,
             }));
         }
+        push_id_block(&mut lines, value, "rests_on");
         if let Some(adjustments) = value["adjustments"].as_array()
             && !adjustments.is_empty()
         {
@@ -265,6 +281,8 @@ impl Specialization for Get {
             }
         }
 
+        push_id_block(&mut lines, value, "ancestor_chain");
+
         lines
     }
 
@@ -277,4 +295,20 @@ impl Specialization for Get {
             false => Closing::None,
         }
     }
+}
+
+fn push_id_block(lines: &mut Vec<Line>, value: &Value, key: &str) {
+    let Some(ids) = value[key].as_array().filter(|ids| !ids.is_empty()) else {
+        return;
+    };
+    lines.push(Line::Item {
+        depth: 0,
+        marker: Marker::None,
+        parts: vec![key.to_owned()],
+        join: Join::Dot,
+    });
+    lines.extend(ids.iter().filter_map(Value::as_str).map(|id| Line::Raw {
+        depth: 1,
+        text: id.to_owned(),
+    }));
 }

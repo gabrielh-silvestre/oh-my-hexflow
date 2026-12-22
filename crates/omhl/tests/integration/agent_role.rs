@@ -135,6 +135,8 @@ fn it_should_refuse_guideline_retire_when_omhl_role_is_set() {
             "guideline",
             "retire",
             "guidelines.brief",
+            "--reason",
+            "The model already does this on its own",
         ],
         "",
         true,

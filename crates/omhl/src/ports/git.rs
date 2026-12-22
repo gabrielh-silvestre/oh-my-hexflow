@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use hexlog::{Snapshot, SnapshotKind};
 
+use crate::ports::meter;
 use crate::probe::{
     CommitMark, GIT_TIMED_OUT, GitOutput, GitVersion, HeadFacts, ProbeError, ProbeOutcome,
     SnapshotProbe, TidyGit, TreeSource,
@@ -34,6 +35,23 @@ const FETCH_KEPT_ENV: [&str; 13] = [
     "GIT_SSL_CAPATH",
     "GIT_SSL_NO_VERIFY",
     "GIT_CONFIG_COUNT",
+];
+/// Variáveis da sessão que toda chamada local ao git recebe: o caminho dos programas e onde ficam
+/// as configurações da pessoa. Qualquer outra (um token, por exemplo) não chega ao git.
+const LOCAL_KEPT_ENV: [&str; 4] = ["PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR"];
+/// Só o `fetch` fala com o remoto: conexão e credencial da pessoa valem nele e em nenhuma outra chamada.
+const FETCH_CONNECTION_ENV: [&str; 11] = [
+    "SSH_AUTH_SOCK",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
 ];
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -81,7 +99,13 @@ const WORKFLOW_PATH: &str = ".omhl/workflow.toml";
 /// Lê `.omhl/workflow.toml` da origem; só arquivo regular, UTF-8 e dentro do limite vira texto.
 pub fn workflow_text(probe: &GitProbe, source: WorkflowSource<'_>) -> Result<String, BlobReason> {
     let blob = match source {
-        WorkflowSource::Rev(rev) => probe.read_blob(rev, WORKFLOW_PATH),
+        WorkflowSource::Rev(rev) => {
+            // O ls-tree lê a partir do topo do repositório: sem o prefixo, a raiz do omhl numa subpasta listaria nada.
+            let prefix = probe
+                .show_prefix()
+                .map_err(|error| BlobReason::Unreadable(error.message))?;
+            probe.read_blob(rev, &format!("{prefix}{WORKFLOW_PATH}"))
+        }
         WorkflowSource::Index => probe.read_index_blob(WORKFLOW_PATH),
     };
     let blob = match blob {
@@ -163,12 +187,8 @@ impl GitProbe {
 
     fn base_command(&self) -> Command {
         let mut command = Command::new(&self.program);
-        // Variáveis GIT_* herdadas (GIT_DIR, GIT_INDEX_FILE, GIT_CONFIG_COUNT...) desviariam a resposta.
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("GIT_") {
-                command.env_remove(&key);
-            }
-        }
+        // Ambiente vazio: as GIT_* herdadas (GIT_DIR, GIT_INDEX_FILE...) desviariam a resposta e o resto da sessão não é do git.
+        restrict_env(&mut command);
         command
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("LC_ALL", "C")
@@ -207,17 +227,21 @@ impl GitProbe {
 
     fn run(&self, mut command: Command) -> Result<RawOutput, ProbeError> {
         let deadline = self.call_deadline()?;
+        let started = Instant::now();
         let child = command.spawn().map_err(|error| ProbeError {
             message: error.to_string(),
         })?;
-        finish(child, deadline)
+        let output = finish(child, deadline);
+        meter::child(&self.program, started);
+        output
     }
 
     pub fn version(&self) -> GitVersion {
         let Ok(deadline) = self.call_deadline() else {
             return GitVersion::Unreadable;
         };
-        match self.git(&["--version"]).spawn() {
+        let started = Instant::now();
+        let version = match self.git(&["--version"]).spawn() {
             Err(error) if error.kind() == ErrorKind::NotFound => GitVersion::NotFound,
             Err(_) => GitVersion::Unreadable,
             Ok(child) => match finish(child, deadline) {
@@ -226,7 +250,9 @@ impl GitProbe {
                 }
                 _ => GitVersion::Unreadable,
             },
-        }
+        };
+        meter::child(&self.program, started);
+        version
     }
 
     fn run_ok(&self, command: Command) -> Result<Vec<u8>, ProbeError> {
@@ -597,6 +623,11 @@ impl TidyGit for GitProbe {
         let mut command = rooted.git(args);
         // O fetch fala com o remoto: a autenticação e o proxy da pessoa valem nele.
         if args.first() == Some(&"fetch") {
+            for key in FETCH_CONNECTION_ENV {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
             for key in FETCH_KEPT_ENV {
                 if let Some(value) = std::env::var_os(key) {
                     command.env(key, value);
@@ -717,6 +748,16 @@ impl GitProbe {
         let mut branches: Vec<String> = text.lines().map(str::to_owned).collect();
         branches.sort();
         Ok(branches)
+    }
+}
+
+/// Esvazia o ambiente do `command` e devolve só o que uma chamada local ao git precisa.
+pub(super) fn restrict_env(command: &mut Command) {
+    command.env_clear();
+    for key in LOCAL_KEPT_ENV {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
     }
 }
 

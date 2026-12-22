@@ -5,11 +5,12 @@ use support::cycle::WORK_ITEM;
 use support::project::Project;
 use tempfile::TempDir;
 
-/// Os 24 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
-const ACTIVE: [(&str, &[&str]); 24] = [
+/// Os 27 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
+const ACTIVE: [(&str, &[&str]); 27] = [
     ("merge", &["merge", WORK_ITEM]),
     ("list", &["list"]),
     ("get", &["get", "work-items.payroll"]),
+    ("tree", &["tree"]),
     ("append", &["append"]),
     (
         "attest",
@@ -32,7 +33,13 @@ const ACTIVE: [(&str, &[&str]); 24] = [
     ("check retire", &["check", "retire", "checks.ledger-audit"]),
     (
         "guideline retire",
-        &["guideline", "retire", "guidelines.brief-tone"],
+        &[
+            "guideline",
+            "retire",
+            "guidelines.brief-tone",
+            "--reason",
+            "the model does it",
+        ],
     ),
     (
         "byproduct",
@@ -46,6 +53,8 @@ const ACTIVE: [(&str, &[&str]); 24] = [
     ("report recurrences", &["report", "recurrences"]),
     ("report retro", &["report", "retro", WORK_ITEM]),
     ("report sessions", &["report", "sessions"]),
+    ("report codes", &["report", "codes"]),
+    ("report usage", &["report", "usage"]),
 ];
 
 /// Os 12 comandos adiados (padrão `json`, só JSON).
@@ -114,6 +123,11 @@ fn format_after<'a>(args: &[&'a str], format: &'a str) -> Vec<&'a str> {
     full
 }
 
+/// O `report codes` não lê projeto nenhum: fora de um, ele responde 0 onde os outros ativos respondem 1.
+fn expected_exit(path: &str) -> i32 {
+    i32::from(path != "report codes")
+}
+
 fn help_of(path: &str) -> String {
     let mut args: Vec<&str> = path.split(' ').collect();
     args.push("--help");
@@ -153,7 +167,9 @@ fn it_should_accept_agent_human_and_json_before_the_subcommand_of_each_active_co
     let refused: Vec<String> = ACTIVE
         .iter()
         .flat_map(|(path, args)| ["agent", "human", "json"].map(|format| (*path, *args, format)))
-        .filter(|(_, args, format)| bare.run(&format_before(args, format)).code != Some(1))
+        .filter(|(path, args, format)| {
+            bare.run(&format_before(args, format)).code != Some(expected_exit(path))
+        })
         .map(|(path, _, format)| format!("{path} --format {format}"))
         .collect();
 
@@ -167,7 +183,9 @@ fn it_should_accept_agent_human_and_json_after_the_subcommand_of_each_active_com
     let refused: Vec<String> = ACTIVE
         .iter()
         .flat_map(|(path, args)| ["agent", "human", "json"].map(|format| (*path, *args, format)))
-        .filter(|(_, args, format)| bare.run(&format_after(args, format)).code != Some(1))
+        .filter(|(path, args, format)| {
+            bare.run(&format_after(args, format)).code != Some(expected_exit(path))
+        })
         .map(|(path, _, format)| format!("{path} --format {format}"))
         .collect();
 
@@ -323,7 +341,7 @@ fn it_should_print_the_session_context_with_format_json_as_without_the_flag() {
 // ---------------------------------------------------------------- help (CA-8)
 
 #[test]
-fn it_should_list_the_twenty_four_agent_commands_in_the_root_help() {
+fn it_should_list_the_twenty_six_agent_commands_in_the_root_help() {
     let help = omhl(&["--help"]).run().stdout;
 
     assert_eq!(listed_under(&help, "agent"), sorted_paths(&ACTIVE));

@@ -17,6 +17,7 @@ export class SnapshotState {
   readonly loading = signal<boolean>(true);
   readonly error = signal<SnapshotError | null>(null);
   readonly expanded = this.expandedKeys.asReadonly();
+  readonly retiredGroupOpen = signal<boolean>(false);
   lastRoute: { group: GroupKind; suffix: string | null } = {
     group: 'guidelines',
     suffix: null,

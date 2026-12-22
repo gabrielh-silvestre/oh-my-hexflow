@@ -33,7 +33,12 @@ const checkItem = (name: string): Snapshot['checks'][number] => ({
 const tenantConfig = (dbPath: string, tenant = 'alpha') => ({ tenant, dbPath });
 const byName = (left: { name: string }, right: { name: string }): number =>
   left.name < right.name ? -1 : 1;
-const empty: ExpectedSnapshot = { tenant: 'alpha', guidelines: [], checks: [] };
+const empty: ExpectedSnapshot = {
+  tenant: 'alpha',
+  guidelines: [],
+  retiredGuidelines: [],
+  checks: [],
+};
 
 function tempProject(): ReturnType<typeof createTempProject> {
   const project = createTempProject();
@@ -182,7 +187,7 @@ describe('readSnapshot on an unsupported or empty database', () => {
 
     expectSnapshotEqual(
       snapshot,
-      { tenant: 'lonely', guidelines: [], checks: [] },
+      { tenant: 'lonely', guidelines: [], retiredGuidelines: [], checks: [] },
       before,
       new Date().toISOString(),
     );

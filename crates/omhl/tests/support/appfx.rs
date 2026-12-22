@@ -127,6 +127,25 @@ impl AppFixture {
         self.run(&Caller::cli(), &Action::Append { request })
     }
 
+    /// `append` da sessão principal sob o Claude Code (`agent: claude`, sem `OMHL_ROLE`).
+    pub fn append_as_session(&self, request: Value) -> Result<Value, Value> {
+        self.run(
+            &Caller::cli_under_claude_code(),
+            &Action::Append { request },
+        )
+    }
+
+    /// Qualquer ação como a sessão principal sob o Claude Code.
+    pub fn as_session(&self, action: &Action) -> Result<Value, Value> {
+        self.run(&Caller::cli_under_claude_code(), action)
+    }
+
+    /// `append` com `OMHL_ROLE=<role>` sob o Claude Code, como um agente do plugin gravaria.
+    pub fn append_as_role(&self, role: &str, request: Value) -> Result<Value, Value> {
+        let caller = Caller::cli_with_role(true, Some(role)).expect("the role is known");
+        self.run(&caller, &Action::Append { request })
+    }
+
     /// `append` com o `--owner-override`, o único caminho fora do loader que aposenta um check.
     pub fn append_as_owner(&self, request: Value) -> Result<Value, Value> {
         let caller = Caller {
@@ -190,8 +209,9 @@ impl AppFixture {
         }))
     }
 
-    /// Provoca as cinco recusas do comando `guideline retire`, nesta ordem: `guideline-not-found`,
-    /// `guideline-retired`, `successor-not-current`, `successor-is-self` e `supersedes-cycle`.
+    /// Provoca as seis recusas do comando `guideline retire`, nesta ordem: `guideline-not-found`,
+    /// `guideline-retired`, `successor-not-current`, `successor-is-self`, `supersedes-cycle` e
+    /// `retirement-reason-required`.
     /// Devolve o JSON de cada erro; os slugs levam `RETIRE_SLUG_MARK`.
     pub fn guideline_retire_refusals(&self) -> Vec<Value> {
         let [old, new, mid, live] = ["zq-old", "zq-new", "zq-mid", "zq-live"];
@@ -215,6 +235,7 @@ impl AppFixture {
         self.append_supersedes(&id(mid), &id(new))
             .expect("mid supersedes new");
         let cycle = self.guideline_retire(&id(old), Some(&id(new)));
+        let reason_missing = self.guideline_retire_with(&id(old), None, None);
 
         [
             not_found,
@@ -222,17 +243,29 @@ impl AppFixture {
             successor_missing,
             successor_self,
             cycle,
+            reason_missing,
         ]
         .into_iter()
         .map(|result| result.expect_err("the retirement is refused"))
         .collect()
     }
 
-    /// `omhl guideline retire <id> [--by <by>]` com o autor `cli`/`user`.
+    /// `omhl guideline retire <id> --reason <REASON> [--by <by>]` com o autor `cli`/`user`.
     pub fn guideline_retire(&self, id: &str, by: Option<&str>) -> Result<Value, Value> {
+        self.guideline_retire_with(id, by, Some(super::guideline_retire::REASON))
+    }
+
+    /// O mesmo comando com o motivo escolhido pelo teste, ou sem ele.
+    pub fn guideline_retire_with(
+        &self,
+        id: &str,
+        by: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<Value, Value> {
         let action = Action::GuidelineRetire {
             id: id.to_owned(),
             by: by.map(str::to_owned),
+            reason: reason.map(str::to_owned),
         };
 
         self.run(&Caller::cli(), &action)
@@ -291,6 +324,10 @@ impl AppFixture {
             work_item: work_item.to_owned(),
             reason: reason.to_owned(),
             note: note.to_owned(),
+            descendants: Vec::new(),
+            by: None,
+            question: None,
+            answer: None,
         };
 
         self.run(&Caller::cli(), &action)
@@ -360,12 +397,15 @@ impl AppFixture {
 
     /// O objeto `node` da resposta de `get`.
     pub fn get(&self, id: &str) -> Value {
-        let action = Action::Get { id: id.to_owned() };
-        let mut response = self
-            .run(&Caller::cli(), &action)
-            .unwrap_or_else(|error| panic!("get is accepted: {error}"));
+        self.get_response(id)["node"].take()
+    }
 
-        response["node"].take()
+    /// A resposta inteira do `get`, com o que fica fora do node.
+    pub fn get_response(&self, id: &str) -> Value {
+        let action = Action::Get { id: id.to_owned() };
+
+        self.run(&Caller::cli(), &action)
+            .unwrap_or_else(|error| panic!("get is accepted: {error}"))
     }
 
     fn run(&self, caller: &Caller, action: &Action) -> Result<Value, Value> {

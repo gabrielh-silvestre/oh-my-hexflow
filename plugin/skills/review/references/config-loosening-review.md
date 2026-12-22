@@ -1,6 +1,6 @@
 # Config loosening review
 
-The review of the project configuration, run by `oh-my-hexflow:code-reviewer` when the delivery gate asks for the native check `checks.config-loosening-review`. The agent may create and adjust checks and the workflow file, but not weaken the brakes they set. The reviewer judges direction: does the PR make anything easier to pass than it was at the base?
+The review of the project configuration, run by `oh-my-hexflow:code-reviewer` in the flow with roles or `oh-my-hexflow:verifier` in the self-contained flow when the delivery gate asks for the native check `checks.config-loosening-review`. The agent may create and adjust checks and the workflow file, but not weaken the brakes they set. The reviewer judges direction: does the PR make anything easier to pass than it was at the base?
 
 Rules around the review:
 
@@ -48,9 +48,12 @@ A type the project added (a prefix not in the default table) is judged at every 
 | `provider.host` | never loosens by itself, but a change needs attention: it sends the `gh` calls to another server |
 | `[worktree]` and `worktree.dir` | never: the folder of the worktrees is neutral |
 | `specs.dir` | outside this review: a separate guard already protects it |
+| `[telemetry]` and `telemetry.enabled` | outside this review: it only turns the local usage record on or off, and no check or gate reads it |
 | `promotion.min_work_items` | outside this review |
+| `nesting.min_owner_answers` | the effective value falls, including to `0` (a missing key counts as the default `5`) |
+| `nesting.max_gaps` | never: it only counts and warns |
 
-The native activation ids are `checks.run-tests`, `checks.ci-green-before-merge`, `checks.verify-review-comment-anchoring` and `checks.config-loosening-review`. Turning off `checks.config-loosening-review` itself is a loosening like any other.
+The native activation ids are `checks.run-tests`, `checks.ci-green-before-merge`, `checks.verify-review-comment-anchoring` and `checks.config-loosening-review`. Turning off `checks.config-loosening-review` itself is a loosening like any other. `checks.aggregate-verification` is not an activation id: `omhl` asks it of every item with a division, so `[native] checks` neither turns it on nor off, and listing it there changes nothing.
 
 The `[interview]` table (threshold and weights) is outside the brake: any edit to it is free.
 

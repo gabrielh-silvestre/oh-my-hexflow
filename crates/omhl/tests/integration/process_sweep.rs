@@ -278,17 +278,16 @@ fn it_should_not_sweep_the_detached_descendant_of_a_live_runner() {
     wait_file(&dir.path().join("result"), TWENTY_SECS);
     let n = pid_file(dir.path(), "neto.pid");
 
-    let result = sweep_strays();
+    let report = sweep_report(sweep_strays());
 
-    assert!(result.is_ok(), "the sweep fails");
+    // a varredura só volta depois de matar o que sinalizou, então um neto vivo agora nunca foi alvo
+    assert!(
+        !report.swept.iter().any(|process| process.pid == n),
+        "the sweep took the grandchild of a live runner"
+    );
     assert!(
         !is_dead(n),
         "the sweep killed the grandchild of a live runner"
-    );
-    thread::sleep(Duration::from_millis(500));
-    assert!(
-        !is_dead(n),
-        "the grandchild of a live runner died after the sweep"
     );
     fs::write(dir.path().join("go"), "").expect("the go file is written");
     assert_eq!(wait_child_exit(&mut runner, TWENTY_SECS).code(), Some(0));

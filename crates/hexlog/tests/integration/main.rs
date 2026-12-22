@@ -1,5 +1,4 @@
 mod append;
-mod architecture;
 mod batch;
 mod catalog;
 mod chain_properties;

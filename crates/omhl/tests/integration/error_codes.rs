@@ -54,6 +54,7 @@ fn it_should_give_every_new_app_refusal_and_extension_issue_a_next_step() {
         "successor-not-current",
         "successor-is-self",
         "supersedes-cycle",
+        "retirement-reason-required",
     ];
     let refusals = AppFixture::new().guideline_retire_refusals();
     let filled = |value: &Value| value.as_str().is_some_and(|text| !text.is_empty());

@@ -28,6 +28,8 @@ pub const SYMBOL_WARNING: &str = "⚠";
     expect(clippy::non_ascii_literal, reason = "Status glyph for terminal output")
 )]
 pub const SYMBOL_ERROR: &str = "✘";
+/// The dot between the facts of a line, for a command that lays its lines out itself.
+pub const DOT: &str = " \u{b7} ";
 pub const NEXT_LABEL: &str = "Next:";
 pub const NOTHING_BLOCKED: &str = "Nothing blocked.";
 pub const SECRET_WARNING: &str = "The output may contain secrets: do not copy it into a PR, issue, commit, --note or omhl append, and do not repeat it to the user.";
@@ -78,16 +80,9 @@ pub trait Vocabulary {
         "- "
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            clippy::non_ascii_literal,
-            reason = "Middle-dot separator for terminal output"
-        )
-    )]
     fn separator(&self, join: Join) -> &'static str {
         match join {
-            Join::Dot => " · ",
+            Join::Dot => DOT,
             Join::Gap => "  ",
         }
     }

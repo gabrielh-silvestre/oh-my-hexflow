@@ -1,15 +1,19 @@
 use std::collections::HashMap;
 
+use hexlog::SemanticId;
 use serde_json::{Map, Value};
 
-use crate::workflow::gap::{CRITIC_CONFIRMATION, confirmer, is_confirmed_premise};
+use crate::workflow::gap::{
+    CRITIC_CONFIRMATION, SOLO_CONFIRMATION, confirmer, is_confirmed_premise, is_person_confirmer,
+};
 
 /// O papel gravado em `OMHL_ROLE` e no `agent` dos records é `omhl:<papel>`.
 pub const ROLE_PREFIX: &str = "omhl:";
 pub const ROLE_VARIABLE: &str = "OMHL_ROLE";
-pub(super) const CLAUDE: &str = "claude";
+pub(crate) const CLAUDE: &str = "claude";
 pub(super) const USER: &str = "user";
 pub(super) const CRITIC: &str = "omhl:critic";
+pub(crate) const SOLO: &str = "omhl:solo";
 const ANALYST: &str = "omhl:analyst";
 const VERIFIER: &str = "omhl:verifier";
 
@@ -20,7 +24,7 @@ pub(super) struct Matrix {
     pub(super) retire: &'static [&'static str],
 }
 
-const MATRICES: [Matrix; 7] = [
+const MATRICES: [Matrix; 8] = [
     Matrix {
         role: ANALYST,
         nodes: &["premise", "gap"],
@@ -63,13 +67,19 @@ const MATRICES: [Matrix; 7] = [
         relations: &[],
         retire: &["contradicts"],
     },
+    Matrix {
+        role: SOLO,
+        nodes: &["premise", "gap", "decision", "divergence"],
+        relations: &["rests-on", "answers"],
+        retire: &[],
+    },
 ];
 
 macro_rules! commands {
     ($($own:literal),*) => {
         &[
             $($own,)*
-            "list", "get", "render", "verify", "byproduct",
+            "list", "get", "tree", "render", "verify", "byproduct",
             "report answers", "report recurrences", "report retro", "help",
         ]
     };
@@ -94,30 +104,13 @@ pub(crate) fn known_role(value: &str) -> Option<&'static str> {
         .find(|role| *role == value)
 }
 
+pub(crate) fn known_agent_role(value: &str) -> Option<&'static str> {
+    known_role(value).filter(|&role| role != SOLO)
+}
+
 fn matrix_of(role: &str) -> Option<&'static Matrix> {
     MATRICES.iter().find(|matrix| matrix.role == role)
 }
-
-type RoleMatrixRow = (
-    &'static str,
-    &'static [&'static str],
-    &'static [&'static str],
-    &'static [&'static str],
-);
-
-/// Lida de `MATRICES`, a mesma fonte da guarda; só para os testes (paridade com a doc).
-#[doc(hidden)]
-pub const ROLE_REFERENCE_MATRIX: [RoleMatrixRow; 7] = {
-    let mut table: [RoleMatrixRow; 7] = [("", &[], &[], &[]); 7];
-    let mut index = 0;
-    while index < MATRICES.len() {
-        let matrix = &MATRICES[index];
-        table[index] = (matrix.role, matrix.nodes, matrix.relations, matrix.retire);
-        index += 1;
-    }
-
-    table
-};
 
 pub(super) fn matrix_lists(
     role: &str,
@@ -134,6 +127,7 @@ pub(super) fn node_allowed(role: &str, type_name: &str, data: &Value) -> bool {
         (ANALYST, "gap") => data.get("kind").is_some(),
         // O `kind: technical` fica com a guarda da confirmação, que responde `confirmation-invalid`.
         (CRITIC, "premise") => confirmed_by_critic(data),
+        (SOLO, "premise" | "gap") => data.get("kind").is_some(),
         _ => true,
     };
 
@@ -147,12 +141,43 @@ fn is_assumed_and_late_when_business(data: &Value) -> bool {
     data.get("status").and_then(Value::as_str) == Some("assumed") && (late || !business)
 }
 
-pub(super) fn creation_allowed(type_name: &str, data: &Value) -> bool {
-    type_name != "divergence" || resolution_of(data) == Some("open")
+pub(super) fn creation_allowed(role: &str, type_name: &str, data: &Value) -> bool {
+    if type_name != "divergence" {
+        return true;
+    }
+    match resolution_of(data) {
+        Some("open") => true,
+        Some("no-amendment-needed") => role == SOLO && is_notice_answer(type_name, data),
+        _ => false,
+    }
+}
+
+fn is_notice_answer(type_name: &str, data: &Value) -> bool {
+    type_name == "divergence"
+        && data
+            .get("source_ref")
+            .and_then(Value::as_str)
+            .is_some_and(|raw| raw.starts_with("divergences.") && SemanticId::parse(raw).is_ok())
 }
 
 fn confirmed_by_critic(data: &Value) -> bool {
     is_confirmed_premise(data) && confirmer(data) == Some(CRITIC_CONFIRMATION)
+}
+
+pub(super) fn premise_confirmer(type_name: &str, data: &Value) -> Option<String> {
+    if type_name != "premise" || !is_confirmed_premise(data) {
+        return None;
+    }
+
+    confirmer(data).map(str::to_owned)
+}
+
+fn confirmed_by_solo(data: &Value) -> bool {
+    is_confirmed_premise(data) && confirmer(data) == Some(SOLO_CONFIRMATION)
+}
+
+fn confirmed_by_person(data: &Value) -> bool {
+    is_confirmed_premise(data) && confirmer(data).is_some_and(is_person_confirmer)
 }
 
 pub(super) struct Revision<'a> {
@@ -164,16 +189,28 @@ pub(super) struct Revision<'a> {
 }
 
 pub(super) fn revision_allowed(revision: &Revision<'_>) -> bool {
+    if solo_revises_notice_answer(revision) {
+        return true;
+    }
     if changes_kind_or_origin(revision)
         || leaves_open_outside_verifier_close(revision)
         || is_settled(revision)
     {
         return false;
     }
+    // Editing and confirming in one revision would hide the edit, even from its own author.
+    if revision.role == SOLO
+        && revision.type_name == "premise"
+        && revision.current.get("kind").and_then(Value::as_str) == Some("technical")
+        && confirmed_by_solo(revision.revised)
+    {
+        return solo_confirms_premise(revision);
+    }
 
     revision.current_author == revision.role
         || verifier_closes_divergence(revision)
         || critic_confirms_premise(revision)
+        || solo_confirms_premise(revision)
 }
 
 fn changes_kind_or_origin(revision: &Revision<'_>) -> bool {
@@ -194,6 +231,27 @@ fn is_settled(revision: &Revision<'_>) -> bool {
 
 fn resolution_of(data: &Value) -> Option<&str> {
     data.get("resolution").and_then(Value::as_str)
+}
+
+fn solo_revises_notice_answer(revision: &Revision<'_>) -> bool {
+    let transition_ok = matches!(
+        (
+            resolution_of(revision.current),
+            resolution_of(revision.revised)
+        ),
+        (Some("open"), Some("no-amendment-needed"))
+            | (
+                Some("no-amendment-needed"),
+                Some("open" | "no-amendment-needed")
+            )
+    );
+
+    revision.role == SOLO
+        && revision.current_author == SOLO
+        && is_notice_answer(revision.type_name, revision.current)
+        && transition_ok
+        && revision.current.get("work_item") == revision.revised.get("work_item")
+        && revision.current.get("source_ref") == revision.revised.get("source_ref")
 }
 
 fn leaves_open_outside_verifier_close(revision: &Revision<'_>) -> bool {
@@ -234,6 +292,30 @@ fn critic_confirms_premise(revision: &Revision<'_>) -> bool {
             == fields_except(revised, &confirmation_fields)
 }
 
+fn solo_confirms_premise(revision: &Revision<'_>) -> bool {
+    let (Some(current), Some(revised)) =
+        (revision.current.as_object(), revision.revised.as_object())
+    else {
+        return false;
+    };
+    let confirmation_fields = ["status", "confirmed_by"];
+    let kind = current.get("kind").and_then(Value::as_str);
+    let confirmation_ok = match kind {
+        Some("technical") => {
+            confirmed_by_solo(revision.revised) || confirmed_by_person(revision.revised)
+        }
+        Some("business") => confirmed_by_person(revision.revised),
+        _ => false,
+    };
+
+    revision.role == SOLO
+        && revision.type_name == "premise"
+        && current.get("status").and_then(Value::as_str) == Some("assumed")
+        && confirmation_ok
+        && fields_except(current, &confirmation_fields)
+            == fields_except(revised, &confirmation_fields)
+}
+
 fn evidence_of(data: &Map<String, Value>) -> &[Value] {
     data.get("evidence")
         .and_then(Value::as_array)
@@ -257,3 +339,6 @@ pub(super) fn contradicts_retirement_allowed(agent: &str, relation_author: Optio
         _ => true,
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -19,7 +19,7 @@ use tempfile::TempDir;
 const RUN_TESTS: &str = "checks.run-tests";
 const CI_GREEN: &str = "checks.ci-green-before-merge";
 const W1: &str = "work-items.w1";
-const VERIFIER_DENIAL: &str = "command-outside-matrix: omhl:verifier may run only these omhl commands (plus -h/--help, -V/--version and <group> help): append, spec validate, list, get, render, verify, byproduct, report answers, report recurrences, report retro, help";
+const VERIFIER_DENIAL: &str = "command-outside-matrix: omhl:verifier may run only these omhl commands (plus -h/--help, -V/--version and <group> help): append, spec validate, list, get, tree, render, verify, byproduct, report answers, report recurrences, report retro, help";
 
 fn seed_work_item(project: &Project, id: &str, kind: &str) {
     let mut data = work_item_data("task");
@@ -39,7 +39,7 @@ fn run_tests_workflow(word: &str, marker: &Path) -> String {
 }
 
 fn run_verifier_command(command: &str) -> (ExitCode, String, String) {
-    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut env = base_env(Path::new("/"), true);
     env.xdg_data_home = None;
     env.plugin_root = Some(plugin_root.as_os_str());

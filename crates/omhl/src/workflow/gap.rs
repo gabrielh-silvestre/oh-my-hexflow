@@ -9,6 +9,7 @@ const PERSON_PREFIX: &str = "person:";
 /// Menor nome de pessoa, em caracteres visíveis, que vale como confirmação humana.
 const MIN_VISIBLE_NAME_CHARS: usize = 3;
 pub const CRITIC_CONFIRMATION: &str = "critic";
+pub const SOLO_CONFIRMATION: &str = "solo";
 
 #[derive(Debug, Clone)]
 pub struct Fact {
@@ -33,18 +34,66 @@ pub struct GapFacts {
     pub edges: Vec<Edge>,
 }
 
-/// Em ordem de preferência: com várias respostas, vale a de quem vem primeiro aqui.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answerer {
     Human,
     Critic,
+    Solo,
     Autonomous,
+}
+
+/// Separate from Answerer so critic and solo share a rank and break ties chronologically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AnswererRank {
+    Human,
+    Reviewed,
+    Autonomous,
+}
+
+fn answerer_rank(answerer: Answerer) -> AnswererRank {
+    match answerer {
+        Answerer::Human => AnswererRank::Human,
+        Answerer::Critic | Answerer::Solo => AnswererRank::Reviewed,
+        Answerer::Autonomous => AnswererRank::Autonomous,
+    }
+}
+
+/// Como a premissa técnica do crítico ou do solo foi estabelecida.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    Code,
+    Measurement,
+}
+
+impl Basis {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Measurement => "measurement",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "code" => Some(Self::Code),
+            "measurement" => Some(Self::Measurement),
+            _ => None,
+        }
+    }
+}
+
+/// Diretiva confirmada vence o `basis`; sem nenhum dos dois, a decisão não tem critério.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Support {
+    Directive,
+    Fact(Basis),
+    None,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GapState {
     Open,
-    Answered { by: Answerer, criterion: bool },
+    Answered { by: Answerer, support: Support },
     NeedsHuman,
 }
 
@@ -59,7 +108,23 @@ pub fn gap_state(facts: &GapFacts, gap: &str) -> GapState {
 
     GapState::Answered {
         by,
-        criterion: is_supported_by_a_confirmed_directive(facts, &premise.id),
+        support: support_of(facts, premise, by),
+    }
+}
+
+fn support_of(facts: &GapFacts, premise: &Fact, by: Answerer) -> Support {
+    if is_supported_by_a_confirmed_directive(facts, &premise.id) {
+        return Support::Directive;
+    }
+    let reviewed = matches!(by, Answerer::Critic | Answerer::Solo);
+    let basis = premise
+        .data
+        .get("basis")
+        .and_then(Value::as_str)
+        .and_then(Basis::parse);
+    match basis {
+        Some(basis) if reviewed && is_confirmed_premise(&premise.data) => Support::Fact(basis),
+        _ => Support::None,
     }
 }
 
@@ -74,7 +139,7 @@ fn answering_premise<'a>(facts: &'a GapFacts, gap: &str) -> Option<&'a Fact> {
         .filter(|edge| edge.relation == ANSWERS && edge.to == gap)
         .filter_map(|edge| node(facts, &edge.from))
         .filter(|fact| fact.type_name == PREMISE)
-        .min_by_key(|fact| answerer_of(&fact.data))
+        .min_by_key(|fact| answerer_rank(answerer_of(&fact.data)))
 }
 
 fn answerer_of(data: &Value) -> Answerer {
@@ -84,6 +149,7 @@ fn answerer_of(data: &Value) -> Answerer {
     match by {
         Some(by) if is_person_confirmer(by) => Answerer::Human,
         Some(CRITIC_CONFIRMATION) => Answerer::Critic,
+        Some(SOLO_CONFIRMATION) => Answerer::Solo,
         _ => Answerer::Autonomous,
     }
 }

@@ -198,3 +198,35 @@ fn it_should_return_the_absent_reason_at_head_in_a_repository_without_a_commit()
 
     assert_eq!(read, Err(BlobReason::Absent));
 }
+
+#[test]
+fn it_should_read_the_workflow_file_of_an_omhl_root_below_the_top_of_the_repository() {
+    let repo = repo_with_base();
+    repo.write("sub/.omhl/workflow.toml", "version = 1\n");
+    stage(&repo, true);
+    let probe = GitProbe::new(&repo.path().join("sub"));
+
+    let read = workflow_text(&probe, WorkflowSource::Rev("HEAD"));
+
+    assert_eq!(read, Ok("version = 1\n".to_owned()));
+}
+
+#[test]
+fn it_should_refuse_the_workflow_read_when_the_position_of_the_root_cannot_be_read() {
+    let repo = repo_with_base();
+    repo.write(PATH, "version = 1\n");
+    stage(&repo, true);
+    let tools = tempfile::TempDir::new().expect("temp dir");
+    let program = support::git::fake_program(
+        tools.path(),
+        "case \"$*\" in *show-prefix*) echo 'fatal: prefix broke' >&2; exit 128;; esac\nexec git \"$@\"",
+    );
+    let probe = GitProbe::new(repo.path()).with_program(program);
+
+    let read = workflow_text(&probe, WorkflowSource::Rev("HEAD"));
+
+    match read {
+        Err(BlobReason::Unreadable(message)) => assert!(message.contains("prefix broke")),
+        other => panic!("expected the unreadable reason, got {other:?}"),
+    }
+}

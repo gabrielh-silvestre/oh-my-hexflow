@@ -26,7 +26,13 @@ stages:
       - "omhl spec validate work-items.<id>"
       - "omhl append"
     records: {nodes: [divergence], relations: [], retire: [contradicts]}
-unused: [render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
 ```
 
 When verifying a fix from review, apply the neighbouring-site rule in [review](../review/SKILL.md) step 3.
+
+## Stage 9 (self-contained flow)
+
+Use this stage when the request asks for the single review of a self-contained delivery (`flow: solo` on the work item):
+1. First pass: review adherence to the spec or confirmed premises, correctness, regressions, each changed test against the effective test rules received (stating whether it fails on the wrong behavior), and security (never write a credential value); give one evidence line per confirmed premise; run the project's checks. Record each anchored finding as an open `divergence`; report unanchored findings in the report with file, line, severity, and fix.
+2. Second pass (fix check): check only the fixes, close each fixed `divergence` as `code-fixed` with fresh evidence, and report what remains open for the main session to take to the owner. Never run a third pass.

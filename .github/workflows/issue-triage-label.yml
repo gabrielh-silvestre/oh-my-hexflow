@@ -1,0 +1,21 @@
+name: issue-triage-label
+
+# Os formulários só valem no site: a issue aberta pelo terminal ou pela API passa por fora deles.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mark the new issue as waiting for triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: gh issue edit "$ISSUE" --add-label "aguardando triagem"

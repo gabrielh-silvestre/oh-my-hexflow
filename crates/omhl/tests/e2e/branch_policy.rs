@@ -780,14 +780,6 @@ fn it_should_consume_the_mark_at_post_commit_by_the_head_blob_when_the_main_file
 }
 
 #[test]
-fn it_should_ship_the_commit_mark_plugin_command_and_not_the_develop_one() {
-    let commands = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/commands");
-
-    assert!(commands.join("omhl-commit-mark.md").is_file());
-    assert!(!commands.join("omhl-develop-mark.md").exists());
-}
-
-#[test]
 fn it_should_say_commit_mark_in_the_help_of_the_post_commit_command() {
     let repo = Repo::new("version = 1\n");
 

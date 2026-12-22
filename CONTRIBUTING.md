@@ -63,7 +63,7 @@ O projeto não escreve mais ADRs. Os arquivos de `docs/adr/` são histórico con
 
 ## Fluxo de PR filho e agregadora
 
-Abra um PR filho quando o work item se divide em entregas revisadas em separado. O PR filho para depois de colar a tabela no corpo. Só o PR agregador recebe o `gate-delivery`, o merge e o `close`.
+Abra um PR filho intermediário quando o mesmo work item se divide em entregas revisadas em separado; esse PR intermediário para depois de colar a tabela no corpo, e só o PR agregador do mesmo work item recebe o `gate-delivery`, o merge e o `close`. Já o PR que entrega um work item filho de uma divisão aninhada corre o próprio `gate-delivery`, o merge na branch de agregação do pai e o `close`. Na entrega do work item pai, o PR do pai é apresentado ao dono com os desenhos da skill `archify-pr` antes da aprovação para o merge.
 
 ## Gate local, CI e merge
 
@@ -94,9 +94,9 @@ Três perguntas e um critério de módulo, de cima para baixo, decidem o grupo d
 
 Se as três respostas são não e o teste não atravessa dois módulos, ele é unitário: fica num `tests.rs` ao lado da fonte (`src/<modulo>/tests.rs`) e roda no `--lib`. Um teste atravessa dois módulos quando o que o seu assert afirma depende da lógica de outro módulo: ele chama uma função de outro módulo e afirma sobre o resultado, ou afirma o comportamento combinado dos dois. Esse teste também não é unitário: vai para a integração. Módulo, aqui, é o módulo de primeiro nível de `src/` (arquivo ou pasta) e, dentro de `adapters/`, `app/` e `workflow/`, o de segundo nível (por exemplo `adapters::text` ou `workflow::gap`). O módulo do teste é o do arquivo de onde ele vem (`src/<m>/tests.rs` ou `tests/<grupo>/<m>.rs`). Não atravessa: chamar o próprio módulo (API pública ou submódulo dele), usar outro módulo só para montar a entrada ou o valor esperado (tipo, contrato, constante, tabela, catálogo embutido, hash), nem comparar entre si tabelas ou catálogos embutidos de outros módulos.
 
-Os meta-testes são a exceção. Meta-teste lê a árvore do repositório, os docs, `plugin/*.json` ou o `Cargo.lock`, ou testa um helper de teste (o oráculo que outros testes usam), e não tem módulo de fonte. Vai para o binário onde moram os helpers do seu arquivo; com o helper em `tests/support/`, ou sem helper comum, vai para a integração.
+Não há teste que leia a árvore do repositório, os documentos, a configuração, o CI/CD ou o código Rust como texto: a regra está no [AGENTS.md](AGENTS.md). O `omhl-hook.sh` roda por `sh`, mas fica em ponta a ponta (`crates/omhl/tests/e2e/hook_script.rs`), porque é a entrada real dos hooks na máquina de quem usa o plugin.
 
-O `support/` tem lugar diferente em cada crate. No `hexlog` fica dentro de `integration/`, porque a regra de API pública (`it_should_keep_integration_tests_on_the_public_api`) recusa `#[path]` em `tests/`. Se o `hexlog` ganhar um e2e, o `support/` muda de lugar ou a regra relaxa.
+O `support/` tem lugar diferente em cada crate: no `hexlog` fica dentro de `integration/`, e no `omhl` fica em `tests/support/`, porque os dois binários o usam. Os testes de integração do `hexlog` usam só a API pública.
 
 O merge é bloqueado em camadas (decisão `perf2-bloqueio-camada-dupla`):
 
@@ -119,10 +119,10 @@ Crie a worktree de um work item de dentro do Claude Code, com o comando do [AGEN
 
 ## Release
 
-Quem instala o plugin sem fixar ref recebe a `develop`, então um hook novo chega no merge do PR na `develop`, antes do binário que o atende. Essa janela, do merge do PR até a release, é aceita pelo dono. Com o binário anterior, o `omhl-hook.sh` converte o subcomando desconhecido em saída 2 no `mcp-merge-guard` (o merge pelo MCP é negado) e em saída 1 nos outros hooks (erro de hook sem bloqueio). O wrapper não trata o subcomando desconhecido como sucesso, porque isso abriria a guarda de merge; um teste de `crates/omhl/tests/integration/plugin.rs` fixa essas saídas. A release segue esta ordem:
+Quem instala o plugin sem fixar ref recebe a `develop`, então um hook novo chega no merge do PR na `develop`, antes do binário que o atende. Essa janela, do merge do PR até a release, é aceita pelo dono. Com o binário anterior, o `omhl-hook.sh` converte o subcomando desconhecido em saída 2 no `mcp-merge-guard` (o merge pelo MCP é negado) e em saída 1 nos outros hooks (erro de hook sem bloqueio). O wrapper não trata o subcomando desconhecido como sucesso, porque isso abriria a guarda de merge; um teste de `crates/omhl/tests/e2e/hook_script.rs` fixa essas saídas. A release segue esta ordem:
 
 1. Antes do merge que publica uma versão nova, quem prepara a release chama o agente `oh-my-hexflow:code-reviewer` sobre a documentação e os comentários que mudaram entre a tag `vMAJOR.MINOR.PATCH` da última release publicada a partir da `main` (confira na página de releases; uma tag sem publicação ou de outro marco, como `panel-ui-stock`, não conta) e o commit da `develop` que vai para a `main`: `README.md`, `GLOSSARY.md`, `AGENTS.md`, `docs/*.md` e os `///` e `//!` de `crates/*/src`, sem `plugin/`, `docs/adr/` e `.omhl/`. O revisor não edita; ele aponta arquivo e linha do texto que:
-   - repete o que o código já diz, sem número nem lista (esses a varredura `doc_surface::` já barra);
+   - repete o que o código já diz, inclusive medida, contagem e lista de nomes que o código define;
    - ficaria falso se só o código mudasse, sem que um teste acusasse;
    - narra um fato em vez da razão, do contrato que o leitor segue ou do que um teste protege;
    - repete um comportamento que um teste de integração já documenta (instrução ao leitor, como o manual de um comando, não conta).

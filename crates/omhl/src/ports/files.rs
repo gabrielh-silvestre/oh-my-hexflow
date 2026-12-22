@@ -99,3 +99,42 @@ pub(crate) fn list_sorted_capped(dir: &Path, cap: usize) -> Result<Vec<OsString>
     names.sort();
     Ok(names)
 }
+
+/// Segue link; não trava num FIFO e só devolve arquivo regular.
+fn open_regular_without_blocking(options: &mut fs::OpenOptions, path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = options
+        .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+
+    Ok(file)
+}
+
+pub(crate) fn open_for_read(path: &Path) -> io::Result<File> {
+    open_regular_without_blocking(fs::OpenOptions::new().read(true), path)
+}
+
+/// Abre para acrescentar, criando com `0600` o arquivo e com `0700` a pasta que faltar.
+pub(crate) fn open_for_append(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true).mode(0o600);
+    match (
+        open_regular_without_blocking(&mut options, path),
+        path.parent(),
+    ) {
+        (Err(error), Some(dir)) if error.kind() == io::ErrorKind::NotFound => {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
+            open_regular_without_blocking(&mut options, path)
+        }
+        (opened, _) => opened,
+    }
+}

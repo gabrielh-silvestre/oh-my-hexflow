@@ -18,11 +18,12 @@ use support::omhl::{OmhlHarness, check_data, seed_pull_request};
 use support::raw::RawHarness;
 use support::{FakeProbe, author, rty, sid, snap, tenant, tname};
 
-const CHECK_IDS: [&str; 4] = [
+const CHECK_IDS: [&str; 5] = [
     "checks.run-tests",
     "checks.ci-green-before-merge",
     "checks.verify-review-comment-anchoring",
     "checks.config-loosening-review",
+    "checks.aggregate-verification",
 ];
 const FORMER_GUIDELINE_IDS: [&str; 2] = [
     "guidelines.one-decision-per-turn",
@@ -192,7 +193,7 @@ fn it_should_refuse_a_tenant_node_with_each_native_id() {
         .collect();
 
     let summaries: Vec<_> = errors.iter().map(refusal_summary).collect();
-    assert_eq!(summaries, vec![expected; 4]);
+    assert_eq!(summaries, vec![expected; 5]);
 }
 
 #[test]

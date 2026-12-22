@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::confirmation::check_confirmation;
 use super::rests_on::rests_on_allowed;
+use super::role::premise_confirmer;
 use crate::error::{OmhlError, RuleCode};
 use crate::extensions::loosening::check_loosens;
 use crate::extensions::parse::GUIDELINE_KINDS;
@@ -16,6 +17,14 @@ use crate::guideline_axes::{FORCE_RETIRED, force_of};
 use crate::loader_guideline::only_axis_fields_changed;
 use crate::mechanical::is_mechanical;
 use crate::probe::{ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
+
+/// Quem pediu a escrita: só o chamador em processo escolhe, nunca o corpo do pedido.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteOrigin {
+    Default,
+    OwnerOverride,
+    MergeCi,
+}
 
 pub(crate) const LOADER_CLIENT: &str = "loader";
 
@@ -55,6 +64,10 @@ impl<'i> NodeItem<'i> {
         OmhlError::rule(code, &format!("/items/{}/{suffix}", self.index))
     }
 
+    pub(super) fn error_with_id(&self, code: RuleCode, suffix: &str, id: &str) -> OmhlError {
+        OmhlError::rule_with_id(code, &format!("/items/{}/{suffix}", self.index), id)
+    }
+
     pub(super) fn field(&self, key: &str) -> Option<&'i str> {
         self.data.get(key).and_then(Value::as_str)
     }
@@ -70,6 +83,7 @@ pub(super) struct Endpoint {
     pub(super) kind: Option<String>,
     pub(super) work_item: Option<String>,
     pub(super) force: Option<String>,
+    pub(super) confirmer: Option<String>,
 }
 
 pub(super) struct Guard<'a, 'd> {
@@ -77,7 +91,7 @@ pub(super) struct Guard<'a, 'd> {
     pub(super) tenant: &'a TenantId,
     pub(super) author: &'a Author,
     probe: &'a dyn SnapshotProbe,
-    owner_override: bool,
+    origin: WriteOrigin,
     probed: Option<Result<ProbeOutcome, ProbeError>>,
     probed_index_tree: Option<Result<ProbeOutcome, ProbeError>>,
     pub(super) batch: HashMap<SemanticId, Endpoint>,
@@ -88,14 +102,15 @@ pub(crate) fn check_append(
     hexlog: &mut Hexlog<'_>,
     probe: &dyn SnapshotProbe,
     req: &AppendRequest,
-    owner_override: bool,
+    origin: WriteOrigin,
 ) -> Result<(), OmhlError> {
+    super::division::check_batch_collisions(req)?;
     let mut guard = Guard {
         hexlog,
         tenant: &req.tenant,
         author: &req.author,
         probe,
-        owner_override,
+        origin,
         probed: None,
         probed_index_tree: None,
         batch: HashMap::new(),
@@ -179,6 +194,7 @@ impl Guard<'_, '_> {
                 kind: node.field("kind").map(str::to_owned),
                 work_item: node.field("work_item").map(str::to_owned),
                 force: (node.type_name == "guideline").then(|| force_of(node.data).to_owned()),
+                confirmer: premise_confirmer(node.type_name, node.data),
             },
         );
         if node.type_name == "decision"
@@ -189,7 +205,14 @@ impl Guard<'_, '_> {
         match node.type_name {
             name if WORK_ITEM_TYPES.contains(&name) => {
                 self.check_work_item_status(node)?;
-                self.check_reactivation(node)
+                self.check_reactivation(node)?;
+                match node.type_name {
+                    "work-item" => super::division::check_work_item_division(self, node),
+                    "pull-request" if node.base.is_none() => {
+                        super::division::check_reserved_not_pull_request(self, node)
+                    }
+                    _ => Ok(()),
+                }
             }
             "premise" => {
                 self.check_work_item(node)?;
@@ -199,6 +222,12 @@ impl Guard<'_, '_> {
             }
             "decision" | "gap" | "divergence" => {
                 self.check_work_item(node)?;
+                self.check_reactivation(node)?;
+                self.check_human_confirmation(node)
+            }
+            "interview-answer" | "answer-release" => {
+                self.check_work_item(node)?;
+                self.check_work_item_immutable(node)?;
                 self.check_reactivation(node)?;
                 self.check_human_confirmation(node)
             }
@@ -243,12 +272,29 @@ impl Guard<'_, '_> {
     }
 
     fn check_work_item(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
-        let needs_open =
-            node.base.is_none() && matches!(node.type_name, "premise" | "gap" | "divergence");
+        let needs_open = node.base.is_none()
+            && matches!(
+                node.type_name,
+                "premise" | "gap" | "divergence" | "interview-answer" | "answer-release"
+            );
         if needs_open {
             self.find_open_work_item(node)?;
         } else {
             self.find_work_item(node)?;
+        }
+
+        Ok(())
+    }
+
+    fn check_work_item_immutable(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
+        if node.base.is_none() {
+            return Ok(());
+        }
+        let Some(current) = self.hexlog.get(self.tenant, node.id)? else {
+            return Ok(());
+        };
+        if current.data.get("work_item") != node.data.get("work_item") {
+            return Err(node.error(RuleCode::WorkItemImmutable, "body/data/work_item"));
         }
 
         Ok(())
@@ -325,7 +371,7 @@ impl Guard<'_, '_> {
         if is_mechanical(&current.data) {
             return Err(node.error(RuleCode::CheckRunAuthor, "base"));
         }
-        if !self.owner_override && check_loosens(&current.data, node.data) {
+        if !self.owner_override() && check_loosens(&current.data, node.data) {
             return Err(node.error(RuleCode::CheckLooseningRefused, "base"));
         }
 
@@ -360,6 +406,14 @@ impl Guard<'_, '_> {
         super::transposition::check_adjustment_work_item_open(self, index, from)
     }
 
+    pub(super) fn owner_override(&self) -> bool {
+        self.origin == WriteOrigin::OwnerOverride
+    }
+
+    pub(super) fn is_merge_ci(&self) -> bool {
+        self.origin == WriteOrigin::MergeCi
+    }
+
     pub(super) fn endpoint_of(&mut self, id: &SemanticId) -> Result<Option<Endpoint>, OmhlError> {
         if let Some(node) = self.batch.get(id) {
             return Ok(Some(node.clone()));
@@ -382,6 +436,7 @@ impl Guard<'_, '_> {
                 .map(str::to_owned),
             force: (view.type_name.as_str() == "guideline")
                 .then(|| force_of(&view.data).to_owned()),
+            confirmer: premise_confirmer(view.type_name.as_str(), &view.data),
         }))
     }
 
@@ -399,7 +454,7 @@ impl Guard<'_, '_> {
             ));
         }
         if self.author.client != LOADER_CLIENT
-            && !self.owner_override
+            && !self.owner_override()
             && current.type_name.as_str() == "check"
         {
             return Err(OmhlError::rule(RuleCode::CheckLooseningRefused, &pointer));

@@ -228,7 +228,7 @@ fn it_should_declare_the_endpoints_of_each_relation_type() {
                 false
             ),
             (names(&sources), names(&["guideline", "premise"]), true),
-            (names(&["guideline"]), names(&["guideline"]), true),
+            (names(&["guideline", "check"]), names(&["guideline"]), true),
         ]
     );
 }
@@ -434,11 +434,17 @@ fn it_should_reject_a_pull_request_number_below_one() {
 }
 
 #[test]
-fn it_should_declare_every_work_item_property_and_required_name_in_the_pull_request_schema() {
+fn it_should_declare_every_work_item_property_but_flow_division_and_required_name_in_the_pull_request_schema()
+ {
     let catalog = catalog();
 
-    let base = (
-        property_names(&catalog, "work-item", "properties"),
+    // `flow` e `division` são da entrega do work item, a quem o nó do pull request já aponta.
+    let delivery_only = BTreeSet::from(["flow".to_owned(), "division".to_owned()]);
+    let base: (BTreeSet<String>, BTreeSet<String>) = (
+        property_names(&catalog, "work-item", "properties")
+            .difference(&delivery_only)
+            .cloned()
+            .collect(),
         property_names(&catalog, "work-item", "required"),
     );
     let child = (

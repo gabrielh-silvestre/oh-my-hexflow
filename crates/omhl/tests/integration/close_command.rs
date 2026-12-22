@@ -11,6 +11,9 @@ use support::git::git_ok;
 use support::hook::json_line;
 use support::inproc::{base_env, run_cli_at, run_cli_with_env};
 use support::merge_app::{W1, W1_BRANCH, chore_work_item_data, dispatch_with_git};
+use support::nesting::{
+    CHILD, PARENT_BRANCH, parent_branch_exists, parent_branch_is_at_head, project_with_child_ahead,
+};
 use support::omhl::{check_data, node_item, work_item_data};
 use support::project::Project;
 use support::session::{Stamp, stamps};
@@ -36,7 +39,25 @@ fn chore_fixture() -> AppFixture {
     fx
 }
 
+/// O work item `W1` de chore aberto no fluxo `solo`.
+fn solo_chore_data() -> Value {
+    let mut data = chore_work_item_data("Chore");
+    data["flow"] = json!("solo");
+
+    data
+}
+
 fn failed_delivery_project(workflow: Option<&str>, branch: &str, merged: bool) -> Project {
+    failed_delivery_project_with(chore_work_item_data("Chore"), workflow, branch, merged)
+}
+
+/// `failed_delivery_project` com os dados dados no work item `W1`.
+fn failed_delivery_project_with(
+    data: Value,
+    workflow: Option<&str>,
+    branch: &str,
+    merged: bool,
+) -> Project {
     let project = Project::with_workflow(workflow);
     if merged {
         git_ok(project.dir(), &["switch", "-q", "-c", W1_BRANCH]);
@@ -54,7 +75,7 @@ fn failed_delivery_project(workflow: Option<&str>, branch: &str, merged: bool) -
     forge(
         &project,
         agent_author(),
-        vec![node_item(W1, "work-item", chore_work_item_data("Chore"))],
+        vec![node_item(W1, "work-item", data)],
     );
 
     project
@@ -455,6 +476,93 @@ fn it_should_refuse_abandon_with_501_char_note_with_invalid_input() {
 }
 
 #[test]
+fn it_should_keep_the_solo_flow_of_the_abandoned_work_item() {
+    let project = failed_delivery_project_with(
+        solo_chore_data(),
+        Some(INTEGRATION_WORKFLOW),
+        W1_BRANCH,
+        true,
+    );
+    let get = || {
+        dispatch_with_git(
+            &project,
+            project.dir(),
+            &Action::Get { id: W1.to_owned() },
+            None,
+        )
+        .expect("get the work item")
+    };
+    let open = get();
+    assert_eq!(open["node"]["data"]["status"], json!("open"));
+    assert_eq!(open["node"]["data"]["flow"], json!("solo"));
+
+    let (code, stdout, stderr) = run_cli(
+        project.dir(),
+        project.xdg(),
+        &[
+            "close",
+            W1,
+            "--abandon",
+            "--reason",
+            "superseded",
+            "--note",
+            "replaced",
+        ],
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    assert!(
+        stdout.contains("- abandoned · superseded · replaced\n"),
+        "{stdout}"
+    );
+    let abandoned = get();
+    assert_eq!(abandoned["node"]["data"]["status"], json!("closed"));
+    assert_eq!(
+        abandoned["node"]["data"]["abandonment"],
+        json!({ "reason": "superseded", "note": "replaced" })
+    );
+    assert_eq!(abandoned["node"]["data"]["flow"], json!("solo"));
+}
+
+#[test]
+fn it_should_keep_the_solo_flow_of_the_work_item_closed_with_failed_delivery() {
+    let project = failed_delivery_project_with(
+        solo_chore_data(),
+        Some(INTEGRATION_REFUSE_WORKFLOW),
+        W1_BRANCH,
+        true,
+    );
+    let get = || {
+        dispatch_with_git(
+            &project,
+            project.dir(),
+            &Action::Get { id: W1.to_owned() },
+            None,
+        )
+        .expect("get the work item")
+    };
+    let open = get();
+    assert_eq!(open["node"]["data"]["status"], json!("open"));
+    assert_eq!(open["node"]["data"]["flow"], json!("solo"));
+
+    let (code, stdout, stderr) = run_cli(
+        project.dir(),
+        project.xdg(),
+        &["close", W1, "--failed-delivery", "--note", "hotfix merged"],
+    );
+
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert!(
+        stdout.contains("- delivery failure · hotfix merged\n"),
+        "{stdout}"
+    );
+    let closed = get();
+    assert_eq!(closed["node"]["data"]["status"], json!("closed"));
+    assert_eq!(closed["node"]["data"]["flow"], json!("solo"));
+}
+
+#[test]
 fn it_should_close_with_failed_delivery_when_merged_on_branch_and_refuse_question_failed() {
     let project = failed_delivery_project(Some(INTEGRATION_REFUSE_WORKFLOW), W1_BRANCH, true);
     let head = git_ok(project.dir(), &["rev-parse", "HEAD"])
@@ -840,5 +948,133 @@ fn it_should_allow_abandon_when_work_item_is_already_merged_into_integration() {
     assert_eq!(
         stdout,
         "✔ close · retro · 1 abandonment\n- abandoned · superseded · already merged\nNext: propose one improvement per item to the owner and change nothing without the answer.\n"
+    );
+}
+
+// A entrega de um work item aninhado é medida contra a branch do pai
+
+/// O filho um commit além da `PARENT_BRANCH`, que existe e fica para trás.
+fn child_ahead_of_parent_branch() -> Project {
+    let project = project_with_child_ahead(None);
+    git_ok(project.dir(), &["branch", PARENT_BRANCH]);
+    git_ok(
+        project.dir(),
+        &["commit", "-q", "--allow-empty", "-m", "unmerged"],
+    );
+
+    project
+}
+
+#[test]
+fn it_should_refuse_close_of_a_child_without_the_local_parent_branch() {
+    let project = project_with_child_ahead(None);
+    assert!(!parent_branch_exists(&project));
+
+    let (code, _, stderr) = run_cli(
+        project.dir(),
+        project.xdg(),
+        &["--format", "json", "close", CHILD],
+    );
+
+    assert_eq!(code, ExitCode::from(1));
+    let err = json_line(&stderr);
+    assert_eq!(err["error"]["code"], json!("review-base-invalid"));
+    assert_eq!(
+        err["error"],
+        refusal_json(
+            "review-base-invalid",
+            "/base",
+            &format!("the target branch {PARENT_BRANCH} has no local ref"),
+            &format!("create or fetch the local branch {PARENT_BRANCH}, or fix branch.integration"),
+        )["error"]
+    );
+}
+
+#[test]
+fn it_should_name_the_target_branch_in_the_text_refusal_of_close() {
+    let project = project_with_child_ahead(None);
+    assert!(!parent_branch_exists(&project));
+
+    let (code, _, stderr) = run_cli(project.dir(), project.xdg(), &["close", CHILD]);
+
+    assert_eq!(code, ExitCode::from(1));
+    assert!(
+        stderr.starts_with(&format!(
+            "✘ review-base-invalid · the target branch {PARENT_BRANCH} has no local ref"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "create or fetch the local branch {PARENT_BRANCH}, or fix branch.integration"
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn it_should_refuse_failed_delivery_of_a_child_not_in_the_parent_branch() {
+    let project = child_ahead_of_parent_branch();
+    assert!(parent_branch_exists(&project));
+    assert!(!parent_branch_is_at_head(&project));
+
+    let (code, _, stderr) = run_cli(
+        project.dir(),
+        project.xdg(),
+        &[
+            "--format",
+            "json",
+            "close",
+            CHILD,
+            "--failed-delivery",
+            "--note",
+            "not in the parent branch",
+        ],
+    );
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(
+        json_line(&stderr)["error"],
+        refusal_json(
+            "delivery-not-integrated",
+            "/work_item",
+            &format!("the evaluated commit is not in the local target branch {PARENT_BRANCH}"),
+            &format!(
+                "update the local target branch {PARENT_BRANCH} from the remote without a new commit, or ask the owner for --abandon"
+            ),
+        )["error"]
+    );
+}
+
+#[test]
+fn it_should_name_the_target_branch_in_the_text_refusal_of_a_failed_delivery() {
+    let project = child_ahead_of_parent_branch();
+    assert!(parent_branch_exists(&project));
+    assert!(!parent_branch_is_at_head(&project));
+
+    let (code, _, stderr) = run_cli(
+        project.dir(),
+        project.xdg(),
+        &[
+            "close",
+            CHILD,
+            "--failed-delivery",
+            "--note",
+            "not in the parent branch",
+        ],
+    );
+
+    assert_eq!(code, ExitCode::from(1));
+    assert!(
+        stderr.starts_with(&format!(
+            "✘ delivery-not-integrated · the evaluated commit is not in the local target branch {PARENT_BRANCH}"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "update the local target branch {PARENT_BRANCH} from the remote without a new commit, or ask the owner for --abandon"
+        )),
+        "{stderr}"
     );
 }

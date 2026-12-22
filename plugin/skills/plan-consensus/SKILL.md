@@ -5,9 +5,9 @@ description: Protocol of the plan consensus with the plugin agents. Use after re
 
 # Plan consensus
 
-This skill requires `directives-flow`. If it is not loaded, load it. It carries the cycle ([cycle.md](../directives-flow/references/cycle.md)), the roles and what to pass to each agent ([roles.md](../directives-flow/references/roles.md)) and the recording rules. Here are only the consensus steps, from step 2 to step 8 of the cycle. The list below is numbered only for reading: the numbers cited in the text are always those of cycle.md.
+This skill requires `directives-flow`. If it is not loaded, load it. It carries the cycle ([cycle.md](../directives-flow/references/cycle.md)), the roles and what to pass to each agent ([roles.md](../directives-flow/references/roles.md)) and the recording rules. This skill is for the **flow with roles**; in the **self-contained flow**, follow [cycle.md](../directives-flow/references/cycle.md#self-contained-flow) instead. Here are only the consensus steps, from step 2 to step 8 of the cycle. The list below is numbered only for reading: the numbers cited in the text are always those of cycle.md.
 
-You are the main session: you call each agent as `oh-my-hexflow:<role>`, one at a time, and you run what is outside its matrix.
+You are the main session: you call each agent as `oh-my-hexflow:<role>`, one at a time, and you run what is outside its matrix. For a child, you are its [conductor](../directives-flow/references/nested-work-items.md#conductor): what these steps take to the owner or to the human goes to the conductor of the parent, and the conductor of the top records the answer.
 
 ## Before starting
 
@@ -15,6 +15,7 @@ You are the main session: you call each agent as `oh-my-hexflow:<role>`, one at 
 - Call each `oh-my-hexflow:*` **without** `name`. With `name`, the agent runs without the `omhl-allow` matrix and without the preloaded view (its skill does not arrive), and, by the design of the `agent-role` hook, what it records must come out as `claude`.
 - Each call carries the id of the work item. Whoever reads the spec also gets the **absolute** path of its folder, in the main checkout: the `dir` of `spec init`, which the planner repeats in "Spec written to". A relative path does not exist inside the worktree.
 - Each call also names the language of the conversation with the person (for example "Conversation language: pt-BR"), as a fallback to the `SubagentStart` hook, never as the only channel.
+- After each report of the gaps of the work item, read [nested-work-items.md](../directives-flow/references/nested-work-items.md#dividing-work) for when to propose a division. For a parent or a child, read the same page for where to resume.
 
 ## The steps
 

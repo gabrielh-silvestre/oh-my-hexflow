@@ -3,6 +3,7 @@ variant = "lint"
 blocking = true
 after = ["checks.fmt"]
 run = ["env", "-u", "RUSTFLAGS", "-u", "RUSTC_WRAPPER", "-u", "RUSTC_WORKSPACE_WRAPPER", "-u", "CARGO_ENCODED_RUSTFLAGS", "-u", "CARGO_BUILD_RUSTFLAGS", "cargo", "clippy", "--workspace", "--all-targets", "--profile", "checks", "--locked", "--", "-D", "warnings"]
+fix = ["env", "-u", "RUSTFLAGS", "-u", "RUSTC_WRAPPER", "-u", "RUSTC_WORKSPACE_WRAPPER", "-u", "CARGO_ENCODED_RUSTFLAGS", "-u", "CARGO_BUILD_RUSTFLAGS", "cargo", "clippy", "--fix", "--allow-staged", "--allow-dirty", "--workspace", "--all-targets", "--profile", "checks", "--locked", "--", "-D", "warnings"]
 timeout_secs = 149
 expect = [{ exit = 0, outcome = "passed" }]
 when = { event = "before-commit" }

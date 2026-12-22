@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use crate::support;
 use serde_json::{Value, json};
 use support::git::{commit_marker, git_ok};
+use support::guideline_retire::{REASON, no_destination_warning};
 use support::hook::json_line;
 use support::inproc::run_cli_at;
 use tempfile::TempDir;
@@ -74,7 +75,15 @@ fn it_should_retire_guideline_in_nested_root_when_file_exists_in_working_tree() 
         &sub,
         xdg.path(),
         false,
-        &["--format", "json", "guideline", "retire", GUIDELINE_ID],
+        &[
+            "--format",
+            "json",
+            "guideline",
+            "retire",
+            GUIDELINE_ID,
+            "--reason",
+            REASON,
+        ],
         "",
     );
 
@@ -85,6 +94,8 @@ fn it_should_retire_guideline_in_nested_root_when_file_exists_in_working_tree() 
         json!({
             "retired": GUIDELINE_ID,
             "superseded_by": null,
+            "reason": REASON,
+            "warnings": no_destination_warning(),
         })
     );
     assert_eq!(
@@ -101,7 +112,15 @@ fn it_should_retire_guideline_in_nested_root_when_file_exists_in_origin_main() {
         &sub,
         xdg.path(),
         false,
-        &["--format", "json", "guideline", "retire", GUIDELINE_ID],
+        &[
+            "--format",
+            "json",
+            "guideline",
+            "retire",
+            GUIDELINE_ID,
+            "--reason",
+            REASON,
+        ],
         "",
     );
 
@@ -112,6 +131,8 @@ fn it_should_retire_guideline_in_nested_root_when_file_exists_in_origin_main() {
         json!({
             "retired": GUIDELINE_ID,
             "superseded_by": null,
+            "reason": REASON,
+            "warnings": no_destination_warning(),
         })
     );
     assert_eq!(
@@ -128,7 +149,15 @@ fn it_should_retire_guideline_in_nested_root_when_file_is_gone_everywhere() {
         &sub,
         xdg.path(),
         false,
-        &["--format", "json", "guideline", "retire", GUIDELINE_ID],
+        &[
+            "--format",
+            "json",
+            "guideline",
+            "retire",
+            GUIDELINE_ID,
+            "--reason",
+            REASON,
+        ],
         "",
     );
 
@@ -139,6 +168,8 @@ fn it_should_retire_guideline_in_nested_root_when_file_is_gone_everywhere() {
         json!({
             "retired": GUIDELINE_ID,
             "superseded_by": null,
+            "reason": REASON,
+            "warnings": no_destination_warning(),
         })
     );
 }

@@ -5,13 +5,14 @@ use hexlog::SemanticId;
 use serde_json::{Value, json};
 
 use super::App;
+use super::engine::Engine;
 use super::error::AppError;
 use crate::error::{OmhlError, RuleCode};
 use crate::mechanical::branch::{BranchKind, classify};
 use crate::ports::git::GitProbe;
 use crate::ports::workflow::read_workflow;
 use crate::project::marker::find_marker;
-use crate::workflow::branch_policy::BranchFormat;
+use crate::workflow::branch_policy::{BranchConfig, BranchFormat};
 use crate::workflow::config::RequireAtom;
 use crate::workflow::matrix::unsatisfied_atoms;
 use crate::workflow::work_type::effective_type;
@@ -29,7 +30,7 @@ pub(super) const REFUSAL_CODES: [&str; 5] = [
 
 pub(super) enum Decision {
     Final(Value),
-    NeedsDatabase(PendingLookup),
+    NeedsDatabase(Box<PendingLookup>),
 }
 
 pub(super) struct PendingLookup {
@@ -38,6 +39,7 @@ pub(super) struct PendingLookup {
     work_item: SemanticId,
     prefixes: BTreeMap<String, Vec<RequireAtom>>,
     format: BranchFormat,
+    branch_config: BranchConfig,
     main_dir: PathBuf,
 }
 
@@ -71,25 +73,27 @@ pub(super) fn decide(start: &Path, branch: &str) -> Result<Decision, AppError> {
         return Ok(Decision::Final(allowed(branch, "worktree-exists")));
     }
 
-    Ok(Decision::NeedsDatabase(PendingLookup {
+    Ok(Decision::NeedsDatabase(Box::new(PendingLookup {
         branch: branch.to_owned(),
         prefix,
         work_item,
         prefixes: config.prefixes,
-        format: config.branch.format,
+        format: config.branch.format.clone(),
+        branch_config: config.branch,
         main_dir,
-    }))
+    })))
 }
 
-pub(super) fn finish(app: &mut App<'_>, pending: PendingLookup) -> Result<Value, AppError> {
+pub(super) fn finish(app: &mut App<'_>, pending: Box<PendingLookup>) -> Result<Value, AppError> {
     let PendingLookup {
         branch,
         prefix,
         work_item,
         prefixes,
         format,
+        branch_config,
         main_dir,
-    } = pending;
+    } = *pending;
     if let Some(code) = app.work_item_refusal(&work_item)? {
         return Err(OmhlError::rule(code, BRANCH_POINTER).into());
     }
@@ -102,24 +106,87 @@ pub(super) fn finish(app: &mut App<'_>, pending: PendingLookup) -> Result<Value,
         return Err(OmhlError::rule(RuleCode::WorkItemTypeUnknown, BRANCH_POINTER).into());
     };
     let required = &prefixes[&name];
-    let premises = app.premise_facts(&work_item)?;
-    let spec_valid = !required.contains(&RequireAtom::Spec) || app.spec_is_valid(&work_item)?;
-    let missing = unsatisfied_atoms(required, &premises, spec_valid);
-    if missing.is_empty() {
-        return Ok(allowed(&branch, "matrix-satisfied"));
+    let nesting = app.nesting()?;
+    let mut blockers = Vec::new();
+    let mut parent_spec_valid = None;
+    if let Some(division) = nesting.division(work_item.as_str()) {
+        if branch != division.branch {
+            blockers.push(json!({
+                "reason": "division-branch-mismatch",
+                "expected": division.branch,
+                "next_step": format!("create or pass the recorded branch {}", division.branch),
+            }));
+        }
+        if !division.approved {
+            blockers.push(json!({
+                "reason": "division-not-approved",
+                "next_step": format!("record division.confirmed_by on {}", work_item.as_str()),
+            }));
+        }
+        match app.spec_is_valid_with_nesting(&work_item, &nesting) {
+            Ok(true) => parent_spec_valid = Some(true),
+            Ok(false) => {
+                parent_spec_valid = Some(false);
+                blockers.push(json!({
+                    "reason": "parent-spec-invalid",
+                    "next_step": format!("fix omhl spec validate {}", work_item.as_str()),
+                }));
+            }
+            Err(_) => {
+                parent_spec_valid = Some(false);
+                blockers.push(json!({
+                    "reason": "parent-spec-unreadable",
+                    "next_step": format!("fix the unreadable spec folder or workflow for {}", work_item.as_str()),
+                }));
+            }
+        }
     }
 
-    Err(AppError::worktree_gate_refused(
-        BRANCH_POINTER,
-        json!({
-            "kind": "worktree-gate-refused",
-            "branch": branch,
-            "prefix": name,
-            "work_item": work_item,
-            "missing": missing.iter().map(|atom| atom.as_str()).collect::<Vec<_>>(),
-            "main_dir": main_dir.to_string_lossy(),
-        }),
-    ))
+    for requirement in app.child_requirements(&nesting, &work_item, &name)? {
+        if requirement.holds {
+            continue;
+        }
+        let mut blocker = json!({
+            "reason": requirement.label,
+            "next_step": requirement.next_step,
+        });
+        if let Some((count, minimum)) = requirement.answers {
+            blocker["count"] = json!(count);
+            blocker["minimum"] = json!(minimum);
+        }
+        blockers.push(blocker);
+    }
+
+    let premises = app.premise_facts_with_nesting(&work_item, &nesting)?;
+    let spec_valid = match parent_spec_valid {
+        Some(valid) => valid,
+        None => {
+            !required.contains(&RequireAtom::Spec)
+                || app.spec_is_valid_with_nesting(&work_item, &nesting)?
+        }
+    };
+    let missing = unsatisfied_atoms(required, &premises, spec_valid);
+    if missing.is_empty() && blockers.is_empty() {
+        let mut out = allowed(&branch, "matrix-satisfied");
+        if let Some(target) = Engine::resolve_target(&nesting, &work_item, &branch_config) {
+            out["base"] = json!(target);
+        }
+        return Ok(out);
+    }
+
+    let mut context = json!({
+        "kind": "worktree-gate-refused",
+        "branch": branch,
+        "prefix": name,
+        "work_item": work_item,
+        "missing": missing.iter().map(|atom| atom.as_str()).collect::<Vec<_>>(),
+        "main_dir": main_dir.to_string_lossy(),
+    });
+    if !blockers.is_empty() {
+        context["blockers"] = Value::Array(blockers);
+    }
+
+    Err(AppError::worktree_gate_refused(BRANCH_POINTER, context))
 }
 
 fn allowed(branch: &str, reason: &str) -> Value {

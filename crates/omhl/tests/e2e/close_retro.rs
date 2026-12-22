@@ -343,6 +343,7 @@ fn it_should_return_a_retro_object_when_a_work_item_closes_with_a_divergence() {
             "divergences": [{ "kind": "partial", "resolution": "open", "ids": [DIVERGENCE] }],
             "amendments": no_amendments(),
             "no_criterion": [],
+            "technical_facts": [],
             "open_gaps": [],
         })
     );
@@ -479,6 +480,7 @@ fn it_should_return_a_retro_that_lists_an_answer_without_criterion_even_without_
             "divergences": [],
             "amendments": no_amendments(),
             "no_criterion": [{ "gap": GAP, "answered_by": ANSWER }],
+            "technical_facts": [],
             "open_gaps": [],
         })
     );
@@ -528,6 +530,7 @@ fn it_should_list_a_gap_whose_answer_contradicts_a_directive_as_open_with_the_ne
             "divergences": [{ "kind": "partial", "resolution": "open", "ids": [DIVERGENCE] }],
             "amendments": no_amendments(),
             "no_criterion": [],
+            "technical_facts": [],
             "open_gaps": [{ "gap": GAP, "state": "needs-human" }],
         })
     );
@@ -736,6 +739,7 @@ fn it_should_print_the_retro_of_an_open_work_item_with_a_divergence() {
             "divergences": [{ "kind": "partial", "resolution": "open", "ids": [DIVERGENCE] }],
             "amendments": no_amendments(),
             "no_criterion": [],
+            "technical_facts": [],
             "open_gaps": [],
         } })
     );
@@ -2322,4 +2326,110 @@ fn it_should_print_the_same_retro_in_report_retro_after_the_failed_delivery_clos
     let reported = fixture.retro_report();
 
     assert_eq!(retro_of(&reported), retro_of(&closed));
+}
+
+/// A parent with a branch and two open children, one record each.
+fn sprint_project() -> (Project, String) {
+    let project = Project::with_workflow(None);
+    let mut parent = work_item_data("Sprint");
+    parent["division"] = json!({
+        "branch": "feat/wi-sprint__core",
+        "children": [
+            { "id": "work-items.c1", "title": "C1", "depends_on": [] },
+            { "id": "work-items.c2", "title": "C2", "depends_on": [] },
+        ],
+        "confirmed_by": { "by": "person:ana", "question": "Approve?", "answer": "ok" },
+    });
+    let item = |id, data| support::omhl::node_item(id, "work-item", data);
+    support::forge::forge(
+        &project,
+        support::agent_author(),
+        vec![
+            item("work-items.sprint", parent),
+            item("work-items.c1", work_item_data("C1")),
+            item("work-items.c2", work_item_data("C2")),
+        ],
+    );
+    git_ok(project.dir(), &["branch", "feat/wi-sprint__core"]);
+    let commit = git_ok(project.dir(), &["rev-parse", "feat/wi-sprint__core"])
+        .trim()
+        .to_owned();
+
+    (project, commit)
+}
+
+#[test]
+fn it_should_report_the_abandoned_descendants_and_the_kept_branch_of_a_parent() {
+    let args = [
+        "close",
+        "work-items.sprint",
+        "--abandon",
+        "--reason",
+        ABANDON_REASON,
+        "--note",
+        ABANDON_NOTE,
+        "--descendant",
+        "work-items.c1",
+        "--descendant",
+        "work-items.c2",
+        "--by",
+        "person:ana",
+        "--question",
+        "Abandon all?",
+        "--answer",
+        "yes",
+    ];
+    let (text_project, text_commit) = sprint_project();
+    let (json_project, json_commit) = sprint_project();
+
+    let text = omhl(&args)
+        .cwd(text_project.dir())
+        .xdg(text_project.xdg())
+        .run();
+    let json_run = omhl_json(&args)
+        .cwd(json_project.dir())
+        .xdg(json_project.xdg())
+        .run();
+
+    assert_eq!(text.code, Some(0), "stderr: {}", text.stderr);
+    let kept = format!("branch kept feat/wi-sprint__core {text_commit}");
+    for line in [
+        "abandoned with it work-items.c1",
+        "abandoned with it work-items.c2",
+        kept.as_str(),
+    ] {
+        assert!(
+            text.stdout.lines().any(|found| found.ends_with(line)),
+            "{line} in {}",
+            text.stdout
+        );
+    }
+    assert_eq!(json_run.code, Some(0), "stderr: {}", json_run.stderr);
+    let closed = json_line(&json_run.stdout);
+    assert_eq!(
+        closed["abandoned"]["descendants"],
+        json!(["work-items.c1", "work-items.c2"])
+    );
+    assert_eq!(
+        closed["abandoned"]["branch"],
+        json!({ "name": "feat/wi-sprint__core", "commit": json_commit })
+    );
+    let written: Vec<Value> = ["work-items.sprint", "work-items.c1", "work-items.c2"]
+        .iter()
+        .map(|id| {
+            let read = omhl_json(&["get", id])
+                .cwd(json_project.dir())
+                .xdg(json_project.xdg())
+                .run();
+
+            json_line(&read.stdout)["node"]["record_id"].clone()
+        })
+        .collect();
+    let recorded: Vec<&Value> = closed["outcome"]["records"]
+        .as_array()
+        .expect("the outcome lists records")
+        .iter()
+        .map(|record| &record["id"])
+        .collect();
+    assert_eq!(recorded, written.iter().collect::<Vec<_>>());
 }

@@ -6,6 +6,7 @@ use super::engine::Engine;
 use super::error::AppError;
 use super::read::{all_nodes, nodes_matching};
 use super::report::work_item_filter;
+use crate::workflow::division::Nesting;
 use crate::workflow::gap::{
     GapFacts, GapState, gap_state, is_confirmed_guideline, is_confirmed_premise,
 };
@@ -17,28 +18,57 @@ const PREMISE: &str = "premise";
 pub(super) struct GraphFacts {
     gap: GapFacts,
     divergences: Vec<NodeView>,
+    nesting: Nesting,
 }
 
 impl Engine<'_> {
     pub(super) fn load_spec_facts(&mut self) -> Result<GraphFacts, AppError> {
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        self.load_spec_facts_with_nesting(nesting)
+    }
+
+    pub(super) fn load_spec_facts_with_nesting(
+        &mut self,
+        nesting: Nesting,
+    ) -> Result<GraphFacts, AppError> {
         let (_, gap) = self.load_gap_facts()?;
         let divergences = all_nodes(&mut self.omhl, &self.tenant, "divergence")?;
 
-        Ok(GraphFacts { gap, divergences })
+        Ok(GraphFacts {
+            gap,
+            divergences,
+            nesting,
+        })
     }
 
-    /// As premissas vigentes do work item, filtradas no banco.
+    /// As premissas vigentes do work item, filtradas no banco, somadas às confirmadas dos ancestrais.
     pub(super) fn premise_facts(
         &mut self,
         work_item: &SemanticId,
     ) -> Result<Vec<PremiseFact>, AppError> {
-        let filter = work_item_filter(work_item.as_str())?;
-        let premises = nodes_matching(&mut self.omhl, &self.tenant, PREMISE, filter)?;
+        let nesting = self.omhl.nesting(&self.tenant)?;
+        self.premise_facts_with_nesting(work_item, &nesting)
+    }
 
-        Ok(premises
-            .iter()
-            .map(|premise| premise_fact(&premise.data))
-            .collect())
+    pub(super) fn premise_facts_with_nesting(
+        &mut self,
+        work_item: &SemanticId,
+        nesting: &Nesting,
+    ) -> Result<Vec<PremiseFact>, AppError> {
+        let chain = nesting.ancestor_chain(work_item.as_str());
+        let mut facts = Vec::new();
+        for (depth, owner) in chain.into_iter().enumerate() {
+            let filter = work_item_filter(owner)?;
+            let premises = nodes_matching(&mut self.omhl, &self.tenant, PREMISE, filter)?;
+            for premise in premises {
+                let fact = premise_fact(&premise.data);
+                if depth == 0 || fact.confirmed {
+                    facts.push(fact);
+                }
+            }
+        }
+
+        Ok(facts)
     }
 }
 
@@ -124,5 +154,11 @@ impl SpecFacts for GraphFacts {
                 && text(&node.data, "resolution") == Some(SPEC_STALE)
                 && text(&node.data, "amendment") == Some(amendment)
         })
+    }
+
+    fn in_ancestor_chain(&self, work_item: &str, owner_work_item: &str) -> bool {
+        self.nesting
+            .ancestor_chain(work_item)
+            .contains(&owner_work_item)
     }
 }

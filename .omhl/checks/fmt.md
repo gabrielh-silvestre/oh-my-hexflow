@@ -1,1 +1,1 @@
-Runs `cargo fmt --all -- --check`; it passes when the workspace is already formatted. To fix a failure, run `cargo fmt --all` and stage the result.
+Runs `cargo fmt --all -- --check`; it passes when the workspace is already formatted. When it fails in a commit, omhl runs `cargo fmt --all`, stages the result and checks again. Outside a commit, run that command and stage the result.

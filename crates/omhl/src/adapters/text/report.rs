@@ -27,6 +27,57 @@ pub static ANSWERS_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "no_criterion", Shape::Derived)
             .under("gaps")
             .optional(),
+        Entry::new(Region::Data, "fact", Shape::Closed)
+            .under("gaps")
+            .optional(),
+        Entry::new(Region::Data, "count", Shape::Literal)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "max_gaps", Shape::Literal)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "enabled", Shape::Derived)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "exceeded", Shape::Derived)
+            .under("gap_limit")
+            .optional(),
+        Entry::new(Region::Data, "count", Shape::Literal)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "min_owner_answers", Shape::Literal)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "enabled", Shape::Derived)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "release", Shape::Literal)
+            .under("owner_answers")
+            .optional(),
+        Entry::new(Region::Data, "id", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "by", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "phrase", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "reason", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "answers", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "min_owner_answers", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "ambiguity", Shape::Literal)
+            .under("release")
+            .optional(),
+        Entry::new(Region::Data, "ambiguity_limit", Shape::Literal)
+            .under("release")
+            .optional(),
         // Quem gravou a resposta não muda a decisão de quem lê o relatório.
         Entry::new(Region::Data, "agent", Shape::Noise)
             .under("author")
@@ -96,6 +147,15 @@ pub static RETRO_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "answered_by", Shape::Literal)
             .under("no_criterion")
             .optional(),
+        Entry::new(Region::Data, "gap", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "answered_by", Shape::Literal)
+            .under("technical_facts")
+            .optional(),
+        Entry::new(Region::Data, "fact", Shape::Closed)
+            .under("technical_facts")
+            .optional(),
         Entry::new(Region::Data, "note", Shape::Literal)
             .under("delivery_failure")
             .optional(),
@@ -133,13 +193,66 @@ impl Specialization for Answers {
     }
 
     fn detail_lines(&self, value: &Value) -> Vec<Line> {
-        items(value, "gaps")
-            .map(|gap| Line::Node {
+        let mut lines = Vec::new();
+        if let (Some(gap_limit), Some(owner_answers)) = (
+            value.get("gap_limit").filter(|v| v.is_object()),
+            value.get("owner_answers").filter(|v| v.is_object()),
+        ) {
+            lines.push(Line::Raw {
                 depth: 0,
-                id: text(gap, "id"),
-                facts: gap_facts(gap),
-            })
-            .collect()
+                text: format_gap_limit_line(gap_limit),
+            });
+            lines.push(Line::Raw {
+                depth: 0,
+                text: format_owner_answers_line(owner_answers),
+            });
+        }
+        lines.extend(items(value, "gaps").map(|gap| Line::Node {
+            depth: 0,
+            id: text(gap, "id"),
+            facts: gap_facts(gap),
+        }));
+        lines
+    }
+}
+
+fn format_gap_limit_line(gap_limit: &Value) -> String {
+    let count = gap_limit["count"].as_u64().unwrap_or_default();
+    let max_gaps = gap_limit["max_gaps"].as_u64().unwrap_or_default();
+    let enabled = gap_limit["enabled"].as_bool().unwrap_or(false);
+    let exceeded = gap_limit["exceeded"].as_bool().unwrap_or(false);
+    if !enabled {
+        format!("{count} gaps, limit off")
+    } else if exceeded {
+        format!("{count} gaps, over the limit of {max_gaps}")
+    } else {
+        format!("{count} of {max_gaps} gaps")
+    }
+}
+
+fn format_owner_answers_line(owner_answers: &Value) -> String {
+    let count = owner_answers["count"].as_u64().unwrap_or_default();
+    let min_owner_answers = owner_answers["min_owner_answers"]
+        .as_u64()
+        .unwrap_or_default();
+    let enabled = owner_answers["enabled"].as_bool().unwrap_or(false);
+    let release = owner_answers.get("release").filter(|v| v.is_object());
+    if let Some(rel) = release {
+        let answers = rel["answers"].as_u64().unwrap_or_default();
+        let rel_min = rel["min_owner_answers"].as_u64().unwrap_or_default();
+        let ambiguity = rel["ambiguity"].as_u64().unwrap_or_default();
+        let ambiguity_limit = rel["ambiguity_limit"].as_u64().unwrap_or_default();
+        let mut line = format!(
+            "{answers} of {rel_min}, released by the owner, ambiguity {ambiguity}% (limit {ambiguity_limit}%)"
+        );
+        if !enabled {
+            line.push_str(" \u{b7} current minimum off");
+        }
+        line
+    } else if enabled {
+        format!("{count} owner answers (minimum per child: {min_owner_answers})")
+    } else {
+        format!("{count} owner answers, minimum off")
     }
 }
 
@@ -154,7 +267,14 @@ fn gap_facts(gap: &Value) -> Vec<Fact> {
     facts.extend(optional_fact(gap, "answerer", "answerer", |answerer| {
         format!("{answerer} answer")
     }));
-    if let Some(no_criterion) = gap["no_criterion"].as_bool() {
+    if let Some(fact) = opt_text(gap, "fact") {
+        let label = format!("technical fact ({fact})");
+        facts.push(Fact {
+            label: "criterion",
+            agent: label.clone(),
+            human: label,
+        });
+    } else if let Some(no_criterion) = gap["no_criterion"].as_bool() {
         facts.push(Fact {
             label: "criterion",
             agent: match no_criterion {
@@ -237,6 +357,7 @@ impl Specialization for Retro {
                 "pending amendment",
             ),
             (items(retro, "no_criterion").count(), "no-criterion gap"),
+            (items(retro, "technical_facts").count(), "technical fact"),
             (items(retro, "open_gaps").count(), "open gap"),
             (
                 usize::from(retro["gate_override"].is_object()),
@@ -286,6 +407,13 @@ impl Specialization for Retro {
                 format!("answered by {}", text(answer, "answered_by")),
             ])
         });
+        let technical_facts = items(retro, "technical_facts").map(|answer| {
+            dash(vec![
+                "technical fact".to_owned(),
+                text(answer, "gap"),
+                format!("answered by {}", text(answer, "answered_by")),
+            ])
+        });
         let open_gaps = items(retro, "open_gaps").map(|gap| {
             dash(vec![
                 "open gap".to_owned(),
@@ -329,6 +457,7 @@ impl Specialization for Retro {
             .chain(approved)
             .chain(pending)
             .chain(no_criterion)
+            .chain(technical_facts)
             .chain(open_gaps)
             .chain(forced)
             .collect()
