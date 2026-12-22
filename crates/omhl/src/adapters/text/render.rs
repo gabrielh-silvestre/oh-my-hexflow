@@ -5,7 +5,7 @@ use super::base::{Entry, Profile, Region, Shape, Specialization};
 use super::doc::{Closing, Doc, Line};
 use super::error;
 
-/// O `omitted` é ruído: o rodapé do próprio `text` já mostra quantos nós ficaram de fora.
+/// O `omitted` é ruído: o próprio `text` já mostra quantos work items ficaram de fora.
 pub static PROFILE: Profile = Profile {
     label: "render",
     nodes: None,

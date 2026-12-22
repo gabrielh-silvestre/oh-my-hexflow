@@ -152,6 +152,7 @@ fn questions_with_review() -> Value {
         "label": REVIEW_CHECK,
         "matched": 0,
         "omitted": 0,
+        "next_step": "have oh-my-hexflow:code-reviewer (flow with roles) or oh-my-hexflow:verifier (self-contained flow) review every loosening of a check or gate configuration in .omhl/workflow.toml or .omhl/checks/ in the diff, fix the findings and let the human attest it before opening the PR",
         "passed": false,
     })];
     questions.extend(base_questions());

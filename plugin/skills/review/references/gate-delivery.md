@@ -20,10 +20,10 @@ Before opening or merging the pull request of a work item, to know whether every
 
 ## Output
 
-Text on stdout, exit 0, **even with the gate failed**: the header symbol says the result (`✔ gate-delivery · delivery · passed · 7 questions` when it passes, `✘ gate-delivery · delivery · not passed · 7 questions · 4 failed` when it fails). Each question gets a `✔` or `✘` line with the `label`, the `kind` (omitted when it repeats the `label`), `matched N` (how many records answer it) and, when there are any, `failing <ids>` (the ids that fail) and `N omitted` (how many the report left unlisted). The `next_step` of the first failing question that carries one goes in the `Next:`; that of the others stays in the `next_step` field below its own line. With `--format json` it is a JSON line with `gate` (`delivery`), `passed`, `questions` and `chain_head`; each question carries `label`, `kind`, `passed`, `matched`, `failing`, `omitted` and, when an anchor question fails, `next_step`. The gate passes when all the questions pass, in order:
+Text on stdout, exit 0, **even with the gate failed**: the header symbol says the result (`✔ gate-delivery · delivery · passed · 7 questions` when it passes, `✘ gate-delivery · delivery · not passed · 7 questions · 4 failed` when it fails). Each question gets a `✔` or `✘` line with the `label`, the `kind` (omitted when it repeats the `label`), `matched N` (how many records answer it) and, when there are any, `failing <ids>` (the ids that fail) and `N omitted` (how many the report left unlisted). The `next_step` of the first failing question that carries one goes in the `Next:`; that of the others stays in the `next_step` field below its own line. With `--format json` it is a JSON line with `gate` (`delivery`), `passed`, `questions` and `chain_head`; each question carries `label`, `kind`, `passed`, `matched`, `failing`, `omitted` and, on a failed question that has one, `next_step`. The gate passes when all the questions pass, in order:
 
-- one `occurred` question per required check: there must be an attestation with `ok: true` for the check and work item pair, tied to `HEAD` (to the tree of `HEAD`, for a check with a tree `snapshot`). The required ones are the native checks `checks.run-tests` (`before-commit`) and `checks.ci-green-before-merge` (`before-merge`) that `[native] checks` turns on, plus the project checks with `blocking = true` and event `before-commit`, `before-push` or `before-merge`. A native check that is off gets no question, and a project check never replaces a native one that is on: both are asked, each with its own attestation;
-- for a check with `run`, the question `spec-digest-match:<check>`: the attestation must have been recorded with the check's current definition (if you edited the TOML after `check run`, run `omhl load` and the check again);
+- one `occurred` question per required check: there must be an attestation with `ok: true` for the check and work item pair, tied to `HEAD` (to the tree of `HEAD`, for a check with a tree `snapshot`). The required ones are the native checks `checks.run-tests` (`before-commit`) and `checks.ci-green-before-merge` (`before-merge`) that `[native] checks` turns on, plus the project checks with `blocking = true` and event `before-commit`, `before-push` or `before-merge`. A native check that is off gets no question, and a project check never replaces a native one that is on: both are asked, each with its own attestation. The failed question of a native check carries the text of the check in `next_step`: that is where the text is read, since the session context does not carry it;
+- for a check with `run`, the question `spec-digest-match:<check>`: the attestation must have been recorded with the check's current definition (if you edited the TOML after `check run`, run `omhl load` and the check again). On a native check, this failed question carries the text of the check in `next_step` too;
 - `no-open-contradiction`: no decision of the work item contradicts another;
 - `decisions-anchored` and `anchors-confirmed`: every decision of the work item rests (`rests-on`) on a confirmed guideline or premise.
 
@@ -57,6 +57,7 @@ $ omhl gate-delivery work-items.w1
 ✘ gate-delivery · delivery · not passed · 9 questions · 5 failed
 ✘ checks.run-tests · warn · occurred · matched 0
 ✘ checks.ci-green-before-merge · refuse · occurred · matched 0
+  next_step: wait until every check run on the head commit is green; if one fails, fix it, push, and run CI again
 ✘ checks.ok · refuse · occurred · matched 0
 ✘ spec-digest-match:checks.ok · refuse · occurred · matched 0
 ✔ no-open-contradiction · matched 0
@@ -64,14 +65,15 @@ $ omhl gate-delivery work-items.w1
 ✔ anchors-confirmed · anchored · matched 0
 ✔ requires:business-premise · requirement · matched 1
 ✘ requires:spec · refuse · requirement · matched 1
-Next: make the spec valid with omhl spec validate.
+  next_step: make the spec valid with omhl spec validate
+Next: run the project's test suite and confirm it passes before creating a commit.
 ```
 
 The same gate, in JSON (the `passed` and the fields of each question that the text summarizes):
 
 ```omhl-example fixture=native-checks
 $ omhl gate-delivery work-items.w1 --format json
-{"chain_head":{"hash":"<hash>","seq":4},"gate":"delivery","passed":false,"questions":[{"class":"warn","failing":[],"kind":"occurred","label":"checks.run-tests","matched":0,"omitted":0,"passed":false},{"class":"refuse","failing":[],"kind":"occurred","label":"checks.ci-green-before-merge","matched":0,"omitted":0,"passed":false},{"class":"refuse","failing":[],"kind":"occurred","label":"checks.ok","matched":0,"omitted":0,"passed":false},{"class":"refuse","failing":[],"kind":"occurred","label":"spec-digest-match:checks.ok","matched":0,"omitted":0,"passed":false},{"failing":[],"kind":"no-open-contradiction","label":"no-open-contradiction","matched":0,"omitted":0,"passed":true},{"failing":[],"kind":"anchored","label":"decisions-anchored","matched":0,"omitted":0,"passed":true},{"failing":[],"kind":"anchored","label":"anchors-confirmed","matched":0,"omitted":0,"passed":true},{"failing":[],"kind":"requirement","label":"requires:business-premise","matched":1,"omitted":0,"passed":true},{"class":"refuse","failing":[],"kind":"requirement","label":"requires:spec","matched":1,"next_step":"make the spec valid with omhl spec validate","omitted":0,"passed":false}]}
+{"chain_head":{"hash":"<hash>","seq":4},"gate":"delivery","passed":false,"questions":[{"class":"warn","failing":[],"kind":"occurred","label":"checks.run-tests","matched":0,"next_step":"run the project's test suite and confirm it passes before creating a commit","omitted":0,"passed":false},{"class":"refuse","failing":[],"kind":"occurred","label":"checks.ci-green-before-merge","matched":0,"next_step":"wait until every check run on the head commit is green; if one fails, fix it, push, and run CI again","omitted":0,"passed":false},{"class":"refuse","failing":[],"kind":"occurred","label":"checks.ok","matched":0,"omitted":0,"passed":false},{"class":"refuse","failing":[],"kind":"occurred","label":"spec-digest-match:checks.ok","matched":0,"omitted":0,"passed":false},{"failing":[],"kind":"no-open-contradiction","label":"no-open-contradiction","matched":0,"omitted":0,"passed":true},{"failing":[],"kind":"anchored","label":"decisions-anchored","matched":0,"omitted":0,"passed":true},{"failing":[],"kind":"anchored","label":"anchors-confirmed","matched":0,"omitted":0,"passed":true},{"failing":[],"kind":"requirement","label":"requires:business-premise","matched":1,"omitted":0,"passed":true},{"class":"refuse","failing":[],"kind":"requirement","label":"requires:spec","matched":1,"next_step":"make the spec valid with omhl spec validate","omitted":0,"passed":false}]}
 ```
 
 With the two native checks attested by hand and the mechanical check run, on the same commit, the checks pass and only the `requires:spec` requirement still fails:

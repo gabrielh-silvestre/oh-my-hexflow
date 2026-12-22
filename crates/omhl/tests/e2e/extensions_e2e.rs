@@ -125,7 +125,7 @@ fn total_records(project: &Project) -> u64 {
 // Injeção e aviso
 
 #[test]
-fn it_should_inject_a_loaded_check_into_the_render() {
+fn it_should_not_inject_a_loaded_check_into_the_render() {
     let project = Project::new("acme");
     ExtTree::at(project.dir()).check("lint", LINT_TOML);
     run_ok(&project, &["load"]);
@@ -133,8 +133,8 @@ fn it_should_inject_a_loaded_check_into_the_render() {
     let text = render_text(&project);
 
     assert!(
-        text.contains(LINT_HOW),
-        "the render carries the check's how"
+        !text.contains(LINT_HOW) && !text.contains("checks.lint"),
+        "{text}"
     );
 }
 
@@ -192,17 +192,15 @@ fn it_should_refuse_attest_while_an_edited_extension_is_uncommitted() {
 // Órfãos e recarga
 
 #[test]
-fn it_should_report_orphans_after_a_file_is_deleted_and_keep_injecting_it() {
+fn it_should_report_orphans_after_a_file_is_deleted() {
     let project = Project::new("acme");
     ExtTree::at(project.dir()).check("lint", LINT_TOML);
     run_ok(&project, &["load"]);
     fs::remove_file(project.dir().join(".omhl/checks/lint.toml")).expect("the file is deleted");
 
     let report = json_line(&run_ok(&project, &["load"]).stdout);
-    let text = render_text(&project);
 
     assert_eq!(report["orphans"], json!([LINT_CHECK]));
-    assert!(text.contains(LINT_HOW), "the orphan is still injected");
 }
 
 #[test]

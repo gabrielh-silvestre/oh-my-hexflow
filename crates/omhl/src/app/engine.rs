@@ -27,7 +27,9 @@ use crate::gate::{GateQuestion, Question, QuestionClass};
 use crate::graphs::{self, WORK_ITEM_TYPES};
 use crate::guideline_axes::{FORCE_RETIRED, axis_where_fields, force_of, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
-use crate::native::{AGGREGATE_VERIFICATION_ID, CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
+use crate::native::{
+    AGGREGATE_VERIFICATION_ID, CONFIG_LOOSENING_REVIEW_ID, NativeBase, review_trigger_paths,
+};
 use crate::ports::git::{BlobReason, GitProbe, WorkflowSource, workflow_text};
 use crate::ports::specs::SpecStore;
 use crate::ports::workflow::{check_test_rule_files, read_workflow};
@@ -133,8 +135,21 @@ impl Engine<'_> {
             } => self.attest(caller, check, work_item, outcome, note.as_deref()),
             Action::Render => {
                 let native = self.native_refusal();
+                let policy = match &native {
+                    Ok(config) => config.branch.clone(),
+                    Err(_) => self
+                        .native
+                        .map(|native| native.stable_branch())
+                        .unwrap_or_default(),
+                };
 
-                context::render_context(&mut self.omhl, &self.tenant, native)
+                context::render_context(
+                    &mut self.omhl,
+                    &self.tenant,
+                    native,
+                    self.project_root.as_deref(),
+                    &policy,
+                )
             }
             Action::GateDelivery { work_item, base } => {
                 self.gate_delivery(work_item, base.as_deref())
@@ -1060,10 +1075,13 @@ impl Engine<'_> {
                 None => break false,
             }
         };
+        let how = NativeBase
+            .find(AGGREGATE_VERIFICATION_ID)
+            .map_or("", |native| native.how);
         questions.push(required_question(
             AGGREGATE_VERIFICATION_ID.to_owned(),
             verified,
-            "verify the aggregate set on the parent branch and record the passing result with omhl attest",
+            how,
         ));
 
         Ok(questions)

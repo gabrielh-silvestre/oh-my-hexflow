@@ -5,11 +5,10 @@ use support::hook::json_line;
 use support::inproc::run_cli_at;
 use support::project::Project;
 
-const INVALID_WORKFLOW_NOTICE: &str = "WARNING: .omhl/workflow.toml is not accepted (invalid-workflow-config): gate-delivery and close refuse until it is fixed and no native check is printed meanwhile; run omhl load --dry-run for details";
+const INVALID_WORKFLOW_NOTICE: &str = "WARNING: .omhl/workflow.toml is not accepted (invalid-workflow-config): gate-delivery and close refuse until it is fixed; run omhl load --dry-run for details";
 
 #[test]
-fn it_should_render_without_native_block_and_with_invalid_workflow_config_preamble_when_workflow_is_bad()
- {
+fn it_should_render_with_invalid_workflow_config_preamble_when_workflow_is_bad() {
     let project = Project::with_workflow(Some("version = 999\n"));
 
     let (code, stdout, stderr) = run_cli_at(
