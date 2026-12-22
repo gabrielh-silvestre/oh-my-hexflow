@@ -26,8 +26,15 @@ claude_plugin() {
   claude plugin "$@" </dev/null >/dev/null
 }
 
-has_plugin() {
-  claude plugin list --json </dev/null | grep -q "\"$1\""
+# enable and disable fail when the plugin is already in the wanted state, so the current one is read first.
+stable_plugin_state() {
+  list=$(claude plugin list --json </dev/null) || die "cannot list the Claude Code plugins"
+  # The layout of the JSON is not guaranteed: without whitespace, each object starts its own line.
+  entries=$(printf '%s' "$list" | tr -d ' \t\r\n' | tr '{' '\n' | grep -F "\"id\":\"$STABLE_PLUGIN\"") || return 0
+  case $entries in
+    *'"enabled":true'*) echo enabled ;;
+    *) echo disabled ;;
+  esac
 }
 
 is_selector() {
@@ -124,7 +131,8 @@ install_experimental() {
     claude_plugin uninstall "$PLUGIN" --scope local || true
   fi
   claude_plugin install "$PLUGIN" --scope local
-  if has_plugin "$STABLE_PLUGIN"; then
+  state=$(stable_plugin_state)
+  if [ "$state" = enabled ]; then
     claude_plugin disable "$STABLE_PLUGIN" --scope local
   fi
 
@@ -143,7 +151,8 @@ back_to_stable() {
   git config --local --get "$CONFIG_KEY" >/dev/null || die "this project does not use the experimental"
 
   claude_plugin uninstall "$PLUGIN" --scope local
-  if has_plugin "$STABLE_PLUGIN"; then
+  state=$(stable_plugin_state)
+  if [ "$state" = disabled ]; then
     claude_plugin enable "$STABLE_PLUGIN" --scope local
   fi
   had_hooks=
