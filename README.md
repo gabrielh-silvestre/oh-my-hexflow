@@ -228,18 +228,16 @@ rode `omhl load`. Detalhes em
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
 
-### Work items aninhados (`division`, `omhl tree` e `[nesting]`)
+### v0.6.0: work items aninhados, fluxo autocontido e telemetria local
 
-Um work item pode ser dividido em filhos, cada um com spec, branch e PR próprios, entregues na branch do pai. O `.omhl/workflow.toml` aceita a tabela opcional `[nesting]` (`min_owner_answers` e `max_gaps`), e o catálogo de checks nativos passa para a versão `2.1.0`, com `checks.aggregate-verification`. O que muda para quem atualiza:
+Um work item pode ser dividido em filhos, cada um com spec, branch e PR próprios, entregues na branch do pai; o passo a passo está em [nested-work-items.md](plugin/skills/directives-flow/references/nested-work-items.md). O work item também passa a aceitar o campo opcional `flow` (`"solo"` ou `"roles"`), e o `omhl` passa a registrar telemetria na máquina. O que muda para quem atualiza:
 
-1. Instale o binário novo antes de atualizar o plugin e antes de declarar `[nesting]`. Um binário anterior recusa um `workflow.toml` com essa tabela, e também recusa a `division` de um work item, o desfecho `no-amendment-needed` de uma divergência e o `omhl tree`.
-2. Sem `[nesting]`, valem os padrões do binário (`min_owner_answers = 5`, `max_gaps = 15`); o passo a passo está em [nested-work-items.md](plugin/skills/directives-flow/references/nested-work-items.md).
-
-### Fluxo autocontido (`flow` no work item)
-
-O work item passa a aceitar o campo opcional `flow` (`"solo"` ou `"roles"`), e o `omhl append` resolve o papel `omhl:solo` nos registros de planejamento de work items `"solo"`. O que muda para quem atualiza:
-
-1. Atualize o binário `omhl` antes de usar o fluxo autocontido: um binário anterior recusa o campo `flow` e recusa fechar um work item que tenha esse campo.
+1. Instale o binário v0.6.0 antes de atualizar o plugin. Um binário anterior recusa o que o plugin novo grava e chama: o campo `flow`, a `division` de um work item, o desfecho `no-amendment-needed` de uma divergência, o `basis` de uma premissa técnica e o `omhl tree`.
+2. Só depois dele declare as chaves novas: a tabela `[nesting]` ou `[telemetry]` no `.omhl/workflow.toml` e `rests_on` no TOML de uma diretriz. Um binário anterior recusa cada uma.
+3. Use o binário novo em tudo o que abre o mesmo banco: um binário anterior não lê um registro com campo que não conhece e falha com `invalid-body` ([architecture.md](docs/architecture.md)).
+4. A telemetria local vem ligada em todo projeto marcado e nada é enviado. Para desligar, declare `enabled = false` em `[telemetry]`; o que é guardado está em [telemetry.md](docs/telemetry.md).
+5. O `omhl guideline retire` passa a exigir `--reason "<motivo>"`: ajuste os scripts que o chamam.
+6. O `git` que o `omhl` chama recebe um ambiente reduzido; no `fetch` seguem o agente SSH, os proxies e o token do GitHub. Um credential helper ou uma configuração de rede que dependa de outra variável precisa passar para o gitconfig.
 
 ### v0.5.0: correção automática no commit e checks fora do contexto
 
@@ -295,7 +293,7 @@ O evento, o comando e o gate agora se chamam `before-push`, `gate-delivery` e `d
 5. O limiar e os pesos da entrevista vivem em `[interview]`.
 6. O comando do nativo `checks.run-tests` vive em `[native.run]`. Depois do merge de uma mudança desse comando, ou de uma ativação com comando, as outras worktrees abertas falham no `spec-digest-match` do nativo até o próximo commit ali rodar `check run`.
 7. O binário anterior recusa `[interview]`, `[native.run]` e `before-push`.
-8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` agora é `0.5.0`, igual à versão do workspace.
+8. Plugin e binário se atualizam juntos: o `plugin/hooks/min-omhl-version` acompanha a versão do workspace.
 
 ### O `close` recusa mais e o `require` acrescenta
 

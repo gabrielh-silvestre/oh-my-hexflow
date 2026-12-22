@@ -81,7 +81,7 @@ Um work item que divide sua entrega em work items filhos, integra o resultado de
 _Avoid_: epic, umbrella, parent issue
 
 **Child**:
-Um work item declarado na **division** de um **parent**, com sua própria spec, branch, revisão e entrega direcionadas à **aggregation branch** do **parent** imediato. Pode assumir os estados `reserved`, `open`, `delivered`, `failed-delivery` ou `abandoned`.
+Um work item declarado na **division** de um **parent**, com sua própria spec, branch, revisão e entrega direcionadas à **aggregation branch** do **parent** imediato.
 _Avoid_: subtask, sub-issue, ticket filho
 
 **Dependency**:
