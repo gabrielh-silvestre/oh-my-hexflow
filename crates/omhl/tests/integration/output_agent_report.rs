@@ -369,7 +369,7 @@ fn it_should_separate_the_findings_from_the_next_step_with_a_blank_line_in_the_h
     );
 }
 
-/// Um contexto cujo texto de decisão traz um OSC (`ESC ] 0 ; x BEL`) e uma quebra de linha.
+/// Um contexto cujo título de work item traz um OSC (`ESC ] 0 ; x BEL`) e uma quebra de linha.
 fn controlled_project() -> Project {
     let project = Project::new("acme");
     let title = "before\u{1b}]0;x\u{7}after\nsecond line";

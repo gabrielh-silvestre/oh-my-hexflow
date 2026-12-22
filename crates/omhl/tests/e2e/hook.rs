@@ -747,7 +747,7 @@ fn it_should_refuse_any_argument_to_spec_lock() {
     assert_eq!(output.code, Some(2));
 }
 
-// Contexto com premissas e diretivas marcadas; premissa expira com o work item
+// Projeção das premissas de um work item fechado
 
 const W1: &str = "work-items.w1";
 fn confirmation() -> Value {

@@ -116,12 +116,6 @@ fn repo_with_lint(natives: &[&str]) -> Project {
     project
 }
 
-// CA-003: o `render` e o `additionalContext` imprimem só o bloco dos checks ligados
-
-// CA-021 e CA-022: ligado, o bloco da ancoragem sai como instrução
-
-// CA-004: a linha `after` some quando o destino é um nativo desligado
-
 #[test]
 fn it_should_keep_running_the_check_of_the_event_with_an_after_to_a_disabled_native() {
     let toml = check_file("style", "format", "exit 0");
@@ -152,8 +146,6 @@ fn it_should_keep_refusing_an_after_that_closes_a_cycle_with_the_native_pair_whi
         json!("CYCLE_REJECTED")
     );
 }
-
-// CA-008: a ativação vem do diretório principal, de qualquer worktree
 
 // CA-009 e CA-010: o arquivo que o `omhl` não aceita
 

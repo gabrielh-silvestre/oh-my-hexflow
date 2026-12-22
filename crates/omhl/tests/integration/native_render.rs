@@ -28,11 +28,7 @@ fn invalid_workflow() -> NativeRefusal {
     })
 }
 
-// CA-003: o `render` imprime só o bloco dos checks nativos ligados
-
-// CA-004: a linha `after` do par nativo depende dos dois ligados
-
-// CA-004: só o texto é filtrado; a relação gravada segue lida por `list` e `get`
+// CA-004: a relação gravada para um nativo desligado segue lida por `list` e `get`
 
 const LINT_TOML: &str =
     "blocking = true\nhow = \"Run lint\"\n\n[when]\nevent = \"before-commit\"\n";
