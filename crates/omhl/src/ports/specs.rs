@@ -189,7 +189,7 @@ impl SpecStore {
     }
 
     /// Mais de uma pasta `wi-<id>__*` é recusa: escolher uma deixaria a outra ser lida ou ignorada ao acaso.
-    fn find_folder(&self, work_item: &str) -> Result<Option<PathBuf>, SpecStoreError> {
+    pub fn find_folder(&self, work_item: &str) -> Result<Option<PathBuf>, SpecStoreError> {
         let prefix = folder_prefix(work_item);
         let mut matches = list_names(&self.dir)?
             .into_iter()

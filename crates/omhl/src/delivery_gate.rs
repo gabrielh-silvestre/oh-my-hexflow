@@ -14,7 +14,7 @@ use crate::gate::{
 use crate::guard::Origin;
 use crate::mechanical::{RUNNABLE_EVENTS, is_mechanical, snapshot_for, spec_digest};
 use crate::native::{
-    AGGREGATE_VERIFICATION_ID, CI_GREEN_ID, CONFIG_LOOSENING_REVIEW_ID, NativeCheck,
+    AGGREGATE_VERIFICATION_ID, CI_GREEN_ID, CONFIG_LOOSENING_REVIEW_ID, NativeBase, NativeCheck,
 };
 use crate::workflow::config::{NativeConfig, RequireAtom, native_run_digest};
 use crate::workflow::gap::{is_confirmed_guideline, is_confirmed_premise};
@@ -200,11 +200,14 @@ pub fn delivery_gate_questions(
             } else {
                 check.as_str().to_owned()
             };
-            let plain = GateQuestion::new(
-                plain_label,
-                occurred(check, work_item, snapshot, None),
-                plain_check_class(check, !sealed.is_empty()),
-            );
+            let plain = GateQuestion {
+                next_step: NativeBase.find(check.as_str()).map(|native| native.how),
+                ..GateQuestion::new(
+                    plain_label,
+                    occurred(check, work_item, snapshot, None),
+                    plain_check_class(check, !sealed.is_empty()),
+                )
+            };
 
             once(plain).chain(sealed)
         })

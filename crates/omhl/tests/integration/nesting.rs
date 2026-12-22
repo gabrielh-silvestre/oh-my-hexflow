@@ -1565,8 +1565,7 @@ fn it_should_refuse_the_abandon_with_probe_failed_when_git_cannot_read_a_divisio
 // Bloqueios de entrega de um filho e de um pai
 
 const AGGREGATE: &str = "checks.aggregate-verification";
-const AGGREGATE_STEP: &str =
-    "verify the aggregate set on the parent branch and record the passing result with omhl attest";
+const AGGREGATE_STEP: &str = "have oh-my-hexflow:verifier (which wrote nothing in the sprint) verify the aggregate set on the parent branch against the parent contract and approved amendments, record where each recorded failure ended, and attest the passing result on the evaluated commit";
 const PENDING_CHILD_STEP: &str =
     "deliver this child or remove it from the division by an amendment";
 

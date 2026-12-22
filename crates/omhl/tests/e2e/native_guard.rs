@@ -1,8 +1,8 @@
 use crate::support;
 
 use serde_json::{Value, json};
-use support::child::{omhl, omhl_json};
-use support::delivery_gate::{ALL_NATIVE_CHECKS, CI_GREEN};
+use support::child::omhl_json;
+use support::delivery_gate::CI_GREEN;
 use support::git::git_ok;
 use support::omhl::{RUN_TESTS, typed_work_item_data};
 use support::project::Project;
@@ -15,10 +15,8 @@ const BASE_LABELS: [&str; 3] = [
     "anchors-confirmed",
 ];
 
-/// As superfícies que o guard exige vazias de nativo.
+/// A superfície que o guard exige vazia de nativo.
 struct Surfaces {
-    render: String,
-    context: String,
     labels: Vec<String>,
 }
 
@@ -38,26 +36,8 @@ fn surfaces(project: &Project) -> Surfaces {
         json_line(&output.stdout)
     };
     run(&["append"], &open_work_item_request());
-    let render = run(&["render"], "");
     let gate = run(&["gate-delivery", W1], "");
-    let hook_input = json!({
-        "hook_event_name": "SessionStart",
-        "session_id": "s1",
-        "cwd": project.dir(),
-        "source": "startup",
-    });
-    let hook = omhl(&["hook", "session-start"])
-        .xdg(project.xdg())
-        .stdin(hook_input.to_string())
-        .run();
-    assert_eq!(hook.code, Some(0), "stderr: {}", hook.stderr);
-
     Surfaces {
-        render: render["text"].as_str().expect("a text").to_owned(),
-        context: json_line(&hook.stdout)["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .expect("additionalContext is a string")
-            .to_owned(),
         labels: gate["questions"]
             .as_array()
             .expect("the gate lists its questions")
@@ -74,31 +54,9 @@ fn open_work_item_request() -> String {
     .to_string()
 }
 
-/// Os ids dos blocos da seção `## Checks`; as guidelines ficam na seção seguinte.
-fn checks_section_blocks(text: &str) -> Vec<&str> {
-    text.lines()
-        .skip_while(|line| *line != "## Checks")
-        .skip(1)
-        .take_while(|line| !line.starts_with("## "))
-        .filter_map(|line| line.strip_prefix("### "))
-        .collect()
-}
-
 /// Os asserts do projeto sem configuração: vazio é a prova; cada item é um motivo de falha.
 fn violations(surfaces: &Surfaces) -> Vec<String> {
     let mut found = Vec::new();
-    for (surface, text) in [
-        ("render", &surfaces.render),
-        ("additionalContext", &surfaces.context),
-    ] {
-        for id in ALL_NATIVE_CHECKS.iter().filter(|id| text.contains(**id)) {
-            found.push(format!("{surface} cites {id}"));
-        }
-        let blocks = checks_section_blocks(text);
-        if !blocks.is_empty() {
-            found.push(format!("{surface} has blocks in ## Checks: {blocks:?}"));
-        }
-    }
     if surfaces.labels != BASE_LABELS {
         found.push(format!("gate-delivery asks {:?}", surfaces.labels));
     }
@@ -122,7 +80,7 @@ fn enabling(ids: &[&str]) -> Surfaces {
 // CMP-014: o projeto sem configuração
 
 #[test]
-fn it_should_show_no_native_check_block_id_or_question_in_a_project_without_configuration() {
+fn it_should_ask_no_native_check_question_in_a_project_without_configuration() {
     let project = Project::with_git("acme");
 
     let found = violations(&surfaces(&project));
@@ -131,24 +89,6 @@ fn it_should_show_no_native_check_block_id_or_question_in_a_project_without_conf
 }
 
 // CA-014: os mesmos asserts falham com cada variante
-
-#[test]
-fn it_should_flag_the_render_and_the_context_when_a_native_check_is_enabled_alone() {
-    for id in ALL_NATIVE_CHECKS {
-        let found = violations(&enabling(&[id]));
-
-        for surface in ["render", "additionalContext"] {
-            assert!(
-                has(&found, &format!("{surface} cites {id}")),
-                "{id}: {found:?}"
-            );
-            assert!(
-                has(&found, &format!("{surface} has blocks in ## Checks")),
-                "{id}: {found:?}"
-            );
-        }
-    }
-}
 
 #[test]
 fn it_should_flag_the_gate_when_run_tests_or_ci_green_is_enabled() {
@@ -160,30 +100,14 @@ fn it_should_flag_the_gate_when_run_tests_or_ci_green_is_enabled() {
 }
 
 #[test]
-fn it_should_flag_a_block_and_a_question_of_a_native_id_that_does_not_exist() {
+fn it_should_flag_a_question_of_a_native_id_that_does_not_exist() {
     let project = Project::with_git("acme");
     let clean = surfaces(&project);
-    let with_block = |text: &str| {
-        text.replacen(
-            "## Checks\n",
-            &format!("## Checks\n\n### {INVENTED_NATIVE}\n- blocking: true\n"),
-            1,
-        )
-    };
-    let mut labels = clean.labels.clone();
+    let mut labels = clean.labels;
     labels.push(INVENTED_NATIVE.to_owned());
-    let invented = Surfaces {
-        render: with_block(&clean.render),
-        context: with_block(&clean.context),
-        labels,
-    };
+    let invented = Surfaces { labels };
 
     let found = violations(&invented);
 
-    assert!(has(&found, "render has blocks in ## Checks"), "{found:?}");
-    assert!(
-        has(&found, "additionalContext has blocks in ## Checks"),
-        "{found:?}"
-    );
     assert!(has(&found, "gate-delivery asks"), "{found:?}");
 }

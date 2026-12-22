@@ -851,6 +851,25 @@ pub fn heal_branch_marks(start: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
+/// O work item que a branch da sessão nomeia; sem leitura da branch, nenhum.
+pub(super) fn session_work_item(root: &Path, policy: &BranchConfig) -> Option<SemanticId> {
+    let branch = GitProbe::new(root).current_branch().ok().flatten()?;
+
+    branch_work_item(policy, &branch)
+}
+
+/// A pasta de spec no diretório principal, só quando ela existe e pode ser lida.
+pub(super) fn session_spec_dir(root: &Path, work_item: &SemanticId) -> Option<PathBuf> {
+    let (_, store) = open_store(root).ok()?;
+    let slug = work_item.as_str().strip_prefix(WORK_ITEM_ID_PREFIX)?;
+
+    store
+        .find_folder(slug)
+        .ok()
+        .flatten()
+        .filter(|folder| folder.is_dir())
+}
+
 fn branch_work_item(policy: &BranchConfig, branch: &str) -> Option<SemanticId> {
     match classify(policy, branch) {
         BranchKind::WorkItem { id, .. } => Some(id),

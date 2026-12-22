@@ -203,6 +203,7 @@ fn it_should_keep_parsing_and_require_digest_for_invalid_native_run_at_head_in_g
                     "label": "checks.run-tests@head",
                     "matched": 0,
                     "omitted": 0,
+                    "next_step": "run the project's test suite and confirm it passes before creating a commit",
                     "passed": false,
                 },
                 {

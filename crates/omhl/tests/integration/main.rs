@@ -89,6 +89,7 @@ mod rests_on;
 mod review_base_command;
 mod review_base_probe;
 mod session;
+mod session_context;
 mod session_start_hook;
 mod solo_flow;
 mod spec_init;

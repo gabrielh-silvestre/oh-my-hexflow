@@ -1,30 +1,35 @@
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::path::Path;
 
-use hexlog::{NodeView, SemanticId};
+use hexlog::NodeView;
 use serde_json::Value;
 
 use crate::guideline_axes::visible_in_session;
-use crate::mechanical::is_mechanical;
-use crate::native::NativeBase;
-use crate::workflow::config::NativeConfig;
-use crate::workflow::gap::{is_confirmed_guideline, is_confirmed_premise};
+use crate::workflow::gap::is_confirmed_guideline;
 
 pub const CONTEXT_BUDGET: usize = 9_500;
 
-const FOOTER_TAIL: &str = " more nodes omitted for size; run `omhl list` to read them]";
+const GET_LINE: &str = "Run `omhl get <id>` to read any id listed above.";
 
 pub struct RenderInput<'i> {
     pub tenant: &'i str,
-    pub native: &'i NativeBase,
-    pub enabled: &'i NativeConfig,
-    /// Uma linha de aviso no preâmbulo, fora do corte do orçamento.
+    /// Uma linha de aviso no preâmbulo, que sempre entra.
     pub notice: Option<&'i str>,
-    pub checks: &'i [NodeView],
     pub guidelines: &'i [NodeView],
-    pub decisions: &'i [NodeView],
-    pub premises: &'i [NodeView],
-    pub after: &'i [(SemanticId, SemanticId)],
+    /// Ids gravados pelo loader, que já nascem confirmados.
+    pub loader_guidelines: &'i HashSet<String>,
+    pub work_items: WorkItems<'i>,
+}
+
+pub enum WorkItems<'i> {
+    /// O work item da branch da sessão.
+    Session {
+        item: &'i NodeView,
+        spec_dir: Option<&'i Path>,
+    },
+    /// Todos os work items; só os abertos entram.
+    Open(&'i [NodeView]),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,62 +39,21 @@ pub struct Rendered {
 }
 
 pub fn render(input: &RenderInput<'_>, budget: usize) -> Rendered {
-    render_with_loader_guidelines(input, None, budget)
-}
-
-pub fn render_with_loader_guidelines(
-    input: &RenderInput<'_>,
-    loader_guidelines: Option<&HashSet<String>>,
-    budget: usize,
-) -> Rendered {
     let mut text = String::new();
-    // Byte offset where each tenant node starts, in display order: the cut points of the budget.
-    let mut cuts = Vec::new();
-
     push_preamble(&mut text, input.tenant, input.notice);
-    // Só o texto é filtrado: a relação gravada continua inteira.
-    let after: Vec<(SemanticId, SemanticId)> = input
-        .after
-        .iter()
-        .filter(|(_, to)| !context_omits_check(input, to.as_str()))
-        .cloned()
-        .collect();
-    push_checks(&mut text, &mut cuts, input, &after);
-    push_guidelines(&mut text, &mut cuts, input, loader_guidelines);
-    push_tail_section(
-        &mut text,
-        &mut cuts,
-        "Decisions",
-        &visible_sorted(input.decisions),
-        push_decision,
-    );
-    let (mut late, main): (Vec<&NodeView>, Vec<&NodeView>) = visible_sorted(input.premises)
-        .into_iter()
-        .partition(|node| is_late(node));
-    let (pending, binding): (Vec<&NodeView>, Vec<&NodeView>) = main
-        .into_iter()
-        .partition(|node| premise_mark(node) == PremiseMark::Pending);
-    // Estável: as confirmadas antes das pendentes, para o corte do orçamento (do fim) derrubar estas primeiro.
-    late.sort_by_key(|node| premise_mark(node) == PremiseMark::Pending);
-    push_tail_section(&mut text, &mut cuts, "Premises", &binding, push_premise);
-    push_tail_section(
-        &mut text,
-        &mut cuts,
-        "Pending premises",
-        &pending,
-        push_premise,
-    );
-    push_tail_section(&mut text, &mut cuts, "Late premises", &late, push_premise);
-
-    let omitted = fit_to_budget(&mut text, &cuts, budget);
+    let listed_guidelines = push_guidelines(&mut text, input);
+    let (listed_items, omitted) = match &input.work_items {
+        WorkItems::Session { item, spec_dir } => {
+            push_session_work_item(&mut text, item, *spec_dir);
+            (true, 0)
+        }
+        WorkItems::Open(nodes) => push_open_work_items(&mut text, nodes, listed_guidelines, budget),
+    };
+    if listed_guidelines || listed_items {
+        let _ = writeln!(text, "\n{GET_LINE}");
+    }
 
     Rendered { text, omitted }
-}
-
-fn visible_sorted(nodes: &[NodeView]) -> Vec<&NodeView> {
-    let mut visible: Vec<&NodeView> = nodes.iter().filter(|node| !node.shadowed).collect();
-    sort_by_id(&mut visible);
-    visible
 }
 
 pub(crate) fn is_late(node: &NodeView) -> bool {
@@ -112,74 +76,43 @@ fn push_preamble(text: &mut String, tenant: &str, notice: Option<&str>) {
     }
 }
 
-fn context_omits_check(input: &RenderInput<'_>, id: &str) -> bool {
-    let is_native = input.native.checks().iter().any(|check| check.id == id);
-    if is_native {
-        if !input.enabled.checks.contains(id) {
-            return true;
-        }
-        return input.enabled.run.contains_key(id);
-    }
-    input
-        .checks
+fn push_heading(text: &mut String, title: &str) {
+    text.push_str("\n## ");
+    text.push_str(title);
+    text.push('\n');
+}
+
+fn push_guidelines(text: &mut String, input: &RenderInput<'_>) -> bool {
+    let mut nodes: Vec<&NodeView> = input
+        .guidelines
         .iter()
-        .find(|node| node.id.as_str() == id)
-        .is_some_and(|node| is_mechanical(&node.data))
-}
-
-fn push_checks(
-    text: &mut String,
-    cuts: &mut Vec<usize>,
-    input: &RenderInput<'_>,
-    after: &[(SemanticId, SemanticId)],
-) {
-    begin_unit(text);
-    text.push_str("## Checks\n");
-    for check in input.native.checks() {
-        if context_omits_check(input, check.id) {
-            continue;
-        }
-        push_check_block(
-            text,
-            check.id,
-            (check.event, None),
-            check.blocking,
-            check.how,
-            after,
-        );
+        .filter(|node| !node.shadowed && visible_in_session(&node.data))
+        .collect();
+    if nodes.is_empty() {
+        return false;
     }
-    let cut_at = text.len();
-    let nodes: Vec<&NodeView> = visible_sorted(input.checks)
-        .into_iter()
-        .filter(|node| !context_omits_check(input, node.id.as_str()))
-        .collect();
-    push_tenant_nodes(text, cuts, cut_at, &nodes, |text, node| {
-        push_check(text, node, after);
-    });
-}
-
-fn push_guidelines(
-    text: &mut String,
-    cuts: &mut Vec<usize>,
-    input: &RenderInput<'_>,
-    loader_guidelines: Option<&HashSet<String>>,
-) {
-    begin_unit(text);
-    text.push_str("## Guidelines\n");
-    let cut_at = text.len();
-    let mut nodes: Vec<&NodeView> = visible_sorted(input.guidelines)
-        .into_iter()
-        .filter(|node| visible_in_session(&node.data))
-        .collect();
+    sort_by_id(&mut nodes);
     nodes.sort_by_key(|node| kind_rank(&node.data));
-    let empty_loader_guidelines = HashSet::new();
-    let loader_guidelines = loader_guidelines.unwrap_or(&empty_loader_guidelines);
-    push_tenant_nodes(text, cuts, cut_at, &nodes, |text, node| {
-        push_guideline(text, node, loader_guidelines.contains(node.id.as_str()));
-    });
+    push_heading(text, "Guidelines");
+    for node in nodes {
+        let loader =
+            input.loader_guidelines.contains(node.id.as_str()) || node.author.client == "loader";
+        text.push_str("- ");
+        text.push_str(node.id.as_str());
+        if let Some(kind) = node.data["kind"].as_str() {
+            text.push_str(" \u{b7} ");
+            push_value(text, kind);
+        }
+        if !is_confirmed_guideline(false, loader, &node.data) {
+            text.push_str(" \u{b7} pending");
+        }
+        text.push('\n');
+    }
+
+    true
 }
 
-/// As sem `kind` (legadas) por último: o corte do orçamento vem do fim.
+/// As sem `kind` (legadas) por último.
 fn kind_rank(data: &Value) -> u8 {
     match data["kind"].as_str() {
         Some("business") => 0,
@@ -188,49 +121,76 @@ fn kind_rank(data: &Value) -> u8 {
     }
 }
 
-fn push_tail_section(
+fn push_session_work_item(text: &mut String, item: &NodeView, spec_dir: Option<&Path>) {
+    push_heading(text, "Work item");
+    push_line(text, "id", item.id.as_str());
+    push_line(text, "title", str_of(&item.data["title"]));
+    push_line(text, "status", str_of(&item.data["status"]));
+    if let Some(spec_dir) = spec_dir {
+        push_line(text, "spec", &spec_dir.to_string_lossy());
+    }
+}
+
+/// Os mais recentes entram primeiro e cada um entra inteiro. Devolve se algum id foi listado e
+/// quantos ficaram de fora.
+fn push_open_work_items(
     text: &mut String,
-    cuts: &mut Vec<usize>,
-    title: &str,
-    nodes: &[&NodeView],
-    push_node: impl Fn(&mut String, &NodeView),
-) {
-    if nodes.is_empty() {
-        return;
+    nodes: &[NodeView],
+    has_ids: bool,
+    budget: usize,
+) -> (bool, usize) {
+    let mut open: Vec<&NodeView> = nodes
+        .iter()
+        .filter(|node| !node.shadowed && node.data["status"] == "open")
+        .collect();
+    if open.is_empty() {
+        return (false, 0);
     }
-    let section_start = text.len();
-    begin_unit(text);
-    text.push_str("## ");
-    text.push_str(title);
-    text.push('\n');
-    push_tenant_nodes(text, cuts, section_start, nodes, push_node);
+    open.sort_by_key(|node| std::cmp::Reverse(node.seq));
+    push_heading(text, "Open work items");
+    let lines: Vec<String> = open.iter().map(|node| work_item_line(node)).collect();
+    let used = text.chars().count();
+    let fits = |kept: usize| {
+        let mut size = used
+            + lines[..kept]
+                .iter()
+                .map(|line| line.chars().count())
+                .sum::<usize>();
+        if kept < lines.len() {
+            size += left_out_line(lines.len() - kept).chars().count();
+        }
+        if has_ids || kept > 0 {
+            // A linha, a quebra dela e a linha em branco antes.
+            size += GET_LINE.chars().count() + 2;
+        }
+        size <= budget
+    };
+    // A linha de corte ocupa espaço: caber tudo se testa à parte de caber uma parte.
+    let kept = if fits(lines.len()) {
+        lines.len()
+    } else {
+        (0..lines.len()).rev().find(|kept| fits(*kept)).unwrap_or(0)
+    };
+    text.extend(lines[..kept].iter().map(String::as_str));
+    let omitted = lines.len() - kept;
+    if omitted > 0 {
+        text.push_str(&left_out_line(omitted));
+    }
+
+    (kept > 0, omitted)
 }
 
-fn push_tenant_nodes(
-    text: &mut String,
-    cuts: &mut Vec<usize>,
-    mut cut_at: usize,
-    nodes: &[&NodeView],
-    push_node: impl Fn(&mut String, &NodeView),
-) {
-    for node in nodes {
-        cuts.push(cut_at);
-        push_node(text, node);
-        cut_at = text.len();
-    }
+fn work_item_line(node: &NodeView) -> String {
+    let mut line = format!("- {} \u{b7} ", node.id.as_str());
+    push_value(&mut line, str_of(&node.data["title"]));
+    line.push('\n');
+    line
 }
 
-fn begin_unit(text: &mut String) {
-    if !text.is_empty() {
-        text.push('\n');
-    }
-}
-
-fn begin_block(text: &mut String, id: &str) {
-    begin_unit(text);
-    text.push_str("### ");
-    text.push_str(id);
-    text.push('\n');
+fn left_out_line(omitted: usize) -> String {
+    format!(
+        "[work items left out for size: {omitted}; run `omhl list --type work-item --where status=open` to list all open work items]\n"
+    )
 }
 
 fn push_label(text: &mut String, label: &str) {
@@ -272,164 +232,9 @@ fn push_line(text: &mut String, label: &str, value: &str) {
     text.push('\n');
 }
 
-fn push_check(text: &mut String, node: &NodeView, after: &[(SemanticId, SemanticId)]) {
-    let when = &node.data["when"];
-    let event = str_of(&when["event"]);
-    let matcher = when["matcher"].as_str();
-    let blocking = node.data["blocking"].as_bool().unwrap_or_default();
-
-    push_check_block(
-        text,
-        node.id.as_str(),
-        (event, matcher),
-        blocking,
-        str_of(&node.data["how"]),
-        after,
-    );
-}
-
-fn push_check_block(
-    text: &mut String,
-    id: &str,
-    (event, matcher): (&str, Option<&str>),
-    blocking: bool,
-    how: &str,
-    after: &[(SemanticId, SemanticId)],
-) {
-    begin_block(text, id);
-    push_line(text, "event", event);
-    if let Some(matcher) = matcher {
-        push_line(text, "matcher", matcher);
-    }
-    push_line(text, "blocking", if blocking { "true" } else { "false" });
-    push_after(text, id, after);
-    push_line(text, "how", how);
-}
-
-fn push_after(text: &mut String, id: &str, after: &[(SemanticId, SemanticId)]) {
-    let mut targets: Vec<&str> = after
-        .iter()
-        .filter(|(from, _)| from.as_str() == id)
-        .map(|(_, to)| to.as_str())
-        .collect();
-    if targets.is_empty() {
-        return;
-    }
-    targets.sort_unstable();
-
-    push_label(text, "after");
-    for (index, target) in targets.iter().enumerate() {
-        if index > 0 {
-            text.push_str(", ");
-        }
-        text.push_str(target);
-    }
-    text.push('\n');
-}
-
-fn push_guideline(text: &mut String, node: &NodeView, loader_from_set: bool) {
-    let loader = loader_from_set || node.author.client == "loader";
-    let confirmed = is_confirmed_guideline(false, loader, &node.data);
-    begin_block(text, node.id.as_str());
-    push_line(text, "confirmed", if confirmed { "true" } else { "false" });
-    if let Some(kind) = node.data["kind"].as_str() {
-        push_line(text, "kind", kind);
-    }
-    push_line(text, "text", str_of(&node.data["text"]));
-}
-
-fn push_decision(text: &mut String, node: &NodeView) {
-    begin_block(text, node.id.as_str());
-    push_line(text, "text", str_of(&node.data["text"]));
-    for evidence in node.data["evidence"].as_array().into_iter().flatten() {
-        push_label(text, "evidence");
-        push_value(text, str_of(&evidence["source"]));
-        text.push_str(": ");
-        push_value(text, str_of(&evidence["summary"]));
-        text.push('\n');
-    }
-    push_work_item(text, node);
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PremiseMark {
-    Confirmed,
-    Pending,
-    Autonomous,
-}
-
-impl PremiseMark {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Pending => "pending",
-            Self::Autonomous => "autonomous",
-        }
-    }
-}
-
-/// Premissa de negócio sem confirmação espera o dono; a técnica ou sem `kind` o agente assume sozinho.
-fn premise_mark(node: &NodeView) -> PremiseMark {
-    if is_confirmed_premise(&node.data) {
-        return PremiseMark::Confirmed;
-    }
-    if node.data["kind"] == "business" {
-        return PremiseMark::Pending;
-    }
-    PremiseMark::Autonomous
-}
-
-fn push_premise(text: &mut String, node: &NodeView) {
-    begin_block(text, node.id.as_str());
-    push_line(text, "mark", premise_mark(node).label());
-    if let Some(kind) = node.data["kind"].as_str() {
-        push_line(text, "kind", kind);
-    }
-    push_line(text, "status", str_of(&node.data["status"]));
-    push_line(text, "text", str_of(&node.data["text"]));
-    push_work_item(text, node);
-}
-
-fn push_work_item(text: &mut String, node: &NodeView) {
-    if let Some(work_item) = node.data["work_item"].as_str() {
-        push_line(text, "work_item", work_item);
-    }
-}
-
 // Nodes are validated by their hexlog type on write; a missing field renders empty.
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
-}
-
-/// Native nodes never go.
-fn fit_to_budget(text: &mut String, cuts: &[usize], budget: usize) -> usize {
-    let mut end = text.len();
-    let mut chars = text.chars().count();
-    let mut omitted = 0;
-    if chars <= budget {
-        return omitted;
-    }
-
-    for &start in cuts.iter().rev() {
-        chars -= text[start..end].chars().count();
-        end = start;
-        omitted += 1;
-        if chars + footer_chars(omitted) <= budget {
-            break;
-        }
-    }
-
-    text.truncate(end);
-    if omitted > 0 {
-        begin_unit(text);
-        let _ = writeln!(text, "[{omitted}{FOOTER_TAIL}");
-    }
-    omitted
-}
-
-fn footer_chars(omitted: usize) -> usize {
-    let digits = omitted.ilog10() as usize + 1;
-    1 + 1 + digits + FOOTER_TAIL.chars().count() + 1
 }
 
 #[cfg(test)]
