@@ -6,9 +6,10 @@ set -euo pipefail
 binary=$1 version=$2 out=$3
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
 package=$work/package
+mkdir "$package"
+trap '(cd "$work" && rm -r ./package) && rmdir "$work"' EXIT
+
 mkdir -p "$package/marketplace/.claude-plugin" "$out"
 install -m 755 "$binary" "$package/omhl"
 printf '%s\n' "$version" >"$package/VERSION"

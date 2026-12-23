@@ -33,12 +33,11 @@ const assets = {};
 collectAssets(browserDist, browserDist, assets);
 
 const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omhl-panel-sea-'));
+const bundlePath = path.join(stagingDir, 'server.cjs');
+const blobPath = path.join(stagingDir, 'sea.blob');
+const seaConfigPath = path.join(stagingDir, 'sea.json');
 
 try {
-  const bundlePath = path.join(stagingDir, 'server.cjs');
-  const blobPath = path.join(stagingDir, 'sea.blob');
-  const seaConfigPath = path.join(stagingDir, 'sea.json');
-
   await build({
     entryPoints: [path.join(panelRoot, 'src', 'server', 'main.ts')],
     bundle: true,
@@ -90,5 +89,10 @@ try {
 
   fs.chmodSync(outExe, 0o755);
 } finally {
-  fs.rmSync(stagingDir, { recursive: true, force: true });
+  for (const file of [bundlePath, blobPath, seaConfigPath]) {
+    if (fs.existsSync(file)) {
+      fs.unlinkSync(file);
+    }
+  }
+  fs.rmdirSync(stagingDir);
 }

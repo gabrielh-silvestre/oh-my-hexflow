@@ -83,8 +83,9 @@ def walk(s, root, top=False):
 
 
 def main(src, out):
-    shutil.rmtree(out + ".tmp", ignore_errors=True)
-    os.makedirs(out + ".tmp")
+    os.makedirs(out + ".tmp", exist_ok=True)
+    for stale in glob.glob(os.path.join(out + ".tmp", "*.json")):
+        os.remove(stale)
     files = groups_total = tests_total = 0
     for path in sorted(glob.glob(os.path.join(src, "tests", "draft2020-12", "*.json"))):
         with open(path, encoding="utf-8") as handle:
@@ -110,7 +111,7 @@ def main(src, out):
         os.remove(old)
     for new in glob.glob(os.path.join(out + ".tmp", "*.json")):
         shutil.move(new, os.path.join(out, os.path.basename(new)))
-    shutil.rmtree(out + ".tmp")
+    os.rmdir(out + ".tmp")
     print(f"TOTAL\t{files}\t{groups_total}\t{tests_total}")
 
 
