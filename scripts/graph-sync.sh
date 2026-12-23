@@ -62,7 +62,7 @@ mirror() {
   (cd "$target" && find . -path ./.gitnexus -prune -o ! -type d -print) |
     sed 's|^\./||' | LC_ALL=C sort | LC_ALL=C comm -23 - "$wanted" |
     while IFS= read -r path; do
-      rm -f -- "$target/$path" || exit 1
+      (cd "$target" && rm -- "./$path") || exit 1
     done
 }
 
