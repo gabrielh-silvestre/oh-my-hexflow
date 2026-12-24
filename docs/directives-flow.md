@@ -241,14 +241,15 @@ O dono aceitou estes bypasses nesta entrega. Nenhum reforço entra agora.
 - A razão de uma retirada de `contradicts` pelo verifier não fica no grafo. A razão fica na mensagem dele e na coluna de evidência da tabela do PR.
 - O hook `agent-role` protege contra o erro do agente, não contra a má-fé. Limites conhecidos, um por linha:
   - Formas montadas de propósito mudam o `OMHL_ROLE` sem negação: o nome montado por expansão (`declare "$N"=x`), o laço `for OMHL_ROLE in ...` e a expansão `${OMHL_ROLE:=valor}`.
-  - Uma substituição ou grupo dentro de outro (`echo $(echo $(printf -v OMHL_ROLE x))`) não é relido para o papel, e as grafias que só o zsh aceita também não.
+  - Uma substituição ou grupo dentro de outro (`echo $(echo $(export OMHL_ROLE=x))`) não é relido para o papel, e as grafias que só o zsh aceita também não.
   - A crase aninhada e escapada (`` `echo \`...\`` ``) não é relida (N8).
   - A substituição sem fechamento (`$(` sem `)`) não é relida (M15).
-  - As grafias indexadas do nome do papel (`OMHL_ROLE[0]=x`, `read 'OMHL_ROLE[0]'`, `unset 'OMHL_ROLE[0]'`, `printf -v 'OMHL_ROLE[0]'`) não são negadas.
+  - As formas raras de gravar numa variável não são verificadas: `read`, `printf -v`, `mapfile`, `readarray`, `getopts`, `wait -p` e `declare -n <nome>=OMHL_ROLE`.
+  - As grafias indexadas do nome do papel (`OMHL_ROLE[0]=x`, `unset 'OMHL_ROLE[0]'`) não são negadas.
   - As formas aritméticas e compostas atribuem o papel sem negação: `let OMHL_ROLE=...`, `(( OMHL_ROLE=... ))`, `select OMHL_ROLE in ...` e `coproc OMHL_ROLE { ...; }`.
   - O `eval` e o `env -S` mudam o papel sem negação: o texto que eles montam não é relido.
   - Com o `GH_REPO` da sessão já apontando para outro repositório, um comando que troca o `GH_REPO` na mesma linha (`export GH_REPO=<este projeto>; gh pr merge 12`) passa pelo guarda do merge, que lê o valor da sessão; é uma forma montada de propósito, fora do escopo do agente honesto (decisão do dono, 2026-12-04). O guarda lê o `GH_REPO` do processo do hook, então um `GH_REPO` exportado pelo perfil do shell com outro valor, ou um `env -u GH_REPO`, também fica fora do que ele vê.
-  - Dois hooks `PreToolUse` que devolvem `updatedInput` para o mesmo comando: só uma das reescritas vale (N4).
+  - Dois hooks `PreToolUse` que devolvem `updatedInput` para o mesmo comando: só uma das reescritas vale (N4). Quando a que vence não é a do `agent-role`, o papel some, e o `omhl append` recusa com `role-lost`. A recusa não vê o caso em que o outro hook troca palavras do comando e o pedido vem de um arquivo (`cat p.json | omhl append` virando `rtk read p.json | omhl append`): o registro sai como `claude` (decisão do dono, 2026-12-24). Sem `/proc`, só o pedido escrito no próprio comando é conferido. Um comando `omhl` chamado de dentro de um script que a linha não cita não recebe o papel nem é conferido.
 - O guarda do merge (`command-guard` e `mcp-merge-guard`) só nega o merge deste projeto, com a integração ligada:
   - Sem marcador de projeto, sem a tabela `[provider]` no `workflow.toml` ou fora de um repositório git, ele libera `gh pr merge` e o merge por MCP.
   - Um merge cujo alvo (`-R`, `--repo`, URL ou `GH_REPO`) é outro repositório passa.
@@ -315,5 +316,7 @@ O texto que o agente lê (agentes, skills, spec e registros) é inglês; o idiom
 ### O hook `agent-role`
 
 - **A chamada com `name` a um agente do plugin.** Com `name` na chamada da tool `Agent`, o Claude Code não pré-carrega a skill declarada em `skills:` do agente, e ele começaria sem a vista do seu papel; por isso o hook nega essa chamada.
-- **O que o agente portado roda.** O arquivo `plugin/agents/<papel>.md` traz no frontmatter o `omhl-allow` com os comandos do papel. Com o `allow`, o Claude Code pula o prompt de permissão desse comando nos modos `default` e `auto`, salvo regra `deny` ou `ask` das configurações do dono e as ações que nenhum modo aprova ([doc de hooks do Claude Code, "PreToolUse decision control"](https://code.claude.com/docs/en/hooks)).
+- **Como o papel chega ao `omhl`.** O hook reescreve a linha como `export OMHL_ROLE=omhl:<papel>; <comando>`, então pipe, `cd`, várias chamadas e várias linhas levam o mesmo papel. Ele anota o comando que grava; um `omhl append` sem papel que case com a anotação é recusado com `role-lost`.
+- **O que o hook aprova sozinho.** A linha em que há `omhl` dentro da matriz e, fora ele, só `cd`, `head`, `tail`, `grep` e `wc`, sem nada aninhado nem saída para arquivo. As demais linhas são reescritas sem decisão de permissão e seguem o fluxo normal do Claude Code.
+- **O que o agente portado roda.** O arquivo `plugin/agents/<papel>.md` traz no frontmatter o `omhl-allow` com os comandos do papel. Com o `allow`, o Claude Code pula o prompt de permissão da linha nos modos `default` e `auto`, salvo regra `deny` ou `ask` das configurações do dono e as ações que nenhum modo aprova ([doc de hooks do Claude Code, "PreToolUse decision control"](https://code.claude.com/docs/en/hooks)).
 - **A matriz tem cópias que um teste mantém iguais:** a matriz compilada no `omhl` (`nodes`, `relations`, `retire`, com as condições finas do `append`), o `omhl-allow` de cada agente (`commands` e as listas do `append`) e a tabela única de `docs/directives-flow.md` (seção 8). A decisão e o limite estão no [ADR 0008](adr/0008-papel-do-agente-imposto-por-hook-e-matriz.md).

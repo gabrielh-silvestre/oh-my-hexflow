@@ -9,7 +9,7 @@ use crate::ports::files::read_regular_utf8;
 use crate::workflow::omhl_leaf::{Group, resolve_leaf};
 use crate::workflow::role_allow::{RoleAllow, parse_role_allow};
 use crate::workflow::shell::{
-    CommandLine, SimpleCommand, after_time_options, is_omhl_word, mentions_omhl, read_command,
+    CommandLine, SimpleCommand, is_omhl_word, mentions_omhl, read_command,
 };
 
 pub(crate) const PLUGIN_PREFIX: &str = "oh-my-hexflow:";
@@ -17,13 +17,14 @@ const ASSIGNING_PROGRAMS: [&str; 5] = ["export", "declare", "typeset", "readonly
 /// Com `-p` e nomes, só estes imprimem o que o nome é; `export -p` e `readonly -p` atribuem (bash 5.2).
 const PRINTING_PROGRAMS: [&str; 2] = ["declare", "typeset"];
 const AGENT_FILE_MAX_BYTES: u64 = 64 * 1024;
+/// Programas que só leem, aprovados junto das chamadas do `omhl` na mesma linha.
+const READERS: [&str; 5] = ["cd", "head", "tail", "grep", "wc"];
+/// Rodam como linha de comando o texto que recebem, onde o `omhl` não é uma palavra que o leitor veja.
+const SHELLS: [&str; 5] = ["bash", "sh", "zsh", "dash", "eval"];
 const OWNER_OVERRIDE: &str = "--owner-override";
 const MAX_BODY_DEPTH: usize = 3;
 /// A partir deste nível de aninhamento (substituição dentro de substituição, `(( ))`) nenhuma troca de papel é negada, nem o prefixo `OMHL_ROLE=x cmd`: é o limite aceito, porque o guarda é freio e não cofre.
 const DENIAL_LEVEL_LIMIT: usize = 2;
-const MAPFILE_VALUED_OPTIONS: [char; 7] = ['d', 'n', 'O', 's', 'u', 'C', 'c'];
-const READ_VALUED_OPTIONS: [char; 8] = ['a', 'd', 'i', 'n', 'N', 'p', 't', 'u'];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoleVerdict {
     Pass,
@@ -31,8 +32,9 @@ pub enum RoleVerdict {
         code: &'static str,
         reason: String,
     },
-    Allow {
-        reason: String,
+    /// `approval` presente dispensa o pedido de permissão; sem ele a linha segue o fluxo normal.
+    Rewrite {
+        approval: Option<String>,
         updated_input: Value,
     },
 }
@@ -70,12 +72,11 @@ pub fn agent_role(input: &Value, env: &AgentRoleEnv<'_>) -> RoleVerdict {
             "heredoc-substitution",
             "the heredoc body runs $( ) or backticks; quote the terminator (<<'EOF') so the body stays text",
         ),
-        Ok(line) => ported_agent_verdict(role, &line, input, env),
-        // O erro de leitura só pesa para o agente portado, e só se o comando fala de `omhl`.
-        Err(_) if mentions_omhl(command) => deny(
-            "command-unreadable",
-            "the command has an unclosed quote or heredoc, is too long or nests too deeply, and mentions omhl; fix the command",
-        ),
+        Ok(line) => plugin_role_verdict(role, &line, input, env),
+        // Sem ler a linha não há o que conferir, mas o `omhl` que ela rodar ainda leva o papel.
+        Err(_) if mentions_omhl(command) => {
+            unknown_role_denial(role).unwrap_or_else(|| rewrite(input, role, None))
+        }
         Err(_) => RoleVerdict::Pass,
     }
 }
@@ -179,11 +180,6 @@ fn builtin_role_change(program: &str, args: &[String]) -> Option<RoleChange> {
     let changes = match program {
         _ if ASSIGNING_PROGRAMS.contains(&program) => declares_role(program, args),
         "unset" => unsets_role(args),
-        "read" => reads_into_role(args),
-        "printf" => prints_into_role(args),
-        "mapfile" | "readarray" => maps_into_role(args),
-        "getopts" => getopts_into_role(args),
-        "wait" => waits_into_role(args),
         _ => false,
     };
 
@@ -200,26 +196,18 @@ fn split_options(args: &[String]) -> (&[String], &[String]) {
     args.split_at(option_count)
 }
 
-/// `OMHL_ROLE=` atribui e o nome nu também, salvo em `declare -p NOME` / `typeset -p NOME`; com `-n`, `NOME=OMHL_ROLE` faz do papel o alvo da referência.
+/// `OMHL_ROLE=` atribui e o nome nu também, salvo em `declare -p NOME` / `typeset -p NOME`.
 /// O `-p` só vale entre as opções: depois do primeiro nome ou do `--` ele já é um nome.
 fn declares_role(program: &str, args: &[String]) -> bool {
     let (options, names) = split_options(args);
-    let has_flag = |flag: char| {
-        options
+    let only_prints = PRINTING_PROGRAMS.contains(&program)
+        && options
             .iter()
-            .any(|option| !option.starts_with("--") && option.contains(flag))
-    };
-    let only_prints = PRINTING_PROGRAMS.contains(&program) && has_flag('p');
-    let nameref = has_flag('n');
+            .any(|option| !option.starts_with("--") && option.contains('p'));
 
-    names.iter().any(|name| {
-        assigns_role_variable(name)
-            || (name == ROLE_VARIABLE && !only_prints)
-            || (nameref
-                && name
-                    .split_once('=')
-                    .is_some_and(|(_, target)| target == ROLE_VARIABLE))
-    })
+    names
+        .iter()
+        .any(|name| assigns_role_variable(name) || (name == ROLE_VARIABLE && !only_prints))
 }
 
 /// Só o `-f` faz o `unset` mirar uma função em vez da variável.
@@ -228,67 +216,6 @@ fn unsets_role(args: &[String]) -> bool {
 
     !options.iter().any(|option| option.contains('f'))
         && names.iter().any(|name| name == ROLE_VARIABLE)
-}
-
-/// Opções no estilo getopt: o valor de uma opção de `valued` vem colado ou na palavra seguinte, e o `--` encerra as opções.
-/// Devolve se o valor de `name_option` é `OMHL_ROLE` e os operandos.
-fn parse_options<'a>(
-    args: &'a [String],
-    valued: &[char],
-    name_option: Option<char>,
-) -> (bool, Vec<&'a str>) {
-    let mut words = args.iter().map(String::as_str);
-    let mut names_role = false;
-    while let Some(word) = words.next() {
-        if word == "--" {
-            return (names_role, words.collect());
-        }
-        let Some(cluster) = word.strip_prefix('-').filter(|cluster| !cluster.is_empty()) else {
-            return (names_role, std::iter::once(word).chain(words).collect());
-        };
-        if let Some(at) = cluster.find(valued) {
-            let value = match &cluster[at + 1..] {
-                "" => words.next().unwrap_or_default(),
-                glued => glued,
-            };
-            names_role |= name_option.is_some_and(|option| cluster[at..].starts_with(option))
-                && value == ROLE_VARIABLE;
-        }
-    }
-
-    (names_role, Vec::new())
-}
-
-/// Só o valor do `-a` é nome de variável; os das outras opções de `READ_VALUED_OPTIONS` não.
-fn reads_into_role(args: &[String]) -> bool {
-    let (names_role, operands) = parse_options(args, &READ_VALUED_OPTIONS, Some('a'));
-
-    names_role || operands.contains(&ROLE_VARIABLE)
-}
-
-/// `mapfile` e `readarray` gravam no primeiro operando; nenhum valor de opção é nome.
-fn maps_into_role(args: &[String]) -> bool {
-    parse_options(args, &MAPFILE_VALUED_OPTIONS, None).1.first() == Some(&ROLE_VARIABLE)
-}
-
-/// O `getopts` grava cada opção lida no segundo operando.
-fn getopts_into_role(args: &[String]) -> bool {
-    let operands = match args {
-        [first, rest @ ..] if first == "--" => rest,
-        _ => args,
-    };
-
-    operands.get(1).is_some_and(|name| name == ROLE_VARIABLE)
-}
-
-/// O `wait -p` grava o PID, então o valor do `-p` nomeia uma variável.
-fn waits_into_role(args: &[String]) -> bool {
-    parse_options(args, &['p'], Some('p')).0
-}
-
-/// O `printf -v` grava a saída na variável em vez de imprimir.
-fn prints_into_role(args: &[String]) -> bool {
-    parse_options(args, &['v'], Some('v')).0
 }
 
 /// O valor que o getopt do `env` dá à opção `-u`/`--unset` na palavra; `None` se a palavra não é essa opção.
@@ -325,7 +252,7 @@ fn assigns_role_variable(word: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('=') || rest.starts_with("+="))
 }
 
-fn ported_agent_verdict(
+fn plugin_role_verdict(
     role: &str,
     line: &CommandLine,
     input: &Value,
@@ -336,51 +263,63 @@ fn ported_agent_verdict(
         .iter()
         .filter(|simple| simple.may_run_omhl(line.mentions_omhl))
         .collect();
-    if reaching.is_empty() {
+    let in_a_shell = line.mentions_omhl
+        && line.commands.iter().any(|simple| {
+            simple
+                .program()
+                .is_some_and(|program| SHELLS.contains(&program))
+        });
+    if reaching.is_empty() && !in_a_shell {
         return RoleVerdict::Pass;
     }
-    if known_agent_role(&agent_name(role)).is_none() {
-        return deny(
-            "role-unknown",
-            "this plugin agent has no omhl role matrix; it cannot run omhl",
-        );
-    }
-
-    match reaching.as_slice() {
-        [simple] if !line.compound && simple.program().is_some_and(is_omhl_word) => {
-            role_matrix_verdict(role, line, simple, input, env)
-        }
-        [_] if !line.compound => deny(
-            "wrapper-unreadable",
-            "the omhl call sits behind a wrapper option the hook cannot read; run omhl directly",
-        ),
-        _ => deny(
-            "compound-command",
-            "omhl must be the only command of the call: no pipe, chain, substitution or second line",
-        ),
-    }
-}
-
-fn role_matrix_verdict(
-    role: &str,
-    line: &CommandLine,
-    simple: &SimpleCommand,
-    input: &Value,
-    env: &AgentRoleEnv<'_>,
-) -> RoleVerdict {
-    if let Some(denial) = matrix_denial(role, simple, env) {
+    if let Some(denial) = unknown_role_denial(role) {
         return denial;
     }
-    if !line.clean_start || simple.follows_keyword() {
-        return deny(
-            "role-prefix-unreachable",
-            "start the command with omhl (after spaces or env/timeout/time only): no comment, blank line, redirection, `!` or control keyword before it",
-        );
+    let denial = reaching
+        .iter()
+        .filter(|simple| simple.program().is_some_and(is_omhl_word))
+        .find_map(|simple| matrix_denial(role, simple, env));
+    if let Some(denial) = denial {
+        return denial;
     }
+    let approval = only_role_calls_and_readers(line)
+        .then(|| format!("the command is inside the {} matrix", agent_name(role)));
 
-    RoleVerdict::Allow {
-        reason: format!("the command is inside the {} matrix", agent_name(role)),
-        updated_input: with_role_prefix(input, role),
+    rewrite(input, role, approval)
+}
+
+fn unknown_role_denial(role: &str) -> Option<RoleVerdict> {
+    known_agent_role(&agent_name(role)).is_none().then(|| {
+        deny(
+            "role-unknown",
+            "this plugin agent has no omhl role matrix; it cannot run omhl",
+        )
+    })
+}
+
+/// Aprovar a linha aprova tudo o que há nela: fora o `omhl`, só leitores chamados pelo nome, sem nada aninhado.
+fn only_role_calls_and_readers(line: &CommandLine) -> bool {
+    !line.writes_file
+        && line
+            .commands
+            .iter()
+            .any(|simple| simple.program().is_some_and(is_omhl_word))
+        && line.commands.iter().all(|simple| {
+            let (prefix, program, _) = simple.split();
+            simple.level() == 0
+                && program.is_some_and(|program| {
+                    is_omhl_word(program)
+                        || (prefix.is_empty()
+                            && READERS.contains(&program)
+                            && simple.words()[0] == program)
+                })
+        })
+}
+
+fn rewrite(input: &Value, role: &str, approval: Option<String>) -> RoleVerdict {
+    RoleVerdict::Rewrite {
+        approval,
+        updated_input: with_role_export(input, role),
     }
 }
 
@@ -423,21 +362,16 @@ fn read_role_allow(role: &str, plugin_root: Option<&Path>) -> Result<RoleAllow, 
 }
 
 /// O `updatedInput` substitui o objeto inteiro, então leva `description`, `timeout` e o resto como vieram.
-fn with_role_prefix(input: &Value, role: &str) -> Value {
+/// O `export` vale para a linha toda; um prefixo alcançaria só o primeiro comando.
+fn with_role_export(input: &Value, role: &str) -> Value {
     let mut tool_input = input["tool_input"].clone();
     if let Some(command) = input["tool_input"]["command"].as_str() {
-        let (before, after) = command.split_at(prefix_position(command));
         tool_input["command"] = json!(format!(
-            "{before}{ROLE_VARIABLE}={ROLE_PREFIX}{role} {after}"
+            "export {ROLE_VARIABLE}={ROLE_PREFIX}{role}; {command}"
         ));
     }
 
     tool_input
-}
-
-/// Com o prefixo antes dela o bash chamaria o `/usr/bin/time`, que pode nem existir.
-fn prefix_position(command: &str) -> usize {
-    after_time_options(command).map_or(0, |rest| command.len() - rest.len())
 }
 
 /// O nome do papel como o banco o grava no `agent` dos records.

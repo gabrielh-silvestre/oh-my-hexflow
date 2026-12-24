@@ -644,8 +644,8 @@ fn it_should_record_the_refusal_code_and_field_of_a_command_a_hook_and_the_creat
         (
             &["hook", "agent-role"],
             "hook agent-role",
-            bash_call("omhl list && echo done", Some("oh-my-hexflow:verifier")),
-            "compound-command",
+            bash_call("unset OMHL_ROLE", Some("oh-my-hexflow:verifier")),
+            "role-assignment",
             "",
         ),
         (

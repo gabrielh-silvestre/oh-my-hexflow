@@ -534,11 +534,6 @@ const TEXT_CODES: &[Row] = &[
         "The heredoc body would run commands; send it again with the terminator quoted.",
     ),
     (
-        "command-unreadable",
-        Friction,
-        "The command has an open quote or is too complex to read; send it again fixed.",
-    ),
-    (
         "agent-named",
         Friction,
         "A named plugin agent does not load its skills; make the call again without a name.",
@@ -552,6 +547,12 @@ const TEXT_CODES: &[Row] = &[
         "role-unset",
         Protection,
         "Only the plugin sets the agent role; a command may not remove it.",
+    ),
+    // Retirados do hook; a telemetria das versões anteriores ainda os traz.
+    (
+        "command-unreadable",
+        Friction,
+        "The command has an open quote or is too complex to read; send it again fixed.",
     ),
     (
         "wrapper-unreadable",
@@ -777,6 +778,10 @@ fn rule_code(code: RuleCode) -> (CodeGroup, &'static str) {
         RuleCode::AdjustmentCommitInvalid => (
             Friction,
             "The adjustment commit is not a full hash; send it again with the full one.",
+        ),
+        RuleCode::RoleLost => (
+            Protection,
+            "Another hook dropped the agent role from the command; omhl refused to record it as the session.",
         ),
         RuleCode::RoleUnknown => (
             Protection,
