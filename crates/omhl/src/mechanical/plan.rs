@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::order::order;
 use super::spec::{CheckSpec, Outcome, SpecError, snapshot_for, spec_digest};
+use crate::git_snapshot::SnapshotKind;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CheckNode {
@@ -17,7 +18,7 @@ pub struct PlannedCheck {
     pub id: SemanticId,
     pub spec: Result<CheckSpec, SpecError>,
     pub blocking: bool,
-    pub snapshot: hexcore::SnapshotKind,
+    pub snapshot: SnapshotKind,
     pub spec_digest: String,
     pub concern: Option<String>,
     pub variant: Option<String>,

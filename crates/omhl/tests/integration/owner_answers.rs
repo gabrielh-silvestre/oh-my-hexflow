@@ -1,6 +1,7 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
-use hexcore::{RecordId, Snapshot, SnapshotKind};
+use hexcore::RecordId;
 use omhl::facade::Omhl;
 use omhl::probe::{ProbeOutcome, TreeSource};
 use omhl::workflow::nesting::{OwnerAnswerFacts, OwnerRelease};
@@ -124,7 +125,9 @@ fn it_should_count_distinct_pairs_once_including_revisions_and_ignoring_retireme
 
 #[test]
 fn it_should_select_the_latest_live_release_and_ignore_retired_releases() {
-    let tree = Snapshot::new(SnapshotKind::GitTree, &"c".repeat(40)).expect("valid snapshot");
+    let tree = SnapshotKind::GitTree
+        .snapshot(&"c".repeat(40))
+        .expect("valid snapshot");
     let harness = OmhlHarness::new(FakeProbe::clean(snap('a')).with_tree(
         TreeSource::Head,
         Ok(ProbeOutcome::Reproducible(tree.clone())),

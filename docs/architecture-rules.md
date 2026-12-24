@@ -110,7 +110,7 @@ Quem muda o lado do código atualiza o outro lado na mesma entrega.
 | Id | Onde | Regra |
 |---|---|---|
 | HEXCORE-01 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | O motor não conhece o domínio de quem o usa. Nenhum identificador ou string contém, como palavra inteira, `decision`, `decisão`, `premise`, `premissa`, `guideline`, `directive`, `diretriz`, `check`, `gate`, `attestation`, `unit`, `work`, `prd`, `review`, `omc`, `omhl`, `hexflow` ou `claude`. |
-| HEXCORE-02 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | A palavra `git` só aparece em `engine/snapshot.rs`. |
+| HEXCORE-02 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | A palavra `git` não aparece: as regras de referência do git são do `omhl`, em `git_snapshot.rs`. |
 | HEXCORE-03 | `src/` inteiro | Os identificadores `block_on` e `futures_executor` só em `store/sqlite/`. Citar o nome em comentário é permitido. |
 | HEXCORE-04 | `engine/` | Não referencia `store` nem `catalog`, e não usa `use crate::*` nem `use super::*`, que os trariam escondidos. |
 | HEXCORE-05 | `lib.rs` | `engine`, `catalog` e `store` são módulos privados (`mod`, sem `pub`). |

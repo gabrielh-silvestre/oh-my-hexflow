@@ -2,7 +2,7 @@ use std::iter::once;
 
 use hexcore::{
     AppendItem, AppendRequest, Author, FieldName, ItemBody, ListFilter, NodeView, RelationTypeName,
-    Scalar, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName,
+    Scalar, SemanticId, Snapshot, TenantId, TypeName,
 };
 use serde_json::{Value, json};
 
@@ -11,6 +11,7 @@ use crate::gate::{
     GateQuestion, GateReport, Predicate, Question, QuestionClass, QuestionReport, TargetCheck,
     TargetFact,
 };
+use crate::git_snapshot::SnapshotKind;
 use crate::guard::Origin;
 use crate::mechanical::{RUNNABLE_EVENTS, is_mechanical, snapshot_for, spec_digest};
 use crate::native::{
@@ -161,7 +162,7 @@ pub fn delivery_gate_questions(
             let check = &entry.id;
             let snapshot = match entry.kind {
                 SnapshotKind::GitTree => &snapshots.head_tree,
-                _ => &snapshots.head_commit,
+                SnapshotKind::GitCommit => &snapshots.head_commit,
             };
             let project_digest = digests.iter().find(|(id, _)| id == check);
             let sealed: Vec<GateQuestion> = if entry.digests.is_empty() {

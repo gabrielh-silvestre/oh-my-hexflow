@@ -1,8 +1,8 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
+use omhl::git_snapshot::SnapshotKind::GitCommit;
 
-use hexcore::{
-    Author, FieldName, ListFilter, Scalar, Snapshot, SnapshotKind, SnapshotKind::GitCommit,
-};
+use hexcore::{Author, FieldName, ListFilter, Scalar, Snapshot};
 use omhl::app::RUNNABLE_EVENTS;
 use omhl::delivery_gate::{
     CloseRefusal, GATE_NAME, GateSnapshots, REQUIRED_EVENTS, required_checks,
@@ -47,7 +47,9 @@ fn field(name: &str) -> FieldName {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 /// O commit `snap('a')` e a árvore `tree('c')` de um HEAD limpo.

@@ -1,9 +1,10 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::fs;
 use std::process::ExitCode;
 
-use hexcore::{AppendItem, Snapshot, SnapshotKind};
+use hexcore::{AppendItem, Snapshot};
 use omhl::delivery_gate::{Abandonment, FailedDelivery, GateSnapshots, Integration};
 use omhl::facade::{Closing, Delivery, Omhl, WorkRequirements};
 use omhl::probe::{ProbeOutcome, TreeSource};
@@ -27,7 +28,9 @@ use support::spec::write_valid_spec;
 use support::{FakeProbe, author, loader_author, sid, snap, wi_head_facts};
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn head_probe() -> FakeProbe {

@@ -3,13 +3,13 @@
 
 use hexcore::{
     AppendItem, AppendRequest, ExternalId, HexcoreError, IdempotencyKey, ItemBody, Lineage,
-    RecordId, RelationTypeName, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName,
-    pointer_segment,
+    RecordId, RelationTypeName, SemanticId, Snapshot, TenantId, TypeName, pointer_segment,
 };
 use serde_json::{Map, Value};
 
 use super::action::Caller;
 use super::error::AppError;
+use crate::git_snapshot::SnapshotKind;
 
 const REQUEST_KEYS: [&str; 2] = ["key", "items"];
 const ITEM_KEYS: [&str; 4] = ["body", "base", "snapshot", "external_id"];
@@ -77,19 +77,15 @@ fn snapshot(item: &Fields<'_>) -> Result<Option<Snapshot>, AppError> {
         return Ok(None);
     };
     let fields = Fields::object(value, item.child("snapshot"))?.only(&SNAPSHOT_KEYS)?;
-    let kind = match fields.text("kind")? {
-        "git-commit" => SnapshotKind::GitCommit,
-        "git-tree" => SnapshotKind::GitTree,
-        _ => {
-            return Err(AppError::append_invalid(
-                &fields.child("kind"),
-                "unknown kind",
-            ));
-        }
+    let Some(kind) = SnapshotKind::parse(fields.text("kind")?) else {
+        return Err(AppError::append_invalid(
+            &fields.child("kind"),
+            "unknown kind",
+        ));
     };
     let id = fields.text("id")?;
 
-    Snapshot::new(kind, id)
+    kind.snapshot(id)
         .map(Some)
         .map_err(|error| fields.refused(error))
 }

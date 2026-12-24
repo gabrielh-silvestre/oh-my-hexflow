@@ -1,4 +1,5 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::path::{Path, PathBuf};
 use ::omhl::byproduct::ByproductStore;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::ports::blob::BlobStore;
-use hexcore::{AppendRequest, Config, Snapshot, SnapshotKind};
+use hexcore::{AppendRequest, Config, Snapshot};
 use omhl::native::{NativeBase, RUN_TESTS_ID};
 use omhl::workflow::config::{NativeRun, native_run_digest};
 use serde_json::{Value, json};
@@ -1664,7 +1665,9 @@ fn lines_text(result: &Value) -> String {
 }
 
 fn tree_snapshot(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitCommit, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitCommit
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn in_force_id(check: &str, fill: char) -> String {

@@ -3,8 +3,7 @@ use serde_json::{Number, Value, json};
 use crate::chain::{anchor, anchor_doc, canonical, fingerprint, hash_record, sha256hex};
 use crate::{
     AppendItem, AppendRequest, Author, ErrorCode, ExternalId, HexcoreError, IdempotencyKey,
-    ItemBody, Lineage, RecordId, RelationTypeName, SemanticId, Snapshot, SnapshotKind, TenantId,
-    TypeName,
+    ItemBody, Lineage, RecordId, RelationTypeName, SemanticId, Snapshot, TenantId, TypeName,
 };
 
 const VECTORS: &str = include_str!("../../../tests/fixtures/rfc8785_vectors.json");
@@ -42,7 +41,7 @@ fn node_full() -> AppendItem {
             data: json!({"k": "v"}),
         },
         base: Some(base()),
-        snapshot: Some(Snapshot::new(SnapshotKind::GitCommit, &"c".repeat(40)).unwrap()),
+        snapshot: Some(Snapshot::new("git-commit", &"c".repeat(40)).unwrap()),
         external_id: Some(ExternalId::parse("x").unwrap()),
     }
 }

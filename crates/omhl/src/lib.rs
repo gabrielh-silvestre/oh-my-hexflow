@@ -12,6 +12,7 @@ pub mod error;
 pub mod extensions;
 pub mod facade;
 pub mod gate;
+pub mod git_snapshot;
 pub mod graphs;
 pub mod guard;
 pub mod guidance;

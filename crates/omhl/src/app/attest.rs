@@ -1,6 +1,4 @@
-use hexcore::{
-    AppendItem, AppendRequest, ItemBody, RecordId, SemanticId, Snapshot, SnapshotKind, TypeName,
-};
+use hexcore::{AppendItem, AppendRequest, ItemBody, RecordId, SemanticId, Snapshot, TypeName};
 use serde_json::{Value, json};
 
 use super::action::Caller;
@@ -9,6 +7,7 @@ use super::error::AppError;
 use super::output;
 use crate::delivery_gate::required_checks;
 use crate::error::{OmhlError, RuleCode};
+use crate::git_snapshot::SnapshotKind;
 use crate::graphs;
 use crate::guard::{Origin, WriteOrigin, attestation_id};
 use crate::native::NativeBase;

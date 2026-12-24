@@ -1,4 +1,5 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
@@ -9,9 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use hexcore::{
-    AppendItem, AppendOutcome, AppendRequest, Author, Clock, Config, Snapshot, SnapshotKind,
-};
+use hexcore::{AppendItem, AppendOutcome, AppendRequest, Author, Clock, Config, Snapshot};
 use omhl::app::App;
 use omhl::app::action::{Action, Caller, CheckTarget};
 use omhl::app::error::AppError;
@@ -50,7 +49,9 @@ const DOCS: &[&str] = &["cargo", "doc"];
 const BUSY_HINT: &str = "the database stayed locked for up to about 74 seconds; the verdict above was computed but not recorded; run the same command again when the other process ends";
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 type Response = (Vec<String>, Result<RunReport, RunError>);

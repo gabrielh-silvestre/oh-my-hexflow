@@ -1,9 +1,10 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use hexcore::{
     AppendItem, AppendRequest, Catalog, DataViolation, EndpointStatus, ErrorCode, Hexcore,
     HexcoreError, ItemBody, NativeNode, NativeNodes, Origin, RelationQuery, RelationView,
-    SemanticId, Snapshot, SnapshotKind,
+    SemanticId, Snapshot,
 };
 use omhl::delivery_gate::{REQUIRED_EVENTS, required_checks};
 use omhl::graphs;
@@ -44,7 +45,9 @@ fn catalog() -> Catalog {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn guideline_data(text: &str) -> Value {

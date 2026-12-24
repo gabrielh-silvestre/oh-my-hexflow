@@ -23,7 +23,7 @@ pub use crate::engine::ports::{
     Clock, DataViolation, IdGenerator, NativeNode, NativeNodes, StoreTimings,
 };
 pub use crate::engine::scan::ScannedRecord;
-pub use crate::engine::snapshot::{Snapshot, SnapshotKind};
+pub use crate::engine::snapshot::Snapshot;
 pub use crate::error::{Detail, ErrorCode, HexcoreError, pointer_segment};
 pub use crate::facade::{
     Config, Deps, EndpointStatus, Hexcore, NodeView, Page, RelationView, RevisionView, TenantInfo,

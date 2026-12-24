@@ -7,7 +7,8 @@ pub mod gate;
 pub mod omhl;
 pub mod views;
 
-use hexcore::{Author, RelationTypeName, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName};
+use crate::git_snapshot::SnapshotKind;
+use hexcore::{Author, RelationTypeName, SemanticId, Snapshot, TenantId, TypeName};
 
 pub const DEFAULT_INSTANT: &str = "2026-11-07T12:00:00.000Z";
 
@@ -44,9 +45,13 @@ pub fn loader_author() -> Author {
 }
 
 pub fn snap(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitCommit, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitCommit
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 pub fn snap64(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitCommit, &fill.to_string().repeat(64)).expect("valid snapshot")
+    SnapshotKind::GitCommit
+        .snapshot(&fill.to_string().repeat(64))
+        .expect("valid snapshot")
 }

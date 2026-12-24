@@ -1,8 +1,9 @@
+use omhl::git_snapshot::SnapshotKind;
 use std::process::ExitCode;
 
 use crate::support;
 
-use hexcore::{AppendRequest, Author, RecordId, Snapshot, SnapshotKind};
+use hexcore::{AppendRequest, Author, RecordId, Snapshot};
 use omhl::error::{OmhlError, RuleCode};
 use omhl::facade::Omhl;
 use serde_json::{Value, json};
@@ -147,7 +148,9 @@ fn forge_loader_guideline(harness: &OmhlHarness, id: &str, data: Value) -> Recor
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn appended(omhl: &mut Omhl<'_>, items: Vec<hexcore::AppendItem>) -> Result<usize, OmhlError> {

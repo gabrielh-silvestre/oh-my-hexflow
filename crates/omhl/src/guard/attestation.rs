@@ -4,10 +4,11 @@ use serde_json::Value;
 use super::append::{Guard, NodeItem, status_of};
 use super::{Origin, attestation_id};
 use crate::error::{OmhlError, RuleCode};
+use crate::git_snapshot::SnapshotKind;
 use crate::mechanical::is_mechanical;
 use crate::native::{CI_GREEN_ID, NativeBase};
 use crate::probe::{ProbeError, ProbeOutcome};
-use hexcore::{Snapshot, SnapshotKind};
+use hexcore::Snapshot;
 
 const ATTESTER: &str = "executor";
 
@@ -99,9 +100,11 @@ impl Guard<'_, '_> {
             return Ok(());
         };
 
-        let refusal = match snapshot.kind() {
-            SnapshotKind::GitTree => tree_probe_refusal(self.probe_index_tree_once(), snapshot),
-            // `SnapshotKind` é non_exhaustive: tipo futuro cai na regra de `HEAD`, que o recusa
+        let refusal = match SnapshotKind::parse(snapshot.kind()) {
+            Some(SnapshotKind::GitTree) => {
+                tree_probe_refusal(self.probe_index_tree_once(), snapshot)
+            }
+            // um tipo que não é árvore cai na regra de `HEAD`, que o recusa
             _ => probe_refusal(self.probe_once(), snapshot),
         };
 

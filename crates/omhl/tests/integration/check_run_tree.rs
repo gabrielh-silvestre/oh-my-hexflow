@@ -1,11 +1,12 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::fs;
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use hexcore::{Snapshot, SnapshotKind};
+use hexcore::Snapshot;
 use omhl::app::App;
 use omhl::app::action::{Action, Caller, CheckTarget};
 use omhl::app::error::AppError;
@@ -103,7 +104,9 @@ impl Fixture {
 // Snapshots, checks e respostas do runner
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn mechanical_check(event: &str, run: &[&str], blocking: bool) -> Value {

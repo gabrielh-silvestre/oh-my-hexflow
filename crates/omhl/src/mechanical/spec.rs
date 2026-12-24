@@ -1,5 +1,6 @@
 use std::ops::RangeInclusive;
 
+use crate::git_snapshot::SnapshotKind;
 use hexcore::chain::{canonical, sha256hex};
 use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value};
@@ -297,13 +298,13 @@ pub fn is_mechanical(data: &Value) -> bool {
 }
 
 /// Não passa pelo `from_data` porque um spec inválido também tem kind.
-pub fn snapshot_for(data: &Value) -> hexcore::SnapshotKind {
+pub fn snapshot_for(data: &Value) -> SnapshotKind {
     let before_commit =
         data.pointer("/when/event").and_then(Value::as_str) == Some("before-commit");
     if before_commit && is_mechanical(data) {
-        hexcore::SnapshotKind::GitTree
+        SnapshotKind::GitTree
     } else {
-        hexcore::SnapshotKind::GitCommit
+        SnapshotKind::GitCommit
     }
 }
 

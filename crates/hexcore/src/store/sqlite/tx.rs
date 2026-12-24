@@ -14,7 +14,7 @@ use crate::engine::ports::{
     AppendPlan, BatchRow, LatestRow, LineageKind, NewRecord, QueryReads, RecordColumns, RecordRow,
     StoreTimings, StoredBatch, StoredRow, StoredTenant, TenantRow, VerifyReads, WriteReads,
 };
-use crate::engine::snapshot::{Snapshot, SnapshotKind};
+use crate::engine::snapshot::Snapshot;
 use crate::error::{ErrorCode, HexcoreError};
 use crate::ids::{
     ExternalId, Hash, IdempotencyKey, Name, RecordId, RelationTypeName, SemanticId, TenantId,
@@ -265,10 +265,7 @@ fn retired_of(row: &SqliteRow) -> Result<bool, HexcoreError> {
 fn snapshot_of(row: &SqliteRow) -> Result<Option<Snapshot>, HexcoreError> {
     match (column(row, "snapshot_kind")?, column(row, "snapshot_id")?) {
         (None, None) => Ok(None),
-        (Some(kind), Some(id)) => {
-            let kind = SnapshotKind::parse(kind).ok_or_else(corrupt)?;
-            Snapshot::new(kind, id).map(Some).map_err(|_| corrupt())
-        }
+        (Some(kind), Some(id)) => Snapshot::new(kind, id).map(Some).map_err(|_| corrupt()),
         _ => Err(corrupt()),
     }
 }
@@ -510,7 +507,7 @@ impl<'c> Tx<'c> {
             .bind(columns.to_id.as_ref().map(SemanticId::as_str))
             .bind(columns.from_origin.map(Origin::as_str))
             .bind(columns.to_origin.map(Origin::as_str))
-            .bind(columns.snapshot.as_ref().map(|found| found.kind().as_str()))
+            .bind(columns.snapshot.as_ref().map(|found| found.kind()))
             .bind(columns.snapshot.as_ref().map(Snapshot::id))
             .bind(columns.external_id.as_ref().map(ExternalId::as_str))
             .bind(columns.def_hash.as_str());
@@ -653,7 +650,7 @@ impl QueryReads for Tx<'_> {
         let query = sqlx::query(SELECT_CURRENT_NODES)
             .bind(tenant.as_str())
             .bind(filter.type_name.as_ref().map(|name| name.as_str()))
-            .bind(snapshot.map(|found| found.kind().as_str()))
+            .bind(snapshot.map(|found| found.kind()))
             .bind(snapshot.map(Snapshot::id))
             .bind(filter.id_prefix.as_deref())
             .bind(signed(page.after_seq.unwrap_or(0))?)

@@ -13,7 +13,7 @@ use hexcore::{
     AppendItem, AppendRequest, Author, Catalog, Clock, Config, Deps, ErrorCode, ExternalId,
     FieldName, Hexcore, HexcoreError, IdGenerator, IdempotencyKey, ItemBody, Lineage, ListFilter,
     NativeNode, NativeNodes, PageRequest, RecordId, RelationQuery, RelationTypeName, SemanticId,
-    SessionLabel, Snapshot, SnapshotKind, TenantId, TypeName,
+    SessionLabel, Snapshot, TenantId, TypeName,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -246,14 +246,14 @@ pub fn unused_record_id() -> RecordId {
 pub fn commit(fill: char) -> Snapshot {
     let id = fill.to_string().repeat(40);
 
-    Snapshot::new(SnapshotKind::GitCommit, &id).expect("valid snapshot")
+    Snapshot::new("git-commit", &id).expect("valid snapshot")
 }
 
 /// Tree de 40 caracteres iguais a `fill`.
 pub fn tree(fill: char) -> Snapshot {
     let id = fill.to_string().repeat(40);
 
-    Snapshot::new(SnapshotKind::GitTree, &id).expect("valid snapshot")
+    Snapshot::new("git-tree", &id).expect("valid snapshot")
 }
 
 /// Item `Node` sem `base`, `snapshot` nem `external_id`.

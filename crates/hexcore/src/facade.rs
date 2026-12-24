@@ -16,7 +16,7 @@ use crate::engine::ports::{
     Clock, IdGenerator, NativeNodes, RecordRow, Store, StoreReader, StoreTimings, WriteReads,
 };
 use crate::engine::scan::{ScannedRecord, scan_records};
-use crate::engine::snapshot::{Snapshot, SnapshotKind};
+use crate::engine::snapshot::Snapshot;
 use crate::engine::{DecideCtx, decide, instant_is_well_formed, verify_chain};
 use crate::error::{ErrorCode, HexcoreError};
 use crate::ids::{
@@ -452,10 +452,7 @@ fn author_from(author: BodyAuthor<'_>) -> Author {
 
 fn snapshot_from(snapshot: Option<BodySnapshot<'_>>) -> Result<Option<Snapshot>, HexcoreError> {
     snapshot
-        .map(|found| {
-            let kind = SnapshotKind::parse(&found.kind).ok_or_else(invalid_body)?;
-            Snapshot::new(kind, &found.id).map_err(|_| invalid_body())
-        })
+        .map(|found| Snapshot::new(&found.kind, &found.id).map_err(|_| invalid_body()))
         .transpose()
 }
 

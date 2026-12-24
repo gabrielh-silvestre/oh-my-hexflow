@@ -649,7 +649,7 @@ fn build_record(
             client: Cow::Borrowed(&req.author.client),
         },
         snapshot: item.snapshot.as_ref().map(|found| BodySnapshot {
-            kind: Cow::Borrowed(found.kind().as_str()),
+            kind: Cow::Borrowed(found.kind()),
             id: Cow::Borrowed(found.id()),
         }),
         external_id: item

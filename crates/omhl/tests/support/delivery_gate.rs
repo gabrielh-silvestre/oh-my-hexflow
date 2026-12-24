@@ -6,8 +6,8 @@ use ::omhl::workflow::branch_policy::BranchConfig;
 use ::omhl::workflow::config::{NativeConfig, WorkflowConfig};
 use hexcore::{
     AppendItem, AppendOutcome, ItemBody, Lineage, NodeView, RecordId, SemanticId, Snapshot,
-    SnapshotKind,
 };
+use omhl::git_snapshot::SnapshotKind;
 use serde_json::{Value, json};
 
 use super::omhl::{

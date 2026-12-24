@@ -40,7 +40,8 @@ const CHECK: &str = "checks.fmt";
 const GUIDELINE: &str = "guidelines.be-brief";
 
 fn tree(fill: char) -> hexcore::Snapshot {
-    hexcore::Snapshot::new(hexcore::SnapshotKind::GitTree, &fill.to_string().repeat(40))
+    omhl::git_snapshot::SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
         .expect("valid snapshot")
 }
 

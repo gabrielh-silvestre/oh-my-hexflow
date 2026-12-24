@@ -1,6 +1,6 @@
 use crate::support;
 
-use hexcore::{ErrorCode, ExternalId, SnapshotKind};
+use hexcore::{ErrorCode, ExternalId};
 use serde_json::json;
 use support::tamper::Inspect;
 use support::{
@@ -216,7 +216,7 @@ fn it_should_round_trip_a_git_tree_snapshot_through_append_and_get() {
     let snapshot = view.snapshot.clone().unwrap();
     assert!(appended.is_ok());
     assert_eq!(view.snapshot, Some(tree('a')));
-    assert_eq!(snapshot.kind(), SnapshotKind::GitTree);
+    assert_eq!(snapshot.kind(), "git-tree");
     assert_eq!(
         serde_json::to_value(snapshot).unwrap(),
         json!({"kind": "git-tree", "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
@@ -297,7 +297,7 @@ fn it_should_still_verify_a_database_written_before_the_git_tree_kind_existed() 
     assert_eq!(before.total_records, 2);
     assert_eq!(before.total_breaks, 0);
     assert_eq!(old_view.snapshot, Some(commit('a')));
-    assert_eq!(old_view.snapshot.unwrap().kind(), SnapshotKind::GitCommit);
+    assert_eq!(old_view.snapshot.unwrap().kind(), "git-commit");
     assert!(after.ok);
     assert_eq!(after.total_records, 3);
     assert!(after.breaks.is_empty());

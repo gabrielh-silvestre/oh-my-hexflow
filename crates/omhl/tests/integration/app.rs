@@ -1,4 +1,5 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::ffi::OsString;
 use std::fs;
@@ -7,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use hexcore::{ChainHead, RelationQuery, Snapshot, SnapshotKind};
+use hexcore::{ChainHead, RelationQuery, Snapshot};
 use omhl::adapters::cli;
 use omhl::app::App;
 use omhl::app::action::{Action, Caller};
@@ -222,11 +223,15 @@ fn close_action() -> Action {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn tree_a() -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, TREE_A).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(TREE_A)
+        .expect("valid snapshot")
 }
 
 /// Sonda limpa sobre a tree `TREE_A`; `with_head` também responde à fonte `Head`.
@@ -1922,6 +1927,41 @@ fn it_should_refuse_an_unknown_snapshot_kind_through_the_wire_format() {
         append_invalid("/items/0/snapshot/kind", "unknown kind")
     );
     assert_eq!(listed["items"], json!([]));
+}
+
+#[test]
+fn it_should_refuse_an_invalid_git_hash_through_the_wire_format() {
+    let fixture = Fixture::new(tree_probe(false));
+    let mut app = fixture.open();
+    open_work_item(&mut app);
+    let rows = [
+        ("git-commit", "a".repeat(39)),
+        ("git-commit", "A".repeat(40)),
+        ("git-tree", "PROJ-123".to_owned()),
+    ];
+
+    for (kind, id) in rows {
+        let mut item = node_wire("decisions.hash", "decision", &json!({}));
+        item["snapshot"] = json!({ "kind": kind, "id": id });
+
+        let error = refuse(&mut app, &raw_append_action(json!({ "items": [item] })));
+
+        assert_eq!(
+            error.to_json(),
+            json!({
+                "error": {
+                    "code": "INVALID_RECORD",
+                    "message": "invalid snapshot",
+                    "details": [{
+                        "path": "/items/0/snapshot",
+                        "code": "snapshot-format",
+                        "message": "invalid snapshot",
+                    }],
+                }
+            }),
+            "{kind} {id}"
+        );
+    }
 }
 
 #[test]

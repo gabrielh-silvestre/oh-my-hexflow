@@ -7,8 +7,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hexcore::{Snapshot, SnapshotKind};
+use hexcore::Snapshot;
 
+use crate::git_snapshot::SnapshotKind;
 use crate::ports::meter;
 use crate::probe::{
     CommitMark, GIT_TIMED_OUT, GitOutput, GitVersion, HeadFacts, ProbeError, ProbeOutcome,
@@ -375,7 +376,7 @@ impl GitProbe {
         let snapshot = std::str::from_utf8(&stdout)
             .ok()
             .and_then(|text| text.strip_suffix('\n'))
-            .and_then(|hex| Snapshot::new(SnapshotKind::GitTree, hex).ok())
+            .and_then(|hex| SnapshotKind::GitTree.snapshot(hex).ok())
             .ok_or_else(|| error("unexpected git output"))?;
         Ok(ProbeOutcome::Reproducible(snapshot))
     }
@@ -857,7 +858,7 @@ fn parse_status(stdout: &[u8]) -> Result<ProbeOutcome, ProbeError> {
     }
     let snapshot = std::str::from_utf8(oid)
         .ok()
-        .and_then(|oid| Snapshot::new(SnapshotKind::GitCommit, oid).ok())
+        .and_then(|oid| SnapshotKind::GitCommit.snapshot(oid).ok())
         .ok_or_else(|| error("unexpected git output"))?;
     let dirty = stdout.split(|byte| *byte == 0).any(|record| {
         DIRTY_PREFIXES

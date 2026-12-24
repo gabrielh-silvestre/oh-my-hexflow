@@ -2,6 +2,7 @@
 //! que leem e escrevem `.omhl/`. Cada chamada abre o `App` de novo: o banco está em disco, então o
 //! estado vale entre as chamadas, e o `AppFixture` não precisa guardar um empréstimo de si mesmo.
 
+use omhl::git_snapshot::SnapshotKind;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +12,7 @@ use ::omhl::app::error::AppError;
 use ::omhl::app::retry::RetryPolicy;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::probe::{NativeResolver, ProbeOutcome, TreeSource};
-use hexcore::{AppendItem, AppendRequest, Author, RelationQuery, Snapshot, SnapshotKind};
+use hexcore::{AppendItem, AppendRequest, Author, RelationQuery, Snapshot};
 use serde_json::{Value, json};
 
 use super::ext::ExtTree;
@@ -25,7 +26,9 @@ pub const RETIRE_SLUG_MARK: &str = "zq-";
 
 /// A árvore do HEAD que a sonda limpa responde ao fechamento.
 fn head_tree() -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &"c".repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&"c".repeat(40))
+        .expect("valid snapshot")
 }
 
 pub struct AppFixture {

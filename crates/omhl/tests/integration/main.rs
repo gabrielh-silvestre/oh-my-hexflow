@@ -43,6 +43,7 @@ mod gate_delivery_command;
 mod gate_worktree;
 mod git_ports;
 mod git_probe;
+mod git_snapshot;
 mod guard;
 mod guideline_axes;
 mod guideline_retire;
