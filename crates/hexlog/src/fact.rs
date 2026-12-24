@@ -50,9 +50,7 @@ pub fn validate_fact(data: &Value, file: SourceFile<'_>) -> Result<Option<LineDi
         return refused(Reason::ExcerptNotFound, "excerpt");
     }
 
-    Ok(parse_source(source)
-        .and_then(|source| source.lines)
-        .and_then(|cited| line_differs(&lines, cited)))
+    Ok(parse_source(source).and_then(|source| line_differs(&lines, &source.lines)))
 }
 
 /// The distinct lines, counted from 1, where an excerpt that is not blank starts.
@@ -91,13 +89,26 @@ fn normalize(text: &str) -> String {
         .join("\n")
 }
 
-fn line_differs(lines: &[usize], (first, last): (u32, u32)) -> Option<LineDiffers> {
-    let (first, last) = (first as usize, last as usize);
-    let distance = |line: usize| first.saturating_sub(line).max(line.saturating_sub(last));
+fn line_differs(lines: &[usize], cited: &[(u32, u32)]) -> Option<LineDiffers> {
+    let distance = |line: usize, (first, last): (u32, u32)| {
+        (first as usize)
+            .saturating_sub(line)
+            .max(line.saturating_sub(last as usize))
+    };
+    let &written_first = cited.first()?;
+    if lines
+        .iter()
+        .any(|&line| cited.iter().any(|&range| distance(line, range) == 0))
+    {
+        return None;
+    }
     // On a tie `min_by_key` keeps the first, which is the lower line.
-    let line = lines.iter().copied().min_by_key(|&line| distance(line))?;
+    let line = lines
+        .iter()
+        .copied()
+        .min_by_key(|&line| distance(line, written_first))?;
 
-    (distance(line) > 0).then_some(LineDiffers {
+    Some(LineDiffers {
         line,
         matches: lines.len(),
     })

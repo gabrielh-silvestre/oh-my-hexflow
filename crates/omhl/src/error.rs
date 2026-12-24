@@ -361,7 +361,7 @@ impl RuleCode {
             }),
             RuleCode::CitedFactMissing => Some(Guidance {
                 cause: "the evidence cites a fact that does not exist or is retired",
-                next_step: "record the fact, earlier in the same request or before it, or cite a current one",
+                next_step: "cite one id per source, with nothing around or after it, of a current fact; when it does not exist, record it earlier in the same request or before it",
             }),
             RuleCode::FileSourceRequired => Some(Guidance {
                 cause: "a fact with basis code or with an excerpt needs a file of the project as its source",

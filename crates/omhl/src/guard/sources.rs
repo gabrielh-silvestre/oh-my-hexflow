@@ -143,13 +143,19 @@ impl Guard<'_, '_> {
         let names_fact = source
             .strip_prefix(FACT_NAMESPACE)
             .is_some_and(|rest| rest.starts_with('.'));
-        let Some(id) = names_fact.then(|| SemanticId::parse(source).ok()).flatten() else {
+        if !names_fact {
             return Ok(Cited::Other);
+        }
+        // Anything beside the id would leave the fact unchecked, so it names no fact.
+        let exists = match SemanticId::parse(source) {
+            Ok(id) => {
+                !self.retired.contains(&id)
+                    && self
+                        .endpoint_of(&id)?
+                        .is_some_and(|endpoint| endpoint.type_name == FACT_TYPE)
+            }
+            Err(_) => false,
         };
-        let exists = !self.retired.contains(&id)
-            && self
-                .endpoint_of(&id)?
-                .is_some_and(|endpoint| endpoint.type_name == FACT_TYPE);
 
         Ok(match exists {
             true => Cited::Other,

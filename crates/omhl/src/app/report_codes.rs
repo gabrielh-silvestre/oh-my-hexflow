@@ -636,7 +636,7 @@ fn rule_code(code: RuleCode) -> (CodeGroup, &'static str) {
         ),
         RuleCode::CitedFactMissing => (
             Friction,
-            "The cited fact does not exist or is retired; record it or cite a current one.",
+            "The source names no current fact; cite one id per source, or record the fact.",
         ),
         RuleCode::FileSourceRequired => (
             Friction,
