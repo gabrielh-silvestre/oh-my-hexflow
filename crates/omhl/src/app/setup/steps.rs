@@ -1,4 +1,4 @@
-//! A conferência da máquina e os passos que gravam, na ordem em que rodam.
+//! A conferência da máquina e os passos que gravam.
 
 use std::ffi::OsString;
 use std::fs;
@@ -37,7 +37,6 @@ fn git_refused(error: &ProbeError) -> AppError {
     refusal::git_refused(&error.message)
 }
 
-/// Nenhum arquivo que já existe é regravado.
 fn write_missing(path: &Path, content: &str) -> Result<(), AppError> {
     if fs::symlink_metadata(path).is_ok() {
         return Ok(());

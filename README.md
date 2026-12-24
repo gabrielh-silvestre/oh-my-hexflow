@@ -235,10 +235,11 @@ Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro
 ### v0.7.0: setup guiado de projeto novo
 
 A skill [project-setup](plugin/skills/project-setup/SKILL.md) e o comando
-[`omhl setup`](plugin/skills/project-setup/references/setup.md) configuram um projeto novo. Um projeto já
-marcado não muda. O que muda para quem atualiza:
+[`omhl setup`](plugin/skills/project-setup/references/setup.md) configuram um projeto novo. O que muda para quem atualiza:
 
 1. Atualize o binário junto com o plugin: a versão mínima do `omhl` passa a ser a 0.7.0.
+2. O contexto do início da sessão e o `omhl render` passam a listar só os ids das diretivas e os work items, sem textos, decisões, premissas nem checks. Leia cada um com `omhl get <id>`. Quem lia o texto ou o `omitted` por script precisa ajustar ([render](plugin/skills/directives-flow/references/render.md)).
+3. Os exemplos de diretiva `commit-policy`, `measure-before-performance-ceiling` e `one-decision-per-turn` saem do plugin. A cópia que o projeto já tem em `.omhl/guidelines/` continua valendo.
 
 ### v0.6.0: work items aninhados, fluxo autocontido e telemetria local
 

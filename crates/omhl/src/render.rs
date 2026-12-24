@@ -131,8 +131,7 @@ fn push_session_work_item(text: &mut String, item: &NodeView, spec_dir: Option<&
     }
 }
 
-/// Os mais recentes entram primeiro e cada um entra inteiro. Devolve se algum id foi listado e
-/// quantos ficaram de fora.
+/// Devolve se algum id foi listado e quantos ficaram de fora.
 fn push_open_work_items(
     text: &mut String,
     nodes: &[NodeView],
