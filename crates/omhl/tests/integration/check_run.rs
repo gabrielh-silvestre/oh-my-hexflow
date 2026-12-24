@@ -2056,11 +2056,13 @@ fn gate_question_passed(fx: &Fixture, label: &str) -> bool {
         .omhl(&probe)
         .evaluate_delivery_gate(
             &acme(),
-            &support::sid(W1),
-            &support::delivery_gate::snapshots(&snap('a'), &tree('c')),
-            &support::delivery_gate::all_native_enabled(),
-            &omhl::facade::WorkRequirements::none(),
-            false,
+            &omhl::facade::Delivery {
+                work_item: &support::sid(W1),
+                snapshots: &support::delivery_gate::snapshots(&snap('a'), &tree('c')),
+                enabled: &support::delivery_gate::all_native_enabled(),
+                requirements: &omhl::facade::WorkRequirements::none(),
+                review_required: false,
+            },
             false,
         )
         .expect("the gate is evaluated");

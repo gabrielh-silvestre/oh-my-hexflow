@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use hexlog::{AppendItem, Snapshot, SnapshotKind};
 use omhl::delivery_gate::{Abandonment, FailedDelivery, GateSnapshots, Integration};
-use omhl::facade::{Closing, Omhl, WorkRequirements};
+use omhl::facade::{Closing, Delivery, Omhl, WorkRequirements};
 use omhl::probe::{ProbeOutcome, TreeSource};
 use omhl::workflow::config::{NativeConfig, RequireAtom};
 use omhl::workflow::division::{ChildState, Division, DivisionChild};
@@ -42,11 +42,13 @@ fn at_head() -> GateSnapshots {
 fn close_delivered(omhl: &mut Omhl<'_>, id: &str) {
     omhl.close_work_item(
         &acme(),
-        &sid(id),
-        &at_head(),
-        &NativeConfig::default(),
-        &WorkRequirements::none(),
-        false,
+        &Delivery {
+            work_item: &sid(id),
+            snapshots: &at_head(),
+            enabled: &NativeConfig::default(),
+            requirements: &WorkRequirements::none(),
+            review_required: false,
+        },
         &Closing {
             author: &author(),
             note: None,
@@ -191,14 +193,16 @@ fn it_should_classify_all_five_child_states_including_forced_gate() {
     close_delivered(&mut omhl, "work-items.c-delivered");
     omhl.close_with_failed_delivery(
         &acme(),
-        &sid("work-items.c-failed"),
-        &at_head(),
-        &NativeConfig::default(),
-        &WorkRequirements {
-            atoms: vec![(RequireAtom::BusinessPremise, false)],
-            ..WorkRequirements::none()
+        &Delivery {
+            work_item: &sid("work-items.c-failed"),
+            snapshots: &at_head(),
+            enabled: &NativeConfig::default(),
+            requirements: &WorkRequirements {
+                atoms: vec![(RequireAtom::BusinessPremise, false)],
+                ..WorkRequirements::none()
+            },
+            review_required: false,
         },
-        false,
         &FailedDelivery {
             author: &author(),
             note: "delivery failed",
@@ -240,11 +244,13 @@ fn it_should_classify_all_five_child_states_including_forced_gate() {
     );
     omhl.close_work_item(
         &acme(),
-        &sid("work-items.c-forced"),
-        &at_head(),
-        &NativeConfig::default(),
-        &WorkRequirements::none(),
-        false,
+        &Delivery {
+            work_item: &sid("work-items.c-forced"),
+            snapshots: &at_head(),
+            enabled: &NativeConfig::default(),
+            requirements: &WorkRequirements::none(),
+            review_required: false,
+        },
         &Closing {
             author: &author(),
             note: Some("owner override"),

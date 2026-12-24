@@ -112,6 +112,15 @@ impl WorkRequirements {
     }
 }
 
+/// O que o gate e o fechamento avaliam, lido pelo chamador antes de gravar.
+pub struct Delivery<'a> {
+    pub work_item: &'a SemanticId,
+    pub snapshots: &'a GateSnapshots,
+    pub enabled: &'a NativeConfig,
+    pub requirements: &'a WorkRequirements,
+    pub review_required: bool,
+}
+
 /// Work item fechado: o que foi gravado e o gate avaliado no fechamento.
 pub struct ClosedWorkItem {
     pub outcome: AppendOutcome,
@@ -316,26 +325,14 @@ impl<'d> Omhl<'d> {
         Ok(GateReport::assemble(gate, head, reports))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_delivery_gate(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
+        delivery: &Delivery<'_>,
         ci_attest_pending: bool,
     ) -> Result<GateReport, OmhlError> {
-        self.find_work_item(tenant, work_item)?;
-        let report = self.gate_report(
-            tenant,
-            work_item,
-            snapshots,
-            enabled,
-            requirements,
-            review_required,
-        )?;
+        self.find_work_item(tenant, delivery.work_item)?;
+        let report = self.gate_report(tenant, delivery)?;
         if !ci_attest_pending {
             return Ok(report);
         }
@@ -420,12 +417,15 @@ impl<'d> Omhl<'d> {
     fn gate_report(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
+        delivery: &Delivery<'_>,
     ) -> Result<GateReport, OmhlError> {
+        let &Delivery {
+            work_item,
+            snapshots,
+            enabled,
+            requirements,
+            review_required,
+        } = delivery;
         let evaluated = &requirements.evaluated;
         let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
         let (head, reports) = read_consistent(&mut source, tenant, |source| {
@@ -469,83 +469,32 @@ impl<'d> Omhl<'d> {
     }
 
     /// Os snapshots têm de ser o `HEAD` e a árvore dele, de uma árvore limpa, conferidos na sonda antes do gate.
-    #[allow(clippy::too_many_arguments)]
     pub fn close_work_item(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
+        delivery: &Delivery<'_>,
         closing: &Closing<'_>,
     ) -> Result<ClosedWorkItem, CloseError> {
         let project_root = self.project_root.clone();
         let reachable = crate::close_adjustments::lazy_commit_reachable_from_head(
             project_root.as_deref(),
-            snapshots.head_commit.id(),
+            delivery.snapshots.head_commit.id(),
         );
-        self.close_work_item_checked(
-            tenant,
-            work_item,
-            snapshots,
-            enabled,
-            requirements,
-            review_required,
-            closing,
-            &reachable,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn close_work_item_checked(
-        &mut self,
-        tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
-        closing: &Closing<'_>,
-        commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
-    ) -> Result<ClosedWorkItem, CloseError> {
-        self.close_work_item_with_checked(
-            tenant,
-            work_item,
-            snapshots,
-            enabled,
-            requirements,
-            review_required,
-            closing,
-            None,
-            commit_reachable,
-        )
+        self.close_work_item_with_checked(tenant, delivery, closing, None, &reachable)
     }
 
     /// O mesmo fechamento, com o nó do PR do `omhl merge` na mesma gravação.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn close_work_item_with_checked(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
+        delivery: &Delivery<'_>,
         closing: &Closing<'_>,
         pull_request: Option<&PullRequestRecord>,
         commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
     ) -> Result<ClosedWorkItem, CloseError> {
         let session = self.session.resolve()?;
-        let (current, report, transpositions) = self.evaluate_delivered_closing(
-            tenant,
-            work_item,
-            snapshots,
-            enabled,
-            requirements,
-            review_required,
-            commit_reachable,
-        )?;
+        let (current, report, transpositions) =
+            self.evaluate_delivered_closing(tenant, delivery, commit_reachable)?;
         if let Some(record) = pull_request {
             // Lido sob a mesma cabeça que o gate leu: a gravação direta nunca sobrescreve um nó.
             let exists = self.get(tenant, &record.id)?.is_some();
@@ -563,7 +512,7 @@ impl<'d> Omhl<'d> {
             closing.author,
             current,
             &report,
-            &snapshots.head_commit,
+            &delivery.snapshots.head_commit,
             forcing.as_ref(),
             &transpositions,
             pull_request,
@@ -578,64 +527,28 @@ impl<'d> Omhl<'d> {
     }
 
     /// Fecha o item já mergeado cujo commit ainda reprova uma pergunta `refuse`; devolve as reprovadas.
-    #[allow(clippy::too_many_arguments)]
     pub fn close_with_failed_delivery(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
-        delivery: &FailedDelivery<'_>,
+        delivery: &Delivery<'_>,
+        failure: &FailedDelivery<'_>,
     ) -> Result<(ClosedWorkItem, Vec<FailedQuestion>), CloseError> {
         let project_root = self.project_root.clone();
         let reachable = crate::close_adjustments::lazy_commit_reachable_from_head(
             project_root.as_deref(),
-            snapshots.head_commit.id(),
+            delivery.snapshots.head_commit.id(),
         );
-        self.close_with_failed_delivery_checked(
-            tenant,
-            work_item,
-            snapshots,
-            enabled,
-            requirements,
-            review_required,
-            delivery,
-            &reachable,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn close_with_failed_delivery_checked(
-        &mut self,
-        tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
-        delivery: &FailedDelivery<'_>,
-        commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
-    ) -> Result<(ClosedWorkItem, Vec<FailedQuestion>), CloseError> {
         let session = self.session.resolve()?;
-        let (current, report, transpositions) = self.evaluate_delivered_closing(
-            tenant,
-            work_item,
-            snapshots,
-            enabled,
-            requirements,
-            review_required,
-            commit_reachable,
-        )?;
+        let (current, report, transpositions) =
+            self.evaluate_delivered_closing(tenant, delivery, &reachable)?;
         let failed = delivery_verdict(&report).map_err(CloseError::Refused)?;
         let request = failed_delivery_request(
             tenant,
             current,
             &report,
-            &snapshots.head_commit,
+            &delivery.snapshots.head_commit,
             &failed,
-            delivery,
+            failure,
             &transpositions,
         );
         let outcome = self.append_closing(&request, &session)?;
@@ -648,17 +561,17 @@ impl<'d> Omhl<'d> {
         Ok((closed, failed))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn evaluate_delivered_closing(
         &mut self,
         tenant: &TenantId,
-        work_item: &SemanticId,
-        snapshots: &GateSnapshots,
-        enabled: &NativeConfig,
-        requirements: &WorkRequirements,
-        review_required: bool,
+        delivery: &Delivery<'_>,
         commit_reachable: &impl Fn(&str) -> Result<bool, OmhlError>,
     ) -> Result<(NodeView, GateReport, Vec<ClosingTransposition>), CloseError> {
+        let &Delivery {
+            work_item,
+            snapshots,
+            ..
+        } = delivery;
         let current = self.ensure_open(tenant, work_item)?;
         let head_commit = guard::probe_refusal(&self.probe.probe(), &snapshots.head_commit);
         let head_tree = guard::probe_refusal(
@@ -674,14 +587,7 @@ impl<'d> Omhl<'d> {
                     CloseAdjustmentError::Refusal(refusal) => CloseError::Adjustment(refusal),
                     CloseAdjustmentError::Omhl(error) => CloseError::Omhl(error),
                 })?;
-        let report = self.gate_report(
-            tenant,
-            work_item,
-            snapshots,
-            enabled,
-            requirements,
-            review_required,
-        )?;
+        let report = self.gate_report(tenant, delivery)?;
 
         Ok((current, report, transpositions))
     }
