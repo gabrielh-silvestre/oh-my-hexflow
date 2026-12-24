@@ -240,6 +240,8 @@ A skill [project-setup](plugin/skills/project-setup/SKILL.md) e o comando
 1. Atualize o binário junto com o plugin: a versão mínima do `omhl` passa a ser a 0.7.0.
 2. O contexto do início da sessão e o `omhl render` passam a listar só os ids das diretivas e os work items, sem textos, decisões, premissas nem checks. Leia cada um com `omhl get <id>`. Quem lia o texto ou o `omitted` por script precisa ajustar ([render](plugin/skills/directives-flow/references/render.md)).
 3. Os exemplos de diretiva `commit-policy`, `measure-before-performance-ceiling` e `one-decision-per-turn` saem do plugin. A cópia que o projeto já tem em `.omhl/guidelines/` continua valendo.
+4. Os agentes do plugin passam a poder encadear o `omhl` com outros comandos. Uma linha só com o `omhl` do papel e `cd`, `head`, `tail`, `grep` ou `wc`, sem saída para arquivo, é aprovada sem pedir permissão, mesmo lendo arquivo fora do projeto: proteja com regra `deny` o que não pode ser lido.
+5. Se outro hook `PreToolUse` do Bash reescreve comandos, o `omhl append` de um agente pode ser recusado com `role-lost`, e nada é gravado. Configure esse hook para não tocar em comandos que citam `omhl`.
 
 ### v0.6.0: work items aninhados, fluxo autocontido e telemetria local
 
