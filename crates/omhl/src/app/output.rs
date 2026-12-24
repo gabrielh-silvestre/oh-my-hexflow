@@ -5,6 +5,7 @@ use super::report::state_name;
 use crate::delivery_gate::Forcing;
 use crate::facade::ClosedWorkItem;
 use crate::gate::{GateReport, QuestionKind, QuestionReport};
+use crate::guard::ExcerptWarning;
 use crate::guideline_axes::{data_with_defaults, force_of, transposition_of};
 use crate::workflow::retro::Retro;
 
@@ -59,6 +60,26 @@ pub fn appended(outcome: &AppendOutcome) -> Value {
         "replayed": outcome.replayed,
         "chain_head": { "seq": outcome.chain_head.seq, "hash": outcome.chain_head.hash },
     })
+}
+
+pub(super) const EXCERPT_LINE_DIFFERS: &str = "excerpt-line-differs";
+
+pub(super) fn add_excerpt_warnings(value: &mut Value, warnings: &[ExcerptWarning]) {
+    if warnings.is_empty() {
+        return;
+    }
+    value["warnings"] = warnings
+        .iter()
+        .map(|warning| {
+            json!({
+                "code": EXCERPT_LINE_DIFFERS,
+                "fact": warning.fact,
+                "source": warning.source,
+                "line": warning.lines.line,
+                "matches": warning.lines.matches,
+            })
+        })
+        .collect();
 }
 
 pub fn gate(report: &GateReport) -> Value {

@@ -21,6 +21,8 @@ Limits of the creation gate and of the marks:
 
 Without the `.omhl.toml` marker above the directory, the CLI exits 0 and prints nothing (the hook runs in any repository). With the marker, a JSON line on stdout, exit 0: `allowed: true`, `branch` and `reason`, which is `exempt-branch` (`main` and each branch that `.omhl/workflow.toml` declares in `[[branch.exception]]`; `develop` is exempt only when declared), `worktree-exists` (the local branch already has a worktree) or `matrix-satisfied` (the prefix was satisfied). On `matrix-satisfied`, the output also carries `base` when the work item has a delivery target (the parent's `division.branch` for a child per [nested-work-items.md](nested-work-items.md), or `branch.integration` when declared); `base` is omitted when neither exists, as well as on `exempt-branch` and `worktree-exists`.
 
+On `matrix-satisfied`, the output also has `warnings` while a decision of the work item that names what it discarded (field `discarded`) is not supported by its review; the answer stays allowed, and the key is absent without warnings. The entries are the ones of [gate-delivery](../../review/references/gate-delivery.md#output): `decision-review-missing`, `decision-review-stale` and `decision-review-unsupported`. With `[creation_gate] enabled = true`, the creation hook allows the branch and adds one line with the work item, the number of decisions per code and `omhl report decision-reviews --work-item <id>`.
+
 ## Errors
 
 An error goes to stderr, as a JSON line, with exit 1. A missing `--branch` is a clap usage error, with exit 2 and no code. The errors common to all commands are in [errors.md](errors.md).

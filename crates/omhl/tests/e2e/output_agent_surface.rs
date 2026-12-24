@@ -5,8 +5,8 @@ use support::cycle::WORK_ITEM;
 use support::project::Project;
 use tempfile::TempDir;
 
-/// Os 28 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
-const ACTIVE: [(&str, &[&str]); 28] = [
+/// Os 29 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
+const ACTIVE: [(&str, &[&str]); 29] = [
     ("merge", &["merge", WORK_ITEM]),
     ("list", &["list"]),
     ("get", &["get", "work-items.payroll"]),
@@ -57,6 +57,7 @@ const ACTIVE: [(&str, &[&str]); 28] = [
     ("report sessions", &["report", "sessions"]),
     ("report codes", &["report", "codes"]),
     ("report usage", &["report", "usage"]),
+    ("report decision-reviews", &["report", "decision-reviews"]),
 ];
 
 /// Os 12 comandos adiados (padrão `json`, só JSON).

@@ -709,6 +709,7 @@ fn it_should_keep_a_gap_open_when_answered_only_by_a_decision() {
             json!({
                 "text": "Decided.",
                 "evidence": [{ "source": "docs/a.md", "summary": "Doc." }],
+                "discarded": crate::support::omhl::discarded_option(),
                 "work_item": WORK_ITEM,
             }),
         ),

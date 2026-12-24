@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::App;
 use super::action::{Action, Caller};
+use super::engine::add_warnings;
 use super::error::AppError;
 use super::gate_worktree::{self, Decision};
 use super::git_version;
@@ -14,6 +15,7 @@ use super::report_codes::report_codes;
 use super::report_usage::report_usage;
 use super::retry::{RetryPolicy, with_retry};
 use super::setup;
+use super::shown::shown_counts;
 use crate::facade::{Omhl, OmhlDeps, SessionSource};
 use crate::ports::blob::BlobStore;
 use crate::ports::clock::SystemClock;
@@ -222,7 +224,11 @@ fn run_gate_worktree(
         Decision::Final(verdict) => Ok(verdict),
         Decision::NeedsDatabase(pending) => {
             let runtime = Runtime::discover(start, db, env)?;
-            gate_worktree::finish(&mut runtime.app()?, pending)
+            let mut app = runtime.app()?;
+            let work_item = pending.work_item().clone();
+            let mut verdict = gate_worktree::finish(&mut app, pending)?;
+            add_warnings(&mut verdict, app.review_warnings(&work_item)?);
+            Ok(verdict)
         }
     }
 }
@@ -264,6 +270,12 @@ pub fn run_action(
     let runtime = Runtime::discover(start, db, env)?;
 
     match action {
+        // The times shown come from the telemetry file, which the engine never reads.
+        Action::ReportDecisionReviews { .. } => {
+            let mut report = runtime.app()?.dispatch(caller, action)?;
+            report["totals"]["shown"] = shown_counts(start, env);
+            Ok(report)
+        }
         Action::CheckSweep => runtime.check_sweep(),
         Action::CheckRun { .. } => {
             runtime.sweep_quietly();

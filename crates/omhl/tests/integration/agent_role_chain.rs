@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 const CRITIC: &str = "oh-my-hexflow:critic";
 const SESSION: &str = "s1";
-const REQUEST: &str = r#"{"items":[{"body":{"kind":"node","id":"decisions.x","type":"decision","data":{"text":"Use WAL","evidence":[{"source":"a.rs:1","summary":"s"}]}}}]}"#;
+const REQUEST: &str = r#"{"items":[{"body":{"kind":"node","id":"decisions.x","type":"decision","data":{"text":"Use WAL","evidence":[{"source":"a.rs:1","summary":"s"}],"discarded":{"option":"Rollback journal","reason":"Readers wait"}}}}]}"#;
 
 fn critic_plugin() -> TempDir {
     let root = TempDir::new().expect("plugin root is created");

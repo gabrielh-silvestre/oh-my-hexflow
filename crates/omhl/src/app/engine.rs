@@ -209,6 +209,9 @@ impl Engine<'_> {
             Action::SpecInit { work_item, slug } => self.spec_init(work_item, slug),
             Action::SpecValidate { work_item } => self.spec_validate(work_item),
             Action::ReportAnswers { work_item } => self.report_answers(work_item.as_deref()),
+            Action::ReportDecisionReviews { work_item } => {
+                self.report_decision_reviews(work_item.as_deref())
+            }
             Action::ReportRecurrences { min } => self.report_recurrences(*min),
             Action::ReportRetro { work_item } => self.report_retro(work_item),
             Action::ReportSessions { work_items } => self.report_sessions(work_items),
@@ -335,6 +338,7 @@ impl Engine<'_> {
         let mut parsed = append_request(request, &self.tenant, caller)?;
         self.check_amendment_approvals(request)?;
         self.resolve_solo_author(caller, &mut parsed)?;
+        self.fill_recorded_fields(&mut parsed)?;
         self.check_division_proofs(&parsed)?;
         if !caller.owner_override {
             self.check_type_changes(&parsed)?;
@@ -344,10 +348,19 @@ impl Engine<'_> {
             true => self.omhl.append_owner_override(&parsed),
             false => self.omhl.append(&parsed),
         };
-        let outcome = appended
-            .map_err(|error| AppError::from(error).guide_relation_refusal(&parsed.items))?;
+        let notes = self.omhl.take_append_notes();
+        let outcome = appended.map_err(|error| {
+            let error = AppError::from(error).guide_relation_refusal(&parsed.items);
+            match notes.explanation {
+                Some(explanation) => error.explained(explanation),
+                None => error,
+            }
+        })?;
 
-        Ok(output::appended(&outcome))
+        let mut value = output::appended(&outcome);
+        output::add_excerpt_warnings(&mut value, &notes.warnings);
+
+        Ok(value)
     }
 
     fn gate_delivery(&mut self, work_item: &str, base: Option<&str>) -> Result<Value, AppError> {
@@ -372,6 +385,7 @@ impl Engine<'_> {
             value["review_base"] = review_base;
         }
         self.add_ignored_run_warnings(&mut value, &enabled);
+        add_warnings(&mut value, self.review_warnings(&work_item)?);
 
         Ok(value)
     }

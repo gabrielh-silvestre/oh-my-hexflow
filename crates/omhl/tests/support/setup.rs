@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use super::DEFINITIONS;
 use super::child::{Cmd, Output, omhl};
 use super::git::{git_in, git_ok, write_executable};
 use super::hook::json_line;
@@ -21,9 +22,6 @@ pub const REQUEST_PATH: &str = ".omhl/notes/setup-request.json";
 pub const COMMIT_SUBJECT: &str = "chore: set up the project";
 pub const WORKFLOW: &str =
     "version = 1\n\n[git]\nhooks = true\n\n[creation_gate]\nenabled = true\n";
-
-/// Os tipos padrão que o primeiro write grava antes dos registros do projeto.
-const TYPE_DEFINITIONS: u64 = 19;
 
 pub const COMMITTED: [&str; 4] = [".gitignore", ".omhl.toml", PLAN_PATH, ".omhl/workflow.toml"];
 
@@ -353,10 +351,10 @@ pub fn assert_records(machine: &Machine, folder: &Path, request: &Value) {
     assert_eq!(
         found,
         [
-            (WORK_ITEM, "work-item", TYPE_DEFINITIONS + 1),
-            (GUIDELINE, "guideline", TYPE_DEFINITIONS + 2),
-            (PRODUCT, "premise", TYPE_DEFINITIONS + 3),
-            (STACK, "premise", TYPE_DEFINITIONS + 4),
+            (WORK_ITEM, "work-item", DEFINITIONS + 1),
+            (GUIDELINE, "guideline", DEFINITIONS + 2),
+            (PRODUCT, "premise", DEFINITIONS + 3),
+            (STACK, "premise", DEFINITIONS + 4),
         ]
     );
 
@@ -368,7 +366,7 @@ pub fn assert_records(machine: &Machine, folder: &Path, request: &Value) {
     );
     assert_eq!(
         (&report["total_records"], &report["type_definitions"]),
-        (&json!(TYPE_DEFINITIONS + 4), &json!(TYPE_DEFINITIONS))
+        (&json!(DEFINITIONS + 4), &json!(DEFINITIONS))
     );
 
     assert_eq!(

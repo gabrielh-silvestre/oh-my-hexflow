@@ -72,6 +72,8 @@ pub(crate) struct Run {
     pub claude: bool,
     pub code: Option<String>,
     pub field: Option<String>,
+    /// Times each warning code was shown.
+    pub warnings: BTreeMap<String, u64>,
 }
 
 /// What old runs are added up by.
@@ -97,6 +99,7 @@ pub(crate) struct Sums {
     pub output_bytes: u64,
     pub records: u64,
     pub records_runs: u64,
+    pub warnings: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +126,7 @@ impl Run {
             output_bytes: self.output_bytes,
             records: self.records.unwrap_or_default(),
             records_runs: u64::from(self.records.is_some()),
+            warnings: self.warnings.clone(),
         }
     }
 }
@@ -145,9 +149,14 @@ impl Sums {
         ] {
             *into = into.saturating_add(value);
         }
-        for (program, time) in &more.child_us {
-            let into = self.child_us.entry(program.clone()).or_default();
-            *into = into.saturating_add(*time);
+        for (into, more) in [
+            (&mut self.child_us, &more.child_us),
+            (&mut self.warnings, &more.warnings),
+        ] {
+            for (name, value) in more {
+                let into = into.entry(name.clone()).or_default();
+                *into = into.saturating_add(*value);
+            }
         }
     }
 }

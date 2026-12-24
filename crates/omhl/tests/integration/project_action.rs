@@ -320,6 +320,7 @@ fn it_should_write_work_item_sections_in_documented_order() {
         &json!({
             "text": "Decided.",
             "evidence": [{ "source": "docs/a.md", "summary": "Doc." }],
+            "discarded": crate::support::omhl::discarded_option(),
             "work_item": WORK_ITEM_A,
         }),
     );
@@ -403,6 +404,13 @@ fn it_should_write_work_item_sections_in_documented_order() {
 
 ### decisions.d1
 
+- discarded:
+```json
+{
+  "option": "the other way",
+  "reason": "it costs more"
+}
+```
 - evidence:
 ```json
 [
@@ -498,6 +506,7 @@ fn it_should_truncate_a_projected_file_over_256_kib_with_the_marker_and_keep_mai
                     "data": {
                         "text": big_text,
                         "evidence": evidence,
+                        "discarded": crate::support::omhl::discarded_option(),
                         "work_item": WORK_ITEM_A,
                     },
                 }

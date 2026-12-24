@@ -28,6 +28,7 @@ fn run(command: &str, second: u64) -> Run {
         claude: true,
         code: None,
         field: None,
+        warnings: BTreeMap::new(),
     }
 }
 

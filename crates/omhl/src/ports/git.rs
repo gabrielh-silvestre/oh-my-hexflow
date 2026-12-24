@@ -77,7 +77,7 @@ pub struct GitProbe {
     index_file: Option<PathBuf>,
 }
 
-/// `content` só vem lido até `EXT_FILE_MAX_BYTES`.
+/// `content` só vem lido até o teto da leitura, por padrão `EXT_FILE_MAX_BYTES`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitBlob {
     pub mode: String,
@@ -446,6 +446,16 @@ impl GitProbe {
 
     /// `Ok(None)` quando o caminho não existe no commit; `Err` quando `rev` não resolve.
     pub fn read_blob(&self, rev: &str, path: &str) -> Result<Option<GitBlob>, ProbeError> {
+        self.read_blob_within(rev, path, EXT_FILE_MAX_BYTES)
+    }
+
+    /// Como `read_blob`, com o teto de conteúdo de quem chama.
+    pub fn read_blob_within(
+        &self,
+        rev: &str,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<Option<GitBlob>, ProbeError> {
         let listing = utf8_output(self.run_ok(self.git(&[
             "ls-tree",
             "-z",
@@ -460,7 +470,7 @@ impl GitProbe {
         let [mode, kind, oid] = entry_fields(entry)[..] else {
             return Err(error("unexpected git output"));
         };
-        self.load_blob(mode, oid, kind == "blob")
+        self.load_blob(mode, oid, kind == "blob", max_bytes)
     }
 
     pub fn read_index_blob(&self, path: &str) -> Result<Option<GitBlob>, ProbeError> {
@@ -471,7 +481,7 @@ impl GitProbe {
         let [mode, oid, _stage] = entry_fields(entry)[..] else {
             return Err(error("unexpected git output"));
         };
-        self.load_blob(mode, oid, mode != "160000")
+        self.load_blob(mode, oid, mode != "160000", EXT_FILE_MAX_BYTES)
     }
 
     /// Entrada que não é blob (link de submódulo, árvore) volta com tamanho 0 e sem conteúdo.
@@ -480,6 +490,7 @@ impl GitProbe {
         mode: &str,
         oid: &str,
         is_blob: bool,
+        max_bytes: u64,
     ) -> Result<Option<GitBlob>, ProbeError> {
         if !is_blob {
             return Ok(Some(GitBlob {
@@ -492,7 +503,7 @@ impl GitProbe {
             .line(&["cat-file", "-s", oid])?
             .parse()
             .map_err(|_| error("unexpected git output"))?;
-        let content = match size <= EXT_FILE_MAX_BYTES {
+        let content = match size <= max_bytes {
             true => self.run_ok(self.git(&["cat-file", "blob", oid]))?,
             false => Vec::new(),
         };

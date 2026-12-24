@@ -1345,6 +1345,7 @@ fn it_should_fail_anchors_confirmed_when_the_only_anchor_is_retired() {
                 json!({
                     "text": "Use SQLite",
                     "evidence": [{ "source": "docs", "summary": "the docs say so" }],
+                    "discarded": crate::support::omhl::discarded_option(),
                     "work_item": PR_7,
                 }),
             ),

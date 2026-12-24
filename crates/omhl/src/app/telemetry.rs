@@ -132,6 +132,7 @@ pub fn record_run(env: &Env<'_>, clock: &RunClock, call: Invocation, outcome: &R
         claude: env.session.is_some() || call.hook,
         code: outcome.code.clone(),
         field,
+        warnings: outcome.warnings.clone(),
     });
 
     let path = folder.join(FILE_NAME);

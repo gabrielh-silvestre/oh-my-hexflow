@@ -698,6 +698,7 @@ fn it_should_pass_anchors_confirmed_for_a_decision_resting_on_a_loader_guideline
                 json!({
                     "text": "Follow the loader directive.",
                     "evidence": [{ "source": "docs", "summary": "The docs align." }],
+                    "discarded": crate::support::omhl::discarded_option(),
                     "work_item": W1,
                 }),
             ),

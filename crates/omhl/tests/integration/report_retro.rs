@@ -345,6 +345,7 @@ fn it_should_include_gate_override_in_retro_after_a_forced_close() {
                 "text": "Use SQLite",
                 "work_item": W1,
                 "evidence": [{ "source": "docs", "summary": "the docs say so" }],
+                "discarded": crate::support::omhl::discarded_option(),
             }),
         ),
     );

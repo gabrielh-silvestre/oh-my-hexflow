@@ -14,7 +14,11 @@ use support::forge::forge;
 use support::git::git_ok;
 use support::hook::{bash_call, pre_tool_use};
 use support::inproc::{base_env, run_cli_at, run_cli_with_env};
-use support::omhl::{node_item, work_item_data};
+use support::knowledge::{
+    SOURCE_FILE, SOURCE_TEXT, Who, accept, decision, fact, limit_fact, node, write_source,
+};
+use support::nesting::commit_all;
+use support::omhl::{node_item, typed_work_item_data, work_item_data};
 use support::project::Project;
 use support::run::{Run, run_omhl_with_session};
 use tempfile::TempDir;
@@ -1679,4 +1683,159 @@ fn run_at(folder: &Path, project: &Project, args: &[&str]) -> (ExitCode, Run) {
     let (exit, stdout, stderr) = run_cli_at(folder, project.xdg(), false, args, "");
 
     (exit, Run { stdout, stderr })
+}
+
+// Warnings shown by a run
+
+const WARNED_BRANCH: &str = "chore/wi-ledger__work";
+const MISSING_ATTR: &str = "omhl.warning.decision-review-missing";
+
+/// A work item of the branch with one decision that has no review yet.
+fn with_an_unreviewed_decision(workflow: Option<&str>) -> Project {
+    let project = Project::new("acme");
+    if let Some(text) = workflow {
+        project.write_workflow(text);
+    }
+    write_source(project.dir(), SOURCE_FILE, SOURCE_TEXT);
+    git_ok(project.dir(), &["init", "-q", "-b", "main"]);
+    git_ok(project.dir(), &["config", "user.name", "Test Author"]);
+    git_ok(
+        project.dir(),
+        &["config", "user.email", "author@example.com"],
+    );
+    commit_all(&project, "base");
+    for item in [
+        node(
+            "work-items.ledger",
+            "work-item",
+            typed_work_item_data("Ledger"),
+        ),
+        node("facts.limit", "fact", limit_fact()),
+        node("decisions.limit", "decision", decision(&["facts.limit"])),
+    ] {
+        accept(&project, Who::Claude, &[item]);
+    }
+
+    project
+}
+
+fn last_line(project: &Project) -> String {
+    lines_of(&telemetry(project))
+        .pop()
+        .expect("the run was recorded")
+}
+
+fn warnings_of(event: &Event) -> Vec<(String, Value)> {
+    event
+        .attrs
+        .iter()
+        .filter(|(key, _)| key.starts_with("omhl.warning."))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+fn assert_holds_no_content(line: &str) {
+    for content in [
+        "decisions.limit",
+        "ledger.rs",
+        "Keep the limit",
+        "let limit",
+    ] {
+        assert!(!line.contains(content), "{content}: {line}");
+    }
+}
+
+#[test]
+fn it_should_record_the_code_and_count_of_a_warning_a_command_showed() {
+    let project = with_an_unreviewed_decision(None);
+
+    let (exit, output) = run(&project, &["gate-worktree", "--branch", WARNED_BRANCH], "");
+
+    assert_eq!(exit, ExitCode::SUCCESS, "{}", output.stderr);
+    let line = last_line(&project);
+    assert_eq!(
+        warnings_of(&event_of(&line)),
+        [(MISSING_ATTR.to_owned(), json!("1"))]
+    );
+    assert_holds_no_content(&line);
+}
+
+#[test]
+fn it_should_record_the_code_and_count_of_a_warning_a_hook_showed() {
+    let project =
+        with_an_unreviewed_decision(Some("version = 1\n\n[creation_gate]\nenabled = true\n"));
+    let payload = pre_tool_use(
+        "Bash",
+        Some(project.dir()),
+        &json!({ "command": format!("git switch -c {WARNED_BRANCH}") }),
+    );
+
+    let (exit, output) = run(&project, &["hook", "command-guard"], &payload);
+
+    assert_eq!(exit, ExitCode::SUCCESS, "{}", output.stderr);
+    assert!(
+        output.stdout.contains("decision-review-missing"),
+        "{}",
+        output.stdout
+    );
+    let line = last_line(&project);
+    assert_eq!(
+        warnings_of(&event_of(&line)),
+        [(MISSING_ATTR.to_owned(), json!("1"))]
+    );
+    assert_holds_no_content(&line);
+}
+
+#[test]
+fn it_should_record_the_code_and_count_of_a_wrong_line_warning() {
+    let project = with_an_unreviewed_decision(None);
+    let wrong_line = fact("code", &format!("{SOURCE_FILE}:4"), Some("let limit = 10;"));
+
+    accept(
+        &project,
+        Who::Claude,
+        &[node("facts.wrong", "fact", wrong_line)],
+    );
+
+    let line = last_line(&project);
+    assert_eq!(
+        warnings_of(&event_of(&line)),
+        [("omhl.warning.excerpt-line-differs".to_owned(), json!("1"))]
+    );
+    assert_holds_no_content(&line);
+}
+
+#[test]
+fn it_should_record_no_warning_for_a_run_that_showed_none() {
+    let project = with_an_unreviewed_decision(None);
+
+    run(&project, &["get", "decisions.limit"], "");
+
+    let event = event_of(&last_line(&project));
+    assert_eq!(warnings_of(&event), Vec::<(String, Value)>::new());
+}
+
+#[test]
+fn it_should_keep_the_warning_counts_in_the_totals_of_a_cleanup() {
+    let project = with_an_unreviewed_decision(None);
+    until_cleaned(&project, || run(&project, &["list"], ""));
+    for _ in 0..2 {
+        run(&project, &["gate-worktree", "--branch", WARNED_BRANCH], "");
+    }
+    let mut lines = lines_of(&telemetry(&project));
+    let now = now_ns();
+    for line in lines.iter_mut().skip(1) {
+        *line = at(line, now - 40 * DAY_NS);
+    }
+    lines[0] = at(&lines[0], now - DAY_NS);
+    write(&telemetry(&project), &lines);
+
+    until_cleaned(&project, || run(&project, &["list"], ""));
+
+    let counts: Vec<Value> = events_of(&telemetry(&project))
+        .iter()
+        .filter(|event| event.name == "omhl.total")
+        .filter_map(|event| event.attrs.get(MISSING_ATTR).cloned())
+        .collect();
+    assert_eq!(counts, [json!("2")]);
 }

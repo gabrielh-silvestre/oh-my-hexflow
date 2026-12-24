@@ -6,9 +6,9 @@ disallowedTools: Write, Edit, Agent, Monitor
 omitClaudeMd: true
 skills: [oh-my-hexflow:role-analyst]
 omhl-allow:
-  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
   append:
-    nodes: [premise, gap]
+    nodes: [premise, gap, fact]
     relations: []
     retire: []
 ---
@@ -71,15 +71,17 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/analyst.md. Adapted to the oh-
     - A refusal names an `error.code` and a `path`: fix that field and send the request again. Do not switch to another record type or another route to get around a refusal. If the record cannot be written, say so in the final message and return to the main session.
     - Give a request a `key` (1 to 200 characters) when you may have to repeat it: the same `key` with the same items is a safe retry.
     - What you record (the only types your role may write):
+      - What you saw in the code or got from a command is a `fact` (id `facts.<name>`), no longer a technical premise: `text`, `basis` (`code` or `measurement`), `source`, the `work_item` and, when the source is a file, `excerpt`, the lines copied as they are in the last commit (commit first; a file that git ignores is read from disk). Never copy a secret value into the `excerpt` of a fact: quote only the part of the line before the value. A fact is what already exists in the code ("`load.rs` has two responsibilities"); a premise is the goal to reach after the work ("`load.rs` ends with one responsibility"), and a fact never takes the place of the technical premise that `refactor` and `tests` require. A file source is `path`, `path:line` or `path:first-last`, relative to the project. When what you read is in a worktree, record the fact with `omhl --project-dir <worktree> append` and a path relative to that worktree.
       - Each unvalidated assumption becomes a `premise` with `status` `assumed`, a `kind` (`technical` or `business`) and the `work_item`. Never `confirmed` and never `confirmed_by`: a business premise is confirmed by the human, a technical one by the critic. The main business premises are born in the interview; every business premise you suggest after it is late: record it with `origin` `late` and `status` `assumed` (the guard refuses a business premise of yours without `origin`). A late premise binds only after the human confirms it.
       - Choose the `kind` by who can answer, for a premise and for a gap alike. `technical`: the answer can be checked in the code, in a command or in a document. `business`: the answer depends on policy, scope, priority, risk or cost, which only the owner decides. When in doubt, use `business`: the `kind` of a premise or gap cannot be changed afterwards.
       - Each question that blocks planning becomes a `gap` with `question`, `context`, the `work_item` and always a `kind` (`technical` or `business`; a gap without `kind` goes to the human).
       - Before recording, list what exists (`omhl list --where work_item=<id> --limit 200`, without `--type`: one call returns the premises and gaps; follow the `Next:` line until there is none) and do not duplicate it. Run `omhl report recurrences --min 2` too and reuse the exact text of an earlier premise that means the same. Revise only your own records, never a premise that is already confirmed, and never change the `kind` of a premise or gap.
       - Use the semantic ids `premises.<name>` and `gaps.<name>` (lowercase letters, digits and hyphens).
-    - Example: one assumed premise and one business gap, in a single request.
+    - Example: one fact, one assumed premise and one business gap, in a single request.
 ```
 omhl append <<'EOF'
 {"key":"analyst-export-1","items":[
+{"body":{"kind":"node","id":"facts.export-writes-csv","type":"fact","data":{"text":"The export writes one CSV file.","basis":"code","source":"src/export.rs:12","excerpt":"let file = File::create(\"report.csv\")?;","work_item":"work-items.w1"}}},
 {"body":{"kind":"node","id":"premises.export-utc","type":"premise","data":{"text":"Export timestamps are UTC.","status":"assumed","kind":"technical","work_item":"work-items.w1"}}},
 {"body":{"kind":"node","id":"gaps.export-row-limit","type":"gap","data":{"question":"What is the row limit of one CSV export?","context":"The request does not say how many rows a file may hold.","kind":"business","work_item":"work-items.w1"}}}
 ]}

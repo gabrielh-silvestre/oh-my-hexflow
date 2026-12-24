@@ -17,6 +17,17 @@ pub(crate) const SOLO: &str = "omhl:solo";
 const ANALYST: &str = "omhl:analyst";
 const VERIFIER: &str = "omhl:verifier";
 
+const REVIEW_TYPE: &str = "decision-review";
+
+/// A review is closed to every other caller, the main session included, so no matrix covers it.
+pub(super) fn review_refused_to(agent: &str, type_name: &str) -> Option<String> {
+    (type_name == REVIEW_TYPE && agent != VERIFIER && agent != USER).then(|| {
+        format!(
+            "a {REVIEW_TYPE} is recorded only by {VERIFIER} or by {USER}, a person at a terminal"
+        )
+    })
+}
+
 pub(super) struct Matrix {
     role: &'static str,
     nodes: &'static [&'static str],
@@ -27,7 +38,7 @@ pub(super) struct Matrix {
 const MATRICES: [Matrix; 8] = [
     Matrix {
         role: ANALYST,
-        nodes: &["premise", "gap"],
+        nodes: &["premise", "gap", "fact"],
         relations: &[],
         retire: &[],
     },
@@ -39,37 +50,37 @@ const MATRICES: [Matrix; 8] = [
     },
     Matrix {
         role: "omhl:architect",
-        nodes: &["decision"],
+        nodes: &["decision", "fact"],
         relations: &["rests-on"],
         retire: &[],
     },
     Matrix {
         role: CRITIC,
-        nodes: &["decision", "premise"],
+        nodes: &["decision", "premise", "fact"],
         relations: &["supports", "contradicts", "answers", "rests-on"],
         retire: &[],
     },
     Matrix {
         role: "omhl:code-reviewer",
-        nodes: &["divergence", "decision"],
+        nodes: &["divergence", "decision", "fact"],
         relations: &["contradicts", "rests-on"],
         retire: &[],
     },
     Matrix {
         role: "omhl:security-reviewer",
-        nodes: &["divergence", "decision"],
+        nodes: &["divergence", "decision", "fact"],
         relations: &["contradicts", "rests-on"],
         retire: &[],
     },
     Matrix {
         role: VERIFIER,
-        nodes: &["divergence"],
+        nodes: &["divergence", "decision-review"],
         relations: &[],
         retire: &["contradicts"],
     },
     Matrix {
         role: SOLO,
-        nodes: &["premise", "gap", "decision", "divergence"],
+        nodes: &["premise", "gap", "decision", "divergence", "fact"],
         relations: &["rests-on", "answers"],
         retire: &[],
     },
@@ -80,7 +91,8 @@ macro_rules! commands {
         &[
             $($own,)*
             "list", "get", "tree", "render", "verify", "byproduct",
-            "report answers", "report recurrences", "report retro", "help",
+            "report answers", "report recurrences", "report retro",
+            "report decision-reviews", "help",
         ]
     };
 }

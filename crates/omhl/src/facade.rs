@@ -25,6 +25,7 @@ use crate::gate::{
     self, GateQuestion, GateReport, GateSource, HexcoreSource, QuestionReport, read_consistent,
 };
 use crate::graphs::WORK_ITEM_TYPES;
+use crate::guard::AppendNotes;
 use crate::mechanical::plan::CheckNode;
 use crate::native::{CI_GREEN_ID, NativeBase};
 use crate::ports::meter;
@@ -163,6 +164,7 @@ pub struct Omhl<'d> {
     session: &'d SessionSource,
     page_size: u32,
     project_root: Option<PathBuf>,
+    append_notes: AppendNotes,
 }
 
 impl<'d> Omhl<'d> {
@@ -180,11 +182,17 @@ impl<'d> Omhl<'d> {
             session: deps.session,
             page_size: config.limits.page_default,
             project_root: None,
+            append_notes: AppendNotes::default(),
         })
     }
 
     pub(crate) fn set_project_root(&mut self, root: impl Into<PathBuf>) {
         self.project_root = Some(root.into());
+    }
+
+    /// What the last append has to say beyond its result.
+    pub(crate) fn take_append_notes(&mut self) -> AppendNotes {
+        std::mem::take(&mut self.append_notes)
     }
 
     pub fn ensure_tenant(&mut self, tenant: &TenantId) -> Result<TenantInfo, OmhlError> {
@@ -230,7 +238,10 @@ impl<'d> Omhl<'d> {
         origin: guard::WriteOrigin,
     ) -> Result<AppendOutcome, OmhlError> {
         let session = self.session.resolve()?;
-        guard::check_append(&mut self.hexcore, self.probe, req, origin)?;
+        let root = self.project_root.as_deref();
+        self.append_notes = AppendNotes::default();
+        let notes = &mut self.append_notes;
+        guard::check_append(&mut self.hexcore, self.probe, root, req, origin, notes)?;
 
         Ok(self.hexcore.append_with_session(req, &session)?)
     }

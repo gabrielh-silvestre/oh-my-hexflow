@@ -160,14 +160,14 @@ omhl report answers --work-item work-items.w1 --format json
 
 | Papel | `commands` | `append.nodes` | `append.relations` | `append.retire` |
 |---|---|---|---|---|
-| `omhl:analyst` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `premise`, `gap` | | |
-| `omhl:planner` | `spec init`, `spec validate`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | | | |
-| `omhl:architect` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `decision` | `rests-on` | |
-| `omhl:critic` | `append`, `spec validate`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `decision`, `premise` | `supports`, `contradicts`, `answers`, `rests-on` | |
-| `omhl:code-reviewer` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence`, `decision` | `contradicts`, `rests-on` | |
-| `omhl:security-reviewer` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence`, `decision` | `contradicts`, `rests-on` | |
-| `omhl:verifier` | `append`, `spec validate`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `help` | `divergence` | | `contradicts` |
-| `omhl:solo` | | `premise`, `gap`, `decision`, `divergence` | `rests-on`, `answers` | |
+| `omhl:analyst` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `report decision-reviews`, `help` | `premise`, `gap`, `fact` | | |
+| `omhl:planner` | `spec init`, `spec validate`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `report decision-reviews`, `help` | | | |
+| `omhl:architect` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `report decision-reviews`, `help` | `decision`, `fact` | `rests-on` | |
+| `omhl:critic` | `append`, `spec validate`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `report decision-reviews`, `help` | `decision`, `premise`, `fact` | `supports`, `contradicts`, `answers`, `rests-on` | |
+| `omhl:code-reviewer` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `report decision-reviews`, `help` | `divergence`, `decision`, `fact` | `contradicts`, `rests-on` | |
+| `omhl:security-reviewer` | `append`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `report decision-reviews`, `help` | `divergence`, `decision`, `fact` | `contradicts`, `rests-on` | |
+| `omhl:verifier` | `append`, `spec validate`, `list`, `get`, `tree`, `render`, `verify`, `byproduct`, `report answers`, `report recurrences`, `report retro`, `report decision-reviews`, `help` | `divergence`, `decision-review` | | `contradicts` |
+| `omhl:solo` | | `premise`, `gap`, `decision`, `divergence`, `fact` | `rests-on`, `answers` | |
 
 A revisão mantém esta tabela igual à matriz compilada no `omhl` (regra `PAR-01` em [architecture-rules.md](architecture-rules.md)). O papel `omhl:solo` não tem lista própria de comandos nem é selecionável por `OMHL_ROLE`: os comandos normais da sessão principal continuam disponíveis, e o `omhl append` resolve o autor para `omhl:solo` nos registros de planejamento de um work item com `flow: "solo"`.
 

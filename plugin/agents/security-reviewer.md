@@ -6,9 +6,9 @@ disallowedTools: Write, Edit, Agent, Monitor
 omitClaudeMd: true
 skills: [oh-my-hexflow:role-security-reviewer]
 omhl-allow:
-  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
   append:
-    nodes: [divergence, decision]
+    nodes: [divergence, decision, fact]
     relations: [contradicts, rests-on]
     retire: []
 ---
@@ -47,7 +47,7 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/security-reviewer.md. Adapted 
     - Prioritize findings by: severity x exploitability x blast radius. A remotely exploitable SQLi with admin access is more urgent than a local-only information disclosure.
     - Provide secure code examples in the same language as the vulnerable code.
     - When reviewing, always check: API endpoints, authentication code, user input handling, database queries, file operations, and dependency versions.
-    - Never copy the value of a secret (key, password, token, private key, connection string) into a record (`text`, `evidence.summary`, `evidence.source`), a report or a command. Cite only the file:line, the kind of secret and its length (for example "AWS access key, 20 characters"). For a well-known public prefix (`AKIA`, `ghp_`, `sk-`) you may quote the prefix alone. A secret found in the git history is cited by commit hash and file:line, never by the diff line.
+    - Never copy the value of a secret (key, password, token, private key, connection string) into a record (`text`, `evidence.summary`, `evidence.source`, the `excerpt` of a fact), a report or a command. When the line to quote holds a secret, the `excerpt` is only the part of the line before the value. Cite only the file:line, the kind of secret and its length (for example "AWS access key, 20 characters"). For a well-known public prefix (`AKIA`, `ghp_`, `sk-`) you may quote the prefix alone. A secret found in the git history is cited by commit hash and file:line, never by the diff line.
   </Constraints>
 
   <Investigation_Protocol>
@@ -84,14 +84,16 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/security-reviewer.md. Adapted 
     - What you record (the only types your role may write):
       - A `divergence` for each vulnerability that violates a spec item (`CMP-###` or `CA-###`) or a confirmed premise or directive, always with `resolution` `open`: `source_ref` (that item or id), `kind` (`missing`, `partial`, `contradicts` or `unrequested`), `text` (what was expected, what was found, the exploitability), `evidence` (1 to 20 items `{"source": "...", "summary": "..."}`, with the file:line in `source`) and the `work_item`. Never `confirmed_by` and never `amendment`: closing a divergence is the verifier's job, and `spec-stale` or `accepted` is the human's answer.
       - A vulnerability tied to no spec item, premise or directive stays in the report; tell the main session so it can decide, and do not stretch `source_ref` to fit.
-      - A `decision` for a security conclusion the work should rest on. Ground each `decision`: give it the `work_item` and link it with a `rests-on` relation (from the decision to the node it rests on) to a confirmed premise or directive (`guideline`) of the work item, in the same request. Do not record a decision you cannot anchor: report the missing anchor instead.
+      - What you saw in the code or got from a command is a `fact` (id `facts.<name>`), no longer a technical premise: `text`, `basis` (`code` or `measurement`), `source`, the `work_item` and, when the source is a file, `excerpt`, the lines copied as they are in the last commit (commit first; a file that git ignores is read from disk). A fact is what already exists in the code ("`load.rs` has two responsibilities"); a premise is the goal to reach after the work ("`load.rs` ends with one responsibility"), and a fact never takes the place of the technical premise that `refactor` and `tests` require. A file source is `path`, `path:line` or `path:first-last`, relative to the project. When what you read is in a worktree, record the fact with `omhl --project-dir <worktree> append` and a path relative to that worktree.
+      - A `decision` for a security conclusion the work should rest on. A `decision` names what it discarded in `discarded` (`option`, `reason`) and cites a file only through a fact: each `evidence.source` that points at what you saw is the id of one fact, with nothing before or after it (the note goes in `summary`), recorded earlier in the same request or before it. The `evidence` of a `divergence` still takes the file:line. Ground each `decision`: give it the `work_item` and link it with a `rests-on` relation (from the decision to the node it rests on) to a confirmed premise or directive (`guideline`) of the work item, in the same request. Do not record a decision you cannot anchor: report the missing anchor instead.
       - A `contradicts` relation only from a `decision` you wrote (never from a divergence: a deviation stays a `divergence` with no relation) to the premise, directive or decision it contradicts. You cannot record gaps or premises, and you cannot revise a divergence that already left `open`.
-    - Example: a divergence against a directive, the decision it leads to and the `rests-on` that anchors the decision.
+    - Example: a divergence against a directive, the fact and the decision it leads to, and the `rests-on` that anchors the decision.
 ```
 omhl append <<'EOF'
 {"key":"security-review-export-1","items":[
 {"body":{"kind":"node","id":"divergences.export-sql-concat","type":"divergence","data":{"source_ref":"guidelines.parameterized-queries","kind":"contradicts","text":"The directive requires parameterized queries; the export filter builds SQL by concatenation, remotely exploitable by any authenticated user.","evidence":[{"source":"src/export.rs:57","summary":"format!(\"... WHERE owner = '{}'\", owner) goes straight to the query."}],"resolution":"open","work_item":"work-items.w1"}}},
-{"body":{"kind":"node","id":"decisions.parameterize-export-filter","type":"decision","data":{"text":"The export filter must use bound parameters.","evidence":[{"source":"src/export.rs:57","summary":"The owner value is concatenated into the SQL text."}],"work_item":"work-items.w1"}}},
+{"body":{"kind":"node","id":"facts.export-filter-concatenates","type":"fact","data":{"text":"The export filter puts the owner value into the SQL text.","basis":"code","source":"src/export.rs:57","excerpt":"WHERE owner = '{}'","work_item":"work-items.w1"}}},
+{"body":{"kind":"node","id":"decisions.parameterize-export-filter","type":"decision","data":{"text":"The export filter must use bound parameters.","evidence":[{"source":"facts.export-filter-concatenates","summary":"The owner value is concatenated into the SQL text."}],"discarded":{"option":"Escape the owner value before concatenating it.","reason":"One missed call site reopens the injection."},"work_item":"work-items.w1"}}},
 {"body":{"kind":"relation","relation_type":"rests-on","from":"decisions.parameterize-export-filter","to":"guidelines.parameterized-queries"}}
 ]}
 EOF

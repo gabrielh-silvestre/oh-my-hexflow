@@ -813,7 +813,7 @@ fn it_should_get_a_node_by_semantic_id() {
         "data": data,
         "author": { "agent": "user", "client": "cli" },
         "shadowed": false,
-        "version": "1.0",
+        "version": "1.1",
     });
     assert_eq!(stored["node"], expected);
 }
@@ -2697,10 +2697,13 @@ fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_agent_verify() {
     assert_eq!(err, "");
     assert_eq!(
         without_definitions(&out),
-        "✘ verify · chain broken · 20 records (19 type definitions) · 1 break
+        format!(
+            "✘ verify · chain broken · {} records ({DEFINITIONS} type definitions) · 1 break
   - hash-mismatch · seq 1
 Next: write nothing to the database and trust no attestation; tell the owner the reason and seq of the first break.
-"
+",
+            DEFINITIONS + 1
+        )
     );
 }
 
@@ -2712,12 +2715,15 @@ fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_human_verify() {
     assert_eq!(err, "");
     assert_eq!(
         without_definitions(&out),
-        "✘ verify · chain broken · 20 records (19 type definitions) · 1 break
+        format!(
+            "✘ verify · chain broken · {} records ({DEFINITIONS} type definitions) · 1 break
 
   - hash-mismatch · seq 1
 
 Next: write nothing to the database and trust no attestation; tell the owner the reason and seq of the first break.
-"
+",
+            DEFINITIONS + 1
+        )
     );
 }
 

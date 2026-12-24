@@ -136,7 +136,10 @@ fn batch_author(authors: &[&'static str]) -> Result<&'static str, OmhlError> {
 }
 
 fn is_planning_type(type_name: &str) -> bool {
-    matches!(type_name, "premise" | "gap" | "decision" | "divergence")
+    matches!(
+        type_name,
+        "premise" | "gap" | "decision" | "divergence" | "fact"
+    )
 }
 
 fn work_item_of(data: &Value) -> Option<String> {

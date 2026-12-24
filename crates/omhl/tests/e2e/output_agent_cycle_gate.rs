@@ -129,6 +129,8 @@ fn it_should_print_the_failing_ids_and_the_next_step_of_each_failed_question_in_
             "✘ anchors-confirmed · warn · anchored · matched 2 · failing decisions.bonus-cap"
                 .to_owned(),
             format!("  next_step: {CONFIRM_STEP}"),
+            "⚠ decision-review-missing: decisions.ledger-split has no review. Next: ask omhl:verifier or a person to record a decision-review for it".to_owned(),
+            "⚠ decision-review-missing: decisions.bonus-cap has no review. Next: ask omhl:verifier or a person to record a decision-review for it".to_owned(),
             format!("Next: {RESTS_ON_STEP}."),
         ]
     );
@@ -143,7 +145,7 @@ fn it_should_open_a_human_block_for_each_header_list_and_closing_of_a_failed_gat
     assert_eq!(
         text,
         format!(
-            "✘ gate-delivery · delivery · not passed · 5 questions · 2 failed\n\n✔ checks.run-tests · occurred · matched 1\n✔ checks.ci-green-before-merge · occurred · matched 1\n✔ no-open-contradiction · matched 2\n✘ decisions-anchored · warn · anchored · matched 2 · failing decisions.ledger-split\n\n✘ anchors-confirmed · warn · anchored · matched 2 · failing decisions.bonus-cap\n  next_step: {CONFIRM_STEP}\n\nNext: {RESTS_ON_STEP}.\n"
+            "✘ gate-delivery · delivery · not passed · 5 questions · 2 failed\n\n✔ checks.run-tests · occurred · matched 1\n✔ checks.ci-green-before-merge · occurred · matched 1\n✔ no-open-contradiction · matched 2\n✘ decisions-anchored · warn · anchored · matched 2 · failing decisions.ledger-split\n\n✘ anchors-confirmed · warn · anchored · matched 2 · failing decisions.bonus-cap\n  next_step: {CONFIRM_STEP}\n\n⚠ decision-review-missing: decisions.ledger-split has no review. Next: ask omhl:verifier or a person to record a decision-review for it\n\n⚠ decision-review-missing: decisions.bonus-cap has no review. Next: ask omhl:verifier or a person to record a decision-review for it\n\nNext: {RESTS_ON_STEP}.\n"
         )
     );
 }
@@ -222,7 +224,7 @@ fn it_should_keep_the_gate_delivery_json_bytes() {
     assert_eq!(
         text,
         format!(
-            "{{\"chain_head\":{{\"hash\":\"{}\",\"seq\":{}}},\"gate\":\"delivery\",\"passed\":false,\"questions\":[{{\"failing\":[],\"kind\":\"occurred\",\"label\":\"checks.run-tests\",\"matched\":1,\"omitted\":0,\"passed\":true}},{{\"failing\":[],\"kind\":\"occurred\",\"label\":\"checks.ci-green-before-merge\",\"matched\":1,\"omitted\":0,\"passed\":true}},{{\"failing\":[],\"kind\":\"no-open-contradiction\",\"label\":\"no-open-contradiction\",\"matched\":2,\"omitted\":0,\"passed\":true}},{{\"class\":\"warn\",\"failing\":[\"decisions.ledger-split\"],\"kind\":\"anchored\",\"label\":\"decisions-anchored\",\"matched\":2,\"next_step\":\"{RESTS_ON_STEP}\",\"omitted\":0,\"passed\":false}},{{\"class\":\"warn\",\"failing\":[\"decisions.bonus-cap\"],\"kind\":\"anchored\",\"label\":\"anchors-confirmed\",\"matched\":2,\"next_step\":\"{CONFIRM_STEP}\",\"omitted\":0,\"passed\":false}}]}}\n",
+            "{{\"chain_head\":{{\"hash\":\"{}\",\"seq\":{}}},\"gate\":\"delivery\",\"passed\":false,\"questions\":[{{\"failing\":[],\"kind\":\"occurred\",\"label\":\"checks.run-tests\",\"matched\":1,\"omitted\":0,\"passed\":true}},{{\"failing\":[],\"kind\":\"occurred\",\"label\":\"checks.ci-green-before-merge\",\"matched\":1,\"omitted\":0,\"passed\":true}},{{\"failing\":[],\"kind\":\"no-open-contradiction\",\"label\":\"no-open-contradiction\",\"matched\":2,\"omitted\":0,\"passed\":true}},{{\"class\":\"warn\",\"failing\":[\"decisions.ledger-split\"],\"kind\":\"anchored\",\"label\":\"decisions-anchored\",\"matched\":2,\"next_step\":\"{RESTS_ON_STEP}\",\"omitted\":0,\"passed\":false}},{{\"class\":\"warn\",\"failing\":[\"decisions.bonus-cap\"],\"kind\":\"anchored\",\"label\":\"anchors-confirmed\",\"matched\":2,\"next_step\":\"{CONFIRM_STEP}\",\"omitted\":0,\"passed\":false}}],\"warnings\":[{{\"code\":\"decision-review-missing\",\"decision\":\"decisions.ledger-split\",\"hint\":\"ask omhl:verifier or a person to record a decision-review for it\"}},{{\"code\":\"decision-review-missing\",\"decision\":\"decisions.bonus-cap\",\"hint\":\"ask omhl:verifier or a person to record a decision-review for it\"}}]}}\n",
             head["hash"].as_str().expect("the hash is text"),
             head["seq"],
         )

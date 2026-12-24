@@ -45,6 +45,15 @@ pub static GATE_DELIVERY_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "hint", Shape::Closed)
             .under("warnings")
             .optional(),
+        Entry::new(Region::Data, "decision", Shape::Literal)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "review", Shape::Literal)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "failed", Shape::Literal)
+            .under("warnings")
+            .optional(),
     ],
     failure: &error::ENTRIES,
 };

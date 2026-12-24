@@ -67,6 +67,18 @@ impl From<Reason> for RuleCode {
             }
             Reason::TranspositionConfirmationReused => RuleCode::TranspositionConfirmationReused,
             Reason::TranspositionTransitionInvalid => RuleCode::TranspositionTransitionInvalid,
+            Reason::DiscardedOptionRequired => RuleCode::DiscardedOptionRequired,
+            Reason::FileSourceInEvidence => RuleCode::FileSourceInEvidence,
+            Reason::CitedFactMissing => RuleCode::CitedFactMissing,
+            Reason::FileSourceRequired => RuleCode::FileSourceRequired,
+            Reason::ExcerptRequired => RuleCode::ExcerptRequired,
+            Reason::FileSourceUnreadable => RuleCode::FileSourceUnreadable,
+            Reason::ExcerptNotFound => RuleCode::ExcerptNotFound,
+            Reason::ReviewFailedSourcesInvalid => RuleCode::ReviewFailedSourcesInvalid,
+            Reason::ReviewAuthorForbidden => RuleCode::ReviewAuthorForbidden,
+            Reason::ReviewTargetInvalid | Reason::ReviewTargetWithoutContext => {
+                RuleCode::ReviewTargetInvalid
+            }
         }
     }
 }
@@ -174,6 +186,18 @@ listed_enum! {
         WorkItemImmutable,
         AbandonListMismatch,
         AbandonListTooLong,
+        FieldSetByOmhl,
+        DiscardedOptionRequired,
+        FileSourceInEvidence,
+        CitedFactMissing,
+        FileSourceRequired,
+        ExcerptRequired,
+        FileSourceUnreadable,
+        ExcerptNotFound,
+        ReviewTargetInvalid,
+        ReviewFailedSourcesInvalid,
+        ReviewImmutable,
+        ReviewAuthorForbidden,
     }
 }
 
@@ -240,6 +264,18 @@ impl RuleCode {
             RuleCode::WorkItemImmutable => "work-item-immutable",
             RuleCode::AbandonListMismatch => "abandon-list-mismatch",
             RuleCode::AbandonListTooLong => "abandon-list-too-long",
+            RuleCode::FieldSetByOmhl => "field-set-by-omhl",
+            RuleCode::DiscardedOptionRequired => "discarded-option-required",
+            RuleCode::FileSourceInEvidence => "file-source-in-evidence",
+            RuleCode::CitedFactMissing => "cited-fact-missing",
+            RuleCode::FileSourceRequired => "file-source-required",
+            RuleCode::ExcerptRequired => "excerpt-required",
+            RuleCode::FileSourceUnreadable => "file-source-unreadable",
+            RuleCode::ExcerptNotFound => "excerpt-not-found",
+            RuleCode::ReviewTargetInvalid => "review-target-invalid",
+            RuleCode::ReviewFailedSourcesInvalid => "review-failed-sources-invalid",
+            RuleCode::ReviewImmutable => "review-immutable",
+            RuleCode::ReviewAuthorForbidden => "review-author-forbidden",
         }
     }
 
@@ -312,6 +348,54 @@ impl RuleCode {
             RuleCode::TranspositionTransitionInvalid => Some(Guidance {
                 cause: "this change of transposition is not allowed through append",
                 next_step: "declare transposed only from partially-transposed and revoke only from transposed; the close writes partially-transposed",
+            }),
+            RuleCode::FieldSetByOmhl => Some(Guidance {
+                cause: "omhl fills this field, so the request cannot send it",
+                next_step: "drop the field and append again",
+            }),
+            RuleCode::DiscardedOptionRequired => Some(Guidance {
+                cause: "a decision names the option it discarded and why; a statement with a single possible path is something seen, not a decision",
+                next_step: "add discarded with option and reason, or record what was seen as a fact, and append again",
+            }),
+            RuleCode::FileSourceInEvidence => Some(Guidance {
+                cause: "the evidence of a decision cites a file only through a fact whose excerpt omhl checked",
+                next_step: "record a fact with that source and an excerpt and cite the fact id; when the first word is a project file only because it is the command, write the program first, as in `sh scripts/x.sh --flag`",
+            }),
+            RuleCode::CitedFactMissing => Some(Guidance {
+                cause: "the evidence cites a fact that does not exist or is retired",
+                next_step: "cite one id per source, with nothing around or after it, of a current fact; when it does not exist, record it earlier in the same request or before it",
+            }),
+            RuleCode::FileSourceRequired => Some(Guidance {
+                cause: "a fact with basis code or with an excerpt needs a file of the project as its source",
+                next_step: "give the path relative to the project, or record what a command shows as a measurement without excerpt",
+            }),
+            RuleCode::ExcerptRequired => Some(Guidance {
+                cause: "a fact whose source is a file needs an excerpt of it",
+                next_step: "copy the lines into excerpt; when the first word is a project file only because it is the command, write the program first, as in `sh scripts/x.sh --flag`",
+            }),
+            RuleCode::FileSourceUnreadable => Some(Guidance {
+                cause: "the source file is not UTF-8, is above 1 MiB or cannot be read",
+                next_step: "record a measurement whose source is the command that shows what you saw",
+            }),
+            RuleCode::ExcerptNotFound => Some(Guidance {
+                cause: "the excerpt is not in the source file",
+                next_step: "commit the file first, then copy the text as the file is at HEAD, without line numbers; a file git ignores is read from disk",
+            }),
+            RuleCode::ReviewTargetInvalid => Some(Guidance {
+                cause: "only a current decision with discarded and work_item can be reviewed",
+                next_step: "point decision at a reviewable decision; one without work_item is first revised with it",
+            }),
+            RuleCode::ReviewFailedSourcesInvalid => Some(Guidance {
+                cause: "failed lists evidence sources of the decision, empty when supported and at least one when unsupported",
+                next_step: "copy the failing sources from the evidence, or change the verdict",
+            }),
+            RuleCode::ReviewImmutable => Some(Guidance {
+                cause: "a review is not revised or retired",
+                next_step: "record a new review; the latest one counts",
+            }),
+            RuleCode::ReviewAuthorForbidden => Some(Guidance {
+                cause: "the reviewer wrote a revision of this decision",
+                next_step: "ask the verifier or a person at a terminal",
             }),
             RuleCode::RoleUnknown => Some(Guidance {
                 cause: "OMHL_ROLE accepts only the seven hook-managed agent roles and is only accepted under Claude Code",

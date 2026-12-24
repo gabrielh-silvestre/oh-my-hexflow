@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use hexcore::{
     AppendItem, AppendRequest, Author, Hexcore, ItemBody, Lineage, NodeView, RecordId, SemanticId,
@@ -11,6 +12,7 @@ use serde_json::Value;
 
 use super::confirmation::check_confirmation;
 use super::role::premise_confirmer;
+use super::sources::{AppendNotes, Explanation};
 use crate::error::{OmhlError, RuleCode};
 use crate::extensions::loosening::check_loosens;
 use crate::graphs::{WORK_ITEM_TYPES, namespace_of};
@@ -110,13 +112,19 @@ pub(super) struct Guard<'a, 'd> {
     probed_index_tree: Option<Result<ProbeOutcome, ProbeError>>,
     pub(super) batch: HashMap<SemanticId, Endpoint>,
     pub(super) batch_decision_work_items: HashSet<String>,
+    pub(super) project_root: Option<&'a Path>,
+    pub(super) decisions_in_request: HashSet<SemanticId>,
+    pub(super) retired: HashSet<SemanticId>,
+    pub(super) notes: &'a mut AppendNotes,
 }
 
 pub(crate) fn check_append(
     hexcore: &mut Hexcore<'_>,
     probe: &dyn SnapshotProbe,
+    project_root: Option<&Path>,
     req: &AppendRequest,
     origin: WriteOrigin,
+    notes: &mut AppendNotes,
 ) -> Result<(), OmhlError> {
     super::division::check_batch_collisions(req)?;
     let mut guard = Guard {
@@ -129,6 +137,10 @@ pub(crate) fn check_append(
         probed_index_tree: None,
         batch: HashMap::new(),
         batch_decision_work_items: HashSet::new(),
+        project_root,
+        decisions_in_request: decisions_in(req),
+        retired: HashSet::new(),
+        notes,
     };
     for (index, item) in req.items.iter().enumerate() {
         // O motor recusa o item com o motivo próprio; nenhuma regra daqui pode responder antes.
@@ -143,6 +155,7 @@ pub(crate) fn check_append(
         } = &item.body
         {
             guard.check_retirement(index, id)?;
+            guard.retired.insert(id.clone());
         } else if let ItemBody::Relation {
             relation_type,
             from,
@@ -158,6 +171,15 @@ pub(crate) fn check_append(
     }
 
     Ok(())
+}
+
+fn decisions_in(req: &AppendRequest) -> HashSet<SemanticId> {
+    req.items
+        .iter()
+        .filter_map(|item| NodeItem::from_item(0, item))
+        .filter(|node| node.type_name == "decision")
+        .map(|node| node.id.clone())
+        .collect()
 }
 
 fn uses_definition_id(body: &ItemBody) -> bool {
@@ -248,10 +270,26 @@ impl Guard<'_, '_> {
                 self.check_human_confirmation(node)?;
                 self.check_origin(node)
             }
-            "decision" | "gap" | "divergence" => {
+            "decision" => {
+                self.check_work_item(node)?;
+                self.check_reactivation(node)?;
+                self.check_human_confirmation(node)?;
+                self.check_decision(node)
+            }
+            "gap" | "divergence" => {
                 self.check_work_item(node)?;
                 self.check_reactivation(node)?;
                 self.check_human_confirmation(node)
+            }
+            "fact" => {
+                self.check_work_item(node)?;
+                self.check_reactivation(node)?;
+                self.check_fact(node)
+            }
+            "decision-review" => {
+                self.check_review(node)?;
+                self.check_work_item(node)?;
+                self.check_reactivation(node)
             }
             "interview-answer" | "answer-release" => {
                 self.check_work_item(node)?;
@@ -434,6 +472,18 @@ impl Guard<'_, '_> {
         super::transposition::check_adjustment_work_item_open(self, index, from)
     }
 
+    /// Keeps the text of a refusal that names what was read, beside its code.
+    pub(super) fn explain(
+        &mut self,
+        error: OmhlError,
+        cause: String,
+        next_step: String,
+    ) -> OmhlError {
+        self.notes.explanation = Some(Explanation { cause, next_step });
+
+        error
+    }
+
     pub(super) fn owner_override(&self) -> bool {
         self.origin == WriteOrigin::OwnerOverride
     }
@@ -480,6 +530,9 @@ impl Guard<'_, '_> {
                 RuleCode::GuidelineRetireByCommand,
                 &pointer,
             ));
+        }
+        if current.type_name.as_str() == "decision-review" {
+            return Err(OmhlError::rule(RuleCode::ReviewImmutable, &pointer));
         }
         if self.author.client != LOADER_CLIENT
             && !self.owner_override()

@@ -673,6 +673,51 @@ const TEXT_CODES: &[Row] = &[
 
 fn rule_code(code: RuleCode) -> (CodeGroup, &'static str) {
     match code {
+        RuleCode::FieldSetByOmhl => (
+            Friction,
+            "omhl fills this field; send the request again without it.",
+        ),
+        RuleCode::DiscardedOptionRequired => (
+            Friction,
+            "A decision names what it discarded and why; add it, or record what was seen as a fact.",
+        ),
+        RuleCode::FileSourceInEvidence => (
+            Friction,
+            "A decision reaches a file through a fact; record the fact and cite its id.",
+        ),
+        RuleCode::CitedFactMissing => (
+            Friction,
+            "The source names no current fact; cite one id per source, or record the fact.",
+        ),
+        RuleCode::FileSourceRequired => (
+            Friction,
+            "The source has to be a project file; give the relative path, or record a measurement.",
+        ),
+        RuleCode::ExcerptRequired => (
+            Friction,
+            "A file source needs an excerpt; send the request again with the lines.",
+        ),
+        RuleCode::FileSourceUnreadable => (
+            Friction,
+            "The file cannot be checked; record a measurement whose source is the command that shows it.",
+        ),
+        RuleCode::ExcerptNotFound => (
+            Protection,
+            "The excerpt is not in the file; a fact holds only what the source shows.",
+        ),
+        RuleCode::ReviewTargetInvalid => (
+            Friction,
+            "Only a current decision with a discarded option and a work item is reviewed.",
+        ),
+        RuleCode::ReviewFailedSourcesInvalid => (
+            Friction,
+            "The failed sources have to agree with the verdict and the evidence.",
+        ),
+        RuleCode::ReviewImmutable => (Friction, "A review stays as recorded; record a new one."),
+        RuleCode::ReviewAuthorForbidden => (
+            Protection,
+            "Whoever wrote the decision cannot review it; another agent or a person has to.",
+        ),
         RuleCode::IdNamespace => (
             Friction,
             "The id is outside the namespace of its type; send it again with the right prefix.",

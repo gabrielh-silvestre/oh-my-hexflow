@@ -374,12 +374,12 @@ pub fn gate_failed() -> Project {
             node_wire(
                 DECISION_UNANCHORED,
                 "decision",
-                json!({ "text": "Split the ledger by region", "work_item": WORK_ITEM, "evidence": evidence }),
+                json!({ "text": "Split the ledger by region", "work_item": WORK_ITEM, "evidence": evidence, "discarded": crate::support::omhl::discarded_option() }),
             ),
             node_wire(
                 DECISION_ON_ASSUMED,
                 "decision",
-                json!({ "text": "Cap the bonus at ten percent", "work_item": WORK_ITEM, "evidence": evidence }),
+                json!({ "text": "Cap the bonus at ten percent", "work_item": WORK_ITEM, "evidence": evidence, "discarded": crate::support::omhl::discarded_option() }),
             ),
             node_wire(
                 "premises.rounding-rule",

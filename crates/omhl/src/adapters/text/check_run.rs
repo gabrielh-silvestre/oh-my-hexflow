@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::app::byproduct_read_command;
 
 use super::base::{Entry, Profile, Region, Shape, Specialization};
-use super::doc::{Closing, Join, Line, Marker, field, items, one_line, opt_text, text};
+use super::doc::{Closing, Join, Line, Marker, field, items, joined, one_line, opt_text, text};
 use super::error::{self, ErrorFacts};
 #[cfg(test)]
 use super::vocab::{AgentVocabulary, NOTHING_BLOCKED, SYMBOL_ERROR, SYMBOL_OK, SYMBOL_WARNING};
@@ -564,6 +564,30 @@ pub(super) fn warning_line(warning: &Value, event: &str) -> Line {
     let message = match code.as_str() {
         "no-checks-for-event" => format!(
             "{code}: no check is planned for {event}, so nothing ran and this is not a pass. {NEXT_LABEL} add a mechanical check for this event if one is expected."
+        ),
+        "decision-review-missing" => format!(
+            "{code}: {} has no review. {NEXT_LABEL} {}",
+            text(warning, "decision"),
+            text(warning, "hint")
+        ),
+        "decision-review-stale" => format!(
+            "{code}: the review of {} is out of date. {NEXT_LABEL} {}",
+            text(warning, "decision"),
+            text(warning, "hint")
+        ),
+        "decision-review-unsupported" => format!(
+            "{code}: {} judged {} unsupported (failed: {}). {NEXT_LABEL} {}",
+            text(warning, "review"),
+            text(warning, "decision"),
+            joined(warning, "failed"),
+            text(warning, "hint")
+        ),
+        "excerpt-line-differs" => format!(
+            "{code}: {} cites {}, but the nearest line where the excerpt starts is {} (matching lines: {}).",
+            text(warning, "fact"),
+            text(warning, "source"),
+            warning["line"],
+            warning["matches"]
         ),
         "check-orphaned" => format!(
             "{code}: {} did not run. {}",

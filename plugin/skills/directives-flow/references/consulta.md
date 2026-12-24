@@ -18,6 +18,7 @@ Index of the pages of the commands that read the project database. The rules tha
 | Regenerate the projection | [project.md](project.md) |
 | Read the gaps report | [report-answers.md](report-answers.md) |
 | Read the repeated premises report | [report-recurrences.md](report-recurrences.md) |
+| Report the reviews of the decisions (`omhl report decision-reviews`) | [report-decision-reviews.md](report-decision-reviews.md) |
 | List the sessions that recorded (`omhl report sessions`) | [report-sessions.md](report-sessions.md) |
 | List every code with its group and reason (`omhl report codes`) | [report-codes.md](report-codes.md) |
 | Report how `omhl` is used (`omhl report usage`) | [report-usage.md](report-usage.md) |

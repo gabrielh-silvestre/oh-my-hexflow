@@ -107,6 +107,9 @@ pub enum Action {
         work_items: Vec<String>,
     },
     ReportCodes,
+    ReportDecisionReviews {
+        work_item: Option<String>,
+    },
     Setup {
         folder: std::path::PathBuf,
         /// The project name to check; without it the setup runs.
@@ -169,7 +172,9 @@ impl Action {
             Action::GuidelineRetire { id, by, .. } => {
                 std::iter::once(id).chain(by).map(String::as_str).collect()
             }
-            Action::ReportAnswers { work_item } => work_item.iter().map(String::as_str).collect(),
+            Action::ReportAnswers { work_item } | Action::ReportDecisionReviews { work_item } => {
+                work_item.iter().map(String::as_str).collect()
+            }
             Action::ReportSessions { work_items } => {
                 work_items.iter().map(String::as_str).collect()
             }

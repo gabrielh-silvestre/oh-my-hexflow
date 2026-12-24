@@ -92,6 +92,42 @@
       }
     },
     {
+      "name": "decision",
+      "policy": "grows",
+      "version": "1.1",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "evidence"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "summary"],
+              "properties": {
+                "source": {"type": "string", "minLength": 1, "maxLength": 200},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 2000}
+              }
+            }
+          },
+          "discarded": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["option", "reason"],
+            "properties": {
+              "option": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "reason": {"type": "string", "minLength": 1, "maxLength": 2000}
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "gap",
       "policy": "grows",
       "version": "1.0",
@@ -103,6 +139,44 @@
           "question": {"type": "string", "minLength": 1, "maxLength": 2000},
           "context": {"type": "string", "minLength": 1, "maxLength": 2000},
           "kind": {"enum": ["technical", "business"]}
+        }
+      }
+    },
+    {
+      "name": "fact",
+      "policy": "grows",
+      "version": "1.0",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "basis", "source"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "basis": {"enum": ["code", "measurement"]},
+          "source": {"type": "string", "minLength": 1, "maxLength": 200},
+          "excerpt": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "snapshot": {"type": "string", "minLength": 1, "maxLength": 64}
+        }
+      }
+    },
+    {
+      "name": "decision-review",
+      "policy": "grows",
+      "version": "1.0",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["decision", "verdict", "failed", "reason", "judged"],
+        "properties": {
+          "decision": {"type": "string", "minLength": 1, "maxLength": 200},
+          "verdict": {"enum": ["supported", "unsupported"]},
+          "failed": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {"type": "string", "minLength": 1, "maxLength": 200}
+          },
+          "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "judged": {"type": "string", "minLength": 1, "maxLength": 100}
         }
       }
     }

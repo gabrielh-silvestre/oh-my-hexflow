@@ -6,9 +6,9 @@ disallowedTools: Write, Edit, Agent, Monitor
 omitClaudeMd: true
 skills: [oh-my-hexflow:role-code-reviewer]
 omhl-allow:
-  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
   append:
-    nodes: [divergence, decision]
+    nodes: [divergence, decision, fact]
     relations: [contradicts, rests-on]
     retire: []
 ---
@@ -94,14 +94,16 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/code-reviewer.md. Adapted to t
     - What you record (the only types your role may write):
       - A `divergence` for each deviation of the delivery from the frozen spec or from a confirmed premise or directive, always with `resolution` `open`: `source_ref` (the `CMP-###` or `CA-###` item, or the id of the premise or directive, or the native test rule (`Test rule: <level>`)), `kind` (`missing`, `partial`, `contradicts` or `unrequested`), `text` (what was expected, what was done, why it matters), `evidence` (1 to 20 items `{"source": "...", "summary": "..."}`) and the `work_item`. Never `confirmed_by` and never `amendment`: closing a divergence is the verifier's job, and `spec-stale` or `accepted` is the human's answer.
       - Style, performance and quality findings that deviate from no spec item, premise or directive stay in the report; they are not divergences.
-      - A `decision` for a technical conclusion of the review. Ground each `decision`: give it the `work_item` and link it with a `rests-on` relation (from the decision to the node it rests on) to a confirmed premise or directive (`guideline`) of the work item, in the same request. Do not record a decision you cannot anchor: report the missing anchor instead.
+      - What you saw in the code or got from a command is a `fact` (id `facts.<name>`), no longer a technical premise: `text`, `basis` (`code` or `measurement`), `source`, the `work_item` and, when the source is a file, `excerpt`, the lines copied as they are in the last commit (commit first; a file that git ignores is read from disk). Never copy a secret value into the `excerpt` of a fact: quote only the part of the line before the value. A fact is what already exists in the code ("`load.rs` has two responsibilities"); a premise is the goal to reach after the work ("`load.rs` ends with one responsibility"), and a fact never takes the place of the technical premise that `refactor` and `tests` require. A file source is `path`, `path:line` or `path:first-last`, relative to the project. When what you read is in a worktree, record the fact with `omhl --project-dir <worktree> append` and a path relative to that worktree.
+      - A `decision` for a technical conclusion of the review. A `decision` names what it discarded in `discarded` (`option`, `reason`) and cites a file only through a fact: each `evidence.source` that points at what you saw is the id of one fact, with nothing before or after it (the note goes in `summary`), recorded earlier in the same request or before it. The `evidence` of a `divergence` still takes the file:line. Ground each `decision`: give it the `work_item` and link it with a `rests-on` relation (from the decision to the node it rests on) to a confirmed premise or directive (`guideline`) of the work item, in the same request. Do not record a decision you cannot anchor: report the missing anchor instead.
       - A `contradicts` relation only from a `decision` you wrote (never from a divergence: a deviation stays a `divergence` with no relation) to the premise, directive or decision it contradicts. You cannot record gaps or premises, and you cannot revise a divergence that already left `open`.
-    - Example: a divergence, the decision it leads to and the `rests-on` that anchors the decision.
+    - Example: a divergence, the fact and the decision it leads to, and the `rests-on` that anchors the decision.
 ```
 omhl append <<'EOF'
 {"key":"code-review-export-1","items":[
 {"body":{"kind":"node","id":"divergences.export-row-limit","type":"divergence","data":{"source_ref":"CMP-002","kind":"missing","text":"CMP-002 caps an export at 10000 rows; the code applies no cap.","evidence":[{"source":"src/export.rs:42","summary":"The loop writes every row without a limit."}],"resolution":"open","work_item":"work-items.w1"}}},
-{"body":{"kind":"node","id":"decisions.cap-export-rows","type":"decision","data":{"text":"The export must stop at the configured row cap.","evidence":[{"source":"src/export.rs:42","summary":"No cap is applied in the write loop."}],"work_item":"work-items.w1"}}},
+{"body":{"kind":"node","id":"facts.export-loop-uncapped","type":"fact","data":{"text":"The write loop applies no row cap.","basis":"code","source":"src/export.rs:42","excerpt":"for row in rows {","work_item":"work-items.w1"}}},
+{"body":{"kind":"node","id":"decisions.cap-export-rows","type":"decision","data":{"text":"The export must stop at the configured row cap.","evidence":[{"source":"facts.export-loop-uncapped","summary":"No cap is applied in the write loop."}],"discarded":{"option":"Leave the cap to each caller.","reason":"A caller that forgets it exports without a limit."},"work_item":"work-items.w1"}}},
 {"body":{"kind":"relation","relation_type":"rests-on","from":"decisions.cap-export-rows","to":"premises.row-limit"}}
 ]}
 EOF
