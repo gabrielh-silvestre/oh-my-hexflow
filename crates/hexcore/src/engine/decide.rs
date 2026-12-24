@@ -131,7 +131,7 @@ fn pass_version_gate<'d>(
 }
 
 /// The refusals a write of these items gets because of type versions, without writing.
-pub(crate) fn check_versions(
+pub(crate) fn refuse_by_version(
     defs: &dyn Definitions,
     req: &AppendRequest,
     reads: &mut dyn WriteReads,

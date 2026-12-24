@@ -203,8 +203,8 @@ impl<'d> Omhl<'d> {
         Ok(self.hexcore.pending_moves(tenant)?)
     }
 
-    pub fn check_versions(&mut self, req: &AppendRequest) -> Result<(), OmhlError> {
-        Ok(self.hexcore.check_versions(req)?)
+    pub fn refuse_by_version(&mut self, req: &AppendRequest) -> Result<(), OmhlError> {
+        Ok(self.hexcore.refuse_by_version(req)?)
     }
 
     pub fn append(&mut self, req: &AppendRequest) -> Result<AppendOutcome, OmhlError> {
