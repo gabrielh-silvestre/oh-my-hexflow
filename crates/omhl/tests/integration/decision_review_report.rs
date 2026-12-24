@@ -600,15 +600,39 @@ fn it_should_ask_only_for_the_reviews_of_the_sampled_decisions() {
 }
 
 #[test]
-fn it_should_ask_for_every_decision_of_a_work_item_with_fewer_than_four() {
-    let project = project();
-    for id in ["decisions.a", "decisions.b", "decisions.c"] {
+fn it_should_ask_again_for_a_stale_review_of_a_decision_outside_the_sample() {
+    let project = repository();
+    let ids: Vec<String> = (0..5).map(|index| format!("decisions.d{index}")).collect();
+    for id in &ids {
         decide(&project, id, &[FACT]);
     }
+    let sampled = to_review(&project);
+    let outside = ids
+        .iter()
+        .find(|id| !sampled.contains(id))
+        .expect("the sample of 5 decisions leaves some out");
+    judge(&project, "decision-reviews.out", outside, "supported", &[]);
+    revise_decision(&project, Who::Claude, outside, &[FACT]);
 
-    let asked = to_review(&project);
+    let asked: BTreeSet<String> = to_review(&project).into_iter().collect();
+    let gate = json_line(&printed(
+        &project,
+        &["--format", "json", "gate-worktree", "--branch", BRANCH],
+    ));
 
-    assert_eq!(asked, ["decisions.a", "decisions.b", "decisions.c"]);
+    let warned: BTreeSet<(String, String)> = gate["warnings"]
+        .as_array()
+        .expect("the gate warns")
+        .iter()
+        .map(|entry| (entry["code"].to_string(), entry["decision"].to_string()))
+        .collect();
+    let mut expected: BTreeSet<(String, String)> = sampled
+        .iter()
+        .map(|id| (json!(MISSING).to_string(), json!(id).to_string()))
+        .collect();
+    expected.insert((json!(STALE).to_string(), json!(outside).to_string()));
+    let listed: BTreeSet<String> = sampled.iter().chain([outside]).cloned().collect();
+    assert_eq!((sampled.len(), asked, warned), (3, listed, expected));
 }
 
 #[test]
