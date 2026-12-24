@@ -18,11 +18,6 @@ use crate::engine::ports::{
 use crate::error::{ErrorCode, HexcoreError};
 use crate::ids::{Hash, Name, RecordId, SemanticId, TenantId, TypeName};
 
-/// The definition record type has no version, so its records state a fixed fingerprint.
-fn definition_record_hash() -> Hash {
-    sha256hex(DEFINITION_TYPE)
-}
-
 struct Stored {
     record_id: RecordId,
     data: DefinitionData,
@@ -124,8 +119,7 @@ impl Rules {
         Ok(())
     }
 
-    /// A stored definition that cannot be read leaves retirement as the way out; one that differs
-    /// for the same number leaves none.
+    /// An unreadable stored definition still allows retirement; a differing one allows nothing.
     pub(super) fn refuse_unusable(
         &self,
         req: &AppendRequest,
@@ -488,7 +482,8 @@ pub(super) fn definition_records(
     rules: &Rules,
     missing: &[&DeclaredDefinition],
 ) -> Result<Vec<NewRecord>, HexcoreError> {
-    let def_hash = definition_record_hash();
+    // The definition record type has no version, so its records state a fixed fingerprint.
+    let def_hash = sha256hex(DEFINITION_TYPE);
     let type_name = TypeName::parse(DEFINITION_TYPE)?;
     let mut records: Vec<NewRecord> = Vec::with_capacity(missing.len());
     let mut written: HashMap<String, RecordId> = HashMap::new();

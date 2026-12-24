@@ -336,8 +336,7 @@ impl<'d> Hexcore<'d> {
         self.read(tenant, |reader| scan_records(reader, tenant, &mut visit))
     }
 
-    /// The rules in force of a project; a type whose stored definition cannot be used keeps the
-    /// program's. A type with a pending move keeps the stored rule.
+    /// An unusable stored rule gives way to the program's; a pending move keeps the stored one.
     pub fn rules_in_force(&mut self, tenant: &TenantId) -> Result<Catalog, HexcoreError> {
         let catalog = &self.deps.catalog;
         read(&mut self.store, self.verify_policy, tenant, |reader| {
@@ -365,12 +364,12 @@ impl<'d> Hexcore<'d> {
         self.read(tenant, |reader| WriteReads::chain_head(reader, tenant))
     }
 
-    /// `expected_chain_head` revela uma cauda apagada ou reescrita.
     /// How many records of the tenant hold type definitions rather than what a caller wrote.
     pub fn type_definition_count(&mut self, tenant: &TenantId) -> Result<u64, HexcoreError> {
         self.read(tenant, |reader| reader.count_definition_records(tenant))
     }
 
+    /// `expected_chain_head` revela uma cauda apagada ou reescrita.
     pub fn verify_chain(
         &mut self,
         tenant: &TenantId,
