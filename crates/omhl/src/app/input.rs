@@ -24,14 +24,18 @@ pub fn parse_json_text(bytes: &[u8]) -> Result<Value, AppError> {
 }
 
 /// Lê um byte além do limite: a entrada grande demais é detectada sem ler o resto.
-pub fn read_json_input(input: &mut impl Read) -> Result<Value, AppError> {
+pub fn read_input_bytes(input: &mut impl Read) -> Result<Vec<u8>, AppError> {
     let mut bytes = Vec::new();
     input
         .take(INPUT_MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| AppError::input_unreadable())?;
 
-    parse_json_text(&bytes)
+    Ok(bytes)
+}
+
+pub fn read_json_input(input: &mut impl Read) -> Result<Value, AppError> {
+    parse_json_text(&read_input_bytes(input)?)
 }
 
 /// Campo de caminho de um evento de hook: tem de ser um texto com caminho absoluto.

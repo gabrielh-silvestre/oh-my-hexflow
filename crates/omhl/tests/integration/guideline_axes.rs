@@ -209,7 +209,7 @@ fn it_should_include_an_in_force_not_transposed_guideline_in_session_render() {
 
     let text = context_text(&project);
 
-    assert!(text.contains("### guidelines.session-visible\n"), "{text}");
+    assert!(text.contains("- guidelines.session-visible"), "{text}");
 }
 
 #[test]
@@ -238,8 +238,8 @@ fn it_should_omit_a_partially_transposed_guideline_from_session_render() {
 
     let text = context_text(&project);
 
-    assert!(text.contains("### guidelines.session-visible\n"), "{text}");
-    assert!(!text.contains("### guidelines.session-partial\n"), "{text}");
+    assert!(text.contains("- guidelines.session-visible"), "{text}");
+    assert!(!text.contains("- guidelines.session-partial"), "{text}");
 }
 
 #[test]
@@ -268,11 +268,8 @@ fn it_should_omit_a_transposed_guideline_from_session_render() {
 
     let text = context_text(&project);
 
-    assert!(text.contains("### guidelines.session-visible\n"), "{text}");
-    assert!(
-        !text.contains("### guidelines.session-transposed\n"),
-        "{text}"
-    );
+    assert!(text.contains("- guidelines.session-visible"), "{text}");
+    assert!(!text.contains("- guidelines.session-transposed"), "{text}");
 }
 
 #[test]
@@ -301,8 +298,8 @@ fn it_should_omit_a_retired_guideline_from_session_render() {
 
     let text = context_text(&project);
 
-    assert!(text.contains("### guidelines.session-visible\n"), "{text}");
-    assert!(!text.contains("### guidelines.session-retired\n"), "{text}");
+    assert!(text.contains("- guidelines.session-visible"), "{text}");
+    assert!(!text.contains("- guidelines.session-retired"), "{text}");
 }
 
 // CMP-009 / A3

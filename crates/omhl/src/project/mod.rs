@@ -22,6 +22,8 @@ pub struct Env<'e> {
 /// O ambiente do processo é lido uma vez, na borda (`from_process`); os hooks nunca leem as variáveis.
 #[derive(Default)]
 pub struct ClaudeEnv {
+    /// `CLAUDE_PID`: onde para a subida pelos processos pais.
+    pub pid: Option<u32>,
     pub plugin_option_language: Option<std::ffi::OsString>,
     pub project_dir: Option<std::ffi::OsString>,
     pub config_dir: Option<std::ffi::OsString>,
@@ -34,6 +36,9 @@ const MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 impl ClaudeEnv {
     pub fn from_process() -> ClaudeEnv {
         ClaudeEnv {
+            pid: std::env::var("CLAUDE_PID")
+                .ok()
+                .and_then(|pid| pid.parse().ok()),
             plugin_option_language: std::env::var_os("CLAUDE_PLUGIN_OPTION_LANGUAGE"),
             project_dir: std::env::var_os("CLAUDE_PROJECT_DIR"),
             config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),

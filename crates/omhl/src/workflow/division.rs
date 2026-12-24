@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use hexlog::{ChainHead, NodeView};
+use hexcore::{ChainHead, NodeView};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

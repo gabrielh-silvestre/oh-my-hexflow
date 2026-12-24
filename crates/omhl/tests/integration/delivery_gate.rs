@@ -1,8 +1,8 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
+use omhl::git_snapshot::SnapshotKind::GitCommit;
 
-use hexlog::{
-    Author, FieldName, ListFilter, Scalar, Snapshot, SnapshotKind, SnapshotKind::GitCommit,
-};
+use hexcore::{Author, FieldName, ListFilter, Scalar, Snapshot};
 use omhl::app::RUNNABLE_EVENTS;
 use omhl::delivery_gate::{
     CloseRefusal, GATE_NAME, GateSnapshots, REQUIRED_EVENTS, required_checks,
@@ -47,7 +47,9 @@ fn field(name: &str) -> FieldName {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 /// O commit `snap('a')` e a árvore `tree('c')` de um HEAD limpo.
@@ -88,7 +90,7 @@ fn seed_per_check_flow(omhl: &mut Omhl<'_>) {
     attest(omhl, &snap('a'), CI_GREEN, "passed", true);
 }
 
-// Avaliação do gate sobre o `Hexlog` real
+// Avaliação do gate sobre o `Hexcore` real
 
 #[test]
 fn it_should_not_require_a_retired_project_check() {
@@ -306,11 +308,13 @@ fn it_should_refuse_evaluating_the_gate_for_an_unknown_work_item() {
 
     let result = omhl.evaluate_delivery_gate(
         &acme(),
-        &sid("work-items.pr-9"),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid("work-items.pr-9"),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         false,
     );
 
@@ -361,11 +365,13 @@ fn it_should_refuse_closing_when_the_gate_fails_without_force() {
 
     let result = omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,
@@ -389,16 +395,18 @@ fn it_should_refuse_the_gate_when_the_head_changed_after_the_requirements_were_r
 
     let result = omhl.evaluate_delivery_gate(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements {
-            head: Some(stale),
-            atoms: Vec::new(),
-            evaluated: NativeConfig::default(),
-            ..omhl::facade::WorkRequirements::none()
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements {
+                head: Some(stale),
+                atoms: Vec::new(),
+                evaluated: NativeConfig::default(),
+                ..omhl::facade::WorkRequirements::none()
+            },
+            review_required: false,
         },
-        false,
         false,
     );
 
@@ -412,11 +420,13 @@ fn it_should_refuse_closing_an_unknown_work_item() {
 
     let result = omhl.close_work_item(
         &acme(),
-        &sid("work-items.pr-9"),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid("work-items.pr-9"),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &support::author(),
             note: None,
@@ -442,11 +452,13 @@ fn it_should_refuse_closing_a_work_item_already_closed() {
 
     let result = omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &support::author(),
             note: None,
@@ -499,11 +511,13 @@ fn close_without_force(
 ) -> Result<omhl::facade::ClosedWorkItem, CloseError> {
     omhl.close_work_item(
         &acme(),
-        &sid(work_item),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(work_item),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,
@@ -623,11 +637,13 @@ fn it_should_refuse_closing_when_the_snapshot_is_not_the_probe_head() {
 
     let result = omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &snapshots(&snap('b'), &tree('c')),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &snapshots(&snap('b'), &tree('c')),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,
@@ -656,11 +672,13 @@ fn it_should_refuse_closing_when_the_tree_is_dirty() {
 
     let result = omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,
@@ -694,11 +712,13 @@ fn it_should_record_the_caller_author_on_the_closing_revision() {
     attest_required(&mut omhl, &snap('a'));
     omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &closer,
             note: None,
@@ -774,11 +794,13 @@ fn it_should_refuse_to_close_when_the_head_tree_cannot_be_probed() {
 
     let result = omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,
@@ -831,7 +853,7 @@ fn seed_decision(omhl: &mut Omhl<'_>) {
 }
 
 /// Premissa `confirmed` sem `confirmed_by` (o formato legado, que a guarda não grava mais) e a decisão apoiada nela.
-/// Grava pelo `forge`, que reparte os ids com o `Omhl` aberto; `legacy.rs` abre outro `Hexlog` e repete o id.
+/// Grava pelo `forge`, que reparte os ids com o `Omhl` aberto; `legacy.rs` abre outro `Hexcore` e repete o id.
 fn seed_decision_on_a_legacy_premise(harness: &OmhlHarness, omhl: &mut Omhl<'_>) {
     seed_decision(omhl);
     let legacy = json!({
@@ -1182,11 +1204,13 @@ fn it_should_refuse_closing_even_with_a_note_when_the_review_is_required_and_una
 
     let result = omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        &native_enabled(&[CONFIG_LOOSENING_REVIEW]),
-        &omhl::facade::WorkRequirements::none(),
-        true,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled: &native_enabled(&[CONFIG_LOOSENING_REVIEW]),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: true,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: Some("owner approved the override"),
@@ -1393,11 +1417,13 @@ fn it_should_carry_head_for_zero_atom_nested_item_append_future_lists_and_refuse
     let report = omhl
         .evaluate_delivery_gate(
             &acme(),
-            &sid("work-items.child"),
-            &at_head(),
-            &NativeConfig::default(),
-            &reqs_with_lists,
-            false,
+            &omhl::facade::Delivery {
+                work_item: &sid("work-items.child"),
+                snapshots: &at_head(),
+                enabled: &NativeConfig::default(),
+                requirements: &reqs_with_lists,
+                review_required: false,
+            },
             false,
         )
         .expect("gate report evaluates");
@@ -1425,11 +1451,13 @@ fn it_should_carry_head_for_zero_atom_nested_item_append_future_lists_and_refuse
     let stale_err = omhl
         .evaluate_delivery_gate(
             &acme(),
-            &sid("work-items.child"),
-            &at_head(),
-            &NativeConfig::default(),
-            &stale_reqs,
-            false,
+            &omhl::facade::Delivery {
+                work_item: &sid("work-items.child"),
+                snapshots: &at_head(),
+                enabled: &NativeConfig::default(),
+                requirements: &stale_reqs,
+                review_required: false,
+            },
             false,
         )
         .expect_err("stale head is refused");

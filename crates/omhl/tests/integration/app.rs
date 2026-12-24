@@ -1,4 +1,5 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::ffi::OsString;
 use std::fs;
@@ -7,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use hexlog::{ChainHead, RelationQuery, Snapshot, SnapshotKind};
+use hexcore::{ChainHead, RelationQuery, Snapshot};
 use omhl::adapters::cli;
 use omhl::app::App;
 use omhl::app::action::{Action, Caller};
@@ -222,11 +223,15 @@ fn close_action() -> Action {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn tree_a() -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, TREE_A).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(TREE_A)
+        .expect("valid snapshot")
 }
 
 /// Sonda limpa sobre a tree `TREE_A`; `with_head` também responde à fonte `Head`.
@@ -1925,6 +1930,41 @@ fn it_should_refuse_an_unknown_snapshot_kind_through_the_wire_format() {
 }
 
 #[test]
+fn it_should_refuse_an_invalid_git_hash_through_the_wire_format() {
+    let fixture = Fixture::new(tree_probe(false));
+    let mut app = fixture.open();
+    open_work_item(&mut app);
+    let rows = [
+        ("git-commit", "a".repeat(39)),
+        ("git-commit", "A".repeat(40)),
+        ("git-tree", "PROJ-123".to_owned()),
+    ];
+
+    for (kind, id) in rows {
+        let mut item = node_wire("decisions.hash", "decision", &json!({}));
+        item["snapshot"] = json!({ "kind": kind, "id": id });
+
+        let error = refuse(&mut app, &raw_append_action(json!({ "items": [item] })));
+
+        assert_eq!(
+            error.to_json(),
+            json!({
+                "error": {
+                    "code": "INVALID_RECORD",
+                    "message": "invalid snapshot",
+                    "details": [{
+                        "path": "/items/0/snapshot",
+                        "code": "snapshot-format",
+                        "message": "invalid snapshot",
+                    }],
+                }
+            }),
+            "{kind} {id}"
+        );
+    }
+}
+
+#[test]
 fn it_should_still_refuse_a_git_tree_snapshot_in_the_work_item_gate() {
     let fixture = Fixture::new(tree_probe(true));
     let mut app = fixture.open();
@@ -2553,27 +2593,6 @@ fn it_should_open_the_database_from_the_environment_default() {
 // Render
 
 #[test]
-fn it_should_render_the_action_with_project_nodes_and_the_native_after_relation() {
-    let fixture = Fixture::clean();
-    let mut app = fixture.open();
-    let lint = node_wire(
-        "checks.lint",
-        "check",
-        &check_data("before-commit", "run lint", true),
-    );
-    run(&mut app, &append_action(vec![lint]));
-
-    let rendered = run(&mut app, &Action::Render);
-
-    let text = rendered["text"].as_str().expect("the render carries text");
-    assert!(text.contains("### checks.lint"));
-    assert!(text.contains(
-        "### checks.ci-green-before-merge\n- event: before-merge\n- blocking: true\n- after: checks.run-tests\n"
-    ));
-    assert_eq!(rendered["omitted"], json!(0));
-}
-
-#[test]
 fn it_should_read_every_page_of_nodes_for_the_render_action() {
     let fixture = Fixture::clean();
     let mut app = fixture.open();
@@ -2604,78 +2623,6 @@ fn it_should_read_every_page_of_nodes_for_the_render_action() {
         .collect();
     assert!(missing.is_empty(), "missing from the render: {missing:?}");
     assert_eq!(rendered["omitted"], json!(0));
-}
-
-#[test]
-fn it_should_never_render_work_items_or_attestations() {
-    let fixture = Fixture::clean();
-    let mut app = fixture.open();
-    open_work_item(&mut app);
-    run(&mut app, &attest_action(RUN_TESTS, "passed", None));
-
-    let rendered = run(&mut app, &Action::Render);
-
-    let text = rendered["text"].as_str().expect("the render carries text");
-    assert_eq!(
-        (text.contains(W1), text.contains("attestations.")),
-        (false, false)
-    );
-}
-
-#[test]
-fn it_should_omit_tail_nodes_with_a_notice_when_render_exceeds_the_budget() {
-    let fixture = Fixture::clean();
-    let empty_native = FakeNative::enabling(&[]);
-    let mut app = fixture.open().with_native_resolver(&empty_native);
-    open_work_item(&mut app);
-    let long_text = "x".repeat(450);
-    let decisions: Vec<Value> = (1..=17)
-        .map(|n| {
-            node_wire(
-                &format!("decisions.d{n:02}"),
-                "decision",
-                &decision_data(&long_text, None),
-            )
-        })
-        .collect();
-    run(&mut app, &append_action(decisions));
-    run(
-        &mut app,
-        &append_action(vec![
-            node_wire(
-                "premises.main",
-                "premise",
-                &json!({
-                    "text": "Main.",
-                    "status": "assumed",
-                    "kind": "technical",
-                    "work_item": W1,
-                }),
-            ),
-            node_wire(
-                "premises.late",
-                "premise",
-                &json!({
-                    "text": "x".repeat(500),
-                    "status": "assumed",
-                    "kind": "business",
-                    "origin": "late",
-                    "work_item": W1,
-                }),
-            ),
-        ]),
-    );
-
-    let rendered = run(&mut app, &Action::Render);
-
-    let text = rendered["text"].as_str().expect("the render carries text");
-    assert_eq!(rendered["omitted"], json!(1));
-    assert!(
-        text.ends_with("\n\n[1 more nodes omitted for size; run `omhl list` to read them]\n"),
-        "{text}"
-    );
-    assert!(text.contains("### premises.main\n"), "{text}");
-    assert!(!text.contains("### premises.late"), "{text}");
 }
 
 fn run_broken_verify(format: &str) -> (ExitCode, String, String) {
@@ -2777,31 +2724,6 @@ fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_json_verify() {
             "total_breaks": 1,
         })
     );
-}
-
-#[test]
-fn it_should_keep_the_render_unchanged_when_a_work_item_is_abandoned() {
-    let fixture =
-        Fixture::new(FakeProbe::clean(snap('a')).with_head_facts(support::wi_head_facts()));
-    let mut app = fixture.open();
-    open_work_item(&mut app);
-    let before = run(&mut app, &Action::Render);
-    run(
-        &mut app,
-        &Action::Abandon {
-            work_item: W1.to_owned(),
-            reason: "superseded".to_owned(),
-            note: "Replaced by a newer work item.".to_owned(),
-            descendants: Vec::new(),
-            by: None,
-            question: None,
-            answer: None,
-        },
-    );
-
-    let after = run(&mut app, &Action::Render);
-
-    assert_eq!(after, before);
 }
 
 #[test]

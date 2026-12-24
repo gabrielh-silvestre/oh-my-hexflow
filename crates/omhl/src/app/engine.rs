@@ -2,10 +2,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hexlog::{
-    AppendItem, AppendRequest, FieldName, HexlogError, ItemBody, Limits, Lineage, ListFilter,
+use hexcore::{
+    AppendItem, AppendRequest, FieldName, HexcoreError, ItemBody, Limits, Lineage, ListFilter,
     NodeView, Page, PageRequest, RelationQuery, RelationTypeName, Scalar, SemanticId, Snapshot,
-    SnapshotKind, TenantId,
+    TenantId,
 };
 use serde_json::{Value, json};
 
@@ -22,12 +22,15 @@ use crate::delivery_gate::{
     Integration, KeptBranch, attestation_filter, branch_json,
 };
 use crate::error::{OmhlError, RuleCode};
-use crate::facade::{Closing, Omhl, WorkRequirements};
+use crate::facade::{Closing, Delivery, Omhl, WorkRequirements};
 use crate::gate::{GateQuestion, Question, QuestionClass};
+use crate::git_snapshot::SnapshotKind;
 use crate::graphs::{self, WORK_ITEM_TYPES};
 use crate::guideline_axes::{FORCE_RETIRED, axis_where_fields, force_of, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
-use crate::native::{AGGREGATE_VERIFICATION_ID, CONFIG_LOOSENING_REVIEW_ID, review_trigger_paths};
+use crate::native::{
+    AGGREGATE_VERIFICATION_ID, CONFIG_LOOSENING_REVIEW_ID, NativeBase, review_trigger_paths,
+};
 use crate::ports::git::{BlobReason, GitProbe, WorkflowSource, workflow_text};
 use crate::ports::specs::SpecStore;
 use crate::ports::workflow::{check_test_rule_files, read_workflow};
@@ -76,7 +79,7 @@ pub(super) struct Engine<'d> {
 }
 
 pub(super) fn parse_at<T>(
-    parse: fn(&str) -> Result<T, HexlogError>,
+    parse: fn(&str) -> Result<T, HexcoreError>,
     text: &str,
     pointer: &str,
 ) -> Result<T, AppError> {
@@ -133,8 +136,21 @@ impl Engine<'_> {
             } => self.attest(caller, check, work_item, outcome, note.as_deref()),
             Action::Render => {
                 let native = self.native_refusal();
+                let policy = match &native {
+                    Ok(config) => config.branch.clone(),
+                    Err(_) => self
+                        .native
+                        .map(|native| native.stable_branch())
+                        .unwrap_or_default(),
+                };
 
-                context::render_context(&mut self.omhl, &self.tenant, native)
+                context::render_context(
+                    &mut self.omhl,
+                    &self.tenant,
+                    native,
+                    self.project_root.as_deref(),
+                    &policy,
+                )
             }
             Action::GateDelivery { work_item, base } => {
                 self.gate_delivery(work_item, base.as_deref())
@@ -212,6 +228,7 @@ impl Engine<'_> {
             Action::CheckSweep
             | Action::GateWorktree { .. }
             | Action::ReportCodes
+            | Action::Setup { .. }
             | Action::ReportUsage { .. } => Err(AppError::action_outside_engine()),
         }
     }
@@ -338,15 +355,16 @@ impl Engine<'_> {
         let requirements = self.work_requirements(&work_item, &enabled, &snapshots.head_commit)?;
         let (mut review_base, review_required) = self.review_base(&work_item, base, &enabled)?;
         mark_repair(&mut review_base, repair);
-        let report = self.omhl.evaluate_delivery_gate(
-            &self.tenant,
-            &work_item,
-            &snapshots,
-            &enabled,
-            &requirements,
+        let delivery = Delivery {
+            work_item: &work_item,
+            snapshots: &snapshots,
+            enabled: &enabled,
+            requirements: &requirements,
             review_required,
-            false,
-        )?;
+        };
+        let report = self
+            .omhl
+            .evaluate_delivery_gate(&self.tenant, &delivery, false)?;
         let mut value = output::gate(&report);
         if !review_base.is_null() {
             value["review_base"] = review_base;
@@ -378,17 +396,16 @@ impl Engine<'_> {
             author: &author,
             note,
         };
+        let delivery = Delivery {
+            work_item: &work_item,
+            snapshots: &snapshots,
+            enabled: &enabled,
+            requirements: &requirements,
+            review_required,
+        };
         let closed = self
             .omhl
-            .close_work_item(
-                &self.tenant,
-                &work_item,
-                &snapshots,
-                &enabled,
-                &requirements,
-                review_required,
-                &closing,
-            )
+            .close_work_item(&self.tenant, &delivery, &closing)
             .map_err(|error| AppError::from(error).with_review_base(&review_base))?;
         // A retro mostra a nota que acabou de ser gravada, que os fatos lidos antes ainda não têm.
         if let Some(Forcing::Forced(gate_override)) = &closed.forcing {
@@ -527,22 +544,21 @@ impl Engine<'_> {
         let (_, review_required) = self.review_base(&work_item, base, &enabled)?;
         let mut facts = self.retro_facts(&work_item, true)?;
         let author = caller.author();
-        let delivery = FailedDelivery {
+        let failure = FailedDelivery {
             author: &author,
             note,
             integration: &integration,
         };
+        let delivery = Delivery {
+            work_item: &work_item,
+            snapshots: &snapshots,
+            enabled: &enabled,
+            requirements: &requirements,
+            review_required,
+        };
         let (closed, failed) = self
             .omhl
-            .close_with_failed_delivery(
-                &self.tenant,
-                &work_item,
-                &snapshots,
-                &enabled,
-                &requirements,
-                review_required,
-                &delivery,
-            )
+            .close_with_failed_delivery(&self.tenant, &delivery, &failure)
             .map_err(AppError::from)?;
         facts.delivery_failure = Some(DeliveryFailure {
             note: note.to_owned(),
@@ -627,7 +643,7 @@ impl Engine<'_> {
             .head_facts()
             .map_err(|error| AppError::probe_failed(&error.message))?
             .head
-            .and_then(|head| Snapshot::new(SnapshotKind::GitCommit, &head).ok())
+            .and_then(|head| SnapshotKind::GitCommit.snapshot(&head).ok())
             .ok_or_else(|| AppError::probe_failed("HEAD has no commit"))?;
 
         let parent_branch = self.kept_branch(nesting.division(work_item.as_str()))?;
@@ -1060,10 +1076,13 @@ impl Engine<'_> {
                 None => break false,
             }
         };
+        let how = NativeBase
+            .find(AGGREGATE_VERIFICATION_ID)
+            .map_or("", |native| native.how);
         questions.push(required_question(
             AGGREGATE_VERIFICATION_ID.to_owned(),
             verified,
-            "verify the aggregate set on the parent branch and record the passing result with omhl attest",
+            how,
         ));
 
         Ok(questions)

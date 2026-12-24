@@ -1,4 +1,4 @@
-use hexlog::{
+use hexcore::{
     FieldName, NodeView, Origin, RelationQuery, RelationTypeName, RelationView, Scalar, SemanticId,
     TenantId,
 };

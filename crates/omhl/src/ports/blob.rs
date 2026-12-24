@@ -5,7 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use hexlog::TenantId;
+use hexcore::TenantId;
 use sha2::{Digest, Sha256};
 
 use crate::byproduct::{

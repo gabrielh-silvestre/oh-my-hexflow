@@ -2,7 +2,7 @@ use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use hexlog::{Clock, TenantId};
+use hexcore::{Clock, Config, TenantId};
 use serde_json::{Value, json};
 
 use super::App;
@@ -12,8 +12,9 @@ use super::gate_worktree::{self, Decision};
 use super::git_version;
 use super::report_codes::report_codes;
 use super::report_usage::report_usage;
-use super::retry::RetryPolicy;
-use crate::facade::{OmhlDeps, SessionSource};
+use super::retry::{RetryPolicy, with_retry};
+use super::setup;
+use crate::facade::{Omhl, OmhlDeps, SessionSource};
 use crate::ports::blob::BlobStore;
 use crate::ports::clock::SystemClock;
 use crate::ports::git::GitProbe;
@@ -51,7 +52,6 @@ pub struct Runtime {
 
 impl Runtime {
     pub fn discover(start: &Path, db: Option<&Path>, env: &Env<'_>) -> Result<Runtime, AppError> {
-        let cwd = std::env::current_dir().map_err(|_| AppError::invalid_project_dir())?;
         let located = find_marker(start)?.ok_or_else(AppError::no_marker)?;
         let db_path = match db {
             Some(path) => path.to_path_buf(),
@@ -62,18 +62,28 @@ impl Runtime {
         }
         prepare_db_file(&db_path)?;
 
-        let byproducts = BlobStore::new(&db_path, &located.marker.tenant);
+        Runtime::at(located.root, located.marker.tenant, db_path, env)
+    }
+
+    /// Sem procurar o marcador nem preparar o arquivo do banco, o que fica a cargo de quem chama.
+    pub(super) fn at(
+        root: PathBuf,
+        tenant: TenantId,
+        db_path: PathBuf,
+        env: &Env<'_>,
+    ) -> Result<Runtime, AppError> {
+        let cwd = std::env::current_dir().map_err(|_| AppError::invalid_project_dir())?;
+        let byproducts = BlobStore::new(&db_path, &tenant);
 
         Ok(Runtime {
-            tenant: located.marker.tenant,
+            tenant,
             byproducts,
             db_path,
             clock: SystemClock,
             ids: V7Ids,
-            probe: GitProbe::new(&located.root)
-                .with_index_file(env.git_index_file.map(Path::new), &cwd),
+            probe: GitProbe::new(&root).with_index_file(env.git_index_file.map(Path::new), &cwd),
             session: env.session.clone().into(),
-            root: located.root,
+            root,
             retry: RetryPolicy::default(),
             runner: ProcessRunner::bound_to_parent(env.parent_pid),
             cwd,
@@ -82,17 +92,8 @@ impl Runtime {
     }
 
     pub fn app(&self) -> Result<App<'_>, AppError> {
-        let deps = OmhlDeps {
-            clock: &self.clock,
-            ids: &self.ids,
-            probe: &self.probe,
-            session: &self.session,
-        };
-        let hooks_dir = own_hooks_dir().or_else(|| {
-            self.data_root
-                .as_ref()
-                .map(|dir| dir.join("omhl").join("hooks"))
-        });
+        let deps = self.deps();
+        let hooks_dir = hooks_dir_under(self.data_root.as_deref());
 
         Ok(App::open(&self.db_path, &self.tenant, deps, &self.retry)?
             .with_project_root(&self.root)
@@ -102,6 +103,27 @@ impl Runtime {
             .with_native_resolver(&self.probe)
             .with_hooks_dir(hooks_dir)
             .with_provider_runner(&self.runner, MERGE_PROVIDER_TIMEOUT))
+    }
+
+    fn deps(&self) -> OmhlDeps<'_> {
+        OmhlDeps {
+            clock: &self.clock,
+            ids: &self.ids,
+            probe: &self.probe,
+            session: &self.session,
+        }
+    }
+
+    /// Lê o tenant sem criá-lo: o `app` o cria ao abrir.
+    pub(super) fn tenant_exists(&self) -> Result<bool, AppError> {
+        let config = Config {
+            busy_timeout: self.retry.busy_timeout,
+            ..Config::new(self.db_path.clone())
+        };
+
+        with_retry(&self.retry, || {
+            Ok(Omhl::open(&config, self.deps())?.tenant_exists(&self.tenant)?)
+        })
     }
 
     pub fn git_notice(&self) -> Option<String> {
@@ -152,6 +174,15 @@ impl Runtime {
             writeln!(log, "{line}")
         });
     }
+}
+
+/// A pasta de ganchos do usuário: a do binário instalado à parte, ou a da pasta de dados.
+pub(super) fn user_hooks_dir(env: &Env<'_>) -> Option<PathBuf> {
+    hooks_dir_under(data_root(env).as_deref())
+}
+
+fn hooks_dir_under(data_root: Option<&Path>) -> Option<PathBuf> {
+    own_hooks_dir().or_else(|| data_root.map(|dir| dir.join("omhl").join("hooks")))
 }
 
 fn unresolved_db_path() -> ProjectError {
@@ -208,6 +239,15 @@ pub fn run_action(
     }
     if let Action::GateWorktree { branch } = action {
         return run_gate_worktree(start, db, env, branch);
+    }
+    // The setup runs on a folder that may not be a project yet, so it looks for no marker.
+    if let Action::Setup {
+        folder,
+        check,
+        input,
+    } = action
+    {
+        return setup::run(start, db, env, caller, folder, check.as_deref(), input);
     }
     // The table is compiled in: the listing needs neither a project nor a database.
     if matches!(action, Action::ReportCodes) {

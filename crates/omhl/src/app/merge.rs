@@ -1,6 +1,8 @@
 //! `omhl merge`: do PR achado pela branch até o fechamento com o nó do PR, sempre pelo `gh` da porta.
 
-use hexlog::{PageRequest, SemanticId, Snapshot};
+use std::path::PathBuf;
+
+use hexcore::{PageRequest, SemanticId, Snapshot};
 use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};
@@ -8,8 +10,10 @@ use super::edge_hooks::MERGE_DENIAL_CODE;
 use super::engine::{Engine, bounded_text, require_project_root};
 use super::error::{AppError, CLOSE_REFUSED, CLOSE_WARNINGS, PULL_REQUEST_RECORD_EXISTS};
 use super::tidy::{StageResult, tidy};
-use crate::delivery_gate::{Forcing, PullRequestRecord, attestation_filter, close_verdict};
-use crate::facade::Closing;
+use crate::delivery_gate::{
+    Forcing, GateSnapshots, PullRequestRecord, attestation_filter, close_verdict,
+};
+use crate::facade::{Closing, Delivery};
 use crate::mechanical::branch::{BranchKind, classify};
 use crate::native::CI_GREEN_ID;
 use crate::ports::git::GitProbe;
@@ -21,7 +25,9 @@ use crate::provider::{
     PrState, Provider, ProviderError, PullRequest, RedCheck, RepoRef, Strategy, ci_decision,
     ci_verdict, pull_request_id, repo_from_origin_url, required_of,
 };
-use crate::workflow::division::ChildState;
+use crate::workflow::branch_policy::BranchConfig;
+use crate::workflow::config::{NativeConfig, ProviderConfig};
+use crate::workflow::division::{ChildState, Nesting};
 
 const BEFORE_MERGE: &str = "before-merge";
 const DEFAULT_HOST: &str = "github.com";
@@ -101,6 +107,54 @@ impl Progress {
 
         error.with_error_context(json!({ "steps": steps, "next": next }))
     }
+}
+
+/// O que o `lookup` acha; as etapas seguintes só leem.
+struct Lookup<'r> {
+    git: GitProbe,
+    main_dir: PathBuf,
+    policy: BranchConfig,
+    provider_config: ProviderConfig,
+    provider: Box<dyn Provider + 'r>,
+    branch: String,
+    snapshots: GateSnapshots,
+    repo: RepoRef,
+    pr: PullRequest,
+}
+
+impl Lookup<'_> {
+    fn head(&self) -> &str {
+        self.snapshots.head_commit.id()
+    }
+
+    fn resume(&self) -> bool {
+        self.pr.state == PrState::Merged
+    }
+
+    fn failure(&self, error: ProviderError) -> AppError {
+        provider_failure(error, &self.provider_config.host)
+    }
+}
+
+struct Base {
+    nesting: Nesting,
+    expected: String,
+    declared: bool,
+}
+
+/// A leitura do CI que o `merge` ainda vai gravar como atestado.
+struct PendingCi {
+    result: AttestResult,
+    note: Option<String>,
+    forced: Vec<String>,
+}
+
+/// Sem os requisitos: o fechamento os lê de novo, depois de o atestado do CI ser gravado.
+struct Gate<'n> {
+    enabled: NativeConfig,
+    review_required: bool,
+    note: Option<&'n str>,
+    overridden: Vec<String>,
 }
 
 fn refusal(code: &str, message: impl Into<String>, next_step: impl Into<String>) -> AppError {
@@ -233,7 +287,7 @@ fn recorded_repo(repo: &RepoRef) -> String {
     }
 }
 
-impl Engine<'_> {
+impl<'d> Engine<'d> {
     pub(super) fn merge(
         &mut self,
         caller: &Caller,
@@ -261,6 +315,78 @@ impl Engine<'_> {
         base: Option<&str>,
         progress: &mut Progress,
     ) -> Result<Value, AppError> {
+        let found = self.lookup_stage(work_item, force_note)?;
+        progress.finish(json!({ "step": "lookup", "result": "done" }));
+
+        progress.current = "head";
+        head_stage(&found)?;
+        progress.finish(json!({ "step": "head", "result": "done" }));
+
+        progress.current = "base";
+        let target = self.base_stage(work_item, &found)?;
+        progress.finish(json!({
+            "step": "base", "result": "done",
+            "expected": target.expected, "actual": found.pr.base_branch,
+        }));
+
+        let resume = found.resume();
+        progress.resume = resume;
+        progress.current = "checks";
+        let checks = self.checks_stage(&found)?;
+        progress.finish(json!({ "step": "checks", "result": checks }));
+
+        progress.current = "ci";
+        let ci = self.ci_stage(work_item, &found, force_note, &mut progress.refusing)?;
+        progress.finish(match &ci {
+            Some(ci) => json!({ "step": "ci", "result": ci.result.as_str(), "forced": ci.forced }),
+            None => json!({ "step": "ci", "result": "skipped" }),
+        });
+        let warnings: Vec<String> = ci.iter().filter_map(|ci| ci.note.clone()).collect();
+
+        progress.current = "gate";
+        let gate = self.gate_stage(work_item, &found, force_note, base, ci.is_some())?;
+        progress.finish(json!({
+            "step": "gate",
+            "result": if gate.note.is_some() { "forced" } else { "passed" },
+            "overridden": gate.overridden,
+        }));
+
+        progress.current = "merge";
+        let merge_commit = self.merge_stage(caller, work_item, &found, &target, strategy, ci)?;
+        progress.finish(json!({
+            "step": "merge", "result": if resume { "skipped" } else { "done" },
+        }));
+
+        progress.current = "close";
+        let record = self.close_stage(caller, work_item, &found, &gate, strategy, merge_commit)?;
+        progress.finish(json!({ "step": "close", "result": "done" }));
+
+        let (main_dir, stages) = tidy_stage(work_item, &found, &target, &record);
+        progress.finish(json!({ "step": "tidy", "result": "done", "stages": stages }));
+
+        let mut pull_request = json!({
+            "id": record.id,
+            "number": record.number,
+            "repo": record.repo,
+            "merge_commit": record.merge_commit,
+        });
+        if let Some(strategy) = record.strategy {
+            pull_request["strategy"] = json!(strategy);
+        }
+        Ok(json!({
+            "work_item": work_item,
+            "pull_request": pull_request,
+            "steps": progress.done,
+            "warnings": warnings,
+            "next": format!("cd {}", main_dir.display()),
+        }))
+    }
+
+    fn lookup_stage(
+        &mut self,
+        work_item: &SemanticId,
+        force_note: Option<&str>,
+    ) -> Result<Lookup<'d>, AppError> {
         force_note
             .map(|note| bounded_text(note, "/note"))
             .transpose()?;
@@ -296,7 +422,6 @@ impl Engine<'_> {
             ));
         }
         let snapshots = self.probe_gate_snapshots()?;
-        let head = snapshots.head_commit.id().to_owned();
         let url = git
             .origin_url()
             .map_err(|error| probe_failed(&error))?
@@ -321,145 +446,208 @@ impl Engine<'_> {
         let (runner, timeout) = self
             .provider_runner
             .ok_or_else(AppError::runner_unavailable)?;
-        let built = build(&provider_config, runner, timeout);
-        let provider: &dyn Provider = built.as_ref();
+        let provider = build(&provider_config, runner, timeout);
         let failure = |error: ProviderError| provider_failure(error, &host);
         provider.preflight().map_err(failure)?;
 
         let listed = provider.pull_requests(&repo, &branch).map_err(failure)?;
-        let pr = self.pick_pull_request(provider, &repo, &listed, &head, &host)?;
-        progress.finish(json!({ "step": "lookup", "result": "done" }));
+        let pr = self.pick_pull_request(
+            provider.as_ref(),
+            &repo,
+            &listed,
+            snapshots.head_commit.id(),
+            &host,
+        )?;
 
-        progress.current = "head";
-        if pr.head_commit != head {
-            return Err(head_not_pushed());
-        }
-        progress.finish(json!({ "step": "head", "result": "done" }));
+        Ok(Lookup {
+            git,
+            main_dir,
+            policy: config.branch,
+            provider_config,
+            provider,
+            branch,
+            snapshots,
+            repo,
+            pr,
+        })
+    }
 
-        progress.current = "base";
+    fn base_stage(&mut self, work_item: &SemanticId, found: &Lookup) -> Result<Base, AppError> {
         let nesting = self.omhl.nesting(&self.tenant)?;
-        let declared_target = Self::resolve_target(&nesting, work_item, &config.branch);
+        let declared_target = Self::resolve_target(&nesting, work_item, &found.policy);
         let declared = declared_target.is_some();
         let expected = match declared_target {
             Some(name) => name.to_owned(),
-            None => provider.default_branch(&repo).map_err(failure)?,
+            None => found
+                .provider
+                .default_branch(&found.repo)
+                .map_err(|error| found.failure(error))?,
         };
-        if pr.base_branch != expected {
-            return Err(base_mismatch(pr.state, &pr.base_branch, &expected));
-        }
-        progress.finish(json!({
-            "step": "base", "result": "done", "expected": expected, "actual": pr.base_branch,
-        }));
-
-        let resume = pr.state == PrState::Merged;
-        progress.resume = resume;
-        let mut warnings = Vec::new();
-        progress.current = "checks";
-        if resume {
-            progress.finish(json!({ "step": "checks", "result": "skipped" }));
-        } else {
-            self.check_run(&CheckTarget::Event(BEFORE_MERGE.to_owned()), false, None)?;
-            progress.finish(json!({ "step": "checks", "result": "done" }));
+        if found.pr.base_branch != expected {
+            return Err(base_mismatch(
+                found.pr.state,
+                &found.pr.base_branch,
+                &expected,
+            ));
         }
 
-        progress.current = "ci";
-        let mut pending_ci = None;
-        if resume && self.has_ci_attestation(work_item, &snapshots.head_commit)? {
-            progress.finish(json!({ "step": "ci", "result": "skipped" }));
-        } else {
-            let read = provider.checks(&repo, pr.number).map_err(failure)?;
-            if read.head_commit != head {
-                return Err(head_not_pushed());
+        Ok(Base {
+            nesting,
+            expected,
+            declared,
+        })
+    }
+
+    fn checks_stage(&mut self, found: &Lookup) -> Result<&'static str, AppError> {
+        if found.resume() {
+            return Ok("skipped");
+        }
+        self.check_run(&CheckTarget::Event(BEFORE_MERGE.to_owned()), false, None)?;
+
+        Ok("done")
+    }
+
+    /// `None` quando a retomada acha o atestado já gravado; `refusing` recebe os checks vermelhos.
+    fn ci_stage(
+        &mut self,
+        work_item: &SemanticId,
+        found: &Lookup,
+        force_note: Option<&str>,
+        refusing: &mut Value,
+    ) -> Result<Option<PendingCi>, AppError> {
+        let resume = found.resume();
+        if resume && self.has_ci_attestation(work_item, &found.snapshots.head_commit)? {
+            return Ok(None);
+        }
+        let failure = |error: ProviderError| found.failure(error);
+        let read = found
+            .provider
+            .checks(&found.repo, found.pr.number)
+            .map_err(failure)?;
+        if read.head_commit != found.head() {
+            return Err(head_not_pushed());
+        }
+        let verdict = ci_verdict(&read);
+        let red_names: Vec<&str> = read
+            .contexts
+            .iter()
+            .filter(|context| context.state == CheckState::NotGreen)
+            .map(|context| context.name.as_str())
+            .collect();
+        let red = match red_names.is_empty() {
+            true => Vec::new(),
+            false => {
+                let classified = found
+                    .provider
+                    .classify_red(&found.repo, found.pr.number, found.head())
+                    .map_err(failure)?;
+                red_names
+                    .iter()
+                    .map(|name| RedCheck {
+                        name: (*name).to_owned(),
+                        required: required_of(&classified, name),
+                    })
+                    .collect()
             }
-            let verdict = ci_verdict(&read);
-            let red_names: Vec<&str> = read
-                .contexts
-                .iter()
-                .filter(|context| context.state == CheckState::NotGreen)
-                .map(|context| context.name.as_str())
-                .collect();
-            let red = match red_names.is_empty() {
-                true => Vec::new(),
-                false => {
-                    let classified = provider
-                        .classify_red(&repo, pr.number, &head)
-                        .map_err(failure)?;
-                    red_names
-                        .iter()
-                        .map(|name| RedCheck {
-                            name: (*name).to_owned(),
-                            required: required_of(&classified, name),
-                        })
-                        .collect()
+        };
+        let ci_force = (!resume).then_some(force_note).flatten();
+        let require_ci = found.provider_config.require_ci;
+        let (result, note) = match ci_decision(&verdict, &red, require_ci, ci_force) {
+            CiDecision::Refuse(code) => {
+                if let CiVerdict::Red(names) = &verdict {
+                    *refusing = json!({ "red": names });
                 }
-            };
-            let ci_force = (!resume).then_some(force_note).flatten();
-            let (result, note) =
-                match ci_decision(&verdict, &red, provider_config.require_ci, ci_force) {
-                    CiDecision::Refuse(code) => {
-                        if let CiVerdict::Red(names) = &verdict {
-                            progress.refusing = json!({ "red": names });
-                        }
-                        return Err(ci_refusal(code, &verdict, resume));
-                    }
-                    CiDecision::Attest { result, note } => (result, note),
-                };
-            let note = Some(note).filter(|note| !note.is_empty());
-            let forced = match (&verdict, result) {
-                (CiVerdict::Red(names), AttestResult::PassedWithWarning) => names.clone(),
-                _ => Vec::new(),
-            };
-            warnings.extend(note.clone());
-            pending_ci = Some((result, note));
-            progress.finish(json!({ "step": "ci", "result": result.as_str(), "forced": forced }));
-        }
+                return Err(ci_refusal(code, &verdict, resume));
+            }
+            CiDecision::Attest { result, note } => (result, note),
+        };
+        let note = Some(note).filter(|note| !note.is_empty());
+        let forced = match (&verdict, result) {
+            (CiVerdict::Red(names), AttestResult::PassedWithWarning) => names.clone(),
+            _ => Vec::new(),
+        };
 
-        progress.current = "gate";
+        Ok(Some(PendingCi {
+            result,
+            note,
+            forced,
+        }))
+    }
+
+    /// Avalia o gate antes de pedir o merge ao provedor: o PR já integrado não volta se o fechamento for recusado.
+    fn gate_stage<'n>(
+        &mut self,
+        work_item: &SemanticId,
+        found: &Lookup,
+        force_note: Option<&'n str>,
+        base: Option<&str>,
+        ci_attest_pending: bool,
+    ) -> Result<Gate<'n>, AppError> {
         let (enabled, _) = self.resolve_native_for_pr(base)?;
-        let requirements = self.work_requirements(work_item, &enabled, &snapshots.head_commit)?;
+        let requirements =
+            self.work_requirements(work_item, &enabled, &found.snapshots.head_commit)?;
         let (review_base, review_required) = self.review_base(work_item, base, &enabled)?;
-        let report = self.omhl.evaluate_delivery_gate(
-            &self.tenant,
+        let delivery = Delivery {
             work_item,
-            &snapshots,
-            &enabled,
-            &requirements,
+            snapshots: &found.snapshots,
+            enabled: &enabled,
+            requirements: &requirements,
             review_required,
-            pending_ci.is_some(),
-        )?;
-        // Avalia o gate antes de pedir o merge ao provedor: o PR já integrado não volta se o fechamento for recusado.
+        };
+        let report =
+            self.omhl
+                .evaluate_delivery_gate(&self.tenant, &delivery, ci_attest_pending)?;
         let forcing = close_verdict(&report, force_note)
             .map_err(|refused| AppError::close_refused(refused).with_review_base(&review_base))?;
-        let (gate_note, overridden) = match &forcing {
+        let (note, overridden) = match &forcing {
             Some(Forcing::Forced(gate_override)) => (force_note, gate_override.overridden.clone()),
             _ => (None, Vec::new()),
         };
-        progress.finish(json!({
-            "step": "gate",
-            "result": if gate_note.is_some() { "forced" } else { "passed" },
-            "overridden": overridden,
-        }));
 
-        progress.current = "merge";
-        if pr.auto_merge && !resume {
+        Ok(Gate {
+            enabled,
+            review_required,
+            note,
+            overridden,
+        })
+    }
+
+    /// Devolve o commit de merge lido do provedor depois do pedido, ou já existente na retomada.
+    fn merge_stage(
+        &mut self,
+        caller: &Caller,
+        work_item: &SemanticId,
+        found: &Lookup,
+        target: &Base,
+        strategy: Strategy,
+        ci: Option<PendingCi>,
+    ) -> Result<Option<String>, AppError> {
+        let resume = found.resume();
+        if found.pr.auto_merge && !resume {
             return Err(merge_pending());
         }
-        if let Some((result, note)) = pending_ci {
+        if let Some(ci) = ci {
             self.attest_merge_ci(
                 caller,
                 CI_GREEN_ID,
                 work_item.as_str(),
-                result.as_str(),
-                note.as_deref(),
+                ci.result.as_str(),
+                ci.note.as_deref(),
             )?;
         }
-        let call = (!resume).then(|| provider.merge(&repo, pr.number, &head, strategy));
+        let head = found.head();
+        let call = (!resume).then(|| {
+            found
+                .provider
+                .merge(&found.repo, found.pr.number, head, strategy)
+        });
         let call_failure = match call {
             Some(Ok(call)) if !call.success => Some(call.stderr),
             Some(Err(error)) => Some(error.to_string()),
             _ => None,
         };
-        let read = match (provider.state(&repo, pr.number), &call_failure) {
+        let state = found.provider.state(&found.repo, found.pr.number);
+        let read = match (state, &call_failure) {
             (Ok(read), _) => read,
             // A causa está no erro do gh; a leitura falha vem depois, como consequência.
             (Err(error), Some(stderr)) => {
@@ -469,14 +657,18 @@ impl Engine<'_> {
                 };
                 return Err(merge_refused(&format!(
                     "{stderr}; the state read that followed also failed: {}",
-                    failure(error).message()
+                    found.failure(error).message()
                 )));
             }
-            (Err(error), None) => return Err(failure(error)),
+            (Err(error), None) => return Err(found.failure(error)),
         };
         match (read.state, call_failure) {
-            (PrState::Merged, _) if read.base_branch != expected => {
-                return Err(base_mismatch(PrState::Merged, &read.base_branch, &expected));
+            (PrState::Merged, _) if read.base_branch != target.expected => {
+                return Err(base_mismatch(
+                    PrState::Merged,
+                    &read.base_branch,
+                    &target.expected,
+                ));
             }
             (PrState::Merged, _) if read.head_commit == head => {}
             (PrState::Merged, _) => {
@@ -492,95 +684,56 @@ impl Engine<'_> {
                 })));
             }
         }
-        progress.finish(json!({
-            "step": "merge", "result": if resume { "skipped" } else { "done" },
-        }));
 
-        progress.current = "close";
-        let requirements = self.work_requirements(work_item, &enabled, &snapshots.head_commit)?;
-        let id = pull_request_id(work_item, provider_config.name, pr.number);
+        Ok(read.merge_commit)
+    }
+
+    fn close_stage(
+        &mut self,
+        caller: &Caller,
+        work_item: &SemanticId,
+        found: &Lookup,
+        gate: &Gate,
+        strategy: Strategy,
+        merge_commit: Option<String>,
+    ) -> Result<PullRequestRecord, AppError> {
+        let head_commit = &found.snapshots.head_commit;
+        let requirements = self.work_requirements(work_item, &gate.enabled, head_commit)?;
+        let provider = found.provider_config.name;
         let record = PullRequestRecord {
-            id: id.clone(),
-            provider: provider_config.name.as_str(),
-            repo: recorded_repo(&repo),
-            number: pr.number,
-            branch,
-            strategy: (!resume).then(|| strategy.as_str()),
-            merge_commit: read.merge_commit.clone(),
+            id: pull_request_id(work_item, provider, found.pr.number),
+            provider: provider.as_str(),
+            repo: recorded_repo(&found.repo),
+            number: found.pr.number,
+            branch: found.branch.clone(),
+            strategy: (!found.resume()).then(|| strategy.as_str()),
+            merge_commit,
         };
         let author = caller.author();
         let closing = Closing {
             author: &author,
-            note: gate_note,
+            note: gate.note,
         };
         let reachable =
-            crate::close_adjustments::commit_reachable_from_head(&git, snapshots.head_commit.id());
+            crate::close_adjustments::commit_reachable_from_head(&found.git, head_commit.id());
+        let delivery = Delivery {
+            work_item,
+            snapshots: &found.snapshots,
+            enabled: &gate.enabled,
+            requirements: &requirements,
+            review_required: gate.review_required,
+        };
         self.omhl
             .close_work_item_with_checked(
                 &self.tenant,
-                work_item,
-                &snapshots,
-                &enabled,
-                &requirements,
-                review_required,
+                &delivery,
                 &closing,
                 Some(&record),
                 &reachable,
             )
             .map_err(AppError::from)?;
-        progress.finish(json!({ "step": "close", "result": "done" }));
 
-        let main_dir = std::fs::canonicalize(&main_dir).unwrap_or(main_dir);
-        let pending_children: Vec<&str> = nesting
-            .division(work_item.as_str())
-            .map(|division| {
-                division
-                    .children
-                    .iter()
-                    .map(|child| child.id.as_str())
-                    .filter(|id| {
-                        matches!(nesting.state(id), ChildState::Reserved | ChildState::Open)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let stages: Vec<Value> = tidy(
-            &git,
-            &main_dir,
-            &record.branch,
-            &expected,
-            declared,
-            &pending_children,
-        )
-        .into_iter()
-        .map(|(stage, result)| {
-            let (result, reason) = match result {
-                StageResult::Done => ("done", None),
-                StageResult::Skipped(reason) => ("skipped", Some(reason)),
-                StageResult::NotNeeded => ("not-needed", None),
-                StageResult::Failed(reason) => ("failed", Some(reason)),
-            };
-            json!({ "stage": stage.as_str(), "result": result, "reason": reason })
-        })
-        .collect();
-        progress.finish(json!({ "step": "tidy", "result": "done", "stages": stages }));
-
-        let mut pull_request = json!({
-            "id": id,
-            "number": pr.number,
-            "repo": record.repo,
-            "merge_commit": read.merge_commit,
-        });
-        if let Some(strategy) = record.strategy {
-            pull_request["strategy"] = json!(strategy);
-        }
-        Ok(json!({
-            "work_item": work_item,
-            "pull_request": pull_request,
-            "steps": progress.done,
-            "warnings": warnings,
-            "next": format!("cd {}", main_dir.display()),
-        }))
+        Ok(record)
     }
 
     fn has_ci_attestation(
@@ -660,6 +813,62 @@ impl Engine<'_> {
             }))),
         }
     }
+}
+
+fn head_stage(found: &Lookup) -> Result<(), AppError> {
+    match found.pr.head_commit == found.head() {
+        true => Ok(()),
+        false => Err(head_not_pushed()),
+    }
+}
+
+/// Devolve o diretório principal, para onde a saída manda voltar, e o resultado de cada passo.
+fn tidy_stage(
+    work_item: &SemanticId,
+    found: &Lookup,
+    target: &Base,
+    record: &PullRequestRecord,
+) -> (PathBuf, Vec<Value>) {
+    let main_dir =
+        std::fs::canonicalize(&found.main_dir).unwrap_or_else(|_| found.main_dir.clone());
+    let pending_children: Vec<&str> = target
+        .nesting
+        .division(work_item.as_str())
+        .map(|division| {
+            division
+                .children
+                .iter()
+                .map(|child| child.id.as_str())
+                .filter(|id| {
+                    matches!(
+                        target.nesting.state(id),
+                        ChildState::Reserved | ChildState::Open
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let stages = tidy(
+        &found.git,
+        &main_dir,
+        &record.branch,
+        &target.expected,
+        target.declared,
+        &pending_children,
+    )
+    .into_iter()
+    .map(|(stage, result)| {
+        let (result, reason) = match result {
+            StageResult::Done => ("done", None),
+            StageResult::Skipped(reason) => ("skipped", Some(reason)),
+            StageResult::NotNeeded => ("not-needed", None),
+            StageResult::Failed(reason) => ("failed", Some(reason)),
+        };
+        json!({ "stage": stage.as_str(), "result": result, "reason": reason })
+    })
+    .collect();
+
+    (main_dir, stages)
 }
 
 fn merge_pending() -> AppError {

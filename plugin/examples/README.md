@@ -2,6 +2,8 @@
 
 Copyable files for the `.omhl/` folder of a project. Every example is to copy and adjust. Every example is off until someone copies it: nothing here runs, and nothing here is read by `omhl`, until the file is inside the `.omhl/` of a marked project.
 
+A new project, still without code, has an alternative to copying by hand: the guided setup (skill [project-setup](../skills/project-setup/SKILL.md)) offers the example guidelines that fit the project, records the ones the owner approves and turns on git hooks and the creation gate. It copies no check.
+
 The layout mirrors `.omhl/`:
 
 | In this folder | Copy it to |
@@ -33,6 +35,3 @@ It reports every problem and warning by file. When it is clean, run `omhl load`.
 - `checks/node-test.toml`: a test check that runs `npm test` before push.
 - `checks/python-test.toml`: a test check that runs `pytest` before push.
 - `workflows/interview-native-run.toml`: a full `workflow.toml` with the interview threshold and weights, and a native check turned on with its own command.
-- `guidelines/measure-before-performance-ceiling.toml`: an `architecture` guideline for performance ceilings in specs; off until copied into `.omhl/guidelines/`.
-- `guidelines/one-decision-per-turn.toml`: a `business` guideline for one decision per turn; off until copied into `.omhl/guidelines/`.
-- `guidelines/commit-policy.toml`: a `business` guideline for commit and push policy; off until copied into `.omhl/guidelines/`.

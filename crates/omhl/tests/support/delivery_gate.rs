@@ -4,10 +4,10 @@ use ::omhl::gate::{GateReport, QuestionReport};
 use ::omhl::native::NativeCheck;
 use ::omhl::workflow::branch_policy::BranchConfig;
 use ::omhl::workflow::config::{NativeConfig, WorkflowConfig};
-use hexlog::{
+use hexcore::{
     AppendItem, AppendOutcome, ItemBody, Lineage, NodeView, RecordId, SemanticId, Snapshot,
-    SnapshotKind,
 };
+use omhl::git_snapshot::SnapshotKind;
 use serde_json::{Value, json};
 
 use super::omhl::{
@@ -302,11 +302,13 @@ pub fn gate_with(
 ) -> GateReport {
     omhl.evaluate_delivery_gate(
         &acme(),
-        &sid(PR_7),
-        snapshots,
-        enabled,
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots,
+            enabled,
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         false,
     )
     .expect("the gate is evaluated")
@@ -320,11 +322,13 @@ pub fn gate_with_review(
 ) -> GateReport {
     omhl.evaluate_delivery_gate(
         &acme(),
-        &sid(PR_7),
-        snapshots,
-        &native_enabled(&[CONFIG_LOOSENING_REVIEW]),
-        &omhl::facade::WorkRequirements::none(),
-        review_required,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots,
+            enabled: &native_enabled(&[CONFIG_LOOSENING_REVIEW]),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required,
+        },
         false,
     )
     .expect("the gate is evaluated")
@@ -333,11 +337,13 @@ pub fn gate_with_review(
 pub fn close(omhl: &mut Omhl<'_>, work_item: &str, snapshots: &GateSnapshots) -> ClosedWorkItem {
     omhl.close_work_item(
         &acme(),
-        &sid(work_item),
-        snapshots,
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(work_item),
+            snapshots,
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,

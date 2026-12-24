@@ -1,2 +1,2 @@
 kind = "business"
-text = "oh-my-hexflow is an opinionated, multi-agent agentic development workflow built on graphs. The HexCore engine (today the `hexlog` crate) is the heart of the integration. The project is inspired by oh-my-claudecode."
+text = "oh-my-hexflow is an opinionated, multi-agent agentic development workflow built on graphs. The HexCore engine (the `hexcore` crate) is the heart of the integration. The project is inspired by oh-my-claudecode."

@@ -1,9 +1,10 @@
+use omhl::git_snapshot::SnapshotKind;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
 use crate::support;
-use hexlog::{Snapshot, SnapshotKind};
+
 use omhl::mechanical::spec_digest;
 use serde_json::{Value, json};
 use support::agent_author;
@@ -203,6 +204,7 @@ fn it_should_keep_parsing_and_require_digest_for_invalid_native_run_at_head_in_g
                     "label": "checks.run-tests@head",
                     "matched": 0,
                     "omitted": 0,
+                    "next_step": "run the project's test suite and confirm it passes before creating a commit",
                     "passed": false,
                 },
                 {
@@ -212,6 +214,7 @@ fn it_should_keep_parsing_and_require_digest_for_invalid_native_run_at_head_in_g
                     "label": "spec-digest-match:checks.run-tests@head",
                     "matched": 0,
                     "omitted": 0,
+                    "next_step": "run the project's test suite and confirm it passes before creating a commit",
                     "passed": false,
                 },
                 {
@@ -250,7 +253,9 @@ fn it_should_meet_the_head_digest_question_with_an_attestation_of_the_raw_native
     let (_wt_parent, wt) =
         linked_worktree_with_head_workflow(&project, INVALID_NATIVE_RUN_WORKFLOW);
     let tree = git_ok(&wt, &["rev-parse", "HEAD^{tree}"]).trim().to_owned();
-    let snapshot = Snapshot::new(SnapshotKind::GitTree, &tree).expect("valid tree snapshot");
+    let snapshot = SnapshotKind::GitTree
+        .snapshot(&tree)
+        .expect("valid tree snapshot");
     let id = evaluated_attestation_id_for(&snapshot, "checks.run-tests", WORK_ITEM);
     let mut data = attestation_data("checks.run-tests", WORK_ITEM, "passed", true);
     data["spec_digest"] = json!(spec_digest(&json!({ "run": [] })));
@@ -328,7 +333,9 @@ fn it_should_not_meet_the_head_digest_question_with_an_attestation_of_the_table_
     let (_wt_parent, wt) =
         linked_worktree_with_head_workflow(&project, INVALID_NATIVE_RUN_WORKFLOW);
     let tree = git_ok(&wt, &["rev-parse", "HEAD^{tree}"]).trim().to_owned();
-    let snapshot = Snapshot::new(SnapshotKind::GitTree, &tree).expect("valid tree snapshot");
+    let snapshot = SnapshotKind::GitTree
+        .snapshot(&tree)
+        .expect("valid tree snapshot");
     let id = evaluated_attestation_id_for(&snapshot, "checks.run-tests", WORK_ITEM);
     let mut data = attestation_data("checks.run-tests", WORK_ITEM, "passed", true);
     data["spec_digest"] = json!(spec_digest(&json!({
@@ -372,6 +379,7 @@ fn it_should_not_meet_the_head_digest_question_with_an_attestation_of_the_table_
                     "label": "spec-digest-match:checks.run-tests@head",
                     "matched": 0,
                     "omitted": 0,
+                    "next_step": "run the project's test suite and confirm it passes before creating a commit",
                     "passed": false,
                 },
                 {

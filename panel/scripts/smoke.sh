@@ -8,13 +8,15 @@ fi
 
 src_exe="$1"
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-schema_sql="${repo_root}/crates/hexlog/src/store/sqlite/schema.sql"
+schema_sql="${repo_root}/crates/hexcore/src/store/sqlite/schema.sql"
 if [ ! -f "$schema_sql" ]; then
   echo "missing schema file: ${schema_sql}" >&2
   exit 1
 fi
 
-tmp_dir=$(mktemp -d)
+work_dir=$(mktemp -d)
+tmp_dir="${work_dir}/smoke"
+mkdir "$tmp_dir"
 exe_pid=""
 
 cleanup() {
@@ -22,7 +24,7 @@ cleanup() {
     kill -TERM "$exe_pid" 2>/dev/null || true
     wait "$exe_pid" 2>/dev/null || true
   fi
-  rm -rf "$tmp_dir"
+  (cd "$work_dir" && rm -r ./smoke) && rmdir "$work_dir"
 }
 trap cleanup EXIT
 

@@ -1,4 +1,4 @@
-use hexlog::{
+use hexcore::{
     AppendItem, EndpointStatus, ItemBody, Lineage, RecordId, RelationQuery, RelationTypeName,
     RelationView, SemanticId,
 };
@@ -82,7 +82,7 @@ impl Guard<'_, '_> {
         data: &Value,
         role: Option<&'static str>,
     ) -> Result<(), OmhlError> {
-        let Some(current) = self.hexlog.get(self.tenant, id)? else {
+        let Some(current) = self.hexcore.get(self.tenant, id)? else {
             return Ok(());
         };
         let revision = Revision {
@@ -122,7 +122,7 @@ impl Guard<'_, '_> {
         // Node do próprio lote foi gravado por este mesmo autor.
         let own = self.batch.contains_key(from)
             || self
-                .hexlog
+                .hexcore
                 .get(self.tenant, from)?
                 .is_some_and(|view| view.author.agent == role);
 
@@ -237,7 +237,7 @@ impl Guard<'_, '_> {
             to: Some(to.clone()),
             include_retired: false,
         };
-        let found = self.hexlog.relations(self.tenant, &query)?;
+        let found = self.hexcore.relations(self.tenant, &query)?;
 
         Ok(found.into_iter().next().map(|view| view.author.agent))
     }
@@ -252,7 +252,7 @@ impl Guard<'_, '_> {
             to: None,
             include_retired: false,
         };
-        let all = self.hexlog.relations(self.tenant, &query)?;
+        let all = self.hexcore.relations(self.tenant, &query)?;
 
         Ok(all
             .into_iter()
@@ -265,7 +265,7 @@ impl Guard<'_, '_> {
     /// Retirar a ponta fecharia o `no-open-contradiction` sem tocar na relação (N1).
     fn contradicts_a_decision(&mut self, id: &SemanticId) -> Result<bool, OmhlError> {
         for relation in self.current_contradictions_of(id)? {
-            let target = self.hexlog.get(self.tenant, &relation.to)?;
+            let target = self.hexcore.get(self.tenant, &relation.to)?;
             if target.is_some_and(|view| view.type_name.as_str() == "decision") {
                 return Ok(true);
             }

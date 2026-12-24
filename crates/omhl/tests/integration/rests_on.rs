@@ -1,6 +1,6 @@
 use crate::support;
 
-use hexlog::{AppendItem, AppendRequest, ErrorCode, RecordId};
+use hexcore::{AppendItem, AppendRequest, ErrorCode, RecordId};
 use omhl::app::App;
 use omhl::app::action::{Action, Caller};
 use omhl::app::retry::RetryPolicy;
@@ -80,7 +80,7 @@ fn seed(omhl: &mut Omhl<'_>, items: Vec<AppendItem>) -> Vec<RecordId> {
 /// Código e código do primeiro detalhe da recusa do motor; falha o teste se a recusa for outra.
 fn engine_refusal(result: Result<usize, OmhlError>) -> (ErrorCode, String) {
     match result {
-        Err(OmhlError::Hexlog(error)) => (error.code, error.details[0].code.clone()),
+        Err(OmhlError::Hexcore(error)) => (error.code, error.details[0].code.clone()),
         other => panic!("the engine refuses the append, got {other:?}"),
     }
 }
@@ -89,13 +89,13 @@ fn engine_refusal(result: Result<usize, OmhlError>) -> (ErrorCode, String) {
 fn seed_legacy_guideline(raw: &RawHarness, id: &str) {
     let catalog = graphs::catalog().expect("the embedded catalogs build");
     let native = NativeBase;
-    let mut hexlog = raw.hexlog(catalog, &native);
-    hexlog
+    let mut hexcore = raw.hexcore(catalog, &native);
+    hexcore
         .ensure_tenant(&acme())
         .expect("the tenant is created");
     let legacy = node_item(id, "guideline", json!({ "text": "keep it simple" }));
 
-    hexlog
+    hexcore
         .append(&request(vec![legacy]))
         .expect("the legacy guideline is accepted");
 }

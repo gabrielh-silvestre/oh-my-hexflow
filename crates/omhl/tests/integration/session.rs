@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::ffi::OsStringExt;
 use std::process::ExitCode;
 
-use hexlog::{Author, RelationQuery};
+use hexcore::{Author, RelationQuery};
 use omhl::adapters::text::{CommandKey, profile_for};
 use omhl::app::App;
 use omhl::app::action::{Action, Caller};
@@ -39,8 +39,9 @@ const EDGE: &str = "premises.p1>decisions.d1";
 const CHECK: &str = "checks.fmt";
 const GUIDELINE: &str = "guidelines.be-brief";
 
-fn tree(fill: char) -> hexlog::Snapshot {
-    hexlog::Snapshot::new(hexlog::SnapshotKind::GitTree, &fill.to_string().repeat(40))
+fn tree(fill: char) -> hexcore::Snapshot {
+    omhl::git_snapshot::SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
         .expect("valid snapshot")
 }
 
@@ -276,7 +277,7 @@ fn it_should_record_the_session_on_a_check_retirement() {
     let fx = Fixture::new();
     let data = mechanical_check_data("before-push", "x", true);
     let no_session = SessionSource::Absent;
-    let request = hexlog::AppendRequest {
+    let request = hexcore::AppendRequest {
         author: loader_author(),
         ..request(vec![node_item(CHECK, "check", data)])
     };
@@ -325,11 +326,13 @@ fn it_should_record_the_session_on_a_close() {
     fx.omhl(&session)
         .close_work_item(
             &acme(),
-            &sid(PR_7),
-            &snapshots(&snap('a'), &tree('c')),
-            &all_native_enabled(),
-            &omhl::facade::WorkRequirements::none(),
-            false,
+            &omhl::facade::Delivery {
+                work_item: &sid(PR_7),
+                snapshots: &snapshots(&snap('a'), &tree('c')),
+                enabled: &all_native_enabled(),
+                requirements: &omhl::facade::WorkRequirements::none(),
+                review_required: false,
+            },
             &omhl::facade::Closing {
                 author: &author(),
                 note: None,
@@ -417,8 +420,8 @@ fn it_should_state_in_the_session_guidance_the_same_limit_that_hexlog_enforces()
 
     assert_eq!(
         (
-            hexlog::SessionLabel::parse(&"x".repeat(stated)).is_ok(),
-            hexlog::SessionLabel::parse(&"x".repeat(stated + 1)).is_ok()
+            hexcore::SessionLabel::parse(&"x".repeat(stated)).is_ok(),
+            hexcore::SessionLabel::parse(&"x".repeat(stated + 1)).is_ok()
         ),
         (true, false)
     );
@@ -677,7 +680,7 @@ fn it_should_give_the_node_revision_and_relation_views_no_session() {
 
     let node = omhl.get(&acme(), &sid(PREMISE)).expect("the node is read");
     let revisions = omhl
-        .lineage_records(&acme(), &hexlog::Lineage::Node(sid(PREMISE)))
+        .lineage_records(&acme(), &hexcore::Lineage::Node(sid(PREMISE)))
         .expect("the revisions are read");
     let relations = omhl
         .relations(
@@ -753,11 +756,13 @@ fn it_should_refuse_the_session_first_in_a_close_before_the_probe_and_the_gate()
 
     let refused = omhl.close_work_item(
         &acme(),
-        &sid("work-items.missing"),
-        &snapshots(&snap('a'), &tree('c')),
-        &all_native_enabled(),
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid("work-items.missing"),
+            snapshots: &snapshots(&snap('a'), &tree('c')),
+            enabled: &all_native_enabled(),
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,

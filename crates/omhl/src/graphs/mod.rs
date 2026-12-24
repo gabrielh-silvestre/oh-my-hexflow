@@ -1,4 +1,4 @@
-use hexlog::{Catalog, Detail, ErrorCode, HexlogError, RelationTypeDef, TypeDef};
+use hexcore::{Catalog, Detail, ErrorCode, HexcoreError, RelationTypeDef, TypeDef};
 use std::collections::BTreeSet;
 
 use serde_json::Value;
@@ -38,7 +38,7 @@ const SOURCES: [&str; 3] = [
     include_str!("work_items/catalog.json"),
 ];
 
-fn definitions() -> Result<(Vec<TypeDef>, Vec<RelationTypeDef>), HexlogError> {
+fn definitions() -> Result<(Vec<TypeDef>, Vec<RelationTypeDef>), HexcoreError> {
     let mut types = Vec::new();
     let mut relations = Vec::new();
     for source in SOURCES {
@@ -78,7 +78,7 @@ pub(crate) fn property_names() -> BTreeSet<String> {
     names
 }
 
-pub fn catalog() -> Result<Catalog, HexlogError> {
+pub fn catalog() -> Result<Catalog, HexcoreError> {
     let (types, relations) = definitions()?;
 
     Catalog::new(types, relations)
@@ -88,9 +88,9 @@ fn take_section(file: &mut Value, key: &str) -> Value {
     file.get_mut(key).map_or(Value::Null, Value::take)
 }
 
-fn invalid_schema(error: &serde_json::Error) -> HexlogError {
+fn invalid_schema(error: &serde_json::Error) -> HexcoreError {
     let message = error.to_string();
-    HexlogError {
+    HexcoreError {
         code: ErrorCode::InvalidSchema,
         details: vec![Detail {
             path: String::new(),

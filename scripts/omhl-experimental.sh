@@ -77,7 +77,7 @@ remove_unused_versions() {
     while IFS= read -r project; do
       [ "$(git -C "$project" config --local --get "$CONFIG_KEY" 2>/dev/null)" != "$dir/omhl" ] || used=1
     done <"$PROJECTS"
-    [ -n "$used" ] || rm -rf "$dir"
+    [ -n "$used" ] || (cd "$BASE" && rm -r "./${dir##*/}")
   done
 }
 
@@ -86,7 +86,12 @@ restore_stable() {
   ! is_selector || mv -f "$STABLE" "$LAUNCHER"
   repoint_shared_hooks "$STABLE" "$LAUNCHER"
   claude_plugin marketplace remove oh-my-hexflow-e || true
-  rm -rf "$BASE"
+  (cd "$DATA" && rm -r ./omhl-experimental)
+}
+
+# Every removal names a folder of the experimental, so a wrong variable cannot reach another one.
+remove_download() {
+  [ ! -d "$BASE/download" ] || (cd "$BASE" && rm -r ./download)
 }
 
 uses_omhl_hooks() {
@@ -98,8 +103,10 @@ uses_omhl_hooks() {
 
 install_experimental() {
   [ -x "$LAUNCHER" ] || die "no stable omhl in $LAUNCHER; install it first, as the README teaches"
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  tmp=$BASE/download
+  remove_download
+  mkdir -p "$tmp"
+  trap remove_download EXIT
   for file in "$PACKAGE" "$PACKAGE.sha256"; do
     curl -fsSL -o "$tmp/$file" "$URL/$file" || die "cannot download $URL/$file"
   done
@@ -114,15 +121,13 @@ install_experimental() {
   esac
 
   target=$BASE/$version
-  mkdir -p "$BASE"
   if [ ! -d "$target" ]; then
-    rm -rf "$target.new"
     # omhl uses the git-hooks folder next to its binary instead of the shared one.
-    mkdir -p "$target.new/git-hooks"
-    cp "$tmp/package/omhl" "$target.new/omhl"
-    mv "$target.new" "$target"
+    mkdir -p "$tmp/version/git-hooks"
+    cp "$tmp/package/omhl" "$tmp/version/omhl"
+    mv "$tmp/version" "$target"
   fi
-  rm -rf "$BASE/marketplace"
+  [ ! -d "$BASE/marketplace" ] || (cd "$BASE" && rm -r ./marketplace)
   cp -R "$tmp/package/marketplace" "$BASE/marketplace"
 
   claude_plugin marketplace add "$BASE/marketplace"

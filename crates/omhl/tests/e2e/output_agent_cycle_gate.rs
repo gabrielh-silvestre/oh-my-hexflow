@@ -158,7 +158,7 @@ fn it_should_not_suggest_a_next_step_when_the_gate_passes() {
 }
 
 #[test]
-fn it_should_not_suggest_a_next_step_when_the_failed_questions_carry_none() {
+fn it_should_suggest_the_text_of_each_unattested_native_check_as_the_next_step() {
     let project = cycle::gate_unattested();
 
     let text = gate_delivery(&project, None);
@@ -169,9 +169,11 @@ fn it_should_not_suggest_a_next_step_when_the_failed_questions_carry_none() {
             "✘ gate-delivery · delivery · not passed · 5 questions · 2 failed",
             "✘ checks.run-tests · warn · occurred · matched 0",
             "✘ checks.ci-green-before-merge · refuse · occurred · matched 0",
+            "  next_step: wait until every check run on the head commit is green; if one fails, fix it, push, and run CI again",
             "✔ no-open-contradiction · matched 0",
             "✔ decisions-anchored · anchored · matched 0",
             "✔ anchors-confirmed · anchored · matched 0",
+            "Next: run the project's test suite and confirm it passes before creating a commit.",
         ]
     );
 }

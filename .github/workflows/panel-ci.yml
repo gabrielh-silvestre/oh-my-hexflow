@@ -7,7 +7,7 @@ on:
       - '.github/workflows/panel-ci.yml'
       - '.github/workflows/panel-release.yml'
       - '.github/scripts/panel-release-tag.sh'
-      - 'crates/hexlog/src/store/sqlite/schema.sql'
+      - 'crates/hexcore/src/store/sqlite/schema.sql'
   push:
     branches: [main, develop]
     paths:
@@ -15,7 +15,7 @@ on:
       - '.github/workflows/panel-ci.yml'
       - '.github/workflows/panel-release.yml'
       - '.github/scripts/panel-release-tag.sh'
-      - 'crates/hexlog/src/store/sqlite/schema.sql'
+      - 'crates/hexcore/src/store/sqlite/schema.sql'
 
 permissions:
   contents: read

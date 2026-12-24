@@ -1,10 +1,11 @@
+use crate::git_snapshot::SnapshotKind;
 use crate::mechanical::plan::{
     CheckNode, CheckResult, PlannedCheck, RunSummary, plan_run, summarize,
 };
 use crate::mechanical::spec::Outcome;
 use crate::test_support::omhl::check_data;
 use crate::test_support::sid as id;
-use hexlog::{SemanticId, SnapshotKind};
+use hexcore::SemanticId;
 use serde_json::{Value, json};
 
 const LINT_RUN: [&str; 5] = ["cargo", "clippy", "--", "-D", "warnings"];

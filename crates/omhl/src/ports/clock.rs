@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hexlog::Clock;
+use hexcore::Clock;
 
 const SECS_PER_DAY: u64 = 86_400;
 const LAST_SECOND_OF_YEAR_9999: u64 = 253_402_300_799;

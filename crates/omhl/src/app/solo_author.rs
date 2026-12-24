@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use hexlog::{AppendItem, AppendRequest, ItemBody, Lineage, NodeView, RecordId, SemanticId};
+use hexcore::{AppendItem, AppendRequest, ItemBody, Lineage, NodeView, RecordId, SemanticId};
 use serde_json::Value;
 
 use super::action::Caller;

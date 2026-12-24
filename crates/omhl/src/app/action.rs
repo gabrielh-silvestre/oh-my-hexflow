@@ -1,5 +1,5 @@
 use super::outcome::Target;
-use hexlog::{Author, SemanticId};
+use hexcore::{Author, SemanticId};
 use serde_json::Value;
 
 use crate::error::{OmhlError, RuleCode};
@@ -107,6 +107,13 @@ pub enum Action {
         work_items: Vec<String>,
     },
     ReportCodes,
+    Setup {
+        folder: std::path::PathBuf,
+        /// The project name to check; without it the setup runs.
+        check: Option<String>,
+        /// The raw request, read only when the setup runs.
+        input: Vec<u8>,
+    },
     ReportUsage {
         all_projects: bool,
         /// Every leaf command of the CLI, hooks left out, as the command line defines them.

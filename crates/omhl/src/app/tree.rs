@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use hexlog::{FieldName, Lineage, Scalar, SemanticId};
+use hexcore::{FieldName, Lineage, Scalar, SemanticId};
 use serde::Serialize;
 use serde_json::{Value, json};
 

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use hexlog::Snapshot;
+use hexcore::Snapshot;
 use serde_json::{Value, json};
 
 use super::error::CheckDetail;

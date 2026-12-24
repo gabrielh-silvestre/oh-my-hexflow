@@ -1,6 +1,7 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::Snapshot;
 use omhl::delivery_gate::{CloseRefusal, GateSnapshots};
 use omhl::facade::{CloseError, Omhl};
 use omhl::probe::{ProbeOutcome, TreeSource};
@@ -18,7 +19,9 @@ const LINT: &str = "checks.lint-docs";
 const NOTES: &str = "checks.notes";
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn at_head() -> GateSnapshots {
@@ -55,11 +58,13 @@ fn gate_outcomes(omhl: &mut Omhl<'_>, enabled: &NativeConfig) -> Outcomes {
     let report = omhl
         .evaluate_delivery_gate(
             &acme(),
-            &sid(PR_7),
-            &at_head(),
-            enabled,
-            &omhl::facade::WorkRequirements::none(),
-            false,
+            &omhl::facade::Delivery {
+                work_item: &sid(PR_7),
+                snapshots: &at_head(),
+                enabled,
+                requirements: &omhl::facade::WorkRequirements::none(),
+                review_required: false,
+            },
             false,
         )
         .expect("the gate is evaluated");
@@ -71,11 +76,13 @@ fn gate_outcomes(omhl: &mut Omhl<'_>, enabled: &NativeConfig) -> Outcomes {
 fn close_outcomes(omhl: &mut Omhl<'_>, enabled: &NativeConfig) -> (Outcomes, bool) {
     let result = omhl.close_work_item(
         &acme(),
-        &sid(PR_7),
-        &at_head(),
-        enabled,
-        &omhl::facade::WorkRequirements::none(),
-        false,
+        &omhl::facade::Delivery {
+            work_item: &sid(PR_7),
+            snapshots: &at_head(),
+            enabled,
+            requirements: &omhl::facade::WorkRequirements::none(),
+            review_required: false,
+        },
         &omhl::facade::Closing {
             author: &author(),
             note: None,
@@ -378,11 +385,13 @@ fn it_should_pass_the_gate_with_the_three_method_questions_when_nothing_is_enabl
     let gate = omhl
         .evaluate_delivery_gate(
             &acme(),
-            &sid(PR_7),
-            &at_head(),
-            &native_enabled(&[]),
-            &omhl::facade::WorkRequirements::none(),
-            false,
+            &omhl::facade::Delivery {
+                work_item: &sid(PR_7),
+                snapshots: &at_head(),
+                enabled: &native_enabled(&[]),
+                requirements: &omhl::facade::WorkRequirements::none(),
+                review_required: false,
+            },
             false,
         )
         .expect("the gate is evaluated");

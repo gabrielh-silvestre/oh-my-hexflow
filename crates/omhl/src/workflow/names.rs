@@ -1,6 +1,6 @@
 //! Gramática única da pasta de spec (`wi-<id>__<slug>`) e dos arquivos dentro dela.
 
-use hexlog::Name;
+use hexcore::Name;
 
 pub const FOLDER_PREFIX: &str = "wi-";
 pub const FOLDER_SEPARATOR: &str = "__";

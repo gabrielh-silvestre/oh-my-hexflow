@@ -1,6 +1,6 @@
 //! Work item aninhado: o pai dividido, cuja branch recebe a entrega dos filhos.
 
-use hexlog::AppendItem;
+use hexcore::AppendItem;
 use serde_json::{Value, json};
 use std::process::Command;
 

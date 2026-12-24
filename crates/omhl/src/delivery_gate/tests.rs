@@ -4,6 +4,8 @@ use crate::delivery_gate::{
     required_checks, spec_digests,
 };
 use crate::gate::{GateQuestion, Question, QuestionClass};
+use crate::git_snapshot::SnapshotKind;
+use crate::git_snapshot::SnapshotKind::{GitCommit, GitTree};
 use crate::guard::Origin;
 use crate::native::NativeBase;
 use crate::test_support::delivery_gate::{
@@ -14,15 +16,17 @@ use crate::test_support::delivery_gate::{
 use crate::test_support::omhl::{PR_7, RUN_TESTS};
 use crate::test_support::{rty, sid, snap, tname};
 use crate::workflow::config::{NativeConfig, RequireAtom, native_run_digest};
-use hexlog::SnapshotKind::{GitCommit, GitTree};
-use hexlog::{FieldName, ListFilter, NodeView, Scalar, Snapshot, SnapshotKind};
+
+use hexcore::{FieldName, ListFilter, NodeView, Scalar, Snapshot};
 
 fn field(name: &str) -> FieldName {
     FieldName::parse(name).expect("valid field name")
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn at_head() -> GateSnapshots {
@@ -92,8 +96,14 @@ fn it_should_build_the_delivery_gate_as_one_occurred_per_required_check_then_one
  {
     let required = required_pairs(&[(RUN_TESTS, GitCommit), (CI_GREEN, GitCommit)]);
     let expected = vec![
-        occurred_question(RUN_TESTS, &snap('a'), QuestionClass::Warn),
-        occurred_question(CI_GREEN, &snap('a'), QuestionClass::Refuse),
+        with_native_how(
+            RUN_TESTS,
+            occurred_question(RUN_TESTS, &snap('a'), QuestionClass::Warn),
+        ),
+        with_native_how(
+            CI_GREEN,
+            occurred_question(CI_GREEN, &snap('a'), QuestionClass::Refuse),
+        ),
         no_open_contradiction_question(),
     ];
 
@@ -252,8 +262,14 @@ fn it_should_ask_for_the_before_commit_attestation_on_the_head_tree() {
     assert_eq!(
         questions,
         vec![
-            occurred_question(RUN_TESTS, &snap('a'), QuestionClass::Warn),
-            occurred_question(CI_GREEN, &snap('a'), QuestionClass::Refuse),
+            with_native_how(
+                RUN_TESTS,
+                occurred_question(RUN_TESTS, &snap('a'), QuestionClass::Warn)
+            ),
+            with_native_how(
+                CI_GREEN,
+                occurred_question(CI_GREEN, &snap('a'), QuestionClass::Refuse)
+            ),
             occurred_question("checks.fmt", &tree('c'), QuestionClass::Refuse),
             sealed_question("checks.fmt", &tree('c'), &spec_digests(&project)[0].1),
             no_open_contradiction_question(),
@@ -879,6 +895,14 @@ fn relabeled(label: &str, question: GateQuestion) -> GateQuestion {
     }
 }
 
+fn with_native_how(check: &str, question: GateQuestion) -> GateQuestion {
+    let how = NativeBase.find(check).expect("native check").how;
+    GateQuestion {
+        next_step: Some(how),
+        ..question
+    }
+}
+
 fn run_tests_required(in_force: &NativeConfig, evaluated: &NativeConfig) -> Vec<RequiredCheck> {
     required_checks(&default_natives(), in_force, evaluated, &[], false)
 }
@@ -948,11 +972,14 @@ fn it_should_ask_the_plain_question_and_one_sealed_question_per_digest_when_the_
     assert_eq!(
         questions,
         vec![
-            occurred_question(RUN_TESTS, &tree('c'), QuestionClass::Refuse),
-            sealed_question(RUN_TESTS, &tree('c'), &forced),
+            with_native_how(
+                RUN_TESTS,
+                occurred_question(RUN_TESTS, &tree('c'), QuestionClass::Refuse)
+            ),
+            with_native_how(RUN_TESTS, sealed_question(RUN_TESTS, &tree('c'), &forced)),
             relabeled(
                 "spec-digest-match:checks.run-tests@head",
-                sealed_question(RUN_TESTS, &tree('c'), &head)
+                with_native_how(RUN_TESTS, sealed_question(RUN_TESTS, &tree('c'), &head))
             ),
             no_open_contradiction_question(),
         ]
@@ -973,11 +1000,14 @@ fn it_should_label_the_plain_question_with_head_when_only_the_evaluated_declarat
         vec![
             relabeled(
                 "checks.run-tests@head",
-                occurred_question(RUN_TESTS, &tree('c'), QuestionClass::Refuse)
+                with_native_how(
+                    RUN_TESTS,
+                    occurred_question(RUN_TESTS, &tree('c'), QuestionClass::Refuse)
+                )
             ),
             relabeled(
                 "spec-digest-match:checks.run-tests@head",
-                sealed_question(RUN_TESTS, &tree('c'), &digest)
+                with_native_how(RUN_TESTS, sealed_question(RUN_TESTS, &tree('c'), &digest))
             ),
             no_open_contradiction_question(),
         ]

@@ -22,6 +22,8 @@ mod report;
 mod report_codes;
 mod report_sessions;
 mod report_usage;
+mod role_claims;
+mod setup;
 mod solo_author;
 mod spec;
 mod spec_facts;
@@ -64,6 +66,9 @@ pub use self::list_filter::ID_PREFIX_MAX;
 pub use self::merge::MERGE_CODES;
 pub use self::outcome::{RunOutcome, Target};
 pub use self::report_codes::{CodeGroup, USAGE_ERROR, code_has_group};
+pub use self::role_claims::{
+    forget_role_claims, record_main_call, record_role_claim, refuse_lost_role,
+};
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,
 };
@@ -72,12 +77,12 @@ pub use self::test_rules::{TEST_ROLE_NAMES, test_rule_parts};
 pub use crate::guard::{WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX};
 pub use crate::ports::process::ProcessRunner;
 pub use crate::provider::Strategy;
-pub use hexlog::SemanticId;
+pub use hexcore::SemanticId;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hexlog::{Config, ErrorCode, TenantId};
+use hexcore::{Config, ErrorCode, TenantId};
 use serde_json::Value;
 
 use self::action::{Action, Caller};
@@ -279,7 +284,7 @@ fn ensure_tenant(omhl: &mut Omhl<'_>, tenant: &TenantId) -> Result<(), AppError>
             meter::records(head.seq);
             Ok(())
         }
-        Err(OmhlError::Hexlog(error)) if error.code == ErrorCode::TenantNotFound => {
+        Err(OmhlError::Hexcore(error)) if error.code == ErrorCode::TenantNotFound => {
             omhl.ensure_tenant(tenant)?;
             meter::records(0);
             Ok(())

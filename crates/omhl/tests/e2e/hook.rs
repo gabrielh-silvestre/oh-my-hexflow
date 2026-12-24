@@ -17,7 +17,6 @@ const NATIVE_CHECKS: [&str; 3] = [
     "checks.ci-green-before-merge",
     "checks.verify-review-comment-anchoring",
 ];
-const CONTEXT_CEILING: usize = 10_000;
 const LINT_TOML: &str =
     "blocking = true\nhow = \"Run lint\"\n\n[when]\nevent = \"before-commit\"\n";
 const INVALID_TOML: &str = "this is = [not valid";
@@ -143,43 +142,6 @@ fn it_should_print_one_json_object_with_the_session_start_context() {
     );
 }
 
-#[test]
-fn it_should_inject_the_native_checks_and_the_project_nodes() {
-    let project = Project::with_git("acme");
-    project.enable_natives(&NATIVE_CHECKS);
-    append_use_wal(&project);
-
-    let context = context_of(&hook_for(&project));
-
-    for id in NATIVE_CHECKS.iter() {
-        assert!(context.contains(&format!("### {id}\n")), "missing {id}");
-    }
-    assert!(context.contains("### decisions.use-wal\n"));
-}
-
-#[test]
-fn it_should_keep_the_context_within_10000_characters() {
-    let project = Project::new("acme");
-    let text = "x".repeat(1_900);
-    let decisions: Vec<(String, String)> = (0..200)
-        .map(|n| (format!("decisions.d{n:03}"), text.clone()))
-        .collect();
-    for batch in decisions.chunks(50) {
-        append_decisions(&project, batch);
-    }
-
-    let context = context_of(&hook_for(&project));
-
-    let omitted = json_line(&in_project(&project, &["render"]).stdout)["omitted"]
-        .as_u64()
-        .expect("omitted is a number");
-    let footer = format!("[{omitted} more nodes omitted for size; run `omhl list` to read them]");
-    assert!(omitted > 0, "the budget forces an omission");
-    assert!(context.chars().count() <= CONTEXT_CEILING);
-    assert!(context.ends_with('\n'), "the context ends with LF");
-    assert_eq!(context.lines().last(), Some(footer.as_str()));
-}
-
 // Descoberta do marcador e tolerância da entrada
 
 #[test]
@@ -287,7 +249,7 @@ fn it_should_print_identical_output_and_write_nothing_on_a_second_run() {
     let second = hook_for(&project);
     let after = total(&project);
 
-    assert!(context_of(&first).contains("### checks.run-tests\n"));
+    assert!(context_of(&first).starts_with("# omhl context for tenant acme\n"));
     assert_eq!(first.stdout, second.stdout);
     assert_eq!(before, after);
 }
@@ -351,7 +313,6 @@ fn it_should_not_append_anything_when_extensions_are_synced() {
     let rendered = in_project(&project, &["render"]);
 
     assert_eq!(loaded.code, Some(0), "stderr: {}", loaded.stderr);
-    assert!(context.contains("### checks.lint\n"), "the check is loaded");
     assert_eq!(json_line(&rendered.stdout)["text"], json!(context));
     assert!(!context.contains("NOTE:"), "no note");
     assert!(!context.contains("WARNING:"), "no warning");
@@ -786,11 +747,9 @@ fn it_should_refuse_any_argument_to_spec_lock() {
     assert_eq!(output.code, Some(2));
 }
 
-// Contexto com premissas e diretivas marcadas; premissa expira com o work item
+// Projeção das premissas de um work item fechado
 
 const W1: &str = "work-items.w1";
-const W2: &str = "work-items.w2";
-
 fn confirmation() -> Value {
     json!({ "by": "person:ana", "question": "Is it right?", "answer": "Yes." })
 }
@@ -852,120 +811,6 @@ fn premise_data(kind: &str, status: &str, work_item: &str) -> Value {
     data
 }
 
-/// O contexto de uma sessão com o work item `W1` aberto e uma só premissa dele.
-fn context_with_premise(data: Value) -> String {
-    let project = git_project();
-    append_open_work_item(&project, W1);
-    append_nodes(&project, vec![node_item("premises.rule", "premise", data)]);
-
-    context_of(&hook_for(&project))
-}
-
-/// As linhas do bloco `### <id>` do contexto, até a primeira linha em branco.
-fn block_of<'c>(context: &'c str, id: &str) -> Vec<&'c str> {
-    let header = format!("### {id}");
-
-    context
-        .lines()
-        .skip_while(|line| *line != header)
-        .take_while(|line| !line.is_empty())
-        .collect()
-}
-
-/// O texto de `## <title>` até o próximo `## `; vazio se a seção não existe.
-fn section_of<'c>(context: &'c str, title: &str) -> &'c str {
-    let Some((_, from_title)) = context.split_once(&format!("\n## {title}\n")) else {
-        return "";
-    };
-
-    from_title.split("\n## ").next().unwrap_or_default()
-}
-
-#[test]
-fn it_should_show_an_unconfirmed_business_premise_as_pending_apart_from_the_binding_ones() {
-    let context = context_with_premise(premise_data("business", "assumed", W1));
-
-    assert!(block_of(&context, "premises.rule").contains(&"- mark: pending"));
-    assert!(section_of(&context, "Pending premises").contains("### premises.rule\n"));
-    assert!(!section_of(&context, "Premises").contains("premises.rule"));
-}
-
-#[test]
-fn it_should_show_a_confirmed_business_premise_as_confirmed() {
-    let context = context_with_premise(premise_data("business", "confirmed", W1));
-
-    assert!(block_of(&context, "premises.rule").contains(&"- mark: confirmed"));
-    assert!(section_of(&context, "Premises").contains("### premises.rule\n"));
-}
-
-#[test]
-fn it_should_show_an_assumed_technical_premise_as_autonomous() {
-    let context = context_with_premise(premise_data("technical", "assumed", W1));
-
-    assert!(block_of(&context, "premises.rule").contains(&"- mark: autonomous"));
-    assert!(section_of(&context, "Premises").contains("### premises.rule\n"));
-}
-
-#[test]
-fn it_should_show_the_kind_of_a_premise() {
-    let context = context_with_premise(premise_data("business", "assumed", W1));
-
-    assert!(block_of(&context, "premises.rule").contains(&"- kind: business"));
-}
-
-#[test]
-fn it_should_drop_the_premises_of_a_closed_work_item_from_the_context() {
-    let project = git_project();
-    append_open_work_item(&project, W1);
-    append_nodes(
-        &project,
-        vec![node_item(
-            "premises.rule",
-            "premise",
-            premise_data("technical", "assumed", W1),
-        )],
-    );
-    close_work_item(&project, W1);
-
-    let context = context_of(&hook_for(&project));
-
-    assert!(!context.contains("premises.rule"), "context: {context}");
-}
-
-#[test]
-fn it_should_keep_the_premises_of_an_open_work_item_when_another_one_is_closed() {
-    let project = git_project();
-    append_open_work_item(&project, W1);
-    append_open_work_item(&project, W2);
-    append_nodes(
-        &project,
-        vec![
-            node_item(
-                "premises.closed-rule",
-                "premise",
-                premise_data("technical", "assumed", W1),
-            ),
-            node_item(
-                "premises.open-rule",
-                "premise",
-                premise_data("technical", "assumed", W2),
-            ),
-        ],
-    );
-    close_work_item(&project, W1);
-
-    let context = context_of(&hook_for(&project));
-
-    assert!(
-        context.contains("### premises.open-rule\n"),
-        "context: {context}"
-    );
-    assert!(
-        !context.contains("premises.closed-rule"),
-        "context: {context}"
-    );
-}
-
 #[test]
 fn it_should_keep_the_premises_of_a_closed_work_item_in_the_projection() {
     let project = git_project();
@@ -986,86 +831,6 @@ fn it_should_keep_the_premises_of_a_closed_work_item_in_the_projection() {
         .expect("the projection file exists");
     assert_eq!(projected.code, Some(0), "stderr: {}", projected.stderr);
     assert!(file.contains("### premises.rule\n"), "file: {file}");
-}
-
-#[test]
-fn it_should_keep_a_premise_without_work_item_in_the_context_after_any_work_item_closes() {
-    let project = git_project();
-    append_open_work_item(&project, W1);
-    let loose = json!({ "text": "the rule", "status": "assumed" });
-    append_nodes(
-        &project,
-        vec![node_item("premises.loose", "premise", loose)],
-    );
-    close_work_item(&project, W1);
-
-    let context = context_of(&hook_for(&project));
-
-    assert!(
-        context.contains("### premises.loose\n"),
-        "context: {context}"
-    );
-    assert!(!block_of(&context, "premises.loose").contains(&"- work_item: work-items.w1"));
-}
-
-#[test]
-fn it_should_mark_a_directive_with_confirmed_by_as_confirmed() {
-    let project = Project::new("acme");
-    let data = json!({ "text": "be brief", "kind": "business", "confirmed_by": confirmation() });
-    append_nodes(
-        &project,
-        vec![node_item("guidelines.brief", "guideline", data)],
-    );
-
-    let context = context_of(&hook_for(&project));
-
-    assert_eq!(
-        block_of(&context, "guidelines.brief"),
-        [
-            "### guidelines.brief",
-            "- confirmed: true",
-            "- kind: business",
-            "- text: be brief"
-        ]
-    );
-}
-
-#[test]
-fn it_should_mark_a_loaded_extension_directive_as_confirmed() {
-    let project = Project::new("acme");
-    ExtTree::at(project.dir()).guideline("tone", "kind = \"business\"\ntext = \"Be brief\"\n");
-    let loaded = in_project(&project, &["load"]);
-
-    let context = context_of(&hook_for(&project));
-
-    assert_eq!(loaded.code, Some(0), "stderr: {}", loaded.stderr);
-    assert!(block_of(&context, "guidelines.tone").contains(&"- confirmed: true"));
-}
-
-#[test]
-fn it_should_keep_the_context_within_10000_characters_with_60_marked_directives() {
-    let project = Project::new("acme");
-    let text = "y".repeat(400);
-    let directives: Vec<Value> = (0..60)
-        .map(|n| {
-            let data = json!({ "text": text, "kind": "business", "confirmed_by": confirmation() });
-            node_item(&format!("guidelines.d{n:02}"), "guideline", data)
-        })
-        .collect();
-    for batch in directives.chunks(30) {
-        append_nodes(&project, batch.to_vec());
-    }
-
-    let context = context_of(&hook_for(&project));
-
-    let shown = context
-        .lines()
-        .filter(|line| line.starts_with("### guidelines.d"))
-        .count();
-    let confirmed = context.matches("- confirmed: true\n").count();
-    assert!(context.chars().count() <= CONTEXT_CEILING);
-    assert!(shown > 0, "some directives fit");
-    assert_eq!(confirmed, shown);
 }
 
 // Idioma da opção do plugin

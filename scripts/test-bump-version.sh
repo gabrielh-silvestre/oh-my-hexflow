@@ -3,8 +3,10 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/bump-version.sh"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+work=$(mktemp -d)
+tmp=$work/toy
+mkdir "$tmp"
+trap '(cd "$work" && rm -r ./toy) && rmdir "$work"' EXIT
 
 mkdir -p "$tmp/scripts" "$tmp/crates/toy/src" "$tmp/plugin/.claude-plugin"
 cp "$script" "$tmp/scripts/bump-version.sh"

@@ -1,11 +1,12 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::fs;
 use std::process::ExitCode;
 
-use hexlog::{AppendItem, Snapshot, SnapshotKind};
+use hexcore::{AppendItem, Snapshot};
 use omhl::delivery_gate::{Abandonment, FailedDelivery, GateSnapshots, Integration};
-use omhl::facade::{Closing, Omhl, WorkRequirements};
+use omhl::facade::{Closing, Delivery, Omhl, WorkRequirements};
 use omhl::probe::{ProbeOutcome, TreeSource};
 use omhl::workflow::config::{NativeConfig, RequireAtom};
 use omhl::workflow::division::{ChildState, Division, DivisionChild};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use support::agent_author;
 use support::appfx::AppFixture;
 use support::delivery_gate::snapshots;
-use support::forge::{forge, with_forged_hexlog};
+use support::forge::{forge, with_forged_hexcore};
 use support::git::{git_in, git_ok};
 use support::hook::json_line;
 use support::inproc::{run_cli_at, run_inproc};
@@ -27,7 +28,9 @@ use support::spec::write_valid_spec;
 use support::{FakeProbe, author, loader_author, sid, snap, wi_head_facts};
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn head_probe() -> FakeProbe {
@@ -42,11 +45,13 @@ fn at_head() -> GateSnapshots {
 fn close_delivered(omhl: &mut Omhl<'_>, id: &str) {
     omhl.close_work_item(
         &acme(),
-        &sid(id),
-        &at_head(),
-        &NativeConfig::default(),
-        &WorkRequirements::none(),
-        false,
+        &Delivery {
+            work_item: &sid(id),
+            snapshots: &at_head(),
+            enabled: &NativeConfig::default(),
+            requirements: &WorkRequirements::none(),
+            review_required: false,
+        },
         &Closing {
             author: &author(),
             note: None,
@@ -191,14 +196,16 @@ fn it_should_classify_all_five_child_states_including_forced_gate() {
     close_delivered(&mut omhl, "work-items.c-delivered");
     omhl.close_with_failed_delivery(
         &acme(),
-        &sid("work-items.c-failed"),
-        &at_head(),
-        &NativeConfig::default(),
-        &WorkRequirements {
-            atoms: vec![(RequireAtom::BusinessPremise, false)],
-            ..WorkRequirements::none()
+        &Delivery {
+            work_item: &sid("work-items.c-failed"),
+            snapshots: &at_head(),
+            enabled: &NativeConfig::default(),
+            requirements: &WorkRequirements {
+                atoms: vec![(RequireAtom::BusinessPremise, false)],
+                ..WorkRequirements::none()
+            },
+            review_required: false,
         },
-        false,
         &FailedDelivery {
             author: &author(),
             note: "delivery failed",
@@ -240,11 +247,13 @@ fn it_should_classify_all_five_child_states_including_forced_gate() {
     );
     omhl.close_work_item(
         &acme(),
-        &sid("work-items.c-forced"),
-        &at_head(),
-        &NativeConfig::default(),
-        &WorkRequirements::none(),
-        false,
+        &Delivery {
+            work_item: &sid("work-items.c-forced"),
+            snapshots: &at_head(),
+            enabled: &NativeConfig::default(),
+            requirements: &WorkRequirements::none(),
+            review_required: false,
+        },
         &Closing {
             author: &author(),
             note: Some("owner override"),
@@ -1263,7 +1272,7 @@ const SPRINT: &str = "work-items.sprint";
 const SPRINT_BRANCH: &str = "feat/wi-sprint__core";
 const CHILD_BRANCH: &str = "feat/wi-c1__sub";
 
-fn item(id: &str, data: Value) -> hexlog::AppendItem {
+fn item(id: &str, data: Value) -> hexcore::AppendItem {
     node_item(id, "work-item", data)
 }
 
@@ -1491,10 +1500,10 @@ fn it_should_refuse_more_than_49_open_descendants_and_write_nothing() {
     )];
     items.extend(open.iter().map(|id| item(id, work_item_data("Child"))));
     let rest = items.split_off(25);
-    with_forged_hexlog(&project, |hexlog| {
+    with_forged_hexcore(&project, |hexcore| {
         for batch in [items, rest] {
-            hexlog
-                .append(&hexlog::AppendRequest {
+            hexcore
+                .append(&hexcore::AppendRequest {
                     tenant: acme(),
                     author: agent_author(),
                     key: None,
@@ -1565,8 +1574,7 @@ fn it_should_refuse_the_abandon_with_probe_failed_when_git_cannot_read_a_divisio
 // Bloqueios de entrega de um filho e de um pai
 
 const AGGREGATE: &str = "checks.aggregate-verification";
-const AGGREGATE_STEP: &str =
-    "verify the aggregate set on the parent branch and record the passing result with omhl attest";
+const AGGREGATE_STEP: &str = "have oh-my-hexflow:verifier (which wrote nothing in the sprint) verify the aggregate set on the parent branch against the parent contract and approved amendments, record where each recorded failure ended, and attest the passing result on the evaluated commit";
 const PENDING_CHILD_STEP: &str =
     "deliver this child or remove it from the division by an amendment";
 

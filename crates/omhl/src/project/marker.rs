@@ -15,7 +15,7 @@ const SUPPORTED_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
     pub version: u32,
-    pub tenant: hexlog::TenantId,
+    pub tenant: hexcore::TenantId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub fn parse_marker(path: &Path, bytes: &[u8]) -> Result<Marker, ProjectError> {
             format!("does not understand version = {}", raw.version),
         ));
     }
-    let tenant = hexlog::TenantId::parse(&raw.tenant).map_err(|error| invalid(path, error))?;
+    let tenant = hexcore::TenantId::parse(&raw.tenant).map_err(|error| invalid(path, error))?;
 
     Ok(Marker {
         version: raw.version,

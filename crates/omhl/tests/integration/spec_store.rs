@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use hexlog::ChainHead;
+use hexcore::ChainHead;
 use omhl::ports::git::GitProbe;
 use omhl::ports::specs::{FreezeMarkWrite, SpecStore};
 use serde_json::{Value, json};

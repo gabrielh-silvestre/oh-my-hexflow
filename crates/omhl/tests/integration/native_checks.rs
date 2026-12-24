@@ -303,6 +303,7 @@ fn it_should_ask_both_sealed_spec_digest_questions_when_in_force_and_evaluated_r
             "label": "spec-digest-match:checks.run-tests",
             "matched": 0,
             "omitted": 0,
+            "next_step": "run the project's test suite and confirm it passes before creating a commit",
             "passed": false,
         })
     );
@@ -315,6 +316,7 @@ fn it_should_ask_both_sealed_spec_digest_questions_when_in_force_and_evaluated_r
             "label": "spec-digest-match:checks.run-tests@head",
             "matched": 0,
             "omitted": 0,
+            "next_step": "run the project's test suite and confirm it passes before creating a commit",
             "passed": false,
         })
     );

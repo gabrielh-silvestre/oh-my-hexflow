@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
-use hexlog::chain::fingerprint;
-use hexlog::{
-    AppendItem, AppendRequest, Detail, ErrorCode, HexlogError, IdempotencyKey, ItemBody, Lineage,
+use hexcore::chain::fingerprint;
+use hexcore::{
+    AppendItem, AppendRequest, Detail, ErrorCode, HexcoreError, IdempotencyKey, ItemBody, Lineage,
     NodeView, RecordId, RelationQuery, RelationTypeName, SemanticId, TenantId, TypeName,
 };
 use serde_json::{Value, json};
@@ -309,7 +309,7 @@ fn check_schema(omhl: &Omhl<'_>, changes: &[PlannedChange]) -> Result<(), AppErr
     if details.is_empty() {
         return Ok(());
     }
-    let error = HexlogError {
+    let error = HexcoreError {
         code: ErrorCode::InvalidRecord,
         message: "record content is invalid".to_owned(),
         details,

@@ -1,6 +1,5 @@
-use hexlog::{
-    Author, EndpointStatus, NodeView, Origin, RecordId, RelationView, Snapshot, SnapshotKind,
-};
+use crate::git_snapshot::SnapshotKind;
+use hexcore::{Author, EndpointStatus, NodeView, Origin, RecordId, RelationView};
 use serde_json::Value;
 
 use super::{DEFAULT_INSTANT, rty, sid, tname};
@@ -93,7 +92,7 @@ impl NodeViewExt for NodeView {
     }
 
     fn snapshot(mut self, kind: SnapshotKind, id: &str) -> NodeView {
-        self.snapshot = Some(Snapshot::new(kind, id).expect("valid snapshot"));
+        self.snapshot = Some(kind.snapshot(id).expect("valid snapshot"));
         self
     }
 

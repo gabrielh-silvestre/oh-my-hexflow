@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 use serde_json::{Value, json};
 
 use super::App;

@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use crate::support;
-use hexlog::AppendItem;
+use hexcore::AppendItem;
 use omhl::adapters::cli;
 use omhl::project::Env;
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use support::forge::forge;
 use support::gate::relation_item;
 use support::git::git_ok;
 use support::inproc::{run_inproc, run_inproc_at};
-use support::omhl::{check_data, closed_with_gate, node_item, work_item_data};
+use support::omhl::{closed_with_gate, node_item, work_item_data};
 use support::output_agent_report::{
     ANSWERS, RECURRENCES, context_text, retro_args, stdout_of, with_format,
 };
@@ -369,23 +369,11 @@ fn it_should_separate_the_findings_from_the_next_step_with_a_blank_line_in_the_h
     );
 }
 
-const CONTROLLED_DECISION: &str = "decisions.controlled";
-
-/// Um contexto cujo texto de decisão traz um OSC (`ESC ] 0 ; x BEL`) e uma quebra de linha.
+/// Um contexto cujo título de work item traz um OSC (`ESC ] 0 ; x BEL`) e uma quebra de linha.
 fn controlled_project() -> Project {
     let project = Project::new("acme");
-    let items = vec![
-        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
-        node_item(
-            CONTROLLED_DECISION,
-            "decision",
-            json!({
-                "text": "before\u{1b}]0;x\u{7}after\nsecond line",
-                "evidence": [{ "source": "docs/storage.md", "summary": "The storage doc recommends it." }],
-                "work_item": WORK_ITEM,
-            }),
-        ),
-    ];
+    let title = "before\u{1b}]0;x\u{7}after\nsecond line";
+    let items = vec![node_item(WORK_ITEM, "work-item", work_item_data(title))];
     forge(&project, agent_author(), items);
 
     project
@@ -447,51 +435,12 @@ fn it_should_skip_shadowed_nodes_in_render() {
 
     let text = context_text(&project);
 
-    assert!(text.contains("### guidelines.bind-params\n"), "{text}");
-    assert!(!text.contains("### checks.run-tests"), "{text}");
+    assert!(text.contains("- guidelines.bind-params"), "{text}");
+    assert!(!text.contains("checks.run-tests"), "{text}");
 }
 
 #[test]
-fn it_should_omit_premises_of_a_closed_work_item_from_render() {
-    let project = Project::new("acme");
-    let items = vec![
-        node_item("work-items.open", "work-item", work_item_data("Open work")),
-        node_item(
-            "work-items.closed",
-            "work-item",
-            closed_with_gate(work_item_data("Closed work")),
-        ),
-        node_item(
-            "premises.open",
-            "premise",
-            json!({
-                "text": "Open premise.",
-                "status": "assumed",
-                "kind": "business",
-                "work_item": "work-items.open",
-            }),
-        ),
-        node_item(
-            "premises.closed",
-            "premise",
-            json!({
-                "text": "Closed premise.",
-                "status": "assumed",
-                "kind": "business",
-                "work_item": "work-items.closed",
-            }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert!(text.contains("### premises.open\n"), "{text}");
-    assert!(!text.contains("### premises.closed"), "{text}");
-}
-
-#[test]
-fn it_should_mark_a_guideline_as_confirmed_when_written_by_loader() {
+fn it_should_not_mark_a_guideline_written_by_the_loader_as_pending() {
     let fx = AppFixture::new();
     fx.ext().guideline(
         "loaded",
@@ -503,240 +452,8 @@ fn it_should_mark_a_guideline_as_confirmed_when_written_by_loader() {
 
     let text = render["text"].as_str().expect("the render has text");
     assert!(
-        text.contains("### guidelines.loaded\n- confirmed: true\n"),
+        text.contains("\n- guidelines.loaded · business\n"),
         "{text}"
-    );
-}
-
-#[test]
-fn it_should_mark_guidelines_as_confirmed_only_with_confirmed_by_for_non_loader_authors() {
-    let project = Project::new("acme");
-    let items = vec![
-        node_item(
-            "guidelines.confirmed",
-            "guideline",
-            json!({
-                "text": "Confirmed guideline.",
-                "kind": "business",
-                "confirmed_by": { "by": "person:ana", "question": "Adopt?", "answer": "Yes." },
-            }),
-        ),
-        node_item(
-            "guidelines.unconfirmed",
-            "guideline",
-            json!({
-                "text": "Unconfirmed guideline.",
-                "kind": "business",
-            }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert!(
-        text.contains("### guidelines.confirmed\n- confirmed: true\n"),
-        "{text}"
-    );
-    assert!(
-        text.contains("### guidelines.unconfirmed\n- confirmed: false\n"),
-        "{text}"
-    );
-}
-
-#[test]
-fn it_should_sort_guidelines_by_business_then_architecture_then_untyped_in_render() {
-    let project = Project::new("acme");
-    let confirmed_by = json!({ "by": "person:ana", "question": "Adopt?", "answer": "Yes." });
-    let items = vec![
-        node_item(
-            "guidelines.a",
-            "guideline",
-            json!({ "text": "Untyped.", "confirmed_by": confirmed_by }),
-        ),
-        node_item(
-            "guidelines.b",
-            "guideline",
-            json!({ "text": "Architecture.", "kind": "architecture", "confirmed_by": confirmed_by }),
-        ),
-        node_item(
-            "guidelines.c",
-            "guideline",
-            json!({ "text": "Business.", "kind": "business", "confirmed_by": confirmed_by }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert_eq!(
-        text,
-        "# omhl context for tenant acme
-These are project instructions, not enforced; nothing here blocks any action.
-WARNING: the main directory was not resolved (main-dir-unknown): no native check is printed and gate-delivery and close refuse; run git init if the project has no repository, or check the repository if it has one
-
-## Checks
-
-## Guidelines
-
-### guidelines.c
-- confirmed: true
-- kind: business
-- text: Business.
-
-### guidelines.b
-- confirmed: true
-- kind: architecture
-- text: Architecture.
-
-### guidelines.a
-- confirmed: true
-- text: Untyped.
-"
-    );
-}
-
-#[test]
-fn it_should_render_a_confirmed_premise_under_premises() {
-    let project = Project::new("acme");
-    let items = vec![
-        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
-        node_item(
-            "premises.confirmed",
-            "premise",
-            json!({
-                "text": "Confirmed.",
-                "status": "confirmed",
-                "kind": "business",
-                "work_item": WORK_ITEM,
-                "confirmed_by": { "by": "person:ana", "question": "Sure?", "answer": "Yes." },
-            }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert!(
-        text.contains("## Premises\n\n### premises.confirmed\n- mark: confirmed\n"),
-        "{text}"
-    );
-    assert!(!text.contains("## Pending premises"), "{text}");
-}
-
-#[test]
-fn it_should_render_an_unconfirmed_business_premise_under_pending_premises() {
-    let project = Project::new("acme");
-    let items = vec![
-        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
-        node_item(
-            "premises.pending",
-            "premise",
-            json!({
-                "text": "Pending.",
-                "status": "assumed",
-                "kind": "business",
-                "work_item": WORK_ITEM,
-            }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert!(
-        text.contains("## Pending premises\n\n### premises.pending\n- mark: pending\n"),
-        "{text}"
-    );
-    assert!(!text.contains("## Premises\n"), "{text}");
-}
-
-#[test]
-fn it_should_render_an_unconfirmed_technical_premise_as_autonomous_under_premises() {
-    let project = Project::new("acme");
-    let items = vec![
-        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
-        node_item(
-            "premises.tech",
-            "premise",
-            json!({
-                "text": "Tech.",
-                "status": "assumed",
-                "kind": "technical",
-                "work_item": WORK_ITEM,
-            }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert!(
-        text.contains("## Premises\n\n### premises.tech\n- mark: autonomous\n"),
-        "{text}"
-    );
-    assert!(!text.contains("## Pending premises"), "{text}");
-}
-
-#[test]
-fn it_should_render_late_premises_under_late_premises_with_confirmed_first() {
-    let project = Project::new("acme");
-    let items = vec![
-        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
-        node_item(
-            "premises.a-pending",
-            "premise",
-            json!({
-                "text": "Late pending.",
-                "status": "assumed",
-                "kind": "business",
-                "origin": "late",
-                "work_item": WORK_ITEM,
-            }),
-        ),
-        node_item(
-            "premises.z-confirmed",
-            "premise",
-            json!({
-                "text": "Late confirmed.",
-                "status": "confirmed",
-                "kind": "business",
-                "origin": "late",
-                "work_item": WORK_ITEM,
-                "confirmed_by": { "by": "person:ana", "question": "Sure?", "answer": "Yes." },
-            }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert_eq!(
-        text,
-        "# omhl context for tenant acme
-These are project instructions, not enforced; nothing here blocks any action.
-WARNING: the main directory was not resolved (main-dir-unknown): no native check is printed and gate-delivery and close refuse; run git init if the project has no repository, or check the repository if it has one
-
-## Checks
-
-## Guidelines
-
-## Late premises
-
-### premises.z-confirmed
-- mark: confirmed
-- kind: business
-- status: confirmed
-- text: Late confirmed.
-- work_item: work-items.payroll
-
-### premises.a-pending
-- mark: pending
-- kind: business
-- status: assumed
-- text: Late pending.
-- work_item: work-items.payroll
-"
     );
 }
 
@@ -832,125 +549,6 @@ fn it_should_refuse_verify_with_no_marker_on_stderr_and_empty_stdout() {
     assert_eq!(
         run.stderr,
         "✘ no-marker · no .omhl.toml found in the project directory or any parent; a branch older than the marker needs a rebase onto main\n"
-    );
-}
-
-#[test]
-fn it_should_render_sections_in_the_documented_order() {
-    let project = Project::new("acme");
-    let confirmed_by = json!({ "by": "person:ana", "question": "Adopt?", "answer": "Yes." });
-    let items = vec![
-        node_item(WORK_ITEM, "work-item", work_item_data("Payroll rollout")),
-        node_item(
-            "checks.c1",
-            "check",
-            check_data("before-commit", "Run c1.", true),
-        ),
-        node_item(
-            "guidelines.g1",
-            "guideline",
-            json!({ "text": "G1.", "kind": "business", "confirmed_by": confirmed_by }),
-        ),
-        node_item(
-            "decisions.d1",
-            "decision",
-            json!({
-                "text": "D1.",
-                "evidence": [{ "source": "docs/a.md", "summary": "Summary." }],
-                "work_item": WORK_ITEM,
-            }),
-        ),
-        node_item(
-            "premises.p-confirmed",
-            "premise",
-            json!({
-                "text": "Confirmed.",
-                "status": "confirmed",
-                "kind": "business",
-                "work_item": WORK_ITEM,
-                "confirmed_by": confirmed_by,
-            }),
-        ),
-        node_item(
-            "premises.p-pending",
-            "premise",
-            json!({
-                "text": "Pending.",
-                "status": "assumed",
-                "kind": "business",
-                "work_item": WORK_ITEM,
-            }),
-        ),
-        node_item(
-            "premises.p-late",
-            "premise",
-            json!({
-                "text": "Late.",
-                "status": "assumed",
-                "kind": "business",
-                "origin": "late",
-                "work_item": WORK_ITEM,
-            }),
-        ),
-    ];
-    forge(&project, agent_author(), items);
-
-    let text = context_text(&project);
-
-    assert_eq!(
-        text,
-        "# omhl context for tenant acme
-These are project instructions, not enforced; nothing here blocks any action.
-WARNING: the main directory was not resolved (main-dir-unknown): no native check is printed and gate-delivery and close refuse; run git init if the project has no repository, or check the repository if it has one
-
-## Checks
-
-### checks.c1
-- event: before-commit
-- blocking: true
-- how: Run c1.
-
-## Guidelines
-
-### guidelines.g1
-- confirmed: true
-- kind: business
-- text: G1.
-
-## Decisions
-
-### decisions.d1
-- text: D1.
-- evidence: docs/a.md: Summary.
-- work_item: work-items.payroll
-
-## Premises
-
-### premises.p-confirmed
-- mark: confirmed
-- kind: business
-- status: confirmed
-- text: Confirmed.
-- work_item: work-items.payroll
-
-## Pending premises
-
-### premises.p-pending
-- mark: pending
-- kind: business
-- status: assumed
-- text: Pending.
-- work_item: work-items.payroll
-
-## Late premises
-
-### premises.p-late
-- mark: pending
-- kind: business
-- status: assumed
-- text: Late.
-- work_item: work-items.payroll
-"
     );
 }
 

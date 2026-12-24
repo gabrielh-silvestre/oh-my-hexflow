@@ -1,4 +1,4 @@
-use hexlog::{AppendItem, AppendRequest, ItemBody, Lineage, NodeView, SemanticId};
+use hexcore::{AppendItem, AppendRequest, ItemBody, Lineage, NodeView, SemanticId};
 use serde_json::{Value, json};
 
 use super::action::Caller;

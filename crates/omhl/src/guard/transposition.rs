@@ -18,10 +18,10 @@ pub(super) fn skips_guideline_confirmation(guard: &mut Guard<'_, '_>, node: &Nod
     if node.base.is_none() {
         return false;
     }
-    let Ok(Some(current)) = guard.hexlog.get(guard.tenant, node.id) else {
+    let Ok(Some(current)) = guard.hexcore.get(guard.tenant, node.id) else {
         return false;
     };
-    is_loader_guideline(guard.hexlog, guard.tenant, node.id, &current.data).unwrap_or(false)
+    is_loader_guideline(guard.hexcore, guard.tenant, node.id, &current.data).unwrap_or(false)
         && only_axis_fields_changed(node.data, &current.data)
         && force_of(&current.data) == FORCE_IN_FORCE
         && force_of(node.data) == FORCE_IN_FORCE
@@ -39,7 +39,7 @@ pub(super) fn check_guideline_axes(
     if node.base.is_none() {
         return check_guideline_creation(node);
     }
-    let Some(current) = guard.hexlog.get(guard.tenant, node.id)? else {
+    let Some(current) = guard.hexcore.get(guard.tenant, node.id)? else {
         return Ok(());
     };
     check_force_change(guard, node, &current.data)?;
@@ -51,7 +51,7 @@ pub(super) fn check_guideline_axes(
 pub(super) fn check_transposes_target(
     guard: &mut Guard<'_, '_>,
     index: usize,
-    to: &hexlog::SemanticId,
+    to: &hexcore::SemanticId,
 ) -> Result<(), OmhlError> {
     check_guideline_target_in_force(guard, index, to)
 }
@@ -59,7 +59,7 @@ pub(super) fn check_transposes_target(
 pub(super) fn check_rests_on_target_retired(
     guard: &mut Guard<'_, '_>,
     index: usize,
-    to: &hexlog::SemanticId,
+    to: &hexcore::SemanticId,
 ) -> Result<(), OmhlError> {
     check_guideline_target_in_force(guard, index, to)
 }
@@ -67,7 +67,7 @@ pub(super) fn check_rests_on_target_retired(
 fn check_guideline_target_in_force(
     guard: &mut Guard<'_, '_>,
     index: usize,
-    to: &hexlog::SemanticId,
+    to: &hexcore::SemanticId,
 ) -> Result<(), OmhlError> {
     let Some(endpoint) = guard.endpoint_of(to)? else {
         return Ok(());
@@ -92,7 +92,7 @@ pub(super) fn check_harness_adjustment(
     let work_item = adjustment_work_item_id(guard, node)?;
     ensure_work_item_exists(guard, node, &work_item)?;
     if node.base.is_some()
-        && let Some(current) = guard.hexlog.get(guard.tenant, node.id)?
+        && let Some(current) = guard.hexcore.get(guard.tenant, node.id)?
         && let Some(stored) = stored_work_item_id(&current.data)
         && work_item_closed(guard, &stored)?
     {
@@ -107,7 +107,7 @@ pub(super) fn check_harness_adjustment(
 pub(super) fn check_adjustment_work_item_open(
     guard: &mut Guard<'_, '_>,
     index: usize,
-    from: &hexlog::SemanticId,
+    from: &hexcore::SemanticId,
 ) -> Result<(), OmhlError> {
     let work_item = adjustment_id_work_item(guard, from)?;
     let Some(work_item) = work_item else {
@@ -147,27 +147,27 @@ fn check_adjustment_commit(node: &NodeItem<'_>) -> Result<(), OmhlError> {
     }
 }
 
-fn stored_work_item_id(data: &Value) -> Option<hexlog::SemanticId> {
+fn stored_work_item_id(data: &Value) -> Option<hexcore::SemanticId> {
     let raw = data.get("work_item")?.as_str()?;
-    hexlog::SemanticId::parse(raw).ok()
+    hexcore::SemanticId::parse(raw).ok()
 }
 
 fn adjustment_work_item_id(
     guard: &mut Guard<'_, '_>,
     node: &NodeItem<'_>,
-) -> Result<hexlog::SemanticId, OmhlError> {
+) -> Result<hexcore::SemanticId, OmhlError> {
     if let Some(raw) = node.field("work_item") {
-        return hexlog::SemanticId::parse(raw)
+        return hexcore::SemanticId::parse(raw)
             .map_err(|_| node.error(RuleCode::WorkItemNotFound, "body/data/work_item"));
     }
     if node.base.is_some() {
-        let Some(current) = guard.hexlog.get(guard.tenant, node.id)? else {
+        let Some(current) = guard.hexcore.get(guard.tenant, node.id)? else {
             return Err(node.error(RuleCode::WorkItemNotFound, "body/data/work_item"));
         };
         let Some(raw) = current.data.get("work_item").and_then(Value::as_str) else {
             return Err(node.error(RuleCode::WorkItemNotFound, "body/data/work_item"));
         };
-        return hexlog::SemanticId::parse(raw)
+        return hexcore::SemanticId::parse(raw)
             .map_err(|_| node.error(RuleCode::WorkItemNotFound, "body/data/work_item"));
     }
     Err(node.error(RuleCode::WorkItemNotFound, "body/data/work_item"))
@@ -176,9 +176,9 @@ fn adjustment_work_item_id(
 fn ensure_work_item_exists(
     guard: &mut Guard<'_, '_>,
     node: &NodeItem<'_>,
-    work_item: &hexlog::SemanticId,
+    work_item: &hexcore::SemanticId,
 ) -> Result<(), OmhlError> {
-    let Some(view) = guard.hexlog.get(guard.tenant, work_item)? else {
+    let Some(view) = guard.hexcore.get(guard.tenant, work_item)? else {
         return Err(node.error(RuleCode::WorkItemNotFound, "body/data/work_item"));
     };
     if !crate::graphs::WORK_ITEM_TYPES.contains(&view.type_name.as_str()) {
@@ -189,8 +189,8 @@ fn ensure_work_item_exists(
 
 fn adjustment_id_work_item(
     guard: &mut Guard<'_, '_>,
-    id: &hexlog::SemanticId,
-) -> Result<Option<hexlog::SemanticId>, OmhlError> {
+    id: &hexcore::SemanticId,
+) -> Result<Option<hexcore::SemanticId>, OmhlError> {
     let Some(endpoint) = guard.endpoint_of(id)? else {
         return Ok(None);
     };
@@ -200,11 +200,14 @@ fn adjustment_id_work_item(
     let Some(raw) = endpoint.work_item else {
         return Err(OmhlError::rule(RuleCode::WorkItemNotFound, ""));
     };
-    Ok(Some(hexlog::SemanticId::parse(&raw)?))
+    Ok(Some(hexcore::SemanticId::parse(&raw)?))
 }
 
-fn work_item_closed(guard: &mut Guard<'_, '_>, id: &hexlog::SemanticId) -> Result<bool, OmhlError> {
-    let Some(view) = guard.hexlog.get(guard.tenant, id)? else {
+fn work_item_closed(
+    guard: &mut Guard<'_, '_>,
+    id: &hexcore::SemanticId,
+) -> Result<bool, OmhlError> {
+    let Some(view) = guard.hexcore.get(guard.tenant, id)? else {
         return Err(OmhlError::rule(RuleCode::WorkItemNotFound, ""));
     };
     Ok(status_of(&view.data) == Some("closed"))

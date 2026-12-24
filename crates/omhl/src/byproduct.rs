@@ -41,7 +41,7 @@ pub struct ByproductHash(String);
 
 impl ByproductHash {
     pub fn parse(text: &str) -> Result<ByproductHash, ByproductError> {
-        if hexlog::Hash::parse(text).is_ok() {
+        if hexcore::Hash::parse(text).is_ok() {
             return Ok(ByproductHash(text.to_owned()));
         }
         Err(ByproductError {

@@ -1,6 +1,6 @@
 //! Política de branch declarada no `[branch]` do `workflow.toml`: formato do nome, exceções e integração.
 
-use hexlog::{Name, SemanticId};
+use hexcore::{Name, SemanticId};
 
 use crate::workflow::names::WORK_ITEM_ID_PREFIX;
 

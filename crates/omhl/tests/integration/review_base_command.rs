@@ -93,8 +93,9 @@ impl ReviewRepo {
 
     fn attest_review(&self) {
         let head = self.head();
-        let snapshot =
-            hexlog::Snapshot::new(hexlog::SnapshotKind::GitCommit, &head).expect("valid snapshot");
+        let snapshot = omhl::git_snapshot::SnapshotKind::GitCommit
+            .snapshot(&head)
+            .expect("valid snapshot");
         let id = attestation_id_for(&snapshot, REVIEW_CHECK, W1);
         let dir = self.cwd();
         let native = omhl::ports::git::GitProbe::new(dir);
@@ -152,6 +153,7 @@ fn questions_with_review() -> Value {
         "label": REVIEW_CHECK,
         "matched": 0,
         "omitted": 0,
+        "next_step": "have oh-my-hexflow:code-reviewer (flow with roles) or oh-my-hexflow:verifier (self-contained flow) review every loosening of a check or gate configuration in .omhl/workflow.toml or .omhl/checks/ in the diff, fix the findings and let the human attest it before opening the PR",
         "passed": false,
     })];
     questions.extend(base_questions());

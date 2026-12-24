@@ -12,7 +12,7 @@ The binary carries no native guideline: guidelines are project files in `.omhl/g
 | `checks.verify-review-comment-anchoring` | `before-publishing-review-comments` | Compare path, line and side of each inline review comment with the diff of the head commit and post the approved text unchanged | Instruction only: no blocking, outside the gate |
 | `checks.aggregate-verification` | `before-merge` | Have `oh-my-hexflow:verifier`, which wrote nothing in the sprint, verify the whole set on the parent branch and attest the passing result on the evaluated commit ([nested-work-items.md](nested-work-items.md)) | `omhl` asks for its attestation on a parent with a division; `[native] checks` neither turns it on nor repeats it |
 
-When `checks.run-tests` is on without a declared command, `omhl render` prints `after: checks.run-tests` on `checks.ci-green-before-merge`. When `checks.run-tests` is off or declares its command, the line is not printed. `checks.run-tests` itself leaves the context when its command is declared; see [render.md](render.md) for the full rule.
+The session context does not carry these texts. `omhl gate-delivery` shows the text of a native check, as the `next_step` of its question, while its attestation is missing.
 
 ## Turn them on
 
@@ -57,14 +57,14 @@ A pull request that enables the native and declares the command therefore runs t
 
 - `gate-delivery` and `close` ask one `occurred` question for each of `checks.run-tests` and `checks.ci-green-before-merge` that is on, answered by [omhl attest](../../review/references/attest.md) tied to `HEAD`. A check that is off gets no question, and an `attest` for it is accepted without creating one.
 - A project check never replaces a native one: the project turns it on or off and, for `checks.run-tests`, declares its command. A project check on the same event is asked next to it, and the attestation of one does not answer the other. To ask something else, create a check of the project.
-- `checks.verify-review-comment-anchoring`, when on, only prints its block for the moment of publishing review comments. No command or hook blocks on it, and the gate does not ask about it.
+- `checks.verify-review-comment-anchoring` is an instruction for the moment of publishing review comments, with the text in the table above. No command or hook blocks on it, and the gate does not ask about it.
 - With no native check on, no project check and no decision, the gate passes with `no-open-contradiction`, `decisions-anchored` and `anchors-confirmed` over zero nodes. Nothing was verified.
 
 ## When the file is invalid
 
 An invalid `.omhl/workflow.toml` never turns a check on or off.
 
-- `omhl render` and the context of the session start still exit 0, print no native check block and carry one `invalid-workflow-config` warning line.
+- `omhl render` and the context of the session start still exit 0 and carry one `invalid-workflow-config` warning line.
 - `gate-delivery` and `close` refuse with `invalid-workflow-config` before evaluating the gate, and `close` refuses before recording anything, with a retro or without one. The exceptions are `--abandon`, which does not evaluate the gate, and the repair pull request.
 - The recommended fix is a repair pull request with `--base`: the fix goes through a pull request and the loosening review like any other change.
 - The exception, for when the pull request cannot be used (without `--base`, a pull request is not recognized as a repair), is an edit made directly by the owner in the working tree of the main directory, committed on the branch checked out there.
@@ -73,6 +73,6 @@ An invalid `.omhl/workflow.toml` never turns a check on or off.
 
 A project with `.omhl.toml` and no git repository has no main directory to read.
 
-- Every session start shows the `main-dir-unknown` line, and `omhl render` prints no native check block.
+- Every session start and every `omhl render` show the `main-dir-unknown` line.
 - `gate-delivery` and `close` refuse there with `probe-failed`: the probe of `HEAD` runs before the main directory is resolved.
 - `git init` takes the line out of the session. `gate-delivery` and `close` also need a first commit with a clean tree, because the probe refuses a repository with no commits.

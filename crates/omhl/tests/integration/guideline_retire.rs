@@ -1,6 +1,6 @@
 use crate::support;
 
-use hexlog::{Author, Lineage};
+use hexcore::{Author, Lineage};
 use serde_json::{Value, json};
 use support::appfx::{AppFixture, RETIRE_SLUG_MARK};
 use support::guideline_retire::{BRIEF, REASON, TONE, no_destination_warning};

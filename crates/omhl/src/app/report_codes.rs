@@ -1,4 +1,4 @@
-use hexlog::ErrorCode;
+use hexcore::ErrorCode;
 use serde_json::{Value, json};
 
 use self::CodeGroup::{Friction, OmhlFailure, Protection};
@@ -37,6 +37,56 @@ const TEXT_CODES: &[Row] = &[
         USAGE_ERROR,
         Friction,
         "The command line did not parse; fix the command or option and run again.",
+    ),
+    (
+        "setup-parent-missing",
+        Friction,
+        "The parent of the project folder does not exist; create it or choose another folder.",
+    ),
+    (
+        "setup-folder-not-new",
+        Protection,
+        "The folder already holds a project; choose an empty or missing one.",
+    ),
+    (
+        "setup-tenant-taken",
+        Protection,
+        "Another project on this machine has the name; choose another one.",
+    ),
+    (
+        "setup-tenant-invalid",
+        Friction,
+        "The project name has a character or a size the marker refuses.",
+    ),
+    (
+        "setup-identity-missing",
+        Protection,
+        "Git has no user.name or user.email; the human has to set them.",
+    ),
+    (
+        "setup-request-missing",
+        Friction,
+        "The folder is new and no request came on stdin; send it.",
+    ),
+    (
+        "setup-request-invalid",
+        Friction,
+        "The setup request has a missing or refused field; fix it and send it again.",
+    ),
+    (
+        "setup-request-differs",
+        Friction,
+        "A half done setup got another request; run it with no input.",
+    ),
+    (
+        "setup-git-refused",
+        Protection,
+        "Git refused a step of the setup; remove the cause and run it again.",
+    ),
+    (
+        "setup-write-failed",
+        OmhlFailure,
+        "The setup could not write a file; remove the cause and run it again.",
     ),
     (
         "append-invalid",
@@ -534,11 +584,6 @@ const TEXT_CODES: &[Row] = &[
         "The heredoc body would run commands; send it again with the terminator quoted.",
     ),
     (
-        "command-unreadable",
-        Friction,
-        "The command has an open quote or is too complex to read; send it again fixed.",
-    ),
-    (
         "agent-named",
         Friction,
         "A named plugin agent does not load its skills; make the call again without a name.",
@@ -552,6 +597,12 @@ const TEXT_CODES: &[Row] = &[
         "role-unset",
         Protection,
         "Only the plugin sets the agent role; a command may not remove it.",
+    ),
+    // Retirados do hook; a telemetria das versões anteriores ainda os traz.
+    (
+        "command-unreadable",
+        Friction,
+        "The command has an open quote or is too complex to read; send it again fixed.",
     ),
     (
         "wrapper-unreadable",
@@ -777,6 +828,10 @@ fn rule_code(code: RuleCode) -> (CodeGroup, &'static str) {
         RuleCode::AdjustmentCommitInvalid => (
             Friction,
             "The adjustment commit is not a full hash; send it again with the full one.",
+        ),
+        RuleCode::RoleLost => (
+            Protection,
+            "Another hook dropped the agent role from the command; omhl refused to record it as the session.",
         ),
         RuleCode::RoleUnknown => (
             Protection,

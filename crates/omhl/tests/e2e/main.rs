@@ -46,6 +46,8 @@ mod report_recurrences;
 mod report_usage;
 mod review_base;
 mod session;
+mod session_context_e2e;
+mod setup_journey;
 mod spec_amendment;
 mod spec_init;
 mod spec_lock;

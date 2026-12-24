@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use hexlog::{
+use hexcore::{
     AppendItem, ItemBody, Limits, ListFilter, NodeView, PageRequest, RelationQuery,
     RelationTypeName, SemanticId, TenantId, TypeName,
 };
@@ -37,7 +37,7 @@ pub(crate) struct ClosingTransposition {
     pub(crate) id: SemanticId,
     pub(crate) type_name: TypeName,
     pub(crate) data: Value,
-    pub(crate) base: hexlog::RecordId,
+    pub(crate) base: hexcore::RecordId,
 }
 
 pub(crate) fn plan_delivered_close_transpositions(
@@ -66,8 +66,8 @@ impl From<OmhlError> for CloseAdjustmentError {
     }
 }
 
-impl From<hexlog::HexlogError> for CloseAdjustmentError {
-    fn from(error: hexlog::HexlogError) -> CloseAdjustmentError {
+impl From<hexcore::HexcoreError> for CloseAdjustmentError {
+    fn from(error: hexcore::HexcoreError) -> CloseAdjustmentError {
         CloseAdjustmentError::Omhl(error.into())
     }
 }

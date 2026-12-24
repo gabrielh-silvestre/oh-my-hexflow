@@ -1,6 +1,6 @@
 use std::fmt;
 
-use hexlog::HexlogError;
+use hexcore::HexcoreError;
 
 use crate::guidance::Guidance;
 
@@ -14,7 +14,7 @@ pub(crate) use session_id_max_utf16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OmhlError {
-    Hexlog(HexlogError),
+    Hexcore(HexcoreError),
     /// `pointer` é um JSON Pointer (RFC 6901); vazio quando não se aplica.
     Rule {
         code: RuleCode,
@@ -45,16 +45,16 @@ impl OmhlError {
     }
 }
 
-impl From<HexlogError> for OmhlError {
-    fn from(error: HexlogError) -> Self {
-        OmhlError::Hexlog(error)
+impl From<HexcoreError> for OmhlError {
+    fn from(error: HexcoreError) -> Self {
+        OmhlError::Hexcore(error)
     }
 }
 
 impl fmt::Display for OmhlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            OmhlError::Hexlog(error) => write!(f, "{error}"),
+            OmhlError::Hexcore(error) => write!(f, "{error}"),
             OmhlError::Rule { code, pointer } if pointer.is_empty() => {
                 write!(f, "{}", code.as_str())
             }
@@ -128,6 +128,7 @@ listed_enum! {
         TranspositionTransitionInvalid,
         AdjustmentCommitInvalid,
         RoleUnknown,
+        RoleLost,
         RoleRecordForbidden,
         RoleRevisionForbidden,
         RoleAnswerForbidden,
@@ -193,6 +194,7 @@ impl RuleCode {
             RuleCode::TranspositionTransitionInvalid => "transposition-transition-invalid",
             RuleCode::AdjustmentCommitInvalid => "adjustment-commit-invalid",
             RuleCode::RoleUnknown => "role-unknown",
+            RuleCode::RoleLost => "role-lost",
             RuleCode::RoleRecordForbidden => "role-record-forbidden",
             RuleCode::RoleRevisionForbidden => "role-revision-forbidden",
             RuleCode::RoleAnswerForbidden => "role-answer-forbidden",
@@ -288,6 +290,10 @@ impl RuleCode {
             RuleCode::RoleUnknown => Some(Guidance {
                 cause: "OMHL_ROLE accepts only the seven hook-managed agent roles and is only accepted under Claude Code",
                 next_step: "unset OMHL_ROLE, or set it to one of the seven hook-managed agent roles while running under Claude Code",
+            }),
+            RuleCode::RoleLost => Some(Guidance {
+                cause: "a plugin agent sent this request, but OMHL_ROLE was lost on the way: another PreToolUse hook rewrote the command",
+                next_step: "stop and tell the owner: the other PreToolUse hook of Bash must leave commands that mention omhl untouched",
             }),
             RuleCode::RoleRecordForbidden => Some(Guidance {
                 cause: "the role is not allowed to record this node or relation type, or this content (a divergence is created open), or the relation origin does not exist or is not its own",

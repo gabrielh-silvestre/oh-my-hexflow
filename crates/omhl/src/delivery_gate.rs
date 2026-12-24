@@ -1,8 +1,8 @@
 use std::iter::once;
 
-use hexlog::{
+use hexcore::{
     AppendItem, AppendRequest, Author, FieldName, ItemBody, ListFilter, NodeView, RelationTypeName,
-    Scalar, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName,
+    Scalar, SemanticId, Snapshot, TenantId, TypeName,
 };
 use serde_json::{Value, json};
 
@@ -11,10 +11,11 @@ use crate::gate::{
     GateQuestion, GateReport, Predicate, Question, QuestionClass, QuestionReport, TargetCheck,
     TargetFact,
 };
+use crate::git_snapshot::SnapshotKind;
 use crate::guard::Origin;
 use crate::mechanical::{RUNNABLE_EVENTS, is_mechanical, snapshot_for, spec_digest};
 use crate::native::{
-    AGGREGATE_VERIFICATION_ID, CI_GREEN_ID, CONFIG_LOOSENING_REVIEW_ID, NativeCheck,
+    AGGREGATE_VERIFICATION_ID, CI_GREEN_ID, CONFIG_LOOSENING_REVIEW_ID, NativeBase, NativeCheck,
 };
 use crate::workflow::config::{NativeConfig, RequireAtom, native_run_digest};
 use crate::workflow::gap::{is_confirmed_guideline, is_confirmed_premise};
@@ -161,7 +162,7 @@ pub fn delivery_gate_questions(
             let check = &entry.id;
             let snapshot = match entry.kind {
                 SnapshotKind::GitTree => &snapshots.head_tree,
-                _ => &snapshots.head_commit,
+                SnapshotKind::GitCommit => &snapshots.head_commit,
             };
             let project_digest = digests.iter().find(|(id, _)| id == check);
             let sealed: Vec<GateQuestion> = if entry.digests.is_empty() {
@@ -200,11 +201,14 @@ pub fn delivery_gate_questions(
             } else {
                 check.as_str().to_owned()
             };
-            let plain = GateQuestion::new(
-                plain_label,
-                occurred(check, work_item, snapshot, None),
-                plain_check_class(check, !sealed.is_empty()),
-            );
+            let plain = GateQuestion {
+                next_step: native_text(check),
+                ..GateQuestion::new(
+                    plain_label,
+                    occurred(check, work_item, snapshot, None),
+                    plain_check_class(check, !sealed.is_empty()),
+                )
+            };
 
             once(plain).chain(sealed)
         })
@@ -226,11 +230,18 @@ fn sealed_question(
     snapshot: &Snapshot,
     digest: &str,
 ) -> GateQuestion {
-    GateQuestion::new(
-        label,
-        occurred(check, work_item, snapshot, Some(digest)),
-        QuestionClass::Refuse,
-    )
+    GateQuestion {
+        next_step: native_text(check),
+        ..GateQuestion::new(
+            label,
+            occurred(check, work_item, snapshot, Some(digest)),
+            QuestionClass::Refuse,
+        )
+    }
+}
+
+fn native_text(check: &SemanticId) -> Option<&'static str> {
+    NativeBase.find(check.as_str()).map(|native| native.how)
 }
 
 // Um check mecânico ou o CI verde do merge recusa sem `--force`; os demais são aviso.

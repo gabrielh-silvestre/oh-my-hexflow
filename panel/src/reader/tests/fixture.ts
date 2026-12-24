@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,7 +17,7 @@ import type { Snapshot } from '../../contract/snapshot.ts';
 import { ReaderError } from '../error.ts';
 
 const SCHEMA = fileURLToPath(
-  new URL('../../../../crates/hexlog/src/store/sqlite/schema.sql', import.meta.url),
+  new URL('../../../../crates/hexcore/src/store/sqlite/schema.sql', import.meta.url),
 );
 const ANCHOR = randomBytes(32).toString('hex');
 const AT = '2026-12-15T10:00:00.123456789Z';
@@ -229,6 +237,18 @@ function connect(path: string, setup: readonly string[]): FixtureDatabase {
   };
 }
 
+function removeFolder(dir: string): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      removeFolder(path);
+    } else {
+      unlinkSync(path);
+    }
+  }
+  rmdirSync(dir);
+}
+
 export function createTempProject(): TempProject {
   const root = mkdtempSync(join(tmpdir(), 'omhl-panel-reader-'));
   const handles: FixtureDatabase[] = [];
@@ -246,7 +266,7 @@ export function createTempProject(): TempProject {
       for (const handle of handles) {
         handle.close();
       }
-      rmSync(root, { recursive: true, force: true });
+      removeFolder(root);
     },
   };
 }

@@ -1,4 +1,4 @@
-use hexlog::IdGenerator;
+use hexcore::IdGenerator;
 use uuid::Uuid;
 
 pub struct V7Ids;
