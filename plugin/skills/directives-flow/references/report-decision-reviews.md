@@ -30,7 +30,7 @@ Each entry of `work_items` has:
 - `decisions`: the decisions that are not retired.
 - `supported`, `unsupported`, `stale` and `missing`: the state of the reviewable ones. `stale` is a review of an older record, or one followed by a change of a cited fact.
 - `not_reviewable`: the decisions without `discarded`.
-- `to_review`: the ids of the sample that are `missing`, and the ids already reviewed that are `stale`. In the text, `to review none` when there is none.
+- `to_review`: the ids of the sample that are `missing`, and every id already reviewed that is `stale`, inside or outside the sample, the same ones the gates warn of. In the text, `to review none` when there is none.
 - `judged_sources` and `failed_sources`: the evidence entries judged by the first review of each decision and how many of them failed. A retired decision still counts here.
 
 `totals` has the same counts summed over the project, without `to_review`, and also:

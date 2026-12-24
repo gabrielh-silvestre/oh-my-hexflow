@@ -48,14 +48,8 @@ impl Engine<'_> {
         let mut warnings = Vec::new();
         for decision in &decisions {
             let id = decision.id.as_str();
-            let review = by_decision
-                .get(id)
-                .and_then(|reviews| counting_review(reviews));
-            let changed_at = match review {
-                Some(_) => self.cited_changed_at(&decision.data)?,
-                None => None,
-            };
-            let warning = match review_state(decision.record_id.as_str(), review, changed_at) {
+            let reviews = by_decision.get(id).map_or(&[][..], Vec::as_slice);
+            let warning = match self.state_of(decision, reviews)? {
                 ReviewState::Supported => continue,
                 ReviewState::Missing if !required.contains(id) => continue,
                 ReviewState::Missing => {
@@ -66,7 +60,7 @@ impl Engine<'_> {
                     review: review_id,
                     failed,
                 } => {
-                    let negative_at = review.map_or(0, |review| review.seq);
+                    let negative_at = counting_review(reviews).map_or(0, |review| review.seq);
                     if self.taken_to_owner(&decision.id, negative_at)? {
                         continue;
                     }
@@ -151,8 +145,18 @@ impl Engine<'_> {
         Ok(changes)
     }
 
-    fn cited_changed_at(&mut self, decision: &Value) -> Result<Option<u64>, AppError> {
-        Ok(self.cited_changes(decision)?.into_iter().max())
+    pub(super) fn state_of<'a>(
+        &mut self,
+        decision: &NodeView,
+        reviews: &[Review<'a>],
+    ) -> Result<ReviewState<'a>, AppError> {
+        let review = counting_review(reviews);
+        let changes = match review {
+            Some(_) => self.cited_changes(&decision.data)?,
+            None => Vec::new(),
+        };
+
+        Ok(review_state(decision.record_id.as_str(), review, &changes))
     }
 
     pub(super) fn taken_to_owner(

@@ -4,7 +4,6 @@ use crate::FACT_NAMESPACE;
 use crate::decision::evidence_sources;
 use crate::gap::{confirmer, is_person_confirmer};
 
-/// A recorded review of one decision.
 pub struct Review<'a> {
     pub id: &'a str,
     pub seq: u64,
@@ -27,18 +26,18 @@ pub fn counting_review<'r, 'a>(reviews: &'r [Review<'a>]) -> Option<&'r Review<'
     reviews.iter().max_by_key(|review| review.seq)
 }
 
-/// `cited_changed_at` is the position of the latest record of the facts the decision cites.
+/// `cited_changes` are the positions of the records of the facts the decision cites.
 pub fn review_state<'a>(
     record_id: &str,
     review: Option<&Review<'a>>,
-    cited_changed_at: Option<u64>,
+    cited_changes: &[u64],
 ) -> ReviewState<'a> {
     let Some(review) = review else {
         return ReviewState::Missing;
     };
     let data = review.data;
     let judged = data.get("judged").and_then(Value::as_str);
-    if judged != Some(record_id) || cited_changed_at.is_some_and(|at| at > review.seq) {
+    if judged != Some(record_id) || cited_changes.iter().any(|&at| at > review.seq) {
         return ReviewState::Stale;
     }
     if data.get("verdict").and_then(Value::as_str) == Some("supported") {

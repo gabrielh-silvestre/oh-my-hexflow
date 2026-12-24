@@ -486,10 +486,7 @@ impl Specialization for Append {
     }
 
     fn state(&self, value: &Value) -> State {
-        match has_items(value, "warnings") {
-            true => State::Warning,
-            false => State::Ok,
-        }
+        warned_state(value)
     }
 
     fn summary(&self, value: &Value) -> Vec<String> {

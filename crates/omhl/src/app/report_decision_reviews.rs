@@ -8,7 +8,7 @@ use hexlog::review_quality::{
     Handled, first_review, handled, handling_below_target, is_corrected, judged, latest_negative,
     source_counts,
 };
-use hexlog::review_state::{Review, ReviewState, counting_review, review_state};
+use hexlog::review_state::{Review, ReviewState};
 use serde_json::{Value, json};
 
 use super::engine::{Engine, parse_at};
@@ -62,6 +62,7 @@ impl Counts {
 struct WorkItem {
     counts: Counts,
     to_review: Vec<String>,
+    missing: Vec<String>,
     reviewable: Vec<NodeView>,
     reviewed: bool,
 }
@@ -116,37 +117,13 @@ impl Engine<'_> {
 
         for work in work_items.values_mut() {
             let required = self.required_decisions(&work.reviewable)?;
-            for decision in &work.reviewable {
-                let id = decision.id.as_str();
-                let reviews = by_decision.get(id).map_or(&[][..], Vec::as_slice);
-                let state = self.state_of(decision, reviews)?;
-                if required.contains(id)
-                    && matches!(state, ReviewState::Missing | ReviewState::Stale)
-                {
-                    work.to_review.push(id.to_owned());
-                }
-            }
+            // A stale review is listed outside the sample too, as the gates warn of it.
+            let sampled = work.missing.drain(..).filter(|id| required.contains(id));
+            work.to_review.extend(sampled);
+            work.to_review.sort();
         }
 
         Ok(report_json(&work_items, &warned, facts, only.as_deref()))
-    }
-
-    fn state_of<'a>(
-        &mut self,
-        decision: &NodeView,
-        reviews: &[Review<'a>],
-    ) -> Result<ReviewState<'a>, AppError> {
-        let review = counting_review(reviews);
-        let changed_at = match review {
-            Some(_) => self.cited_changes(&decision.data)?.into_iter().max(),
-            None => None,
-        };
-
-        Ok(review_state(
-            decision.record_id.as_str(),
-            review,
-            changed_at,
-        ))
     }
 
     /// Adds one decision, current or retired, to its work item and to the warned decisions.
@@ -184,8 +161,14 @@ impl Engine<'_> {
                 match self.state_of(node, reviews)? {
                     ReviewState::Supported => work.counts.supported += 1,
                     ReviewState::Unsupported { .. } => work.counts.unsupported += 1,
-                    ReviewState::Stale => work.counts.stale += 1,
-                    ReviewState::Missing => work.counts.missing += 1,
+                    ReviewState::Stale => {
+                        work.counts.stale += 1;
+                        work.to_review.push(node.id.as_str().to_owned());
+                    }
+                    ReviewState::Missing => {
+                        work.counts.missing += 1;
+                        work.missing.push(node.id.as_str().to_owned());
+                    }
                 }
                 work.reviewable.push(node.clone());
             } else {
