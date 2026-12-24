@@ -65,15 +65,11 @@ pub fn decide(
     let moved = moved_types(req, &pending, ctx.limits.batch_items)?;
     let plan = rules.plan(ctx.defs, &req.tenant, reads, &moved)?;
     let replaced = rules.replacements(ctx.defs, &plan.missing);
-    let (in_force, unreadable) = match replaced.is_empty() {
-        true => (None, Vec::new()),
-        false => {
-            let (defs, unreadable) = ctx.defs.replacing(&replaced);
-            (Some(defs), unreadable)
-        }
-    };
+    let (in_force, unreadable) = (!replaced.is_empty())
+        .then(|| ctx.defs.replacing(&replaced))
+        .unzip();
     drop(replaced);
-    rules.mark_unreadable(unreadable);
+    rules.mark_unreadable(unreadable.unwrap_or_default());
     rules.refuse_unusable(req, reads)?;
     if let Some(refusal) = plan.refusal {
         return Err(refusal);

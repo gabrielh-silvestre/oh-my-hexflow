@@ -19,9 +19,11 @@ use crate::extensions::model::{Extension, ExtensionIssue, ExtensionKind};
 use crate::extensions::plan::{
     ExistingNode, ExistingRelation, Plan, PlanInput, PlannedChange, plan_with_loader_guideline_ids,
 };
+use crate::extensions::scan::KINDS;
 use crate::facade::Omhl;
 use crate::graphs;
 use crate::native::NativeBase;
+use crate::project::layout::OMHL_DIR;
 
 const BATCH_SIZE: usize = 50;
 const KEY_PREFIX: &str = "omhl-load-";
@@ -132,21 +134,15 @@ fn is_moving(moves: &[PendingMove], type_name: &str) -> bool {
 /// Refused before the engine, so the dry run and a load with no such file say the same.
 fn refuse_left_out(moves: &[PendingMove], changes: &[PlannedChange]) -> Result<(), AppError> {
     for pending in moves {
-        let written: Vec<(&str, &str)> = changes
+        let written: HashSet<&str> = changes
             .iter()
             .filter_map(|change| match change {
-                PlannedChange::CreateNode {
-                    id,
-                    type_name,
-                    path,
-                    ..
+                PlannedChange::CreateNode { id, type_name, .. }
+                | PlannedChange::ReviseNode { id, type_name, .. }
+                    if type_name == pending.type_name.as_str() =>
+                {
+                    Some(id.as_str())
                 }
-                | PlannedChange::ReviseNode {
-                    id,
-                    type_name,
-                    path,
-                    ..
-                } if type_name == pending.type_name.as_str() => Some((id.as_str(), path.as_str())),
                 _ => None,
             })
             .collect();
@@ -154,14 +150,17 @@ fn refuse_left_out(moves: &[PendingMove], changes: &[PlannedChange]) -> Result<(
             .records
             .iter()
             .map(SemanticId::as_str)
-            .filter(|record| !written.iter().any(|(id, _)| id == record))
+            .filter(|record| !written.contains(record))
             .collect();
         if left.is_empty() {
             continue;
         }
         let mut error = pending.incomplete(&left);
-        if let (Some(detail), Some((_, path))) = (error.details.first_mut(), written.first()) {
-            (*path).clone_into(&mut detail.path);
+        let kind = KINDS
+            .into_iter()
+            .find(|kind| kind.type_name() == pending.type_name.as_str());
+        if let (Some(detail), Some(kind)) = (error.details.first_mut(), kind) {
+            detail.path = format!("{OMHL_DIR}/{}/", kind.dir());
         }
 
         return Err(AppError::from(error));

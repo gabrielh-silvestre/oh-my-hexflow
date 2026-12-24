@@ -191,7 +191,7 @@ impl Scan {
         let body = read_body(&row.body).ok().filter(|body| {
             body.v == BODY_VERSION && body.canonical().is_ok_and(|text| text == row.body)
         });
-        let rule_break = body.as_ref().and_then(|body| self.check_rule(body));
+        let rule_break = body.as_ref().and_then(|body| self.rule_break_of(body));
         match first_break(tenant, previous, row, &recomputed, body.as_ref()).or(rule_break) {
             Some(reason) => self.breaks.push(u64::try_from(row.seq).ok(), reason),
             None => {
@@ -215,16 +215,16 @@ impl Scan {
         self.last_recomputed = Some(recomputed);
     }
 
-    fn check_rule(&mut self, body: &RecordBody<'_>) -> Option<BreakReason> {
+    fn rule_break_of(&mut self, body: &RecordBody<'_>) -> Option<BreakReason> {
         if body.type_name == DEFINITION_TYPE {
             self.type_definitions += 1;
             return self.take_definition(body);
         }
-        let (kind, type_name) = match &body.lineage {
-            BodyLineage::Node { .. } => (LineageKind::Node, &body.type_name),
-            BodyLineage::Relation { .. } => (LineageKind::Relation, &body.type_name),
+        let kind = match &body.lineage {
+            BodyLineage::Node { .. } => LineageKind::Node,
+            BodyLineage::Relation { .. } => LineageKind::Relation,
         };
-        let wanted = self.in_force.get(&kind.definition_id(type_name))?;
+        let wanted = self.in_force.get(&kind.definition_id(&body.type_name))?;
         (*wanted != body.def_hash).then_some(BreakReason::SupersededVersion)
     }
 
