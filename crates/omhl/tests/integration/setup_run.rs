@@ -1,8 +1,10 @@
-use std::fs;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::{env, fs};
 
 use serde_json::{Value, json};
 
-use crate::support::git::git_ok;
+use crate::support::git::{git_ok, write_executable};
 use crate::support::setup::{
     COMMIT_SUBJECT, COMMITTED, Machine, PLAN_PATH, REQUEST_PATH, assert_set_up, committed, done,
     error, error_code, has_commit, request, set_mode, staged, subjects, tree, write,
@@ -154,6 +156,79 @@ fn it_should_honor_the_signing_configuration_and_pass_the_signing_variables() {
         fs::read_to_string(machine.signer_environment()).expect("read"),
         "/run/agent.sock\n/home/ana/.gnupg-work\n/dev/pts/7\n"
     );
+}
+
+#[test]
+fn it_should_give_the_signing_variables_to_the_commit_call_of_git_only() {
+    let machine = Machine::new();
+    let folder = machine.folder("p");
+    machine.sign_with_fake_program();
+    let (path, calls) = record_git_calls(&machine);
+
+    let output = machine
+        .omhl(&["--format", "json", "setup", folder.to_str().expect("utf-8")])
+        .env("PATH", path)
+        .env("SSH_AUTH_SOCK", "/run/agent.sock")
+        .env("GNUPGHOME", "/home/ana/.gnupg-work")
+        .env("GPG_TTY", "/dev/pts/7")
+        .stdin(request().to_string())
+        .run();
+
+    done(&output);
+    let recorded = fs::read_to_string(&calls).expect("read the calls");
+    for sub in ["init", "add", "commit"] {
+        assert!(
+            recorded
+                .lines()
+                .any(|line| line.split(' ').next() == Some(sub)),
+            "no {sub} call in:\n{recorded}"
+        );
+    }
+    for line in recorded.lines() {
+        let (sub, received) = line.split_once(' ').unwrap_or((line, ""));
+        let expected = if sub == "commit" {
+            "SSH_AUTH_SOCK GNUPGHOME GPG_TTY"
+        } else {
+            ""
+        };
+        assert_eq!(received, expected, "git {sub} in:\n{recorded}");
+    }
+}
+
+/// Um `git` do teste na frente do PATH: grava o subcomando e quais variáveis de assinatura chegaram,
+/// e repassa tudo ao git de verdade. Devolve o PATH novo e o arquivo das chamadas.
+fn record_git_calls(machine: &Machine) -> (OsString, PathBuf) {
+    let path = env::var_os("PATH").expect("PATH");
+    let real = env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|program| program.is_file())
+        .expect("git is in PATH");
+    let bin = machine.home().join("bin");
+    fs::create_dir(&bin).expect("create the folder of the recording git");
+    let calls = machine.home().join("git-calls");
+    let script = format!(
+        r#"#!/bin/sh
+sub=
+skip=
+for arg in "$@"; do
+    if [ -n "$skip" ]; then skip=; continue; fi
+    case "$arg" in
+        -c|-C) skip=1 ;;
+        -*) ;;
+        *) sub=$arg; break ;;
+    esac
+done
+echo "$sub${{SSH_AUTH_SOCK+ SSH_AUTH_SOCK}}${{GNUPGHOME+ GNUPGHOME}}${{GPG_TTY+ GPG_TTY}}" >> '{calls}'
+exec '{real}' "$@"
+"#,
+        calls = calls.display(),
+        real = real.display(),
+    );
+    write_executable(&bin.join("git"), &script);
+    let first =
+        env::join_paths(std::iter::once(bin).chain(env::split_paths(&path))).expect("join PATH");
+
+    (first, calls)
 }
 
 #[test]

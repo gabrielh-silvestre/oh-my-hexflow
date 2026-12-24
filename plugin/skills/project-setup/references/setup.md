@@ -72,7 +72,7 @@ In `new` and `resume`, git must know `user.name` and `user.email`, and no git ho
 
 The request is checked whole, then: folder; stored request and tenant; marker; `workflow.toml`; `.gitignore` when there is none; plan; git repository on `main`; initial commit; git hooks; records; removal of the stored request.
 
-The commit keeps the signing configuration and the hooks of the person and never skips them. Signing reaches git through `SSH_AUTH_SOCK`, `GNUPGHOME` and `GPG_TTY`.
+The commit keeps the signing configuration and the hooks of the person and never skips them. Signing reaches `git commit`, and no other git call of the setup, through `SSH_AUTH_SOCK`, `GNUPGHOME` and `GPG_TTY`.
 
 With a stored request, no input is needed; an input with the same JSON value is accepted and a different one is refused. An input of only spaces and line breaks counts as no input.
 
