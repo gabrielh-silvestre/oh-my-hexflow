@@ -12,6 +12,7 @@ mod merge;
 mod render;
 mod report;
 mod sessions;
+mod setup;
 mod simple;
 mod spec_validate;
 #[cfg(test)]
@@ -54,6 +55,7 @@ pub enum CommandKey {
     Verify,
     Load,
     Project,
+    Setup,
     CheckRun,
     CheckSweep,
     CheckRetire,
@@ -83,7 +85,7 @@ pub enum CommandKey {
 }
 
 impl CommandKey {
-    pub const ALL: [CommandKey; 39] = [
+    pub const ALL: [CommandKey; 40] = [
         Self::List,
         Self::Get,
         Self::Tree,
@@ -97,6 +99,7 @@ impl CommandKey {
         Self::Verify,
         Self::Load,
         Self::Project,
+        Self::Setup,
         Self::CheckRun,
         Self::CheckSweep,
         Self::CheckRetire,
@@ -137,6 +140,7 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
     match key {
         CommandKey::CheckRun => Some(&BaseRenderer(check_run::CheckRun)),
         CommandKey::Verify => Some(&BaseRenderer(verify::Verify)),
+        CommandKey::Setup => Some(&BaseRenderer(setup::Setup)),
         CommandKey::List => Some(&BaseRenderer(list::List)),
         CommandKey::Get => Some(&BaseRenderer(get::Get)),
         CommandKey::Tree => Some(&BaseRenderer(tree::Tree)),
@@ -180,6 +184,7 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
 pub fn profile_for(key: CommandKey) -> &'static Profile {
     match key {
         CommandKey::Verify => &verify::PROFILE,
+        CommandKey::Setup => &setup::PROFILE,
         CommandKey::CheckRun => &check_run::PROFILE,
         CommandKey::List => &list::PROFILE,
         CommandKey::Get => &get::PROFILE,
@@ -275,6 +280,7 @@ pub fn deferred(key: CommandKey) -> bool {
         | CommandKey::Verify
         | CommandKey::Load
         | CommandKey::Project
+        | CommandKey::Setup
         | CommandKey::CheckRun
         | CommandKey::CheckSweep
         | CommandKey::CheckRetire

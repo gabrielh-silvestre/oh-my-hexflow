@@ -1,4 +1,5 @@
 pub mod blob;
+pub(crate) mod claims;
 pub mod clock;
 pub(crate) mod files;
 pub mod git;
@@ -10,6 +11,7 @@ pub(crate) mod paths;
 pub mod pipes;
 pub mod process;
 pub mod provider;
+pub mod setup;
 pub mod specs;
 pub(crate) mod telemetry;
 pub mod workflow;

@@ -71,7 +71,7 @@ for (const [k, b] of Object.entries(bodies)) { const jcs = canonicalize(b); gb[k
 write('golden_bodies.json', { ...provenance({ formula: 'hash = sha256hex(prev_hash + jcs), prev_hash = 64 zeros; fields = the body object, field by field', prev_hash: ZERO }), shapes: gb });
 
 // ---- golden_fingerprints.json
-const B = R(1), SN = { kind: 'git-commit', id: SNAP };
+const B = R(1), SN = { kind: 'content-sha', id: SNAP };
 const items = {
   node_full: { body: { kind: 'node', id: 'a.b', type: 'note', data: { k: 'v' } }, base: B, snapshot: SN, external_id: 'x' },
   node_minimal: { body: { kind: 'node', id: 'a.b', type: 'note', data: {} } },

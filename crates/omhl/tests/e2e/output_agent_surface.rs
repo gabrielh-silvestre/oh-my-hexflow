@@ -5,8 +5,8 @@ use support::cycle::WORK_ITEM;
 use support::project::Project;
 use tempfile::TempDir;
 
-/// Os 27 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
-const ACTIVE: [(&str, &[&str]); 27] = [
+/// Os 28 comandos ativos (padrão `agent`): o caminho na CLI e uma chamada válida de cada um.
+const ACTIVE: [(&str, &[&str]); 28] = [
     ("merge", &["merge", WORK_ITEM]),
     ("list", &["list"]),
     ("get", &["get", "work-items.payroll"]),
@@ -28,6 +28,8 @@ const ACTIVE: [(&str, &[&str]); 27] = [
     ("verify", &["verify"]),
     ("load", &["load"]),
     ("project", &["project"]),
+    // sem pedido no stdin, a pasta nova é recusada com 1 e nada é escrito
+    ("setup", &["setup", "p"]),
     ("check run", &["check", "run", "--event", "before-push"]),
     ("check sweep", &["check", "sweep"]),
     ("check retire", &["check", "retire", "checks.ledger-audit"]),
@@ -341,7 +343,7 @@ fn it_should_print_the_session_context_with_format_json_as_without_the_flag() {
 // ---------------------------------------------------------------- help (CA-8)
 
 #[test]
-fn it_should_list_the_twenty_six_agent_commands_in_the_root_help() {
+fn it_should_list_the_agent_commands_in_the_root_help() {
     let help = omhl(&["--help"]).run().stdout;
 
     assert_eq!(listed_under(&help, "agent"), sorted_paths(&ACTIVE));

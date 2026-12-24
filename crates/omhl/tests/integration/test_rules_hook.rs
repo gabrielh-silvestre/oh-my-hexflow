@@ -119,6 +119,7 @@ impl Project {
             session: None,
             gh_repo: None,
             claude: ClaudeEnv {
+                pid: None,
                 plugin_option_language: language.map(Into::into),
                 project_dir: None,
                 config_dir: Some(self.home.path().join(".claude").into_os_string()),

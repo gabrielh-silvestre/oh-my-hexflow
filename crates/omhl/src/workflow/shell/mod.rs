@@ -7,7 +7,6 @@ mod lexer;
 mod redirect;
 mod wrapper;
 
-pub(crate) use self::wrapper::after_time_options;
 use self::wrapper::{Opacity, Resolved, basename};
 
 const MAX_COMMAND_BYTES: usize = 256 * 1024;
@@ -24,8 +23,8 @@ pub enum ReadError {
 #[derive(Debug)]
 pub struct CommandLine {
     pub commands: Vec<SimpleCommand>,
-    pub compound: bool,
-    pub clean_start: bool,
+    pub writes_file: bool,
+    pub assigns: bool,
     pub executes_heredoc: bool,
     pub mentions_omhl: bool,
 }
@@ -60,10 +59,6 @@ impl SimpleCommand {
             ),
             None => (&self.words, None, &[]),
         }
-    }
-
-    pub fn follows_keyword(&self) -> bool {
-        self.split().0.iter().any(|word| wrapper::is_keyword(word))
     }
 
     /// Roda o `omhl` ou o leitor não consegue descartar que rode: nega-se em vez de adivinhar.
@@ -101,14 +96,6 @@ pub fn read_command(command: &str) -> Result<CommandLine, ReadError> {
         return Err(ReadError::TooLong);
     }
     let lexed = lexer::lex(command)?;
-    let compound = lexed.separated || lexed.commands.len() > 1;
-    let leading_blanks = command
-        .chars()
-        .take_while(|c| matches!(c, ' ' | '\t'))
-        .count();
-    let clean_start = lexed
-        .first_start
-        .is_none_or(|start| start == leading_blanks);
     let commands = lexed
         .commands
         .into_iter()
@@ -122,8 +109,8 @@ pub fn read_command(command: &str) -> Result<CommandLine, ReadError> {
 
     Ok(CommandLine {
         commands,
-        compound,
-        clean_start,
+        writes_file: lexed.writes_file,
+        assigns: lexed.assigns,
         executes_heredoc: lexed.executes_heredoc,
         mentions_omhl: mentions_omhl(command),
     })

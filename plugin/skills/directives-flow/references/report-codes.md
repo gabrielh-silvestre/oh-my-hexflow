@@ -37,7 +37,7 @@ An excerpt, with one code of each group:
 $ omhl report codes
 ✔ report codes · N codes
 friction · N codes
-  compound-command                    omhl came joined to another command; run it alone.
+  heredoc-substitution                The heredoc body would run commands; send it again with the terminator quoted.
 protection · N codes
   confirmation-required               The record needs the human's literal answer; ask for it first.
 omhl-failure · N codes

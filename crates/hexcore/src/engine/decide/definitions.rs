@@ -331,21 +331,20 @@ impl Rules {
         defs: &dyn Definitions,
         missing: &[&DeclaredDefinition],
         req: &AppendRequest,
-        validated: &[Validated],
         reads: &mut dyn WriteReads,
     ) -> Result<(), HexcoreError> {
         let replaced = self.replacements(defs, missing);
         if replaced.is_empty() {
             return Ok(());
         }
-        for (index, (item, found)) in req.items.iter().zip(validated).enumerate() {
+        for (index, item) in req.items.iter().enumerate() {
             let ItemBody::Node {
-                type_name, data, ..
+                id,
+                type_name,
+                data,
+                ..
             } = &item.body
             else {
-                continue;
-            };
-            let Some(latest) = found.latest.as_ref().filter(|latest| !latest.retired) else {
                 continue;
             };
             let of_type = |kind: LineageKind, name: &str| {
@@ -363,6 +362,12 @@ impl Rules {
                 stored.definition.get("schema"),
                 current.definition.get("schema"),
             ) else {
+                continue;
+            };
+            let Some(latest) = reads
+                .latest_record(&req.tenant, LineageRef::Node(id))?
+                .filter(|latest| !latest.retired)
+            else {
                 continue;
             };
             let row = reads

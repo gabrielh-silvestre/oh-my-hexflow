@@ -13,8 +13,8 @@ use crate::app::input::{absolute_path, read_json_input};
 use crate::app::runtime::Runtime;
 use crate::app::{
     AgentRoleEnv, EditInput, LanguageRungs, Replacement, RoleVerdict, SpecLockEvent, Tool, Verdict,
-    agent_role as check_agent_role, language_line, resolve_language, settings_language,
-    spec_lock as check_spec_lock, user_settings_language,
+    agent_role as check_agent_role, language_line, record_main_call, record_role_claim,
+    resolve_language, settings_language, spec_lock as check_spec_lock, user_settings_language,
 };
 use crate::app::{
     BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
@@ -310,7 +310,7 @@ fn replacement(value: &Value) -> Option<Replacement> {
     })
 }
 
-/// Mesmo contrato do `spec_lock`; o Bash, o Monitor e a tool Agent. O que passa segue o fluxo normal de permissão; só o comando dentro da matriz recebe `allow`.
+/// Mesmo contrato do `spec_lock`; o Bash, o Monitor e a tool Agent. O que passa segue o fluxo normal de permissão; só a linha de chamadas do papel e leitores recebe `allow`.
 pub fn agent_role(
     stdin: &mut impl Read,
     out: &mut impl Write,
@@ -325,19 +325,26 @@ pub fn agent_role(
 
     pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         Ok(match check_agent_role(input, &role_env) {
-            RoleVerdict::Pass => Decision::default(),
+            RoleVerdict::Pass => {
+                record_main_call(env, input);
+                Decision::default()
+            }
             RoleVerdict::Deny { code, reason } => Decision::deny(code, &reason),
-            RoleVerdict::Allow {
-                reason,
+            RoleVerdict::Rewrite {
+                approval,
                 updated_input,
-            } => Decision {
-                output: Some(json!({
-                    "permissionDecision": "allow",
-                    "permissionDecisionReason": reason,
-                    "updatedInput": updated_input,
-                })),
-                code: None,
-            },
+            } => {
+                record_role_claim(env, input);
+                let mut output = json!({ "updatedInput": updated_input });
+                if let Some(reason) = approval {
+                    output["permissionDecision"] = json!("allow");
+                    output["permissionDecisionReason"] = json!(reason);
+                }
+                Decision {
+                    output: Some(output),
+                    code: None,
+                }
+            }
         })
     })
 }
