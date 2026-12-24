@@ -389,6 +389,7 @@ const LEAF_SAMPLES: &[(&str, &str)] = &[
     ("merge", "omhl merge work-items.w1"),
     ("gate-worktree", "omhl gate-worktree --branch feat/x"),
     ("project", "omhl project"),
+    ("setup", "omhl setup p"),
     ("guideline retire", "omhl guideline retire guidelines.g1"),
     ("check run", "omhl check run --event before-commit"),
     ("check sweep", "omhl check sweep"),
@@ -469,7 +470,7 @@ fn denied_for_every_role(samples: &[(&'static str, &'static str)]) -> Vec<Case> 
 }
 
 /// As folhas que nenhum papel pode rodar, escritas à mão.
-const FORBIDDEN_LEAVES: [&str; 26] = [
+const FORBIDDEN_LEAVES: [&str; 27] = [
     "merge",
     "attest",
     "load",
@@ -477,6 +478,7 @@ const FORBIDDEN_LEAVES: [&str; 26] = [
     "gate-delivery",
     "gate-worktree",
     "project",
+    "setup",
     "guideline retire",
     "check run",
     "check sweep",
@@ -652,8 +654,8 @@ fn it_should_deny_omhl_attest_load_close_gate_delivery_and_gate_worktree_to_ever
 }
 
 #[test]
-fn it_should_deny_omhl_project_and_guideline_retire_to_every_role() {
-    let cases = denied_for_every_role(&samples_of(&["project", "guideline retire"]));
+fn it_should_deny_omhl_project_setup_and_guideline_retire_to_every_role() {
+    let cases = denied_for_every_role(&samples_of(&["project", "setup", "guideline retire"]));
 
     cases.iter().for_each(assert_case);
 }
