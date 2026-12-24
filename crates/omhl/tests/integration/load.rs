@@ -2,7 +2,7 @@ use crate::support;
 
 use std::fs;
 
-use hexlog::{AppendRequest, ErrorCode, RecordId};
+use hexcore::{AppendRequest, ErrorCode, RecordId};
 use omhl::error::OmhlError;
 use omhl::extensions::loosening::check_loosens;
 use omhl::mechanical::spec::{CheckSpec, SpecError};
@@ -688,7 +688,7 @@ fn catalog_verdict(data: &Value) -> CatalogVerdict {
 
     match omhl.append(&request) {
         Ok(_) => Ok(()),
-        Err(OmhlError::Hexlog(error)) if error.code == ErrorCode::InvalidRecord => Err(error
+        Err(OmhlError::Hexcore(error)) if error.code == ErrorCode::InvalidRecord => Err(error
             .details
             .iter()
             .map(|detail| (detail.path.clone(), detail.code.clone()))

@@ -3,8 +3,8 @@ use crate::support;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use hexlog::{
-    AppendItem, AppendOutcome, AppendRequest, Author, Config, Deps, Hexlog, Lineage, ListFilter,
+use hexcore::{
+    AppendItem, AppendOutcome, AppendRequest, Author, Config, Deps, Hexcore, Lineage, ListFilter,
     PageRequest,
 };
 use omhl::app::App;
@@ -219,7 +219,7 @@ fn details(error: &AppError) -> Value {
 
 // Segunda conexão ao mesmo banco
 
-fn with_reader<R>(config: &Config, body: impl FnOnce(&mut Hexlog<'_>) -> R) -> R {
+fn with_reader<R>(config: &Config, body: impl FnOnce(&mut Hexcore<'_>) -> R) -> R {
     let clock = FixedClock::default();
     let ids = SeqIds::new();
     let deps = Deps {
@@ -228,9 +228,9 @@ fn with_reader<R>(config: &Config, body: impl FnOnce(&mut Hexlog<'_>) -> R) -> R
         catalog: omhl::graphs::catalog().expect("the embedded catalogs build"),
         native: &EmptyNative,
     };
-    let mut hexlog = Hexlog::open(config, deps).expect("the reader opens the database");
+    let mut hexcore = Hexcore::open(config, deps).expect("the reader opens the database");
 
-    body(&mut hexlog)
+    body(&mut hexcore)
 }
 
 fn attestation_count(config: &Config) -> usize {
@@ -245,8 +245,8 @@ fn attestation_count(config: &Config) -> usize {
         after_seq: None,
     };
 
-    with_reader(config, |hexlog| {
-        hexlog
+    with_reader(config, |hexcore| {
+        hexcore
             .list(&acme(), &filter, &page)
             .expect("the reader lists attestations")
             .items
@@ -417,8 +417,8 @@ fn it_should_keep_the_byproduct_hash_stable_for_identical_output() {
 
     assert_eq!(after_first, json!(B1_HASH));
     assert_eq!(after_second, json!(B1_HASH));
-    let revisions = with_reader(&fx.raw.config(), |hexlog| {
-        hexlog
+    let revisions = with_reader(&fx.raw.config(), |hexcore| {
+        hexcore
             .lineage_records(&acme(), &Lineage::Node(sid(FMT_ATTESTATION)))
             .expect("the lineage is read")
     });
@@ -460,7 +460,7 @@ fn it_should_rewrite_a_truncated_blob_when_the_check_runs_again() {
         .raw
         .dir
         .path()
-        .join("blobs/by-db/hexlog.db/acme")
+        .join("blobs/by-db/hexcore.db/acme")
         .join(&B1_HASH[..2])
         .join(B1_HASH);
     std::fs::write(&path, b"").expect("the blob is truncated");

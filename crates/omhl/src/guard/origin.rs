@@ -1,4 +1,4 @@
-use hexlog::{FieldName, ListFilter, PageRequest, Scalar, TypeName};
+use hexcore::{FieldName, ListFilter, PageRequest, Scalar, TypeName};
 use serde_json::Value;
 
 use super::append::{Guard, NodeItem};
@@ -9,7 +9,7 @@ const ORIGIN: &str = "body/data/origin";
 impl Guard<'_, '_> {
     pub(super) fn check_origin(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
         let current = match node.base {
-            Some(_) => self.hexlog.get(self.tenant, node.id)?,
+            Some(_) => self.hexcore.get(self.tenant, node.id)?,
             None => None,
         };
         if let Some(view) = &current
@@ -51,7 +51,7 @@ impl Guard<'_, '_> {
         };
 
         Ok(!self
-            .hexlog
+            .hexcore
             .list(self.tenant, &filter, &first)?
             .items
             .is_empty())

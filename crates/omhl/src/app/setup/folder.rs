@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use super::super::error::AppError;
-use super::refusal::{folder_not_new, parent_missing};
+use super::refusal::{folder_not_new, linked_path, parent_missing};
 use crate::ports::files::list_sorted_capped;
 use crate::ports::git::GitProbe;
 use crate::project::layout::{
@@ -13,7 +13,10 @@ use crate::project::layout::{
 };
 use crate::project::marker::MARKER_FILE;
 
-pub(super) const REQUEST_FILE: &str = "setup-request.json";
+const REQUEST_FILE: &str = "setup-request.json";
+pub(super) const PLANS_DIR: &str = "plans";
+/// Aponta o git para outro repositório sem ser um link.
+const COMMONDIR_NAME: &str = "commondir";
 const ATTRIBUTES_NAME: &str = ".gitattributes";
 const KEPT_PREFIXES: [&str; 2] = ["README", "LICENSE"];
 const MAIN_BRANCH: &str = "main";
@@ -43,6 +46,8 @@ pub(super) fn is_kept_file(name: &str) -> bool {
 /// A pasta pode faltar; o pai tem de existir.
 pub(super) fn resolve(start: &Path, folder: &Path) -> Result<PathBuf, AppError> {
     let path = std::path::absolute(start.join(folder)).map_err(|_| parent_missing())?;
+    // Sem a barra final, um arquivo não passa por pasta que falta.
+    let path: PathBuf = path.components().collect();
     let not_a_folder = || folder_not_new(&["the path is not a folder".to_owned()]);
     match fs::metadata(&path) {
         Ok(metadata) if metadata.is_dir() => fs::canonicalize(&path).map_err(|_| not_a_folder()),
@@ -61,6 +66,51 @@ pub(super) fn resolve(start: &Path, folder: &Path) -> Result<PathBuf, AppError> 
         }
         Err(_) => Err(folder_not_new(&["the folder cannot be read".to_owned()])),
     }
+}
+
+fn is_missing_or_dir(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    }
+}
+
+/// Um link aqui levaria leituras e escritas do setup para fora da pasta alvo.
+pub(super) fn refuse_linked_records(folder: &Path) -> Result<(), AppError> {
+    let omhl = Path::new(OMHL_DIR);
+    for name in [
+        omhl.to_path_buf(),
+        omhl.join(NOTES_DIR),
+        omhl.join(PLANS_DIR),
+    ] {
+        let path = folder.join(&name);
+        if !is_missing_or_dir(&path) {
+            return Err(linked_path(&path, &name));
+        }
+    }
+
+    Ok(())
+}
+
+/// O git escreve através de um link em `.git`, e o commit iria parar em outro repositório.
+pub(super) fn refuse_linked_repository(folder: &Path) -> Result<(), AppError> {
+    let dot_git = Path::new(DOT_GIT_DIR);
+    let repository = folder.join(dot_git);
+    if !is_missing_or_dir(&repository) {
+        return Err(linked_path(&repository, dot_git));
+    }
+    if !repository.is_dir() {
+        return Ok(());
+    }
+    for name in names(&repository)? {
+        let path = repository.join(&name);
+        let linked = fs::symlink_metadata(&path).map_or(true, |metadata| metadata.is_symlink());
+        if linked || name == COMMONDIR_NAME {
+            return Err(linked_path(&path, &dot_git.join(&name)));
+        }
+    }
+
+    Ok(())
 }
 
 /// O pedido guardado vem antes do marcador, e o marcador de uma pasta pai não conta.

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use hexlog::HexlogError;
+use hexcore::HexcoreError;
 
 use crate::guidance::Guidance;
 
@@ -14,7 +14,7 @@ pub(crate) use session_id_max_utf16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OmhlError {
-    Hexlog(HexlogError),
+    Hexcore(HexcoreError),
     /// `pointer` é um JSON Pointer (RFC 6901); vazio quando não se aplica.
     Rule {
         code: RuleCode,
@@ -45,16 +45,16 @@ impl OmhlError {
     }
 }
 
-impl From<HexlogError> for OmhlError {
-    fn from(error: HexlogError) -> Self {
-        OmhlError::Hexlog(error)
+impl From<HexcoreError> for OmhlError {
+    fn from(error: HexcoreError) -> Self {
+        OmhlError::Hexcore(error)
     }
 }
 
 impl fmt::Display for OmhlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            OmhlError::Hexlog(error) => write!(f, "{error}"),
+            OmhlError::Hexcore(error) => write!(f, "{error}"),
             OmhlError::Rule { code, pointer } if pointer.is_empty() => {
                 write!(f, "{}", code.as_str())
             }

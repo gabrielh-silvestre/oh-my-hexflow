@@ -22,7 +22,7 @@ Until the approval you write nothing and run no command that records. After it y
 
 ## 2. Interview
 
-In this order: what the product is, for whom, what stays out, the stack, and the rules that are never broken. One question per message, each with a suggested answer that the owner accepts or replaces (take it from the folder's `README` when it helps). No score and no further rounds: tell the owner that what stays open is asked in the interview of each work item.
+In this order: what the product is, for whom, what stays out, the stack, and the rules that are never broken. One question per message, written in the text of that message, the first one included (announcing the interview asks nothing), each with a suggested answer that the owner accepts or replaces (take it from the folder's `README` when it helps). No score and no further rounds: tell the owner that what stays open is asked in the interview of each work item.
 
 ## 3. One summary, one approval
 
@@ -41,7 +41,7 @@ Then ask one approval question. The approval covers the exact texts shown: on a 
 
 ## 4. Hand over
 
-With the `Write` tool, write the request to a file in the session's temporary folder, outside the project, and send it on stdin:
+With the `Write` tool, write the request to a file in the scratchpad directory the session names, and send it on stdin. When the session names none, ask the owner which folder outside the project to use: Claude Code blocks reading from any other.
 
 ```bash
 omhl setup <folder> < <request file>

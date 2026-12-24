@@ -1,7 +1,8 @@
 use crate::delivery_gate::{GateSnapshots, RequiredCheck};
+use crate::git_snapshot::SnapshotKind;
 use crate::native::NativeCheck;
 use crate::workflow::config::{NativeConfig, NativeRun};
-use hexlog::{NodeView, RecordId, Snapshot, SnapshotKind};
+use hexcore::{NodeView, RecordId, Snapshot};
 use serde_json::json;
 
 use super::omhl::{RUN_TESTS, check_data};

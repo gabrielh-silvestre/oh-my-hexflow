@@ -12,20 +12,20 @@ As regras abaixo são obrigatórias. Nenhum teste as confere: quem planeja desen
 - **Referência a um módulo** é qualquer forma de chegar nele: `use`, grupo (`use crate::{a, b}`), caminho solto no corpo, `crate::`, `super::` ou `omhl::`.
 - Comentário e texto dentro de string não contam como referência a módulo, tipo ou função.
 - Regra sobre um texto literal olha as strings, como a própria regra diz. Comentário também conta em três delas: OMHL-25, OMHL-31 e OMHL-34.
-- Os caminhos são relativos a `crates/omhl/src/` nas regras `OMHL` e a `crates/hexlog/src/` nas regras `HEXLOG`.
+- Os caminhos são relativos a `crates/omhl/src/` nas regras `OMHL` e a `crates/hexcore/src/` nas regras `HEXCORE`.
 
 ## Camadas do omhl
 
 | Id | Onde | Regra |
 |---|---|---|
-| OMHL-01 | `src/` inteiro, inclusive testes unitários | A gravação no `hexlog` leva sempre a sessão: só `append_with_session`, nunca `Hexlog::append(` nem `.hexlog.append(`, mesmo com quebra de linha antes do ponto. As chamadas a `append_with_session` ficam só em `facade.rs`, e são exatamente 2. |
+| OMHL-01 | `src/` inteiro, inclusive testes unitários | A gravação no `hexcore` leva sempre a sessão: só `append_with_session`, nunca `Hexcore::append(` nem `.hexcore.append(`, mesmo com quebra de linha antes do ponto. As chamadas a `append_with_session` ficam só em `facade.rs`, e são exatamente 2. |
 | OMHL-02 | `src/` inteiro, inclusive testes unitários | `scan_records` é chamado só em `app/report_sessions.rs` (1 vez) e em `facade.rs` (1 vez). |
-| OMHL-03 | `main.rs` | Sem lógica de domínio: nenhuma referência a `hexlog::` e no máximo 30 linhas no arquivo inteiro, contando as em branco e os comentários. |
+| OMHL-03 | `main.rs` | Sem lógica de domínio: nenhuma referência a `hexcore::` e no máximo 30 linhas no arquivo inteiro, contando as em branco e os comentários. |
 | OMHL-04 | `main.rs` | O primeiro comando de `main` lê o pid do pai, com `std::os::unix::process::parent_id()`. Nada vem antes. |
 | OMHL-05 | `native/` | Não referencia `gate`, `facade`, `guard` nem `delivery_gate`, e não usa o caminho `omhl::`. |
 | OMHL-06 | `gate/` | Não referencia `native`, `graphs` nem `delivery_gate`. |
 | OMHL-07 | `gate/` | Não conhece o domínio: nenhuma string igual a `"check"`, `"work-item"`, `"work_item"` ou `"attestation"`. |
-| OMHL-08 | `adapters/` | Não importa nem referencia `hexlog`. |
+| OMHL-08 | `adapters/` | Não importa nem referencia `hexcore`. |
 | OMHL-09 | `adapters/` | De dentro do crate, usa só `crate::app`, `crate::project::Env` e `super::`. `super::super::` é proibido. |
 | OMHL-10 | `app/`, `render.rs`, `project/`, `ports/` | Não referencia `adapters`. |
 | OMHL-11 | `extensions/`, `projection/`, `mechanical/`, `workflow/` | Não referencia `adapters`, `app` nem `facade`. |
@@ -101,35 +101,35 @@ Quem muda o lado do código atualiza o outro lado na mesma entrega.
 
 ## Dependências do omhl
 
-- **OMHL-36. Lista fechada.** `[dependencies]` e toda `[target.*.dependencies]` de `crates/omhl/Cargo.toml` têm, somadas, exatamente: `clap`, `hexlog`, `nix`, `opentelemetry-proto`, `regex`, `serde`, `serde-saphyr`, `serde_json`, `sha2`, `tempfile`, `toml` e `uuid`. `tempfile` é dependência de produção, não só de teste.
-- **OMHL-37. `sha2` igual nos dois crates.** `crates/omhl/Cargo.toml` e `crates/hexlog/Cargo.toml` fixam a mesma versão do `sha2`.
+- **OMHL-36. Lista fechada.** `[dependencies]` e toda `[target.*.dependencies]` de `crates/omhl/Cargo.toml` têm, somadas, exatamente: `clap`, `hexcore`, `nix`, `opentelemetry-proto`, `regex`, `serde`, `serde-saphyr`, `serde_json`, `sha2`, `tempfile`, `toml` e `uuid`. `tempfile` é dependência de produção, não só de teste.
+- **OMHL-37. `sha2` igual nos dois crates.** `crates/omhl/Cargo.toml` e `crates/hexcore/Cargo.toml` fixam a mesma versão do `sha2`.
 - **OMHL-38. Pacotes proibidos no `Cargo.lock`**, mesmo como dependência indireta: `tokio`, `hyper`, `reqwest`, `ureq`, `git2`, `async-std`, `serde_yaml` e todo pacote cujo nome começa por `gix`.
 
-## Camadas do hexlog
+## Camadas do hexcore
 
 | Id | Onde | Regra |
 |---|---|---|
-| HEXLOG-01 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | O motor não conhece o domínio de quem o usa. Nenhum identificador ou string contém, como palavra inteira, `decision`, `decisão`, `premise`, `premissa`, `guideline`, `directive`, `diretriz`, `check`, `gate`, `attestation`, `unit`, `work`, `prd`, `review`, `omc`, `omhl`, `hexflow` ou `claude`. |
-| HEXLOG-02 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | A palavra `git` só aparece em `engine/snapshot.rs`. |
-| HEXLOG-03 | `src/` inteiro | Os identificadores `block_on` e `futures_executor` só em `store/sqlite/`. Citar o nome em comentário é permitido. |
-| HEXLOG-04 | `engine/` | Não referencia `store` nem `catalog`, e não usa `use crate::*` nem `use super::*`, que os trariam escondidos. |
-| HEXLOG-05 | `lib.rs` | `engine`, `catalog` e `store` são módulos privados (`mod`, sem `pub`). |
-| HEXLOG-06 | `engine/mod.rs` | Os filhos são só os da lista abaixo, com a visibilidade indicada. |
+| HEXCORE-01 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | O motor não conhece o domínio de quem o usa. Nenhum identificador ou string contém, como palavra inteira, `decision`, `decisão`, `premise`, `premissa`, `guideline`, `directive`, `diretriz`, `check`, `gate`, `attestation`, `unit`, `work`, `prd`, `review`, `omc`, `omhl`, `hexflow` ou `claude`. |
+| HEXCORE-02 | `src/` inteiro, inclusive `store/sqlite/schema.sql` | A palavra `git` não aparece: as regras de referência do git são do `omhl`, em `git_snapshot.rs`. |
+| HEXCORE-03 | `src/` inteiro | Os identificadores `block_on` e `futures_executor` só em `store/sqlite/`. Citar o nome em comentário é permitido. |
+| HEXCORE-04 | `engine/` | Não referencia `store` nem `catalog`, e não usa `use crate::*` nem `use super::*`, que os trariam escondidos. |
+| HEXCORE-05 | `lib.rs` | `engine`, `catalog` e `store` são módulos privados (`mod`, sem `pub`). |
+| HEXCORE-06 | `engine/mod.rs` | Os filhos são só os da lista abaixo, com a visibilidade indicada. |
 
-Nas regras HEXLOG-01 e HEXLOG-02, o identificador é quebrado em palavras por `_`, por maiúscula e por dígito: `gateKeeper` contém `gate`, e `gateway` não. Comentário, inclusive de documentação, não conta. No SQL, as palavras-chave `CHECK (` e `CONSTRAINT` são livres.
+Nas regras HEXCORE-01 e HEXCORE-02, o identificador é quebrado em palavras por `_`, por maiúscula e por dígito: `gateKeeper` contém `gate`, e `gateway` não. Comentário, inclusive de documentação, não conta. No SQL, as palavras-chave `CHECK (` e `CONSTRAINT` são livres.
 
-Visibilidade dos filhos de `engine` (HEXLOG-06):
+Visibilidade dos filhos de `engine` (HEXCORE-06):
 
 | Visibilidade | Módulos |
 |---|---|
 | `pub(crate)` | `ports`, `model`, `snapshot`, `limits`, `chain`, `scan` |
 | `pub(in crate::engine)` | `decide`, `rules`, `verify` |
 
-## Dependências do hexlog
+## Dependências do hexcore
 
-- **HEXLOG-07. Pacotes proibidos**, diretos ou indiretos: `git2`, `gix`, `reqwest`, `ureq`, `hyper`, `tokio`, `async-std`, `smol`, `async-global-executor` e `sqlx-macros`. Vale a árvore de dependências normais (`cargo tree -p hexlog -e normal --target all --locked`), não o `Cargo.lock`, que cita `sqlx-macros` como opcional do `sqlx`. Vale o nome exato: `sqlx`, `smol_str` e `hyper-util` são aceitos.
-- **HEXLOG-08. `serde_json` sem `arbitrary_precision` nem `preserve_order`**, inclusive quando outro pacote liga a feature.
-- **HEXLOG-09. O `hexlog` não depende do `omhl`**, nem indiretamente. A dependência é só no outro sentido.
+- **HEXCORE-07. Pacotes proibidos**, diretos ou indiretos: `git2`, `gix`, `reqwest`, `ureq`, `hyper`, `tokio`, `async-std`, `smol`, `async-global-executor` e `sqlx-macros`. Vale a árvore de dependências normais (`cargo tree -p hexcore -e normal --target all --locked`), não o `Cargo.lock`, que cita `sqlx-macros` como opcional do `sqlx`. Vale o nome exato: `sqlx`, `smol_str` e `hyper-util` são aceitos.
+- **HEXCORE-08. `serde_json` sem `arbitrary_precision` nem `preserve_order`**, inclusive quando outro pacote liga a feature.
+- **HEXCORE-09. O `hexcore` não depende do `omhl`**, nem indiretamente. A dependência é só no outro sentido.
 
 ## Memória e lints do workspace
 
@@ -142,11 +142,11 @@ Visibilidade dos filhos de `engine` (HEXLOG-06):
 As perguntas que decidem entre unitário, integração e ponta a ponta estão no [CONTRIBUTING.md](../CONTRIBUTING.md#testes-unitários-no-gate-integração-no-ci).
 
 - **TEST-01. Pastas de `crates/omhl/tests/`:** só `integration`, `e2e`, `support` e `fixtures`. Nenhum arquivo solto.
-- **TEST-02. Pastas de `crates/hexlog/tests/`:** só `integration`, `fixtures` e `proptest-regressions`. Nenhum arquivo solto.
+- **TEST-02. Pastas de `crates/hexcore/tests/`:** só `integration`, `fixtures` e `proptest-regressions`. Nenhum arquivo solto.
 - **TEST-03. Todo arquivo de teste é declarado.** Em `integration/` e `e2e/`, cada `.rs` e cada subpasta tem o seu `mod` no `main.rs` do grupo ou no `mod.rs` da subpasta. Sem o `mod`, o arquivo não compila e o teste não roda, sem nenhum aviso. `fixtures` guarda dado e não é módulo.
 - **TEST-04. O unitário fica em `tests.rs`**, declarado no módulo pai com `#[cfg(test)] mod tests;`. Nenhum `#[test]` nem módulo `#[cfg(test)]` com corpo dentro da fonte de produção. Os helpers ficam em `src/test_support/`.
-- **TEST-05. O unitário não sai do crate.** Ele não inicia processo (`process::Command`, `Command::new`, `CARGO_BIN_EXE`), não espera pelo relógio (`thread::sleep`, `recv_timeout`, `wait_timeout`, `wait_timeout_while`, `wait_timeout_ms`, `park_timeout`, `park_timeout_ms`, nem por `use` com outro nome) e não abre a fachada (`Hexlog::open`; no omhl, também `Omhl` e `App`). A única exceção é o `recv_timeout` de `crates/omhl/src/ports/files/tests.rs`, que abre um FIFO numa thread e espera o resultado.
-- **TEST-06. A integração do `hexlog` usa só a API pública.** Em `crates/hexlog/tests/`, nenhuma referência a `hexlog::engine`, `hexlog::catalog` ou `hexlog::store`, nenhum `#[path]` e nenhum `include!`, `include_str!` ou `include_bytes!` de arquivo de `src/`.
+- **TEST-05. O unitário não sai do crate.** Ele não inicia processo (`process::Command`, `Command::new`, `CARGO_BIN_EXE`), não espera pelo relógio (`thread::sleep`, `recv_timeout`, `wait_timeout`, `wait_timeout_while`, `wait_timeout_ms`, `park_timeout`, `park_timeout_ms`, nem por `use` com outro nome) e não abre a fachada (`Hexcore::open`; no omhl, também `Omhl` e `App`). A única exceção é o `recv_timeout` de `crates/omhl/src/ports/files/tests.rs`, que abre um FIFO numa thread e espera o resultado.
+- **TEST-06. A integração do `hexcore` usa só a API pública.** Em `crates/hexcore/tests/`, nenhuma referência a `hexcore::engine`, `hexcore::catalog` ou `hexcore::store`, nenhum `#[path]` e nenhum `include!`, `include_str!` ou `include_bytes!` de arquivo de `src/`.
 
 ## Comentários e documentos
 

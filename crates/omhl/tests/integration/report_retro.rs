@@ -3,7 +3,7 @@ use crate::support;
 use std::fs;
 use std::process::ExitCode;
 
-use hexlog::AppendItem;
+use hexcore::AppendItem;
 use serde_json::{Value, json};
 use support::agent_author;
 use support::check_run_tree::node_wire;

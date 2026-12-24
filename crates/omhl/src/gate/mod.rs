@@ -2,13 +2,13 @@ mod source;
 
 use std::collections::{HashMap, HashSet};
 
-use hexlog::{
+use hexcore::{
     ChainHead, EndpointStatus, ListFilter, NodeView, Origin, RelationTypeName, RelationView,
     SemanticId, TenantId,
 };
 use serde_json::Value;
 
-pub use self::source::HexlogSource;
+pub use self::source::HexcoreSource;
 use crate::error::{OmhlError, RuleCode};
 
 pub const SUPPORTS: &str = "supports";

@@ -1,13 +1,13 @@
-use hexlog::{Catalog, FieldName, ListFilter, Scalar, SemanticId, TypeDef, TypeName};
+use hexcore::{Catalog, FieldName, ListFilter, Scalar, SemanticId, TypeDef, TypeName};
 use serde_json::Value;
 
 use super::engine::parse_at;
 use super::error::AppError;
 use crate::graphs::namespace_of;
 
-/// Teto de um segmento de `SemanticId` no `hexlog` (`hexlog/src/ids.rs`, privado); a mensagem do prefixo o repete.
+/// Teto de um segmento de `SemanticId` no `hexcore` (`hexcore/src/ids.rs`, privado); a mensagem do prefixo o repete.
 const ID_SEGMENT_MAX: usize = 63;
-/// Teto de um `SemanticId` no `hexlog`; um prefixo maior nunca casa.
+/// Teto de um `SemanticId` no `hexcore`; um prefixo maior nunca casa.
 pub const ID_PREFIX_MAX: usize = 200;
 
 pub fn is_text_field(schema: &Value) -> bool {

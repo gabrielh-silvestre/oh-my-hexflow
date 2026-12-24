@@ -7,8 +7,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::Snapshot;
 
+use crate::git_snapshot::SnapshotKind;
 use crate::ports::meter;
 use crate::probe::{
     CommitMark, GIT_TIMED_OUT, GitOutput, GitVersion, HeadFacts, ProbeError, ProbeOutcome,
@@ -21,16 +22,19 @@ const TIDY_TIMEOUT: Duration = Duration::from_secs(30);
 /// O total das chamadas de git de uma execução do hook `spec-lock`; menor que o `timeout` do `hooks.json`.
 pub const SPEC_LOCK_GIT_BUDGET: Duration = Duration::from_secs(6);
 
-const FETCH_KEPT_ENV: [&str; 13] = [
+/// Só escolhem quais arquivos de configuração o git lê.
+pub(crate) const CONFIG_ENV: [&str; 3] = [
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
+const FETCH_KEPT_ENV: [&str; 10] = [
     "GIT_SSH",
     "GIT_SSH_COMMAND",
     "GIT_SSH_VARIANT",
     "GIT_ASKPASS",
     "GIT_TERMINAL_PROMPT",
     "GIT_PROXY_COMMAND",
-    "GIT_CONFIG_GLOBAL",
-    "GIT_CONFIG_SYSTEM",
-    "GIT_CONFIG_NOSYSTEM",
     "GIT_SSL_CAINFO",
     "GIT_SSL_CAPATH",
     "GIT_SSL_NO_VERIFY",
@@ -377,7 +381,7 @@ impl GitProbe {
         let snapshot = std::str::from_utf8(&stdout)
             .ok()
             .and_then(|text| text.strip_suffix('\n'))
-            .and_then(|hex| Snapshot::new(SnapshotKind::GitTree, hex).ok())
+            .and_then(|hex| SnapshotKind::GitTree.snapshot(hex).ok())
             .ok_or_else(|| error("unexpected git output"))?;
         Ok(ProbeOutcome::Reproducible(snapshot))
     }
@@ -630,7 +634,7 @@ impl TidyGit for GitProbe {
                     command.env(key, value);
                 }
             }
-            for key in FETCH_KEPT_ENV {
+            for key in FETCH_KEPT_ENV.into_iter().chain(CONFIG_ENV) {
                 if let Some(value) = std::env::var_os(key) {
                     command.env(key, value);
                 }
@@ -859,7 +863,7 @@ fn parse_status(stdout: &[u8]) -> Result<ProbeOutcome, ProbeError> {
     }
     let snapshot = std::str::from_utf8(oid)
         .ok()
-        .and_then(|oid| Snapshot::new(SnapshotKind::GitCommit, oid).ok())
+        .and_then(|oid| SnapshotKind::GitCommit.snapshot(oid).ok())
         .ok_or_else(|| error("unexpected git output"))?;
     let dirty = stdout.split(|byte| *byte == 0).any(|record| {
         DIRTY_PREFIXES

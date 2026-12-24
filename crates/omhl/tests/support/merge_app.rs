@@ -14,7 +14,7 @@ use ::omhl::ports::ids::V7Ids;
 use ::omhl::ports::process::ProcessRunner;
 use ::omhl::provider::Strategy;
 use ::omhl::runner::{CommandRunner, RunSpec};
-use hexlog::{AppendItem, AppendRequest, Author, Config, Deps, Hexlog, SemanticId};
+use hexcore::{AppendItem, AppendRequest, Author, Config, Deps, Hexcore, SemanticId};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -26,7 +26,7 @@ use super::omhl::{acme, node_item};
 use super::project::Project;
 use super::{EmptyNative, FixedClock, NO_SESSION, agent_author};
 
-/// Appends forged records to a project that already has a hexlog database.
+/// Appends forged records to a project that already has a hexcore database.
 pub fn forge_more(project: &Project, author: Author, items: Vec<AppendItem>) {
     let db_path = project.db_path();
     let clock = FixedClock::default();
@@ -37,9 +37,9 @@ pub fn forge_more(project: &Project, author: Author, items: Vec<AppendItem>) {
         catalog: ::omhl::graphs::catalog().expect("the embedded catalogs build"),
         native: &EmptyNative,
     };
-    let mut hexlog = Hexlog::open(&Config::new(db_path), deps).expect("the database opens");
-    hexlog.ensure_tenant(&acme()).expect("the tenant exists");
-    hexlog
+    let mut hexcore = Hexcore::open(&Config::new(db_path), deps).expect("the database opens");
+    hexcore.ensure_tenant(&acme()).expect("the tenant exists");
+    hexcore
         .append(&AppendRequest {
             tenant: acme(),
             author,

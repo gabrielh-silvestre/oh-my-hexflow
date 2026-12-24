@@ -733,7 +733,7 @@ fn it_should_refuse_the_instruction_event_in_an_extension_with_run_as_not_runnab
 fn it_should_keep_the_event_list_equal_to_the_catalog_enum() {
     let catalog = crate::graphs::catalog().expect("the embedded catalogs build");
     let check = catalog
-        .type_def(&hexlog::TypeName::parse("check").expect("valid type name"))
+        .type_def(&hexcore::TypeName::parse("check").expect("valid type name"))
         .expect("the check type exists");
 
     let listed = &check.schema["properties"]["when"]["properties"]["event"]["enum"];

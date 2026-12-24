@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::support;
-use hexlog::AppendItem;
+use hexcore::AppendItem;
 use serde_json::{Value, json};
 use support::agent_author;
 use support::forge::forge;

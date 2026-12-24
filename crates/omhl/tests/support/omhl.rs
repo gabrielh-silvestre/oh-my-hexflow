@@ -4,7 +4,7 @@ use ::omhl::error::OmhlError;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::graphs;
 use ::omhl::native::NativeBase;
-use hexlog::{
+use hexcore::{
     AppendItem, AppendOutcome, AppendRequest, Author, ItemBody, Lineage, RecordId, Snapshot,
     TenantId,
 };
@@ -59,14 +59,14 @@ impl OmhlHarness {
         omhl
     }
 
-    /// Grava direto no `hexlog`, sem a guarda do `omhl`: fixture de um record que a guarda impede de gravar
+    /// Grava direto no `hexcore`, sem a guarda do `omhl`: fixture de um record que a guarda impede de gravar
     /// (autor fora da matriz do papel). O banco é o mesmo do `open`.
     pub fn forge(&self, req: &AppendRequest) -> AppendOutcome {
         let native = NativeBase;
         let catalog = graphs::catalog().expect("the embedded catalogs build");
 
         self.raw
-            .hexlog(catalog, &native)
+            .hexcore(catalog, &native)
             .append(req)
             .expect("the forged append is accepted")
     }
@@ -265,7 +265,7 @@ pub fn append_ok(omhl: &mut Omhl<'_>, items: Vec<AppendItem>) -> AppendOutcome {
         .expect("the append is accepted")
 }
 
-/// Erro de regra (ou do `hexlog`) com que o `append` recusa; falha o teste se for aceito.
+/// Erro de regra (ou do `hexcore`) com que o `append` recusa; falha o teste se for aceito.
 pub fn refusal(omhl: &mut Omhl<'_>, items: Vec<AppendItem>) -> OmhlError {
     omhl.append(&request(items))
         .expect_err("the append is refused")
@@ -288,12 +288,14 @@ pub fn append_ok_as(omhl: &mut Omhl<'_>, author: Author, items: Vec<AppendItem>)
     append_as(omhl, author, items).expect("the append is accepted")
 }
 
-/// String kebab do código de uma recusa de regra; falha o teste se o erro vier do `hexlog`.
+/// String kebab do código de uma recusa de regra; falha o teste se o erro vier do `hexcore`.
 /// Compara-se por texto para os testes compilarem antes de o código existir no `RuleCode`.
 pub fn rule_code(error: &OmhlError) -> &'static str {
     match error {
         OmhlError::Rule { code, .. } | OmhlError::RuleWithId { code, .. } => code.as_str(),
-        OmhlError::Hexlog(other) => panic!("expected a rule refusal, got a hexlog error: {other}"),
+        OmhlError::Hexcore(other) => {
+            panic!("expected a rule refusal, got a hexcore error: {other}")
+        }
     }
 }
 

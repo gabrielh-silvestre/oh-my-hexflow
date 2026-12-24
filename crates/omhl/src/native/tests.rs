@@ -1,8 +1,8 @@
 use crate::native::NATIVE_CATALOG_VERSION;
 use crate::native::NativeBase;
 use crate::test_support::{rty, sid, tname};
-use hexlog::NativeNodes;
-use hexlog::{NativeNode, SemanticId};
+use hexcore::NativeNodes;
+use hexcore::{NativeNode, SemanticId};
 
 const CHECK_IDS: [&str; 5] = [
     "checks.run-tests",

@@ -160,8 +160,8 @@ fn mode_of(path: &Path) -> u32 {
         & 0o777
 }
 
-fn other_tenant() -> hexlog::TenantId {
-    hexlog::TenantId::parse("other").expect("a valid tenant")
+fn other_tenant() -> hexcore::TenantId {
+    hexcore::TenantId::parse("other").expect("a valid tenant")
 }
 
 fn legacy_blob_path(db: &Path) -> PathBuf {

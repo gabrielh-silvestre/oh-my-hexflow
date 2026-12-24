@@ -1,6 +1,6 @@
 //! O pedido aprovado, que chega pela entrada, e os dois lotes que ele vira.
 
-use hexlog::pointer_segment;
+use hexcore::pointer_segment;
 use serde_json::{Map, Value, json};
 
 use super::super::error::AppError;

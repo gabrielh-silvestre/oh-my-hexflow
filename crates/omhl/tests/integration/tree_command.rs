@@ -2,7 +2,7 @@ use std::fs;
 use std::process::ExitCode;
 
 use crate::support::agent_author;
-use crate::support::forge::{forge, with_forged_hexlog};
+use crate::support::forge::{forge, with_forged_hexcore};
 use crate::support::gate::append_acme;
 use crate::support::git::git_ok;
 use crate::support::inproc::run_cli_at;
@@ -10,7 +10,7 @@ use crate::support::omhl::{acme, closed_with_gate, node_item, work_item_data};
 use crate::support::project::Project;
 use crate::support::spec::write_valid_spec;
 use crate::support::{FakeProbe, FixedClock, NO_SESSION, SeqIds, snap};
-use hexlog::{AppendItem, Config};
+use hexcore::{AppendItem, Config};
 use omhl::facade::{Omhl, OmhlDeps};
 use serde_json::{Value, json};
 
@@ -128,9 +128,9 @@ fn sprint_project() -> Project {
         delivered("work-items.d1", "Auth"),
         node_item("work-items.d2", "work-item", failed("Menu")),
     ];
-    with_forged_hexlog(&project, |hexlog| {
-        append_acme(hexlog, divisions);
-        append_acme(hexlog, items);
+    with_forged_hexcore(&project, |hexcore| {
+        append_acme(hexcore, divisions);
+        append_acme(hexcore, items);
     });
 
     project
@@ -371,9 +371,9 @@ fn it_should_show_the_summary_first_then_the_children_in_division_order_for_a_pa
         &[child("work-items.w1", "Done part", &[])],
     );
     let settled = Project::with_workflow(None);
-    with_forged_hexlog(&settled, |hexlog| {
+    with_forged_hexcore(&settled, |hexcore| {
         append_acme(
-            hexlog,
+            hexcore,
             vec![
                 parent(
                     shipped,
@@ -393,7 +393,7 @@ fn it_should_show_the_summary_first_then_the_children_in_division_order_for_a_pa
             ],
         );
         append_acme(
-            hexlog,
+            hexcore,
             vec![
                 delivered("work-items.s1", "Shipped part"),
                 open(prior, "Prior"),
@@ -552,8 +552,8 @@ fn it_should_mark_the_child_added_by_an_amendment_and_list_the_removed_children_
             }),
         ),
     ];
-    with_forged_hexlog(&project, |hexlog| {
-        append_acme(hexlog, before);
+    with_forged_hexcore(&project, |hexcore| {
+        append_acme(hexcore, before);
     });
     write_valid_spec(&project, "wi-sprint-amended__amended");
     fs::write(
@@ -698,9 +698,9 @@ fn it_should_keep_saying_the_plan_holds_the_parent_while_an_abandoned_child_is_s
         "resolution": "open",
         "work_item": sprint,
     });
-    with_forged_hexlog(&project, |hexlog| {
+    with_forged_hexcore(&project, |hexcore| {
         append_acme(
-            hexlog,
+            hexcore,
             vec![
                 parent(
                     sprint,
@@ -842,9 +842,9 @@ fn it_should_list_the_open_top_level_sprints_and_the_closed_ones_only_with_all()
         delivered("work-items.d1", "Auth"),
         open("work-items.f1", "Payment"),
     ];
-    with_forged_hexlog(&project, |hexlog| {
-        append_acme(hexlog, sprints);
-        append_acme(hexlog, items);
+    with_forged_hexcore(&project, |hexcore| {
+        append_acme(hexcore, sprints);
+        append_acme(hexcore, items);
     });
 
     let payload = success_json(&project, &["--format", "json", "tree"]);

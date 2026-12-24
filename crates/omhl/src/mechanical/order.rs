@@ -1,4 +1,4 @@
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 
 pub fn order(ids: &[SemanticId], after: &[(SemanticId, SemanticId)]) -> Vec<SemanticId> {
     let mut remaining: Vec<&SemanticId> = ids.iter().collect();

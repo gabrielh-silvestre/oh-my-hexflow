@@ -1,4 +1,4 @@
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};

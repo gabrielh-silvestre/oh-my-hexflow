@@ -58,7 +58,7 @@ Anexe um diagrama feito com a skill `archify` quando o problema envolve um fluxo
 | `acabamento` | Vale fazer, mas pode esperar | Quem abre ou o agente de triagem |
 | `origem: dono` | O texto cita um pedido do dono | Quem abre ou o agente de triagem |
 | `origem: agente` | O texto mostra que um agente achou o problema | Quem abre ou o agente de triagem |
-| `área: omhl`, `área: hexlog`, `área: plugin`, `área: ci`, `área: docs`, `área: testes` | A parte do repositório; uma só, a principal | Quem abre ou o agente de triagem |
+| `área: omhl`, `área: hexcore`, `área: plugin`, `área: ci`, `área: docs`, `área: testes` | A parte do repositório; uma só, a principal | Quem abre ou o agente de triagem |
 
 Issue aberta sem nenhuma das quatro primeiras foi aceita e está pendente. Não há label de prioridade: o dono escolhe pela lista.
 

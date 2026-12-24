@@ -2,7 +2,7 @@ use crate::support;
 
 use std::collections::BTreeSet;
 
-use hexlog::{Catalog, RelationTypeDef, TypeDef};
+use hexcore::{Catalog, RelationTypeDef, TypeDef};
 use omhl::app::list_filter::is_text_field;
 use omhl::graphs;
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ fn it_should_still_verify_a_chain_written_with_the_previous_catalog() {
     let mut old_data = check_data("before-deploy", "Run lint", true);
     old_data["when"]["vocabulary"] = json!(OLD_VOCABULARY);
     {
-        let mut old = raw.hexlog(old_catalog(), &EmptyNative);
+        let mut old = raw.hexcore(old_catalog(), &EmptyNative);
         old.ensure_tenant(&acme).expect("the tenant is created");
         for id in ["checks.lint", "checks.fmt"] {
             old.append(&request(vec![node_item(id, "check", old_data.clone())]))
@@ -68,7 +68,7 @@ fn it_should_still_verify_a_chain_written_with_the_previous_catalog() {
         }
     }
 
-    let mut reopened = raw.hexlog(catalog(), &EmptyNative);
+    let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let report = reopened
         .verify_chain(&acme, None)
         .expect("the chain verifies");
@@ -114,7 +114,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog() 
     let raw = RawHarness::new();
     let acme = acme();
     {
-        let mut old = raw.hexlog(old_decisions_catalog(), &EmptyNative);
+        let mut old = raw.hexcore(old_decisions_catalog(), &EmptyNative);
         old.ensure_tenant(&acme).expect("the tenant is created");
         for item in old_decisions_records() {
             old.append(&request(vec![item]))
@@ -122,7 +122,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog() 
         }
     }
 
-    let mut reopened = raw.hexlog(catalog(), &EmptyNative);
+    let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let report = reopened
         .verify_chain(&acme, None)
         .expect("the chain verifies");
@@ -138,12 +138,12 @@ fn it_should_append_a_confirmed_premise_to_a_chain_written_with_the_previous_cat
     let raw = RawHarness::new();
     let acme = acme();
     {
-        let mut old = raw.hexlog(old_decisions_catalog(), &EmptyNative);
+        let mut old = raw.hexcore(old_decisions_catalog(), &EmptyNative);
         old.ensure_tenant(&acme).expect("the tenant is created");
         old.append(&request(old_decisions_records()))
             .expect("the old catalog accepts the records");
     }
-    let mut reopened = raw.hexlog(catalog(), &EmptyNative);
+    let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let premise = with(
         confirmed("premise", confirmation()),
         "kind",
@@ -164,7 +164,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v2
     let raw = RawHarness::new();
     let acme = acme();
     {
-        let mut previous = raw.hexlog(previous_decisions_catalog(), &EmptyNative);
+        let mut previous = raw.hexcore(previous_decisions_catalog(), &EmptyNative);
         previous
             .ensure_tenant(&acme)
             .expect("the tenant is created");
@@ -184,7 +184,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v2
             .expect("the previous catalog accepts the records");
     }
 
-    let mut reopened = raw.hexlog(catalog(), &EmptyNative);
+    let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let report = reopened
         .verify_chain(&acme, None)
         .expect("the chain verifies");
@@ -200,7 +200,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v3
     let raw = RawHarness::new();
     let acme = acme();
     {
-        let mut previous = raw.hexlog(catalog_from(PREVIOUS_DECISIONS_CATALOG_V3), &EmptyNative);
+        let mut previous = raw.hexcore(catalog_from(PREVIOUS_DECISIONS_CATALOG_V3), &EmptyNative);
         previous
             .ensure_tenant(&acme)
             .expect("the tenant is created");
@@ -216,7 +216,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v3
             .expect("the previous catalog accepts the records");
     }
 
-    let mut reopened = raw.hexlog(catalog(), &EmptyNative);
+    let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let report = reopened
         .verify_chain(&acme, None)
         .expect("the chain verifies");
@@ -232,7 +232,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v4
     let raw = RawHarness::new();
     let acme = acme();
     {
-        let mut previous = raw.hexlog(catalog_from(PREVIOUS_DECISIONS_CATALOG_V4), &EmptyNative);
+        let mut previous = raw.hexcore(catalog_from(PREVIOUS_DECISIONS_CATALOG_V4), &EmptyNative);
         previous
             .ensure_tenant(&acme)
             .expect("the tenant is created");
@@ -252,7 +252,7 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v4
             .expect("the previous catalog accepts the records");
     }
 
-    let mut reopened = raw.hexlog(catalog(), &EmptyNative);
+    let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let report = reopened
         .verify_chain(&acme, None)
         .expect("the chain verifies");
@@ -271,7 +271,7 @@ fn old_decisions_guideline() -> Value {
     json!({ "text": "prefer small modules" })
 }
 
-fn old_decisions_records() -> Vec<hexlog::AppendItem> {
+fn old_decisions_records() -> Vec<hexcore::AppendItem> {
     vec![
         node_item("premises.p-1", "premise", old_decisions_premise()),
         node_item("guidelines.g-1", "guideline", old_decisions_guideline()),
@@ -442,7 +442,7 @@ fn it_should_still_verify_a_pull_request_chain_written_before_the_new_fields() {
     let raw = RawHarness::new();
     let acme = acme();
     {
-        let mut old = raw.hexlog(catalog_from(WORK_ITEMS_BEFORE_INT1), &EmptyNative);
+        let mut old = raw.hexcore(catalog_from(WORK_ITEMS_BEFORE_INT1), &EmptyNative);
         old.ensure_tenant(&acme).expect("the tenant is created");
         old.append(&request(vec![node_item(
             "work-items.pr-7",
@@ -452,7 +452,7 @@ fn it_should_still_verify_a_pull_request_chain_written_before_the_new_fields() {
         .expect("the old catalog accepts the pull request");
     }
 
-    let mut reopened = raw.hexlog(catalog(), &EmptyNative);
+    let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let report = reopened
         .verify_chain(&acme, None)
         .expect("the chain verifies");

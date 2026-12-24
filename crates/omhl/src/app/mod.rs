@@ -73,12 +73,12 @@ pub use self::test_rules::{TEST_ROLE_NAMES, test_rule_parts};
 pub use crate::guard::{WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX};
 pub use crate::ports::process::ProcessRunner;
 pub use crate::provider::Strategy;
-pub use hexlog::SemanticId;
+pub use hexcore::SemanticId;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hexlog::{Config, ErrorCode, TenantId};
+use hexcore::{Config, ErrorCode, TenantId};
 use serde_json::Value;
 
 use self::action::{Action, Caller};
@@ -280,7 +280,7 @@ fn ensure_tenant(omhl: &mut Omhl<'_>, tenant: &TenantId) -> Result<(), AppError>
             meter::records(head.seq);
             Ok(())
         }
-        Err(OmhlError::Hexlog(error)) if error.code == ErrorCode::TenantNotFound => {
+        Err(OmhlError::Hexcore(error)) if error.code == ErrorCode::TenantNotFound => {
             omhl.ensure_tenant(tenant)?;
             meter::records(0);
             Ok(())

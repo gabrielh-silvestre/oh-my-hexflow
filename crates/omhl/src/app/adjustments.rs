@@ -1,4 +1,4 @@
-use hexlog::{NodeView, RelationQuery, RelationTypeName, SemanticId, TenantId};
+use hexcore::{NodeView, RelationQuery, RelationTypeName, SemanticId, TenantId};
 use serde_json::{Value, json};
 
 use super::error::AppError;

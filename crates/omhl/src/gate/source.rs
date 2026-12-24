@@ -1,25 +1,25 @@
-use hexlog::{
-    ChainHead, Hexlog, ListFilter, NodeView, PageRequest, RelationQuery, RelationTypeName,
+use hexcore::{
+    ChainHead, Hexcore, ListFilter, NodeView, PageRequest, RelationQuery, RelationTypeName,
     RelationView, TenantId,
 };
 
 use super::GateSource;
 use crate::error::OmhlError;
 
-pub struct HexlogSource<'a, 'd> {
-    hexlog: &'a mut Hexlog<'d>,
+pub struct HexcoreSource<'a, 'd> {
+    hexcore: &'a mut Hexcore<'d>,
     page_size: u32,
 }
 
-impl<'a, 'd> HexlogSource<'a, 'd> {
-    pub fn new(hexlog: &'a mut Hexlog<'d>, page_size: u32) -> HexlogSource<'a, 'd> {
-        HexlogSource { hexlog, page_size }
+impl<'a, 'd> HexcoreSource<'a, 'd> {
+    pub fn new(hexcore: &'a mut Hexcore<'d>, page_size: u32) -> HexcoreSource<'a, 'd> {
+        HexcoreSource { hexcore, page_size }
     }
 }
 
-impl GateSource for HexlogSource<'_, '_> {
+impl GateSource for HexcoreSource<'_, '_> {
     fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, OmhlError> {
-        Ok(self.hexlog.chain_head(tenant)?)
+        Ok(self.hexcore.chain_head(tenant)?)
     }
 
     fn nodes(
@@ -34,7 +34,7 @@ impl GateSource for HexlogSource<'_, '_> {
                 limit: self.page_size,
                 after_seq,
             };
-            let page = self.hexlog.list(tenant, filter, &request)?;
+            let page = self.hexcore.list(tenant, filter, &request)?;
             nodes.extend(page.items);
             match page.next_after_seq {
                 Some(next) => after_seq = Some(next),
@@ -55,15 +55,15 @@ impl GateSource for HexlogSource<'_, '_> {
             include_retired: false,
         };
 
-        Ok(self.hexlog.relations(tenant, &query)?)
+        Ok(self.hexcore.relations(tenant, &query)?)
     }
 
     fn loader_guideline(
         &mut self,
         tenant: &TenantId,
-        id: &hexlog::SemanticId,
+        id: &hexcore::SemanticId,
         data: &serde_json::Value,
     ) -> Result<bool, crate::error::OmhlError> {
-        crate::loader_guideline::is_loader_guideline(self.hexlog, tenant, id, data)
+        crate::loader_guideline::is_loader_guideline(self.hexcore, tenant, id, data)
     }
 }

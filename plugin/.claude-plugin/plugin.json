@@ -1,7 +1,7 @@
 {
   "name": "oh-my-hexflow",
   "version": "0.7.0",
-  "description": "Injects the project decisions and work items from hexlog into the Claude Code session and guards the work item flow through hooks and the omhl CLI.",
+  "description": "Injects the project decisions and work items from hexcore into the Claude Code session and guards the work item flow through hooks and the omhl CLI.",
   "userConfig": {
     "language": {
       "type": "string",

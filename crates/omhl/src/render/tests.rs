@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::render::{RenderInput, Rendered, WorkItems, render};
 use crate::test_support::gate::node_view_with;
-use hexlog::NodeView;
+use hexcore::NodeView;
 use serde_json::json;
 
 fn item(id: &str, seq: u64, title: &str) -> NodeView {

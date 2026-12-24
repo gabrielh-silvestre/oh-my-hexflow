@@ -30,6 +30,19 @@ pub(super) fn folder_not_new(found: &[String]) -> AppError {
     .with_context(json!({ "found": found }))
 }
 
+pub(super) fn linked_path(path: &Path, name: &Path) -> AppError {
+    AppError::refusal_owned(
+        "setup-folder-not-new",
+        "/folder",
+        format!(
+            "this folder is not a new project: {} is a link, is not a folder or points git elsewhere",
+            path.display()
+        ),
+        "remove it, or choose an empty or missing folder".to_owned(),
+    )
+    .with_context(json!({ "found": [name.to_string_lossy()] }))
+}
+
 pub(super) fn tenant_taken() -> AppError {
     AppError::refusal(
         "setup-tenant-taken",
@@ -86,6 +99,14 @@ pub(super) fn request_invalid(pointer: &str, reason: &str) -> AppError {
         pointer,
         format!("the request is invalid: {shown}: {reason}"),
         "fix the field in the request and send it again".to_owned(),
+    )
+}
+
+/// Qualquer recusa do pedido guardado diz qual arquivo corrigir.
+pub(super) fn stored_request_invalid(path: &Path, refused: AppError) -> AppError {
+    refused.in_stored_setup_request(
+        path,
+        "fix that file and run omhl setup on the folder with no input",
     )
 }
 

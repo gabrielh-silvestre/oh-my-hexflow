@@ -6,17 +6,11 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use super::{GitProbe, RawOutput, error, git_error, text_line, utf8_output};
+use super::{CONFIG_ENV, GitProbe, RawOutput, error, git_error, text_line, utf8_output};
 use crate::probe::ProbeError;
 
 /// Commit com assinatura ou gancho morto no meio deixa `index.lock`: o limite é folgado.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Só escolhem quais arquivos de configuração o git lê: a conferência e o commit leem os mesmos.
-const CONFIG_ENV: [&str; 3] = [
-    "GIT_CONFIG_GLOBAL",
-    "GIT_CONFIG_SYSTEM",
-    "GIT_CONFIG_NOSYSTEM",
-];
 /// Assinar o commit precisa do agente e do chaveiro da pessoa.
 const SIGNING_ENV: [&str; 3] = ["SSH_AUTH_SOCK", "GNUPGHOME", "GPG_TTY"];
 /// Um `GIT_DIR` que não existe faz o git ler só a configuração global e a do sistema.

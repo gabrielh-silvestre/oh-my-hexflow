@@ -36,7 +36,7 @@ impl SpecValidateFixture {
         SpecValidateFixture::with_items(vec![])
     }
 
-    fn with_items(extra: Vec<hexlog::AppendItem>) -> SpecValidateFixture {
+    fn with_items(extra: Vec<hexcore::AppendItem>) -> SpecValidateFixture {
         let mut items = vec![
             node_item(WORK_ITEM, "work-item", work_item_data("Payroll")),
             confirmed_premise(PREMISE, WORK_ITEM, false),
@@ -57,7 +57,7 @@ impl SpecValidateFixture {
 
     fn with_workflow_and_items(
         workflow: Option<&str>,
-        items: Vec<hexlog::AppendItem>,
+        items: Vec<hexcore::AppendItem>,
     ) -> SpecValidateFixture {
         let project = Project::with_workflow(workflow);
         let scratch = TempDir::new().expect("scratch directory is created");
@@ -120,7 +120,7 @@ impl SpecValidateFixture {
     }
 }
 
-fn confirmed_premise(id: &str, work_item: &str, late: bool) -> hexlog::AppendItem {
+fn confirmed_premise(id: &str, work_item: &str, late: bool) -> hexcore::AppendItem {
     let mut data = json!({
         "text": "The login rule.",
         "kind": "business",
@@ -140,7 +140,7 @@ fn divergence_item(
     work_item: &str,
     resolution: &str,
     amendment: Option<&str>,
-) -> hexlog::AppendItem {
+) -> hexcore::AppendItem {
     divergence_with_source_ref(id, work_item, "CMP-001", resolution, amendment)
 }
 
@@ -150,7 +150,7 @@ fn divergence_with_source_ref(
     source_ref: &str,
     resolution: &str,
     amendment: Option<&str>,
-) -> hexlog::AppendItem {
+) -> hexcore::AppendItem {
     let mut data = json!({
         "source_ref": source_ref,
         "kind": "partial",

@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use crate::ports::git::CONFIG_ENV;
 use crate::ports::git::restrict_env;
 use crate::ports::meter;
 use std::ffi::{OsStr, OsString};
@@ -79,12 +80,7 @@ impl GitHooks {
         let started = Instant::now();
         let mut command = Command::new(&self.program);
         restrict_env(&mut command);
-        // Só escolhem quais arquivos de configuração o git lê.
-        for key in [
-            "GIT_CONFIG_GLOBAL",
-            "GIT_CONFIG_SYSTEM",
-            "GIT_CONFIG_NOSYSTEM",
-        ] {
+        for key in CONFIG_ENV {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
             }

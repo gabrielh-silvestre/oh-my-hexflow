@@ -1,4 +1,4 @@
-use hexlog::{
+use hexcore::{
     AppendItem, AppendRequest, ItemBody, NodeView, RelationQuery, RelationTypeName, RelationView,
     SemanticId,
 };

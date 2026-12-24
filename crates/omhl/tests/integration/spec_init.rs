@@ -36,7 +36,7 @@ impl SpecInitFixture {
         )
     }
 
-    fn with_items(workflow: Option<&str>, items: Vec<hexlog::AppendItem>) -> SpecInitFixture {
+    fn with_items(workflow: Option<&str>, items: Vec<hexcore::AppendItem>) -> SpecInitFixture {
         let project = Project::with_workflow(workflow);
         let scratch = TempDir::new().expect("scratch directory is created");
         let linked = scratch.path().join("wt");

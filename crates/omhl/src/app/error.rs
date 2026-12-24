@@ -1,6 +1,7 @@
 use std::fmt;
+use std::path::Path;
 
-use hexlog::{AppendItem, ErrorCode, HexlogError, ItemBody};
+use hexcore::{AppendItem, ErrorCode, HexcoreError, ItemBody};
 use serde_json::{Value, json};
 
 use super::action::Action;
@@ -365,6 +366,26 @@ impl AppError {
         self.message = format!("the request is invalid: {}", self.message);
         "setup-request-invalid".clone_into(&mut self.code);
         self.context = Some(context);
+
+        self
+    }
+
+    /// Os detalhes e o contexto ficam; a mensagem e a saída passam a ser as do arquivo.
+    pub(super) fn in_stored_setup_request(mut self, path: &Path, next_step: &str) -> AppError {
+        "setup-request-invalid".clone_into(&mut self.code);
+        self.message = format!(
+            "the stored request {} cannot be used: {}",
+            path.display(),
+            self.message
+        );
+        // Os erros de leitura do JSON não têm detalhe, e sem ele não há `Next:`.
+        if self.details.is_empty() {
+            self.details
+                .push(Detail::new("", &self.code, &self.message));
+        }
+        for detail in &mut self.details {
+            detail.next_step = Some(next_step.to_owned());
+        }
 
         self
     }
@@ -1168,8 +1189,8 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
-impl From<HexlogError> for AppError {
-    fn from(error: HexlogError) -> AppError {
+impl From<HexcoreError> for AppError {
+    fn from(error: HexcoreError) -> AppError {
         let message = match error.code {
             ErrorCode::Busy => BUSY_MESSAGE.to_owned(),
             ErrorCode::StoreError => STORE_ERROR_MESSAGE.to_owned(),
@@ -1201,7 +1222,7 @@ impl From<HexlogError> for AppError {
 impl From<OmhlError> for AppError {
     fn from(error: OmhlError) -> AppError {
         match error {
-            OmhlError::Hexlog(error) => AppError::from(error),
+            OmhlError::Hexcore(error) => AppError::from(error),
             OmhlError::Rule { code, pointer } => match code.guidance() {
                 Some(guidance) => AppError::refusal(code.as_str(), &pointer, guidance),
                 None => AppError::unguided_rule(code.as_str(), &pointer),

@@ -1,4 +1,5 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -6,7 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::Snapshot;
 use omhl::adapters::text::{CommandKey, Layout, render_failure, render_success};
 use omhl::app::App;
 use omhl::app::action::{Action, Caller, CheckTarget};
@@ -29,7 +30,9 @@ use tempfile::TempDir;
 const W1: &str = "work-items.w1";
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn tree_label(snapshot: &Snapshot) -> String {

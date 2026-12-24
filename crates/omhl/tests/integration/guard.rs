@@ -1,11 +1,9 @@
+use omhl::git_snapshot::SnapshotKind;
 use std::process::ExitCode;
 
 use crate::support;
 
-use hexlog::{
-    AppendItem, Author, FieldName, ListFilter, PageRequest, RecordId, Scalar, Snapshot,
-    SnapshotKind,
-};
+use hexcore::{AppendItem, Author, FieldName, ListFilter, PageRequest, RecordId, Scalar, Snapshot};
 use omhl::app::App;
 use omhl::app::action::{Action, Caller};
 use omhl::app::retry::RetryPolicy;
@@ -72,7 +70,9 @@ fn filter_with(where_eq: Vec<(FieldName, Scalar)>) -> ListFilter {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 /// Sonda de `pre-commit`: o índice reproduz `tree('c')` e a working tree está suja para o `probe()`.
@@ -1077,7 +1077,9 @@ fn it_should_accept_a_git_tree_attestation_for_the_head_tree_when_the_index_equa
     let mut omhl = Omhl::open(&raw.config(), deps).expect("omhl opens");
     omhl.ensure_tenant(&acme()).expect("the tenant is created");
     seed_pull_request_and_check(&mut omhl, FMT, "before-commit");
-    let head_tree = Snapshot::new(SnapshotKind::GitTree, HEAD_TREE).expect("valid snapshot");
+    let head_tree = SnapshotKind::GitTree
+        .snapshot(HEAD_TREE)
+        .expect("valid snapshot");
     let attestation = executor_attestation(&head_tree, FMT);
 
     let result = append_as(&mut omhl, executor_author(), vec![attestation]);
@@ -3999,9 +4001,9 @@ fn it_should_keep_the_history_of_a_no_amendment_needed_answer_that_no_amendment_
     let item = cli_current_revision(&project, ANSWER, "divergence", &reopened);
     cli_append_ok(&project, &[item]);
 
-    let history: Vec<Value> = support::forge::with_forged_hexlog(&project, |hexlog| {
-        hexlog
-            .lineage_records(&acme(), &hexlog::Lineage::Node(sid(ANSWER)))
+    let history: Vec<Value> = support::forge::with_forged_hexcore(&project, |hexcore| {
+        hexcore
+            .lineage_records(&acme(), &hexcore::Lineage::Node(sid(ANSWER)))
             .expect("the lineage is read")
             .into_iter()
             .map(|revision| revision.data.expect("a live revision"))
@@ -4046,7 +4048,7 @@ fn it_should_refuse_an_attestation_whose_program_lacks_invoked() {
         .append(&request(vec![item]))
         .expect_err("a program without invoked is refused by the schema");
 
-    let OmhlError::Hexlog(refusal) = error else {
+    let OmhlError::Hexcore(refusal) = error else {
         panic!("the schema refuses the record: {error:?}");
     };
     assert_eq!(refusal.details[0].code, "required");

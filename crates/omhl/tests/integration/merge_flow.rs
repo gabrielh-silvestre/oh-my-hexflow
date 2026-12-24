@@ -1,9 +1,10 @@
+use omhl::git_snapshot::SnapshotKind;
 use std::fs;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::support;
-use hexlog::{Snapshot, SnapshotKind};
+
 use omhl::provider::Strategy;
 use omhl::runner::RunReport;
 use serde_json::{Value, json};
@@ -23,7 +24,9 @@ const PR_ID: &str = "work-items.w1.github-42";
 const MANUAL_NOTE: &str = "written by hand before merge";
 
 fn forge_manual_ci_attestation(case: &MergeCase, outcome: &str) {
-    let snapshot = Snapshot::new(SnapshotKind::GitCommit, &case.head).expect("valid snapshot");
+    let snapshot = SnapshotKind::GitCommit
+        .snapshot(&case.head)
+        .expect("valid snapshot");
     let id = attestation_id_for(&snapshot, CI_GREEN, W1);
     let mut hand_written = attestation_data(CI_GREEN, W1, outcome, outcome != "failed");
     hand_written["note"] = json!(MANUAL_NOTE);
@@ -766,7 +769,9 @@ fn it_should_refuse_a_timed_out_merge_call_with_a_readable_message() {
 #[test]
 fn it_should_resume_on_already_merged_pr_skipping_checks_ci_and_gh_merge_without_strategy() {
     let mut case = MergeCase::new(Some(PROVIDER_ON));
-    let snapshot = Snapshot::new(SnapshotKind::GitCommit, &case.head).expect("valid snapshot");
+    let snapshot = SnapshotKind::GitCommit
+        .snapshot(&case.head)
+        .expect("valid snapshot");
     forge_more(
         &case.project,
         agent_author(),

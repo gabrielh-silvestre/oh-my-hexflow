@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hexlog::TenantId;
+use hexcore::TenantId;
 use serde_json::{Value, json};
 
 use super::super::action::Action;
@@ -12,7 +12,7 @@ use super::super::error::AppError;
 use super::super::hooks::{install, refuse_conflict};
 use super::super::runtime::Runtime;
 use super::Setup;
-use super::folder::{is_kept_file, request_path};
+use super::folder::{PLANS_DIR, is_kept_file, request_path};
 use super::refusal;
 use super::request::Request;
 use crate::ports::git::GitProbe;
@@ -25,7 +25,6 @@ use crate::project::layout::{
 use crate::project::marker::MARKER_FILE;
 use crate::project::paths::prepare_db_file;
 
-const PLANS_DIR: &str = "plans";
 const COMMIT_MESSAGE: &str = "chore: set up the project";
 const WORKFLOW_CONTENT: &str =
     "version = 1\n\n[git]\nhooks = true\n\n[creation_gate]\nenabled = true\n";

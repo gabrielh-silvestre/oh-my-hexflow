@@ -1,9 +1,10 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
-use hexlog::{
-    AppendItem, AppendRequest, Catalog, DataViolation, EndpointStatus, ErrorCode, Hexlog,
-    HexlogError, ItemBody, NativeNode, NativeNodes, Origin, RelationQuery, RelationView,
-    SemanticId, Snapshot, SnapshotKind,
+use hexcore::{
+    AppendItem, AppendRequest, Catalog, DataViolation, EndpointStatus, ErrorCode, Hexcore,
+    HexcoreError, ItemBody, NativeNode, NativeNodes, Origin, RelationQuery, RelationView,
+    SemanticId, Snapshot,
 };
 use omhl::delivery_gate::{REQUIRED_EVENTS, required_checks};
 use omhl::graphs;
@@ -44,7 +45,9 @@ fn catalog() -> Catalog {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn guideline_data(text: &str) -> Value {
@@ -94,24 +97,24 @@ fn request(items: Vec<AppendItem>) -> AppendRequest {
     }
 }
 
-/// Abre o `hexlog` real com o catalog e a base nativa reais e já cria o tenant.
-fn open<'a>(harness: &'a RawHarness, native: &'a NativeBase) -> Hexlog<'a> {
-    let mut hexlog = harness.hexlog(catalog(), native);
-    hexlog
+/// Abre o `hexcore` real com o catalog e a base nativa reais e já cria o tenant.
+fn open<'a>(harness: &'a RawHarness, native: &'a NativeBase) -> Hexcore<'a> {
+    let mut hexcore = harness.hexcore(catalog(), native);
+    hexcore
         .ensure_tenant(&tenant("acme"))
         .expect("the tenant is created");
 
-    hexlog
+    hexcore
 }
 
-fn refusal(hexlog: &mut Hexlog<'_>, items: Vec<AppendItem>) -> HexlogError {
-    hexlog
+fn refusal(hexcore: &mut Hexcore<'_>, items: Vec<AppendItem>) -> HexcoreError {
+    hexcore
         .append(&request(items))
         .expect_err("the append is refused")
 }
 
 /// Código do erro e, de cada detalhe, o par (código, ponteiro).
-fn refusal_summary(error: &HexlogError) -> (ErrorCode, Vec<(&str, &str)>) {
+fn refusal_summary(error: &HexcoreError) -> (ErrorCode, Vec<(&str, &str)>) {
     let details = error
         .details
         .iter()
@@ -121,7 +124,7 @@ fn refusal_summary(error: &HexlogError) -> (ErrorCode, Vec<(&str, &str)>) {
     (error.code, details)
 }
 
-fn after_relations(hexlog: &mut Hexlog<'_>) -> Vec<RelationView> {
+fn after_relations(hexcore: &mut Hexcore<'_>) -> Vec<RelationView> {
     let query = RelationQuery {
         relation_type: Some(rty("after")),
         from: None,
@@ -129,7 +132,7 @@ fn after_relations(hexlog: &mut Hexlog<'_>) -> Vec<RelationView> {
         include_retired: false,
     };
 
-    hexlog
+    hexcore
         .relations(&tenant("acme"), &query)
         .expect("the relations are read")
 }
@@ -178,17 +181,17 @@ fn it_should_validate_every_native_check_against_the_check_type() {
 fn it_should_refuse_a_tenant_node_with_each_native_id() {
     let harness = RawHarness::new();
     let native = NativeBase;
-    let mut hexlog = open(&harness, &native);
+    let mut hexcore = open(&harness, &native);
     let expected = (
         ErrorCode::ReservedId,
         vec![("reserved-id", "/items/0/body/id")],
     );
 
-    let errors: Vec<HexlogError> = native_ids_with_types()
+    let errors: Vec<HexcoreError> = native_ids_with_types()
         .iter()
         .map(|(id, type_name)| {
             let data = check_data("before-commit", "run the linter", true);
-            refusal(&mut hexlog, vec![node_item(id, type_name, data)])
+            refusal(&mut hexcore, vec![node_item(id, type_name, data)])
         })
         .collect();
 
@@ -200,17 +203,17 @@ fn it_should_refuse_a_tenant_node_with_each_native_id() {
 fn it_should_accept_a_project_check_linked_after_a_native_check() {
     let harness = RawHarness::new();
     let native = NativeBase;
-    let mut hexlog = open(&harness, &native);
+    let mut hexcore = open(&harness, &native);
     let items = vec![
         project_check_item(LINT_DOCS),
         after_item(LINT_DOCS, RUN_TESTS),
     ];
 
-    hexlog
+    hexcore
         .append(&request(items))
         .expect("the project check and the relation are accepted");
 
-    let relation = after_relations(&mut hexlog);
+    let relation = after_relations(&mut hexcore);
     let view: Vec<_> = relation
         .iter()
         .map(|r| {
@@ -237,17 +240,17 @@ fn it_should_accept_a_project_check_linked_after_a_native_check() {
 fn it_should_accept_a_project_check_linked_before_a_native_check() {
     let harness = RawHarness::new();
     let native = NativeBase;
-    let mut hexlog = open(&harness, &native);
+    let mut hexcore = open(&harness, &native);
     let items = vec![
         project_check_item(LINT_DOCS),
         after_item(RUN_TESTS, LINT_DOCS),
     ];
 
-    hexlog
+    hexcore
         .append(&request(items))
         .expect("the project check and the relation are accepted");
 
-    let relation = after_relations(&mut hexlog);
+    let relation = after_relations(&mut hexcore);
     let origins: Vec<_> = relation
         .iter()
         .map(|r| (r.from_origin, r.to_origin))
@@ -259,10 +262,10 @@ fn it_should_accept_a_project_check_linked_before_a_native_check() {
 fn it_should_not_change_the_native_content_when_the_project_links_to_it() {
     let harness = RawHarness::new();
     let native = NativeBase;
-    let mut hexlog = open(&harness, &native);
+    let mut hexcore = open(&harness, &native);
     let before = native_content(&native);
 
-    hexlog
+    hexcore
         .append(&request(vec![
             project_check_item(LINT_DOCS),
             after_item(LINT_DOCS, RUN_TESTS),
@@ -277,9 +280,9 @@ fn it_should_not_change_the_native_content_when_the_project_links_to_it() {
 fn it_should_refuse_a_relation_between_two_native_nodes() {
     let harness = RawHarness::new();
     let native = NativeBase;
-    let mut hexlog = open(&harness, &native);
+    let mut hexcore = open(&harness, &native);
 
-    let error = refusal(&mut hexlog, vec![after_item(CI_GREEN, RUN_TESTS)]);
+    let error = refusal(&mut hexcore, vec![after_item(CI_GREEN, RUN_TESTS)]);
 
     assert_eq!(
         refusal_summary(&error),
@@ -294,15 +297,15 @@ fn it_should_refuse_a_relation_between_two_native_nodes() {
 fn it_should_reject_a_cycle_that_runs_through_the_native_relation() {
     let harness = RawHarness::new();
     let native = NativeBase;
-    let mut hexlog = open(&harness, &native);
-    hexlog
+    let mut hexcore = open(&harness, &native);
+    hexcore
         .append(&request(vec![
             project_check_item(LINT_DOCS),
             after_item(RUN_TESTS, LINT_DOCS),
         ]))
         .expect("the first relation is accepted");
 
-    let error = refusal(&mut hexlog, vec![after_item(LINT_DOCS, CI_GREEN)]);
+    let error = refusal(&mut hexcore, vec![after_item(LINT_DOCS, CI_GREEN)]);
 
     assert_eq!(error.code, ErrorCode::CycleRejected);
 }
@@ -381,13 +384,13 @@ fn it_should_keep_the_native_review_check_in_the_catalog_and_out_of_the_required
 fn it_should_accept_a_tenant_node_with_each_former_native_guideline_id() {
     let harness = RawHarness::new();
     let native = NativeBase;
-    let mut hexlog = open(&harness, &native);
+    let mut hexcore = open(&harness, &native);
     let items = FORMER_GUIDELINE_IDS
         .iter()
         .map(|id| node_item(id, "guideline", guideline_data("a project guideline")))
         .collect();
 
-    let result = hexlog.append(&request(items));
+    let result = hexcore.append(&request(items));
 
     assert!(result.is_ok(), "{:?}", result.err());
 }

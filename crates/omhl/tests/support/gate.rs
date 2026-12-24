@@ -1,12 +1,12 @@
 use ::omhl::error::OmhlError;
 use ::omhl::gate::{
-    GateQuestion, GateSource, HexlogSource, Question, QuestionClass, QuestionKind, QuestionReport,
+    GateQuestion, GateSource, HexcoreSource, Question, QuestionClass, QuestionKind, QuestionReport,
     evaluate,
 };
-use hexlog::{
-    AppendItem, AppendRequest, Catalog, ChainHead, EndpointStatus, Hash, Hexlog, ItemBody, Lineage,
-    ListFilter, NodeView, Origin, RecordId, RelationTypeDef, RelationTypeName, RelationView,
-    Snapshot, TenantId, TypeDef,
+use hexcore::{
+    AppendItem, AppendRequest, Catalog, ChainHead, EndpointStatus, Hash, Hexcore, ItemBody,
+    Lineage, ListFilter, NodeView, Origin, RecordId, RelationTypeDef, RelationTypeName,
+    RelationView, Snapshot, TenantId, TypeDef,
 };
 use serde_json::{Value, json};
 
@@ -215,7 +215,7 @@ pub fn chain_head(seq: u64, fill: char) -> ChainHead {
     }
 }
 
-// Hexlog real (testes 20 a 22)
+// Hexcore real (testes 20 a 22)
 
 /// Catalog mínimo: `note` aberto, `snap-note` e `snap-memo` abertos com snapshot obrigatório (só
 /// tipos que exigem snapshot o aceitam), e os relation types `supports` e `contradicts` sem restrição.
@@ -245,14 +245,14 @@ pub fn local_catalog() -> Catalog {
     .expect("the local definitions are accepted by the catalog")
 }
 
-/// Abre o `Hexlog` do harness com `local_catalog` e o tenant `acme` já criado.
-pub fn open_acme<'a>(harness: &'a RawHarness, native: &'a EmptyNative) -> Hexlog<'a> {
-    let mut hexlog = harness.hexlog(local_catalog(), native);
-    hexlog
+/// Abre o `Hexcore` do harness com `local_catalog` e o tenant `acme` já criado.
+pub fn open_acme<'a>(harness: &'a RawHarness, native: &'a EmptyNative) -> Hexcore<'a> {
+    let mut hexcore = harness.hexcore(local_catalog(), native);
+    hexcore
         .ensure_tenant(&tenant("acme"))
         .expect("the tenant is created");
 
-    hexlog
+    hexcore
 }
 
 pub fn node_item(id: &str, type_name: &str, data: Value) -> AppendItem {
@@ -309,7 +309,7 @@ pub fn retirement_item(relation_type: &str, from: &str, to: &str, base: &RecordI
 }
 
 /// Grava os itens no tenant `acme` num lote só e devolve os ids técnicos, na ordem dos itens.
-pub fn append_acme(hexlog: &mut Hexlog<'_>, items: Vec<AppendItem>) -> Vec<RecordId> {
+pub fn append_acme(hexcore: &mut Hexcore<'_>, items: Vec<AppendItem>) -> Vec<RecordId> {
     let request = AppendRequest {
         tenant: tenant("acme"),
         author: author(),
@@ -317,7 +317,7 @@ pub fn append_acme(hexlog: &mut Hexlog<'_>, items: Vec<AppendItem>) -> Vec<Recor
         items,
     };
 
-    hexlog
+    hexcore
         .append(&request)
         .expect("the items are appended")
         .records
@@ -326,14 +326,14 @@ pub fn append_acme(hexlog: &mut Hexlog<'_>, items: Vec<AppendItem>) -> Vec<Recor
         .collect()
 }
 
-/// Avalia uma pergunta só sobre o `Hexlog` real, paginando de `page_size` em `page_size`.
-pub fn evaluate_on_hexlog(
-    hexlog: &mut Hexlog<'_>,
+/// Avalia uma pergunta só sobre o `Hexcore` real, paginando de `page_size` em `page_size`.
+pub fn evaluate_on_hexcore(
+    hexcore: &mut Hexcore<'_>,
     page_size: u32,
     question: Question,
 ) -> QuestionReport {
     let questions = [GateQuestion::new(LABEL, question, CLASS)];
-    let mut source = HexlogSource::new(hexlog, page_size);
+    let mut source = HexcoreSource::new(hexcore, page_size);
 
     evaluate(&mut source, &tenant("acme"), &questions)
         .expect("the evaluation succeeds")

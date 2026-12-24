@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 use std::slice;
 use std::time::Duration;
 
-use hexlog::{
-    AppendItem, AppendRequest, ErrorCode, ItemBody, SemanticId, Snapshot, SnapshotKind, TypeName,
-};
+use hexcore::{AppendItem, AppendRequest, ErrorCode, ItemBody, SemanticId, Snapshot, TypeName};
 use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};
@@ -23,6 +21,7 @@ use crate::byproduct::{self, ByproductHash};
 use crate::error::{OmhlError, RuleCode};
 use crate::extensions::collect::{collect, extension_file_exists};
 use crate::extensions::model::ExtensionKind;
+use crate::git_snapshot::SnapshotKind;
 use crate::graphs;
 use crate::guard::Origin;
 use crate::mechanical::branch::{HeadFacts, PushError, PushPlan, current_branch, plan_push};

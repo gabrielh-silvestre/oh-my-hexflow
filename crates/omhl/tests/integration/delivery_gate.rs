@@ -1,8 +1,8 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
+use omhl::git_snapshot::SnapshotKind::GitCommit;
 
-use hexlog::{
-    Author, FieldName, ListFilter, Scalar, Snapshot, SnapshotKind, SnapshotKind::GitCommit,
-};
+use hexcore::{Author, FieldName, ListFilter, Scalar, Snapshot};
 use omhl::app::RUNNABLE_EVENTS;
 use omhl::delivery_gate::{
     CloseRefusal, GATE_NAME, GateSnapshots, REQUIRED_EVENTS, required_checks,
@@ -47,7 +47,9 @@ fn field(name: &str) -> FieldName {
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 /// O commit `snap('a')` e a árvore `tree('c')` de um HEAD limpo.
@@ -88,7 +90,7 @@ fn seed_per_check_flow(omhl: &mut Omhl<'_>) {
     attest(omhl, &snap('a'), CI_GREEN, "passed", true);
 }
 
-// Avaliação do gate sobre o `Hexlog` real
+// Avaliação do gate sobre o `Hexcore` real
 
 #[test]
 fn it_should_not_require_a_retired_project_check() {
@@ -851,7 +853,7 @@ fn seed_decision(omhl: &mut Omhl<'_>) {
 }
 
 /// Premissa `confirmed` sem `confirmed_by` (o formato legado, que a guarda não grava mais) e a decisão apoiada nela.
-/// Grava pelo `forge`, que reparte os ids com o `Omhl` aberto; `legacy.rs` abre outro `Hexlog` e repete o id.
+/// Grava pelo `forge`, que reparte os ids com o `Omhl` aberto; `legacy.rs` abre outro `Hexcore` e repete o id.
 fn seed_decision_on_a_legacy_premise(harness: &OmhlHarness, omhl: &mut Omhl<'_>) {
     seed_decision(omhl);
     let legacy = json!({

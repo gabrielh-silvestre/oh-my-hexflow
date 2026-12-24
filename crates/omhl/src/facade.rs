@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use hexlog::{
+use hexcore::{
     AppendOutcome, AppendRequest, Author, Catalog, ChainHead, ChainReport, Clock, Config, Deps,
-    ErrorCode, FieldName, Hash, Hexlog, IdGenerator, Lineage, ListFilter, NodeView, Page,
+    ErrorCode, FieldName, Hash, Hexcore, IdGenerator, Lineage, ListFilter, NodeView, Page,
     PageRequest, RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar,
     ScannedRecord, SemanticId, SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
 };
@@ -22,7 +22,7 @@ use crate::delivery_gate::{
 };
 use crate::error::{OmhlError, RuleCode};
 use crate::gate::{
-    self, GateQuestion, GateReport, GateSource, HexlogSource, QuestionReport, read_consistent,
+    self, GateQuestion, GateReport, GateSource, HexcoreSource, QuestionReport, read_consistent,
 };
 use crate::graphs::WORK_ITEM_TYPES;
 use crate::mechanical::plan::CheckNode;
@@ -152,13 +152,13 @@ impl From<OmhlError> for CloseError {
 /// A run reports the store time of every instance it opened, whatever path dropped it.
 impl Drop for Omhl<'_> {
     fn drop(&mut self) {
-        let timings = self.hexlog.timings();
+        let timings = self.hexcore.timings();
         meter::store(timings.lock_wait, timings.commit);
     }
 }
 
 pub struct Omhl<'d> {
-    hexlog: Hexlog<'d>,
+    hexcore: Hexcore<'d>,
     probe: &'d dyn SnapshotProbe,
     session: &'d SessionSource,
     page_size: u32,
@@ -167,7 +167,7 @@ pub struct Omhl<'d> {
 
 impl<'d> Omhl<'d> {
     pub fn open(config: &Config, deps: OmhlDeps<'d>) -> Result<Omhl<'d>, OmhlError> {
-        let hexlog_deps = Deps {
+        let hexcore_deps = Deps {
             clock: deps.clock,
             ids: deps.ids,
             catalog: graphs::catalog()?,
@@ -175,7 +175,7 @@ impl<'d> Omhl<'d> {
         };
 
         Ok(Omhl {
-            hexlog: Hexlog::open(config, hexlog_deps)?,
+            hexcore: Hexcore::open(config, hexcore_deps)?,
             probe: deps.probe,
             session: deps.session,
             page_size: config.limits.page_default,
@@ -188,11 +188,11 @@ impl<'d> Omhl<'d> {
     }
 
     pub fn ensure_tenant(&mut self, tenant: &TenantId) -> Result<TenantInfo, OmhlError> {
-        Ok(self.hexlog.ensure_tenant(tenant)?)
+        Ok(self.hexcore.ensure_tenant(tenant)?)
     }
 
     pub fn catalog(&self) -> &Catalog {
-        self.hexlog.catalog()
+        self.hexcore.catalog()
     }
 
     pub fn append(&mut self, req: &AppendRequest) -> Result<AppendOutcome, OmhlError> {
@@ -218,9 +218,9 @@ impl<'d> Omhl<'d> {
         origin: guard::WriteOrigin,
     ) -> Result<AppendOutcome, OmhlError> {
         let session = self.session.resolve()?;
-        guard::check_append(&mut self.hexlog, self.probe, req, origin)?;
+        guard::check_append(&mut self.hexcore, self.probe, req, origin)?;
 
-        Ok(self.hexlog.append_with_session(req, &session)?)
+        Ok(self.hexcore.append_with_session(req, &session)?)
     }
 
     /// Segundo ponto de escrita: as recusas de encerramento já foram decididas antes daqui.
@@ -229,7 +229,7 @@ impl<'d> Omhl<'d> {
         request: &AppendRequest,
         session: &SessionLabel,
     ) -> Result<AppendOutcome, OmhlError> {
-        Ok(self.hexlog.append_with_session(request, session)?)
+        Ok(self.hexcore.append_with_session(request, session)?)
     }
 
     pub fn get(
@@ -237,7 +237,7 @@ impl<'d> Omhl<'d> {
         tenant: &TenantId,
         id: &SemanticId,
     ) -> Result<Option<NodeView>, OmhlError> {
-        Ok(self.hexlog.get(tenant, id)?)
+        Ok(self.hexcore.get(tenant, id)?)
     }
 
     pub fn scan_records(
@@ -245,7 +245,7 @@ impl<'d> Omhl<'d> {
         tenant: &TenantId,
         visit: impl FnMut(ScannedRecord),
     ) -> Result<(), OmhlError> {
-        Ok(self.hexlog.scan_records(tenant, visit)?)
+        Ok(self.hexcore.scan_records(tenant, visit)?)
     }
 
     pub fn lineage_records(
@@ -253,7 +253,7 @@ impl<'d> Omhl<'d> {
         tenant: &TenantId,
         lineage: &Lineage,
     ) -> Result<Vec<RevisionView>, OmhlError> {
-        Ok(self.hexlog.lineage_records(tenant, lineage)?)
+        Ok(self.hexcore.lineage_records(tenant, lineage)?)
     }
 
     pub fn is_loader_guideline(
@@ -262,7 +262,7 @@ impl<'d> Omhl<'d> {
         id: &SemanticId,
         data: &serde_json::Value,
     ) -> Result<bool, OmhlError> {
-        crate::loader_guideline::is_loader_guideline(&mut self.hexlog, tenant, id, data)
+        crate::loader_guideline::is_loader_guideline(&mut self.hexcore, tenant, id, data)
     }
 
     pub fn list(
@@ -273,7 +273,7 @@ impl<'d> Omhl<'d> {
     ) -> Result<Page<NodeView>, OmhlError> {
         guard::check_where_eq(filter, "/filter")?;
 
-        Ok(self.hexlog.list(tenant, filter, page)?)
+        Ok(self.hexcore.list(tenant, filter, page)?)
     }
 
     pub fn relations(
@@ -281,11 +281,11 @@ impl<'d> Omhl<'d> {
         tenant: &TenantId,
         query: &RelationQuery,
     ) -> Result<Vec<RelationView>, OmhlError> {
-        Ok(self.hexlog.relations(tenant, query)?)
+        Ok(self.hexcore.relations(tenant, query)?)
     }
 
     pub fn nesting(&mut self, tenant: &TenantId) -> Result<Nesting, OmhlError> {
-        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let mut source = HexcoreSource::new(&mut self.hexcore, self.page_size);
         let filter = ListFilter {
             type_name: Some(TypeName::parse("work-item")?),
             id_prefix: None,
@@ -300,7 +300,7 @@ impl<'d> Omhl<'d> {
 
     /// Lê sem criar o tenant.
     pub fn tenant_exists(&mut self, tenant: &TenantId) -> Result<bool, OmhlError> {
-        match self.hexlog.chain_head(tenant) {
+        match self.hexcore.chain_head(tenant) {
             Ok(_) => Ok(true),
             Err(error) if error.code == ErrorCode::TenantNotFound => Ok(false),
             Err(error) => Err(error.into()),
@@ -308,7 +308,7 @@ impl<'d> Omhl<'d> {
     }
 
     pub fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, OmhlError> {
-        Ok(self.hexlog.chain_head(tenant)?)
+        Ok(self.hexcore.chain_head(tenant)?)
     }
 
     pub fn verify_chain(
@@ -316,7 +316,7 @@ impl<'d> Omhl<'d> {
         tenant: &TenantId,
         expected_chain_head: Option<&Hash>,
     ) -> Result<ChainReport, OmhlError> {
-        Ok(self.hexlog.verify_chain(tenant, expected_chain_head)?)
+        Ok(self.hexcore.verify_chain(tenant, expected_chain_head)?)
     }
 
     pub fn evaluate(
@@ -326,7 +326,7 @@ impl<'d> Omhl<'d> {
         questions: &[GateQuestion],
     ) -> Result<GateReport, OmhlError> {
         guard::check_question_filters(questions)?;
-        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let mut source = HexcoreSource::new(&mut self.hexcore, self.page_size);
         let (head, reports) = read_consistent(&mut source, tenant, |source| {
             gate::evaluate(source, tenant, questions)
         })?;
@@ -372,7 +372,7 @@ impl<'d> Omhl<'d> {
         &mut self,
         tenant: &TenantId,
     ) -> Result<ProjectionState, OmhlError> {
-        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let mut source = HexcoreSource::new(&mut self.hexcore, self.page_size);
         let (_, state) = read_consistent(&mut source, tenant, |source| {
             let mut nodes = Vec::new();
             for type_name in PROJECTED_NODE_TYPES {
@@ -396,7 +396,7 @@ impl<'d> Omhl<'d> {
     }
 
     pub fn check_nodes(&mut self, tenant: &TenantId) -> Result<Vec<CheckNode>, OmhlError> {
-        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let mut source = HexcoreSource::new(&mut self.hexcore, self.page_size);
         let views = source.nodes(tenant, &project_checks_filter())?;
 
         Ok(views
@@ -413,7 +413,7 @@ impl<'d> Omhl<'d> {
         &mut self,
         tenant: &TenantId,
     ) -> Result<Vec<(SemanticId, SemanticId)>, OmhlError> {
-        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let mut source = HexcoreSource::new(&mut self.hexcore, self.page_size);
         let relations =
             source.relations(tenant, &RelationTypeName::parse(graphs::AFTER_RELATION)?)?;
 
@@ -436,7 +436,7 @@ impl<'d> Omhl<'d> {
             review_required,
         } = delivery;
         let evaluated = &requirements.evaluated;
-        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let mut source = HexcoreSource::new(&mut self.hexcore, self.page_size);
         let (head, reports) = read_consistent(&mut source, tenant, |source| {
             let checks = source.nodes(tenant, &project_checks_filter())?;
             let required = required_checks(
@@ -632,7 +632,7 @@ impl<'d> Omhl<'d> {
         tenant: &TenantId,
         work_item: &SemanticId,
     ) -> Result<NodeView, OmhlError> {
-        match self.hexlog.get(tenant, work_item)? {
+        match self.hexcore.get(tenant, work_item)? {
             Some(view) if WORK_ITEM_TYPES.contains(&view.type_name.as_str()) => Ok(view),
             _ => Err(OmhlError::rule(RuleCode::WorkItemNotFound, "/work_item")),
         }
@@ -660,7 +660,7 @@ impl<'d> Omhl<'d> {
             snapshot: None,
             where_eq: work_item_eq,
         };
-        let mut source = HexlogSource::new(&mut self.hexlog, self.page_size);
+        let mut source = HexcoreSource::new(&mut self.hexcore, self.page_size);
         let (_, facts) = read_consistent(&mut source, tenant, |source| {
             let answers = source.nodes(tenant, &answer_filter)?;
             let mut pairs = HashSet::new();

@@ -7,7 +7,7 @@ mod steps;
 
 use std::path::{Path, PathBuf};
 
-use hexlog::TenantId;
+use hexcore::TenantId;
 use serde_json::{Value, json};
 
 use self::folder::{Found, State};
@@ -53,7 +53,12 @@ pub(super) fn run(
         env,
         caller,
     };
+    folder::refuse_linked_records(&setup.folder)?;
     let state = folder::state(&setup.folder)?;
+    // Um projeto já configurado nada grava, e uma worktree dele tem `.git` como arquivo.
+    if !matches!(state, State::Configured) {
+        folder::refuse_linked_repository(&setup.folder)?;
+    }
     match (state, check) {
         (State::Configured, _) => Ok(setup.configured()),
         (State::Resume, Some(_)) => {
@@ -135,15 +140,26 @@ impl Setup<'_> {
 
     fn resume(&self, input: &[u8]) -> Result<Value, AppError> {
         let path = folder::request_path(&self.folder);
-        let stored = read_regular_utf8(&path, super::input::INPUT_MAX_BYTES as u64)
-            .map_err(|_| refusal::request_invalid("", "the stored request cannot be read"))?;
-        let stored = parse_json_text(stored.as_bytes())?;
+        let invalid = |refused: AppError| refusal::stored_request_invalid(&path, refused);
+        let stored =
+            read_regular_utf8(&path, super::input::INPUT_MAX_BYTES as u64).map_err(|reason| {
+                let reason = format!("cannot be read: {reason}");
+                invalid(refusal::request_invalid("", &reason))
+            })?;
+        let stored = parse_json_text(stored.as_bytes()).map_err(invalid)?;
         if !input.trim_ascii().is_empty() && parse_json_text(input)? != stored {
             return Err(refusal::request_differs());
         }
-        let request = Request::parse(&stored)?;
-        let tenant = TenantId::parse(&request.tenant).map_err(|_| refusal::tenant_invalid())?;
+        let request = Request::parse(&stored).map_err(invalid)?;
+        let tenant =
+            TenantId::parse(&request.tenant).map_err(|_| invalid(refusal::tenant_invalid()))?;
         self.check_machine()?;
+        // O arquivo veio da pasta: passa pela mesma validação antes da primeira escrita.
+        self.validate_records(&tenant, &request)
+            .map_err(|refused| match refused.code() == "setup-request-invalid" {
+                true => invalid(refused),
+                false => refused,
+            })?;
 
         self.apply(&tenant, &request, None)
     }
