@@ -49,6 +49,7 @@ impl Engine<'_> {
         let report = report(tenant, dry_run, &reconciled, &collected.warnings);
         refuse_left_out(&moves, &reconciled.changes)?;
         if dry_run {
+            check_versions(omhl, tenant, &reconciled.changes)?;
             check_schema(omhl, tenant, &moves, &reconciled.changes)?;
         } else if moves.is_empty() {
             write_changes(omhl, tenant, reconciled.changes)?;
@@ -344,6 +345,29 @@ fn split_changes(changes: &[PlannedChange]) -> [Vec<Value>; 3] {
     }
 
     split
+}
+
+fn check_versions(
+    omhl: &mut Omhl<'_>,
+    tenant: &TenantId,
+    changes: &[PlannedChange],
+) -> Result<(), AppError> {
+    let (items, files): (Vec<AppendItem>, Vec<String>) = changes
+        .iter()
+        .cloned()
+        .map(into_item)
+        .collect::<Result<Vec<_>, AppError>>()?
+        .into_iter()
+        .unzip();
+    let request = AppendRequest {
+        tenant: tenant.clone(),
+        author: Caller::loader().author(),
+        key: None,
+        items,
+    };
+
+    omhl.check_versions(&request)
+        .map_err(|error| AppError::from(error).remap_item_paths(&files))
 }
 
 /// O dry run recusa pelo mesmo schema do `append`, com o mesmo código INVALID_RECORD.

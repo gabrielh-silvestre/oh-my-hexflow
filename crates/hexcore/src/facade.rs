@@ -20,7 +20,9 @@ use crate::engine::ports::{
 };
 use crate::engine::scan::{ScannedRecord, scan_records};
 use crate::engine::snapshot::Snapshot;
-use crate::engine::{DecideCtx, Rules, decide, instant_is_well_formed, verify_chain};
+use crate::engine::{
+    DecideCtx, Rules, check_versions, decide, instant_is_well_formed, verify_chain,
+};
 use crate::error::{ErrorCode, HexcoreError};
 use crate::ids::{
     ExternalId, Hash, RecordId, RelationTypeName, SemanticId, SessionLabel, TenantId, TypeName,
@@ -352,6 +354,17 @@ impl<'d> Hexcore<'d> {
         let catalog = &self.deps.catalog;
         read(&mut self.store, self.verify_policy, tenant, |reader| {
             Rules::read(catalog, tenant, reader)?.pending_moves(catalog, tenant, reader)
+        })
+    }
+
+    /// What `append` would refuse these items for because of type versions; writes nothing.
+    pub fn check_versions(&mut self, req: &AppendRequest) -> Result<(), HexcoreError> {
+        if req.items.is_empty() {
+            return Ok(());
+        }
+        let catalog = &self.deps.catalog;
+        read(&mut self.store, self.verify_policy, &req.tenant, |reader| {
+            check_versions(catalog, req, reader)
         })
     }
 

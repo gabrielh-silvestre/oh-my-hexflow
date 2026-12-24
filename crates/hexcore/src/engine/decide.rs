@@ -59,21 +59,11 @@ pub fn decide(
     if let Some(replay) = find_replay(req, &batch_fingerprint, reads)? {
         return Ok(replay);
     }
-    let mut rules = Rules::read(ctx.defs, &req.tenant, reads)?;
-    rules.refuse_newer_program(ctx.defs, req, reads)?;
-    let pending = rules.pending_moves(ctx.defs, &req.tenant, reads)?;
-    let moved = moved_types(req, &pending, ctx.limits.batch_items)?;
-    let plan = rules.plan(ctx.defs, &req.tenant, reads, &moved)?;
-    let replaced = rules.replacements(ctx.defs, &plan.missing);
-    let (in_force, unreadable) = (!replaced.is_empty())
-        .then(|| ctx.defs.replacing(&replaced))
-        .unzip();
-    drop(replaced);
-    rules.mark_unreadable(unreadable.unwrap_or_default());
-    rules.refuse_unusable(req, reads)?;
-    if let Some(refusal) = plan.refusal {
-        return Err(refusal);
-    }
+    let VersionGate {
+        rules,
+        missing,
+        in_force,
+    } = pass_version_gate(ctx.defs, req, ctx.limits.batch_items, reads)?;
     let program = ctx.defs;
     let ctx = &DecideCtx {
         defs: in_force.as_deref().unwrap_or(program),
@@ -96,13 +86,59 @@ pub fn decide(
         .map(|item| item_lineage(&item.body))
         .collect();
     let validated = validate_history(ctx, req, &lineages, reads)?;
-    rules.refuse_erasure(program, &plan.missing, req, &validated, reads)?;
+    rules.refuse_erasure(program, &missing, req, reads)?;
     let batch = CallerBatch {
         lineages: &lineages,
         fingerprint: batch_fingerprint,
         validated: &validated,
     };
-    assemble(ctx, req, &head, batch, (&rules, &plan.missing))
+    assemble(ctx, req, &head, batch, (&rules, &missing))
+}
+
+/// What the version rules leave for the write that passed them.
+struct VersionGate<'d> {
+    rules: Rules,
+    missing: Vec<&'d DeclaredDefinition>,
+    in_force: Option<Box<dyn Definitions>>,
+}
+
+fn pass_version_gate<'d>(
+    defs: &'d dyn Definitions,
+    req: &AppendRequest,
+    batch_items: usize,
+    reads: &mut dyn WriteReads,
+) -> Result<VersionGate<'d>, HexcoreError> {
+    let mut rules = Rules::read(defs, &req.tenant, reads)?;
+    rules.refuse_newer_program(defs, req, reads)?;
+    let pending = rules.pending_moves(defs, &req.tenant, reads)?;
+    let moved = moved_types(req, &pending, batch_items)?;
+    let plan = rules.plan(defs, &req.tenant, reads, &moved)?;
+    let replaced = rules.replacements(defs, &plan.missing);
+    let (in_force, unreadable) = (!replaced.is_empty())
+        .then(|| defs.replacing(&replaced))
+        .unzip();
+    drop(replaced);
+    rules.mark_unreadable(unreadable.unwrap_or_default());
+    rules.refuse_unusable(req, reads)?;
+    if let Some(refusal) = plan.refusal {
+        return Err(refusal);
+    }
+    Ok(VersionGate {
+        rules,
+        missing: plan.missing,
+        in_force,
+    })
+}
+
+/// The refusals a write of these items gets because of type versions, without writing.
+pub(crate) fn check_versions(
+    defs: &dyn Definitions,
+    req: &AppendRequest,
+    reads: &mut dyn WriteReads,
+) -> Result<(), HexcoreError> {
+    // A dry run holds the whole load in one request, so the batch limit does not apply.
+    let VersionGate { rules, missing, .. } = pass_version_gate(defs, req, req.items.len(), reads)?;
+    rules.refuse_erasure(defs, &missing, req, reads)
 }
 
 fn find_replay(

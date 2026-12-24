@@ -292,6 +292,17 @@ fn it_should_refuse_a_newer_program_whose_addition_removes_a_value() {
             "/types/premise"
         )
     );
+    extra_check_file(&project, "fmt", "before-commit");
+    let dry_run = refusal(&project, DROPS_VALUE, &["load", "--dry-run"], "");
+    let load = refusal(&project, DROPS_VALUE, &["load"], "");
+    assert_eq!(dry_run, load);
+    assert_eq!(
+        (
+            &load.1["error"]["code"],
+            &load.1["error"]["details"][0]["code"]
+        ),
+        (&json!("INVALID_SCHEMA"), &json!("version-not-an-addition"))
+    );
     assert_eq!(printed_json(&project, NORMAL, &["verify"]), verified);
     assert_eq!(get(&project, NORMAL, "type-definitions.premise"), stored);
     assert_eq!(
