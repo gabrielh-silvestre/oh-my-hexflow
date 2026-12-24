@@ -16,7 +16,7 @@ pub mod git_snapshot;
 pub mod graphs;
 pub mod guard;
 pub mod guidance;
-pub mod guideline_axes;
+pub use hexlog::guideline_axes;
 pub mod loader_guideline;
 pub mod mechanical;
 pub mod native;

@@ -1,0 +1,16 @@
+[package]
+name = "hexlog"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hexcore = { path = "../hexcore" }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+uuid = { version = "=1.29.1", features = ["v7"] }

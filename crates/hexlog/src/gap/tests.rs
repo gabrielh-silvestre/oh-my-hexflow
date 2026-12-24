@@ -1,7 +1,7 @@
-use crate::test_support::omhl::decision_data;
-use crate::workflow::gap::{
+use crate::gap::{
     Answerer, Edge, Fact, GapFacts, GapState, Support, answered_by, gap_state, is_confirmed_premise,
 };
+use crate::test_support::decision_data;
 use serde_json::{Value, json};
 
 #[test]
@@ -22,7 +22,7 @@ const OTHER_GAP: &str = "gaps.g2";
 const ANSWER: &str = "premises.p1";
 const DIRECTIVE: &str = "guidelines.d1";
 
-// Camada pura: `crate::workflow::gap::{gap_state, answered_by}`
+// Camada pura: `crate::gap::{gap_state, answered_by}`
 
 fn fact(id: &str, type_name: &str, native: bool, data: Value) -> Fact {
     Fact {
