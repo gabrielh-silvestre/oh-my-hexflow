@@ -11,9 +11,8 @@
 
 | Role | Stage | Command |
 |---|---|---|
-| analyst | 2 | `omhl list --type gap --where work_item=work-items.<id>` |
+| analyst | 2 | `omhl list --where work_item=work-items.<id> --limit 200` |
 | analyst | 2 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
-| analyst | 2 | `omhl list --type premise --where work_item=work-items.<id>` |
 | architect | 5, 7 | `omhl list --type decision --where work_item=work-items.<id>` |
 | architect | 5, 7 | `omhl list --type guideline --where force=in-force --where transposition=not-transposed` |
 | architect | 5, 7 | `omhl list --type guideline --where force=in-force` |
@@ -37,6 +36,7 @@
 | security-reviewer | 9 | `omhl list --type premise --where work_item=work-items.<id> --where status=confirmed` |
 | session | review 2 | `omhl list` |
 | session | plan-consensus 5, review 6 | `omhl list --type decision --where work_item=work-items.<id>` |
+| session | cycle, when resuming | `omhl list --where work_item=work-items.<id> --limit 200` |
 | session | review 6 | `omhl list --type decision --where work_item=work-items.<id> --format json` |
 | session | review 6 | `omhl list --type divergence --where work_item=work-items.<id> --format json` |
 | session | review 1, review 2, review 3, review 5 | `omhl list --type divergence --where work_item=work-items.<id> --where resolution=open` |
@@ -58,6 +58,14 @@ To find nodes in the database when you do not know the id: the premises of a wor
 ```omhl-example fixture=project
 $ omhl list --type divergence --where work_item=work-items.w1 --where resolution=open
 ✔ 0 nodes
+```
+
+**The whole record of a work item is one call.** Without `--type`, `omhl list --where work_item=work-items.<id> --limit 200` returns every node that carries that `work_item`, of any type (premises, gaps, decisions, divergences, attestations, the pull request and the others), in every status, in recording order. Do not list one type after another. The `work-item` node itself, guidelines, checks and relations are not in it: use `omhl get work-items.<id>`, `omhl list --type guideline`, `omhl list --type check` and `omhl project`. Use it to start or resume an item and when you need every status. When you need only one status (confirmed premises, open divergences) or only some types, keep `--type`, with `--where status=...` or `--where resolution=open` for the status: the filtered output is smaller, mainly because it leaves out the attestations and what does not hold. A page holds at most 200 nodes: when the output ends with a `Next:` line, run that command until there is none.
+
+```omhl-example fixture=project
+$ omhl list --where work_item=work-items.w1 --limit 200
+✔ 1 node · seq 2
+  premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
 ```
 
 ## Inputs
