@@ -12,8 +12,7 @@ role: analyst
 stages:
   - stage: 2
     commands:
-      - "omhl list --type gap --where work_item=work-items.<id>"
-      - "omhl list --type premise --where work_item=work-items.<id>"
+      - "omhl list --where work_item=work-items.<id> --limit 200"
       - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl get premises.<name>"
       - "omhl get gaps.<name>"
