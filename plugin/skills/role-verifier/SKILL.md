@@ -13,21 +13,27 @@ stages:
   - stage: 8
     commands:
       - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
+      - "omhl report decision-reviews --work-item work-items.<id>"
       - "omhl get decisions.<name>"
+      - "omhl get facts.<name>"
       - "omhl append"
-    records: {nodes: [], relations: [], retire: [contradicts]}
+    records: {nodes: [decision-review], relations: [], retire: [contradicts]}
   - stage: 9
     commands:
       - "omhl list --type divergence --where work_item=work-items.<id> --where resolution=open"
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
       - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl get divergences.<name>"
+      - "omhl report decision-reviews --work-item work-items.<id>"
       - "omhl get decisions.<name>"
+      - "omhl get facts.<name>"
       - "omhl spec validate work-items.<id>"
       - "omhl append"
-    records: {nodes: [divergence], relations: [], retire: [contradicts]}
-unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
+    records: {nodes: [divergence, decision-review], relations: [], retire: [contradicts]}
+unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
 ```
+
+The reviews of the decisions, before the code and for later ones, follow `Decision_Review` of the agent; the list to work from is `to_review` in [report-decision-reviews.md](../directives-flow/references/report-decision-reviews.md).
 
 When verifying a fix from review, apply the neighbouring-site rule in [review](../review/SKILL.md) step 3.
 

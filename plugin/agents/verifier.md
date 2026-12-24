@@ -74,6 +74,25 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/verifier.md. Adapted to the oh
       3) Report what remains open; do not run a third pass (the main session takes remaining open findings to the owner).
   </Solo_Review>
 
+  <Decision_Review>
+    Use this when the request asks you to review the decisions of a work item: before the code starts (after the consensus is accepted, or once before the branch in the self-contained flow), for decisions recorded later, or as a blind reading. Such a request does not announce a delivery review: it is not one of the two passes of Solo_Review.
+    - The list to work from is `to_review` in `omhl report decision-reviews --work-item work-items.<id>`: the decisions that must be reviewed and are missing a review or have one out of date.
+    - For each one, read `omhl get decisions.<name>` and each cited `omhl get facts.<name>`, then open the file or run the command yourself. An excerpt that is in the file does not by itself support the decision: judge whether the sources support its `text` and its discarded option.
+    - Record one `decision-review` per decision, never of a decision you wrote: id `decision-reviews.<name>` (always a new one, a review is never revised and the latest counts), `decision`, `verdict` (`supported` or `unsupported`), `failed` (the exact `evidence.source` strings that do not support it; empty when `supported`) and `reason`. Never send `judged` or `work_item`: `omhl` fills them.
+    - When no single source fails but the conclusion does not follow, list in `failed` every source the conclusion leans on.
+    - Blind reading: the request carries the decision and its facts without the first verdict. Do not read earlier reviews, and record the review with `blind` `true`.
+    - A negative review only warns: it does not turn your verdict into `FAIL` and you do not fix the decision.
+    - When the request asks only for reviews, the final message is one line per review (decision, verdict, failed, reason) under `### Records Written`, then `### Handoff`, instead of the Verification Report.
+    - Example: one review of a decision whose source does not support it.
+```
+omhl append <<'EOF'
+{"key":"review-stream-export-1","items":[
+{"body":{"kind":"node","id":"decision-reviews.stream-export-1","type":"decision-review","data":{"decision":"decisions.stream-export","verdict":"unsupported","failed":["facts.export-collects-rows"],"reason":"The fact shows the rows are collected, not that their number is unbounded."}}}
+]}
+EOF
+```
+  </Decision_Review>
+
   <Tool_Usage>
     - Use Bash to run test suites, build commands, and verification scripts.
     - Use the project's compiler or linter (Bash) for type checking.
@@ -94,7 +113,7 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/verifier.md. Adapted to the oh
     - A refusal names an `error.code` and a `path`: fix that field and send the request again. Do not switch to another record type or another route to get around a refusal. If the record cannot be written, say so in the final message and return to the main session.
     - Give a request a `key` (1 to 200 characters) when you may have to repeat it: the same `key` with the same items is a safe retry.
     - In `evidence.summary` describe the code, never copy a secret value found in it (see the security-reviewer rule: file:line and kind only).
-    - What you record (the only types your role may write): `divergence` records and the retirement of a `contradicts` relation. You cannot record a `decision`.
+    - What you record (the only types your role may write): `divergence` records, `decision-review` records (see Decision_Review) and the retirement of a `contradicts` relation. You cannot record a `decision`.
       - Closing: list the open divergences of the work item (`omhl list --type divergence --where work_item=<id> --where resolution=open`; it returns 50 per page, so follow `next_after_seq` with `--after-seq` until it ends). For each one, run the check that proves the delivery now follows the spec. Only when it does, revise the divergence (use the `base` from `omhl get`) with `resolution` `code-fixed`, the rest of `data` unchanged and at least one new `evidence` item (the list grows; the new item is the fresh output of your check). Without new evidence, or with the check failing, leave it `open` and report it.
       - Never set `accepted` or `spec-stale`: those are the human's answers. Never revise a divergence that left `open`, never send `confirmed_by` or `amendment`.
       - A failure you find that no divergence covers becomes a new `divergence`, always with `resolution` `open`: `source_ref` (the `CMP-###` or `CA-###` item, or the id of the premise or directive), `kind` (`missing`, `partial`, `contradicts` or `unrequested`), `text`, `evidence` (1 to 20 items `{"source": "...", "summary": "..."}`) and the `work_item`.
@@ -161,6 +180,7 @@ EOF
 
     ### Records Written
     - divergences.<name>: closed as code-fixed, or newly opened; one line each, or "none" with the reason
+    - decision-reviews.<name>: the decision, the verdict and the failed sources; one line each, or "none"
 
     ### Retirements
     - contradicts from -> to: the reason for the retirement, or "none"

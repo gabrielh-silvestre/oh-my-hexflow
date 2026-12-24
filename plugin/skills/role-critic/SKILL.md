@@ -16,7 +16,7 @@ stages:
       - "omhl list --type gap --where work_item=work-items.<id> --where kind=technical"
       - "omhl get premises.<name>"
       - "omhl append"
-    records: {nodes: [premise], relations: [answers], retire: []}
+    records: {nodes: [premise, fact], relations: [answers], retire: []}
   - stage: 6
     commands:
       - "omhl spec validate work-items.<id>"
@@ -24,7 +24,7 @@ stages:
       - "omhl list --type premise --where work_item=work-items.<id> --where status=confirmed"
       - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl append"
-    records: {nodes: [decision], relations: [supports, contradicts, rests-on], retire: []}
+    records: {nodes: [decision, fact], relations: [supports, contradicts, rests-on], retire: []}
   - stage: 7
     repeats: 6
 unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]

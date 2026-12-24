@@ -18,6 +18,7 @@
 | session | interview 1, interview 2 | `omhl get work-items.<id>` |
 | verifier | 8, 9 | `omhl get decisions.<name>` |
 | verifier | 9 | `omhl get divergences.<name>` |
+| verifier | 8, 9 | `omhl get facts.<name>` |
 
 ## When to use
 

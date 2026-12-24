@@ -8,7 +8,7 @@
 
 ## When to use
 
-To record in the project database: work item, premise, gap, divergence, decision, guideline and relation. It is the only generic write command; the records that have their own command (`omhl attest`, `omhl guideline retire`) do not go through here. Under Claude Code the CLI records `agent: "claude"`. The guard refuses the whole request if an item breaks a rule: nothing is recorded halfway.
+To record in the project database: work item, premise, gap, fact, divergence, decision, decision review, guideline and relation. It is the only generic write command; the records that have their own command (`omhl attest`, `omhl guideline retire`) do not go through here. Under Claude Code the CLI records `agent: "claude"`. The guard refuses the whole request if an item breaks a rule: nothing is recorded halfway.
 
 ## Inputs
 
@@ -48,7 +48,11 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 
 `discarded` is required in a new decision and in a revision of one that has it; a revision of an older decision without it may omit it.
 
-The `source` of a fact is `path`, `path:line` or `path:first-last`, relative to the project folder (the one with `.omhl.toml`), or what was run. A source whose first word is a file of the project needs an `excerpt`, and `basis: code` needs such a source. In a decision, `evidence.source` cites a file only through the id of a fact.
+The `source` of a fact is `path`, `path:line` or `path:first-last`, relative to the project folder (the one with `.omhl.toml`), or what was run. The line part may also be a list of lines and ranges (`path:17,198`, `path:95-97,169-173`), and one comma or semicolon at the end of the first word is ignored. A source whose first word is a file of the project needs an `excerpt`, and `basis: code` needs such a source. For what was read in a worktree, use `--project-dir <worktree>` and a path relative to it. The excerpt of a file that git does not ignore must be in the last commit of that folder, so commit first: text that is only on disk is refused. A file that git ignores (a spec, `.ignore/`) is read from disk.
+
+A fact is what already exists in the code; a premise is the goal to reach after the work. Fact: "`load.rs` has two responsibilities". Premise: "`load.rs` ends with one responsibility". A fact never takes the place of the technical premise that `refactor` and `tests` require.
+
+In a decision, `evidence.source` cites a file only through the id of a fact. Cite one fact id per source, with nothing before or after it: the note goes in `summary`.
 
 Record the `type` when creating the work item, in `data.type`; it picks what the prefix requires.
 
@@ -69,7 +73,7 @@ A breaking version of a type enters only in one request that revises or retires 
 
 ## Output
 
-Text on stdout, exit 0: `✔ append · N records` (`1 record` in the singular) and one `- <record-id> · seq S` line per recorded item, in the order of the request. The whole `<record-id>` is the `base` of a future revision. When the `key` of the request had already recorded exactly these `items`, the header gains `· replayed` (see the Inputs section). The chain head does not appear in the text. With `--format json` it is a JSON line: `chain_head` (`hash` and `seq` of the chain head), `records` (the `id` and `seq` of each recorded item) and `replayed` (`true` or `false`). When the excerpt of a fact does not start at the cited line, the fact is recorded and the output has a warning `excerpt-line-differs` with the fact, the source, the `line` of the nearest occurrence and `matches`, the lines where one starts; the JSON key `warnings` exists only when there is one. An error goes to stderr, with exit 1, as text (`✘ code · message`, one `- path · code · message` line per detail and `Next:` when there is `next_step`; with `--format json`, as a JSON line).
+Text on stdout, exit 0: `✔ append · N records` (`1 record` in the singular) and one `- <record-id> · seq S` line per recorded item, in the order of the request. The whole `<record-id>` is the `base` of a future revision. When the `key` of the request had already recorded exactly these `items`, the header gains `· replayed` (see the Inputs section). The chain head does not appear in the text. With `--format json` it is a JSON line: `chain_head` (`hash` and `seq` of the chain head), `records` (the `id` and `seq` of each recorded item) and `replayed` (`true` or `false`). When the excerpt of a fact does not start at the cited line (with a list, at none of the cited lines or inside none of the ranges), the fact is recorded and the output has a warning `excerpt-line-differs` with the fact, the source, the `line` of the occurrence nearest to the cited line (the first one of a list) and `matches`, the lines where one starts; the JSON key `warnings` exists only when there is one. An error goes to stderr, with exit 1, as text (`✘ code · message`, one `- path · code · message` line per detail and `Next:` when there is `next_step`; with `--format json`, as a JSON line).
 
 ## Errors
 
@@ -112,11 +116,11 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `field-set-by-omhl` (exit 1): the request sends `head_commit` of a fact, or `judged` or `work_item` of a review. Drop the field.
 - `discarded-option-required` (exit 1): a decision without `discarded`. Add the option and the reason, or record what was seen as a `fact`.
 - `file-source-in-evidence` (exit 1): an `evidence.source` of a decision is a file of the project. Record a fact with that source and cite its id.
-- `cited-fact-missing` (exit 1): an `evidence.source` names a `facts.<name>` that does not exist or is retired. Record it, earlier in the same request or before.
+- `cited-fact-missing` (exit 1): an `evidence.source` starts with `facts.` and is not exactly the id of a current fact: the fact does not exist, is retired, or there is something beside the id, a second id included. Cite one id per source; record the fact earlier in the same request or before.
 - `file-source-required` (exit 1): a fact with `basis: code` or an `excerpt` without a file of the project as source, or a file source that is absolute, has `..` or belongs to another work tree. Give the relative path, run with `--project-dir` on the work tree the message names, or record a `measurement` without excerpt.
 - `excerpt-required` (exit 1): a fact with a file source and no `excerpt`. When the first word is a file only because it is the command, write the program first (`sh scripts/x.sh --flag`).
 - `file-source-unreadable` (exit 1): the file is not UTF-8, is above 1 MiB or cannot be read. Record a `measurement` whose source is the command that shows it.
-- `excerpt-not-found` (exit 1): the excerpt is not in the file; nothing of the request is recorded. The message names the file read and the `HEAD`.
+- `excerpt-not-found` (exit 1): the excerpt is not in the last commit of the file (for a file that git ignores, not on disk); nothing of the request is recorded. The message names the file read and the `HEAD`. Commit, then record.
 - `review-target-invalid` (exit 1): the decision does not exist, is retired, has no `discarded` or has no `work_item`.
 - `review-failed-sources-invalid` (exit 1): `failed` has a string outside the evidence, or contradicts the `verdict`. The message lists the sources.
 - `review-immutable` (exit 1): a review is revised or retired. Record a new one; the latest counts.

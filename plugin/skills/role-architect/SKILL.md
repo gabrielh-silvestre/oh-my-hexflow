@@ -18,7 +18,7 @@ stages:
       - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl list --type guideline --where force=in-force"
       - "omhl append"
-    records: {nodes: [decision], relations: [rests-on], retire: []}
+    records: {nodes: [decision, fact], relations: [rests-on], retire: []}
   - stage: 7
     commands:
       - "omhl list --type decision --where work_item=work-items.<id>"
@@ -27,6 +27,6 @@ stages:
       - "omhl list --type guideline --where force=in-force --where transposition=not-transposed"
       - "omhl list --type guideline --where force=in-force"
       - "omhl append"
-    records: {nodes: [decision], relations: [rests-on], retire: []}
+    records: {nodes: [decision, fact], relations: [rests-on], retire: []}
 unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
 ```

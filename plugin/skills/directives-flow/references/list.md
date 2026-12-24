@@ -72,11 +72,11 @@ $ omhl list --where work_item=work-items.w1 --limit 200
 
 All options are optional. With none, it lists the nodes of all types.
 
-- `--type <type>`: a type of the catalog, **in the singular**: `check`, `guideline`, `premise`, `decision`, `gap`, `divergence`, `attestation`, `work-item` or `pull-request`. A type that does not exist in the catalog is refused (`premises` in the plural is refused).
+- `--type <type>`: a type of the catalog, **in the singular**: `check`, `guideline`, `premise`, `decision`, `gap`, `divergence`, `attestation`, `work-item`, `pull-request`, `fact` or `decision-review`. A type that does not exist in the catalog is refused (`premises` in the plural is refused).
 - `--id-prefix <prefix>`: filters by the start of the id. Rules:
   - it is a sequence of names separated by `.`; each name has 1 to 63 characters, only lowercase letters, digits and hyphens, and does not start with a hyphen; the whole prefix has up to 200 characters;
   - **matches by whole segment**: `premises.p1` matches `premises.p1`, but `premises.p` does not match `premises.p1` (and `premises.cli1` does not match `premises.cli1-b1`);
-  - **starts with a type namespace**: `premises`, `guidelines`, `checks`, `decisions`, `gaps`, `divergences`, `attestations` or `work-items` (`premise` in the singular is refused). With `--type`, the namespace is that of the type (`work-items` serves `work-item` and `pull-request`).
+  - **starts with a type namespace**: `premises`, `guidelines`, `checks`, `decisions`, `gaps`, `divergences`, `attestations`, `work-items`, `facts` or `decision-reviews` (`premise` in the singular is refused). With `--type`, the namespace is that of the type (`work-items` serves `work-item` and `pull-request`).
 - `--where <FIELD=VALUE>`: filters by equality of a field, repeatable; all pairs must match. Rules:
   - the command splits at the **first** `=`, so the value may contain `=`; a pair without `=` or with an empty field is refused;
   - the field must be **text**: the field schema has `type: "string"`, or has no `type` and every `enum` value is a string (the case of `status`, `kind`, `resolution`, `concern` and `outcome`). A `boolean`, `integer`, `array` or `object` field does not qualify: `--where blocking=true` is refused;
@@ -84,7 +84,7 @@ All options are optional. With none, it lists the nodes of all types.
   - **one value per field**: the same field with different values is refused, and this check comes before the `enum` one: `--where status=confimed --where status=open` refuses the second pair for repetition, not the first for a value outside the `enum`; the same pair repeated is still accepted;
   - the field must exist in the type (with `--type`) or in some candidate type (see below);
   - at most 8 pairs, and the value has up to 256 characters.
-- **Candidate types (without `--type`).** The candidates are the types that the namespace of `--id-prefix` admits, or the nine of the catalog if there is no prefix. The filter holds if **some candidate** declares all the `--where` fields as text and accepts the values; otherwise it is refused at `/where/<index>`. That is why `--where status=open` works without `--type`, and `--where title=x --where kind=missing` is refused (no type declares both). Since no type has more than six text fields, more than six distinct fields never pass.
+- **Candidate types (without `--type`).** The candidates are the types that the namespace of `--id-prefix` admits, or every type of the catalog if there is no prefix. The filter holds if **some candidate** declares all the `--where` fields as text and accepts the values; otherwise it is refused at `/where/<index>`. That is why `--where status=open` works without `--type`, and `--where title=x --where kind=missing` is refused (no type declares both). Since no type has more than six text fields, more than six distinct fields never pass.
 - `--limit <n>`: the page size, from **1 to 200**; without the option, 50. `0` and above 200 are refused.
 - `--after-seq <n>`: the page cursor: returns the nodes with `seq` greater than `n`. Use the `next_after_seq` of the previous page. A value beyond the database head returns the empty page, which is a true answer.
 - `--db <path>`: the database file. A new path **creates the database**; the path must be outside the project folder.

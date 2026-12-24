@@ -130,7 +130,7 @@ _Avoid_: domain, module
 
 **Premise**:
 Um node do graph de decisões que afirma algo tomado como verdadeiro para poder decidir. Em pt-BR, premissa. Quando pertence a um work item (a frente de trabalho), vale enquanto ele estiver aberto.
-_Avoid_: assumption, fact
+_Avoid_: assumption
 
 **Guideline**:
 Um node do graph de decisões que orienta como agir em um contexto, de forma atemporal, sem ser uma escolha pontual. Em pt-BR, diretiva: é o mesmo node, não um conceito novo.
@@ -159,6 +159,18 @@ _Avoid_: phase, stage
 **Decision**:
 Um node do graph de decisões que registra uma escolha tomada, com a evidência que a sustenta embutida nela.
 _Avoid_: ADR, resolution
+
+**Discarded option**:
+A opção que uma decisão considerou e não escolheu, com o motivo: o campo `discarded` da decisão. Em pt-BR, opção descartada.
+_Avoid_: alternative
+
+**Fact**:
+Um node do graph de decisões que registra o que um agente viu no código ou obteve de um comando. Quando a fonte é um arquivo, carrega o trecho que o `omhl` conferiu ao gravar. Em pt-BR, fato.
+_Avoid_: technical premise, observation
+
+**Decision review**:
+Um node do graph de decisões em que alguém que não é autor de uma decisão julga se as fontes dela a sustentam. Em pt-BR, revisão de decisão.
+_Avoid_: code review, approval
 
 **Gap**:
 Um node do graph de decisões que registra uma dúvida aberta de um work item (a pergunta e o seu contexto).

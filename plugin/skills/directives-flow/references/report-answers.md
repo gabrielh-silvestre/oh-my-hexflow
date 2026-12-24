@@ -24,7 +24,7 @@ Text on stdout, exit 0: `✔ report answers · N gaps` and one line per live gap
 - `open`: no premise answers it. Only these three fields.
 - `answered`: there is an answer. The gap gains `answered_by` (the premise; in the text, `by <premise>`), `answerer` (in the text, `<answerer> answer`), `author` (who recorded the answer; JSON only) and `no_criterion` (in the text, `no criterion` or `criterion found`).
 
-The support of an `answered` gap is read in this order: a confirmed directive that backs the answering premise gives `criterion found`; else a `basis` (`code` or `measurement`) on a premise confirmed by the critic or the solo flow gives `technical fact (<basis>)` and the JSON key `fact` (with `no_criterion: false`); else `no criterion`. A premise recorded before `basis` existed stays `no criterion`, and a directive beats the basis.
+The support of an `answered` gap is read in this order: a confirmed directive that backs the answering premise gives `criterion found`; else a `basis` (`code` or `measurement`) on a premise confirmed by the critic or the solo flow gives `technical fact (<basis>)` (the basis of a premise, not a `fact` record) and the JSON key `fact` (with `no_criterion: false`); else `no criterion`. A premise recorded before `basis` existed stays `no criterion`, and a directive beats the basis.
 
 - `needs-human`: the answer contradicts a confirmed guideline and no person confirmed it; an answer confirmed only by the critic stays here. The gap keeps counting as open in the validator and in the retro, until the human decides.
 

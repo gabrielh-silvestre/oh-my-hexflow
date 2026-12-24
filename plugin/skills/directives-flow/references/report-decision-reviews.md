@@ -4,9 +4,11 @@
 
 The owner reads it to follow the health of the graph; the verifier reads it with `--work-item` for the list of what to review.
 
+The review of the decisions comes before the code: the verifier, or a person at a terminal outside Claude Code (never an author of the decision), works from `to_review` and records one `decision-review` for each. A negative review holds nothing. Its ways out are: the author revises the decision, which then needs a new review; the decision is retired; or the question goes to the owner, and the premise they confirm `supports` or `contradicts` the decision.
+
 ## When to use
 
-To see how the decisions fared in review: the rigor in force, the counts of each work item, the decisions that still need a review, how the warnings were handled and how often they were shown. It is read-only: `omhl` changes nothing by it.
+To see how the decisions fared in review: the counts of each work item, the decisions that still need a review, how the warnings were handled and how often they were shown. It is read-only: `omhl` changes nothing by it.
 
 ## Inputs
 
@@ -16,11 +18,11 @@ To see how the decisions fared in review: the rigor in force, the counts of each
 
 ## Output
 
-Text on stdout, exit 0: `✔ report decision-reviews · rigor <full|sample> · N work items`, one line per work item, a `totals` line and one line per notice. With `--format json` it is a JSON line, `{"rigor": ..., "work_items": [...], "totals": {...}, "notices": [...]}`.
+Text on stdout, exit 0: `✔ report decision-reviews · N work items`, one line per work item, a `totals` line and one line per notice. With `--format json` it is a JSON line, `{"work_items": [...], "totals": {...}, "notices": [...]}`.
 
 A review here is the latest one that is not blind. A decision is reviewable when it has `discarded` and `work_item` and is not retired.
 
-`rigor` is `sample` while the premise `premises.decision-review-rigor-loosened` is confirmed by a person and no review recorded after it failed a source; otherwise it is `full`. Only the main session or the owner records that premise, after the owner answers; the owner goes back to the full review by having it retired. In `sample`, each author and each area of the files cited is drawn once and the draw is filled up to 60 percent; with fewer than 4 decisions, all are drawn.
+The review always works on a sample: 60 percent of the decisions of a work item, covering each author and each area of the files their facts cite; with fewer than 4 decisions, all of them. The same set of decisions always gives the same sample.
 
 Each entry of `work_items` has:
 
@@ -28,7 +30,7 @@ Each entry of `work_items` has:
 - `decisions`: the decisions that are not retired.
 - `supported`, `unsupported`, `stale` and `missing`: the state of the reviewable ones. `stale` is a review of an older record, or one followed by a change of a cited fact.
 - `not_reviewable`: the decisions without `discarded`.
-- `to_review`: the ids that must be reviewed and are `missing` or `stale`. In the text, `to review none` when there is none.
+- `to_review`: the ids of the sample that are `missing`, and the ids already reviewed that are `stale`. In the text, `to review none` when there is none.
 - `judged_sources` and `failed_sources`: the evidence entries judged by the first review of each decision and how many of them failed. A retired decision still counts here.
 
 `totals` has the same counts summed over the project, without `to_review`, and also:
@@ -41,7 +43,6 @@ Each entry of `work_items` has:
 
 A notice is advice to the owner:
 
-- `review-rigor-can-loosen`: in `full`, the latest 10 work items with every reviewable decision reviewed have each at most 2 percent of failed sources, and their blind reviews cover at least 10 sources with no disagreement.
 - `review-handling-below-target`: with at least 10 work items reviewed and 10 warned decisions, fewer than 8 in 10 were handled. The owner decides whether a negative review starts to hold the work.
 
 ## Errors

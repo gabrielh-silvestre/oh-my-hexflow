@@ -16,9 +16,9 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 ### 3.3 Camada das decisões: `hexlog`
 
-**Papel.** Responde por que algo foi escolhido: declara diretiva, premissa, decisão e lacuna, as relações entre elas e as regras que decidem só com os dados do registro. O `omhl` responde em que pé está a entrega. É uma camada interna: nenhum projeto a usa sozinha.
+**Papel.** Responde por que algo foi escolhido: declara diretiva, premissa, decisão, lacuna, fato e revisão de decisão, as relações entre elas e as regras que decidem só com os dados do registro. O `omhl` responde em que pé está a entrega. É uma camada interna: nenhum projeto a usa sozinha.
 
-**Interface.** Quem usa informa os seus termos (`CallerTerms`): o nome do campo de contexto, que o hexlog guarda sem interpretar, e os tipos que também substituem uma diretiva. A regra devolve o motivo e o campo; o código e o texto da recusa são de quem usa, porque citam comandos dele.
+**Interface.** Quem usa informa os seus termos (`CallerTerms`): o nome do campo de contexto, que o hexlog guarda sem interpretar, e os tipos que também substituem uma diretiva. A regra devolve o motivo e o campo; o código e o texto da recusa são de quem usa, porque citam comandos dele. O disco, o `HEAD` e os papéis ficam com quem usa: a regra de um fato recebe o texto do arquivo já lido.
 
 **Mover mais um tipo.** A entrada do tipo e as relações dele passam de um `catalog.json` para o outro, junto com o namespace e a regra pura. O fingerprint não muda enquanto a definição montada for a mesma, com as listas na mesma ordem. Um módulo movido inteiro continua no caminho antigo por uma reexportação, e os comandos não são tocados.
 

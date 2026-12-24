@@ -18,7 +18,7 @@ The call is `oh-my-hexflow:<role>`. Every agent receives the id of the work item
 | `oh-my-hexflow:critic` | The absolute path of the spec folder; the mode "consensus review, SHORT" (or DELIBERATE) and the request for the consensus summary line |
 | `oh-my-hexflow:code-reviewer` | The spec folder and the change to review |
 | `oh-my-hexflow:security-reviewer` | The spec folder and the change to review |
-| `oh-my-hexflow:verifier` | The spec folder; the id of the divergence to check; the `from`/`to` pair of each `contradicts` to retire |
+| `oh-my-hexflow:verifier` | The spec folder; the id of the divergence to check; the `from`/`to` pair of each `contradicts` to retire; the work item id when it reviews its decisions |
 
 The spec lives in the main checkout, outside the agent worktree. Pass the **absolute** path of the folder, in the main checkout: the `dir` of `omhl spec init`, which the planner repeats in "Spec written to". A relative path (`.omhl/specs/wi-<id>__<slug>/`) does not exist inside the worktree, and without the folder the spec readers do not find it.
 

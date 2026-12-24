@@ -159,8 +159,8 @@ A `[native.run."<id>"]` table of a native disabled in its own workflow.toml is i
 
 A workflow.toml that is not valid UTF-8, or that git fails to read, adds no requirement and warns `evaluated-workflow-unreadable` (`from`, `reason`: `not-utf8` or `git-failed`, plus `message` with the git error on `git-failed`); `from` is `HEAD`. A repository with no commit on `HEAD` has no workflow.toml there and warns nothing.
 
-The decisions of the work item that name what they discarded (field `discarded`) also enter `warnings` while their review does not support them; `passed`, the questions and the exit code do not change, and `close` and `merge` ignore these warnings. Each entry has `code`, `decision` and `hint`. The review that counts is the latest non-blind `decision-review`:
+The decisions of the work item that name what they discarded (field `discarded`) also enter `warnings` while their review does not support them; `passed`, the questions and the exit code do not change, and `close` and `merge` ignore these warnings. Each entry has `code`, `decision` and `hint`. Who reviews and what to do with a negative review are in [report-decision-reviews.md](../../directives-flow/references/report-decision-reviews.md#who-uses-it-at-which-stage-and-with-which-filter). The review that counts is the latest non-blind `decision-review`:
 
-- `decision-review-missing`: the decision has none.
+- `decision-review-missing`: a decision of the [review sample](../../directives-flow/references/report-decision-reviews.md#output) has none.
 - `decision-review-stale`: the decision, or a `fact` it cites, was revised or retired after that review.
 - `decision-review-unsupported`: that review is `unsupported`; the entry also has `review` and `failed` (the sources that do not support the decision). It is not shown when a premise confirmed by a person after the review `supports` or `contradicts` the decision.

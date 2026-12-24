@@ -19,6 +19,6 @@ stages:
       - "omhl get work-items.<id>"
       - "omhl report recurrences --min 2"
       - "omhl append"
-    records: {nodes: [premise, gap], relations: [], retire: []}
+    records: {nodes: [premise, gap, fact], relations: [], retire: []}
 unused: [tree, render, verify, byproduct, "report answers", "report retro", "report decision-reviews", help]
 ```
