@@ -11,6 +11,7 @@ use crate::engine::limits::json_issues;
 use crate::engine::model::{DEFINITION_TYPE, Policy, Version};
 use crate::engine::ports::{
     DataViolation, DeclaredDefinition, Definitions, LineageKind, NodeTypeInfo, RelationTypeInfo,
+    StoredRule,
 };
 use crate::error::{Detail, ErrorCode, HexcoreError, TOO_MANY_ERRORS};
 use crate::ids::{Hash, RelationTypeName, TypeName};
@@ -43,18 +44,21 @@ pub struct RelationTypeDef {
     pub equivalent: Option<String>,
 }
 
+#[derive(Clone)]
 struct TypeEntry {
     def: TypeDef,
     info: NodeTypeInfo,
     schema: CompiledSchema,
 }
 
+#[derive(Clone)]
 struct RelationEntry {
     def: RelationTypeDef,
     info: RelationTypeInfo,
 }
 
 /// Definições validadas na construção; só lê depois disso, então é `Send + Sync`.
+#[derive(Clone)]
 pub struct Catalog {
     types: HashMap<String, TypeEntry>,
     relations: HashMap<String, RelationEntry>,
@@ -163,11 +167,53 @@ fn refuse_history<'n>(
     for (index, name) in names.enumerate() {
         match name {
             None => details.push(detail(format!("/{collection}/{index}"), "empty-history")),
-            Some(DEFINITION_TYPE) => details.push(detail(
+            Some(DEFINITION_TYPE) => details.push(Detail::new(
                 format!("/{collection}/{DEFINITION_TYPE}"),
                 "reserved-type-name",
+                "the name is kept for type definitions; give the type another name",
             )),
             Some(_) => {}
+        }
+    }
+}
+
+/// The entry of a stored node rule, when this program can read and compile it.
+fn stored_type(rule: &StoredRule<'_>) -> Option<TypeEntry> {
+    let def = TypeDef::deserialize(rule.definition).ok()?;
+    let schema = refuse_schema(&def.schema, "", &mut Vec::new())?;
+    let info = NodeTypeInfo {
+        requires_snapshot: def.requires_snapshot,
+        def_hash: rule.def_hash.clone(),
+    };
+    Some(TypeEntry { def, info, schema })
+}
+
+fn stored_relation(rule: &StoredRule<'_>) -> Option<RelationEntry> {
+    let def = RelationTypeDef::deserialize(rule.definition).ok()?;
+    let info = relation_info(&def, rule.def_hash.clone());
+    Some(RelationEntry { def, info })
+}
+
+fn relation_info(def: &RelationTypeDef, def_hash: Hash) -> RelationTypeInfo {
+    RelationTypeInfo {
+        from: def.from.clone(),
+        to: def.to.clone(),
+        acyclic: def.acyclic,
+        def_hash,
+    }
+}
+
+/// Only a node type has records that can all be revised together.
+fn refuse_relation_policy(histories: &[RelationHistory], details: &mut Vec<Detail>) {
+    for history in histories {
+        if history.policy == Policy::MovesTogether
+            && let Some((_, def)) = history.versions.last()
+        {
+            details.push(Detail::new(
+                format!("/relations/{}", def.name.as_str()),
+                "policy-not-allowed",
+                "a relation type cannot be moves-together; declare it grows or grows-forever",
+            ));
         }
     }
 }
@@ -271,6 +317,7 @@ impl Catalog {
                 .map(|history| history.versions.last().map(|(_, def)| def.name.as_str())),
             &mut details,
         );
+        refuse_relation_policy(&relation_histories, &mut details);
         let types: Vec<TypeDef> = type_histories
             .iter()
             .filter_map(|history| history.versions.last().map(|(_, def)| def.clone()))
@@ -327,12 +374,7 @@ impl Catalog {
         }
         let mut relation_entries = HashMap::with_capacity(relations.len());
         for def in relations {
-            let info = RelationTypeInfo {
-                from: def.from.clone(),
-                to: def.to.clone(),
-                acyclic: def.acyclic,
-                def_hash: definition_hash(&def)?,
-            };
+            let info = relation_info(&def, definition_hash(&def)?);
             relation_entries.insert(def.name.as_str().to_owned(), RelationEntry { def, info });
         }
         Ok(Catalog {
@@ -340,6 +382,28 @@ impl Catalog {
             relations: relation_entries,
             declared: declared_definitions(type_histories, relation_histories)?,
         })
+    }
+
+    /// This catalog with the rules a database holds in place of its own, and the lineage ids of
+    /// the rules it cannot compile, which keep its own.
+    pub(crate) fn with_stored(&self, rules: &[StoredRule<'_>]) -> (Catalog, Vec<String>) {
+        let mut catalog = self.clone();
+        let mut unreadable = Vec::new();
+        for rule in rules {
+            let name = rule.name.to_owned();
+            let replaced = match rule.kind {
+                LineageKind::Node => stored_type(rule).map(|entry| {
+                    catalog.types.insert(name, entry);
+                }),
+                LineageKind::Relation => stored_relation(rule).map(|entry| {
+                    catalog.relations.insert(name, entry);
+                }),
+            };
+            if replaced.is_none() {
+                unreadable.push(rule.kind.definition_id(rule.name));
+            }
+        }
+        (catalog, unreadable)
     }
 
     pub fn type_def(&self, name: &TypeName) -> Option<&TypeDef> {
@@ -393,5 +457,10 @@ impl Definitions for Catalog {
             LineageKind::Node => TypeDef::deserialize(definition).is_ok(),
             LineageKind::Relation => RelationTypeDef::deserialize(definition).is_ok(),
         }
+    }
+
+    fn replacing(&self, rules: &[StoredRule<'_>]) -> (Box<dyn Definitions>, Vec<String>) {
+        let (catalog, unreadable) = self.with_stored(rules);
+        (Box::new(catalog), unreadable)
     }
 }

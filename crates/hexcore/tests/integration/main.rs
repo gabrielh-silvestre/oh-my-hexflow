@@ -5,6 +5,7 @@ mod chain_properties;
 mod chain_tamper;
 mod concurrency;
 mod config;
+mod evolution;
 mod external_references;
 mod idempotency;
 mod json_schema_suite;

@@ -57,9 +57,9 @@ $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"divergences.limit","type":"divergence","data":{"source_ref":"CMP-001","kind":"missing","text":"The export has no row limit.","evidence":[{"source":"src/export.rs","summary":"No limit is applied."}],"resolution":"open","work_item":"work-items.w1"}}},{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}},{"body":{"kind":"relation","relation_type":"answers","from":"premises.p1","to":"gaps.limit"}}]}
 EOF
 ✔ append · 3 records
-- <record-id> · seq 3
-- <record-id> · seq 4
-- <record-id> · seq 5
+- <record-id> · seq 22
+- <record-id> · seq 23
+- <record-id> · seq 24
 $ omhl report retro work-items.w1
 ✔ report retro · 1 divergence · 1 no-criterion gap
 - divergence · missing · open · divergences.limit
@@ -88,9 +88,9 @@ $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"divergences.limit","type":"divergence","data":{"source_ref":"CMP-001","kind":"missing","text":"The export has no row limit.","evidence":[{"source":"src/export.rs","summary":"No limit is applied."}],"resolution":"open","work_item":"work-items.w1"}}},{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}},{"body":{"kind":"relation","relation_type":"answers","from":"premises.p1","to":"gaps.limit"}}]}
 EOF
 ✔ append · 3 records
-- <record-id> · seq 3
-- <record-id> · seq 4
-- <record-id> · seq 5
+- <record-id> · seq 22
+- <record-id> · seq 23
+- <record-id> · seq 24
 $ omhl report retro work-items.w1
 2> ✘ probe-failed · probe-failed at /snapshot: fatal: not a git repository (or any of the parent directories): .git
 2>   - /snapshot · probe-failed

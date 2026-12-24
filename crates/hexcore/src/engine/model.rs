@@ -63,6 +63,28 @@ impl<'de> Deserialize<'de> for Version {
     }
 }
 
+/// A type whose next major version waits for every record in force to be revised or retired.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingMove {
+    pub type_name: TypeName,
+    pub version: Version,
+    pub records: Vec<SemanticId>,
+}
+
+impl PendingMove {
+    /// The refusal of a write that leaves some of those records out.
+    pub fn incomplete(&self, left: &[&str]) -> HexcoreError {
+        let message = format!(
+            "type {} moves to version {} and these records are left out: {}; revise or retire \
+             every record of the type in one request",
+            self.type_name.as_str(),
+            self.version,
+            left.join(", ")
+        );
+        HexcoreError::refused(ErrorCode::InvalidRecord, "move-incomplete", &message)
+    }
+}
+
 /// `data` of a definition record. Every program reads this envelope, whatever `definition` holds.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct DefinitionData {

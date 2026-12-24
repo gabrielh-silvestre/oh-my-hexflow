@@ -28,6 +28,21 @@ const ENDPOINT_GUIDANCE: Guidance = Guidance {
     cause: "a relation endpoint is not a current node",
     next_step: "append the missing node before the relation, in the same batch or an earlier one, or fix the id",
 };
+/// The engine names no command, so the refusals that need one get it here.
+fn engine_next_step(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "reserved-definition-id" => {
+            "leave definitions to the program: give the record the type and the id namespace of \
+             what it is, not `type-definitions.` or `relation-definitions.`"
+        }
+        "move-incomplete" => {
+            "run `omhl load` with a file for every record left out; retire a check that must not \
+             move with `omhl check retire`"
+        }
+        _ => return None,
+    })
+}
+
 const GUIDED_RELATION_TYPES: [&str; 2] = ["rests-on", "supersedes"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1165,13 +1180,13 @@ impl From<HexcoreError> for AppError {
             .details
             .into_iter()
             .map(|detail| Detail {
+                next_step: engine_next_step(&detail.code).map(str::to_owned),
                 path: detail.path,
                 code: detail.code,
                 message: detail.message,
                 current: detail.current.map(|id| id.as_str().to_owned()),
                 retired: detail.retired,
                 context: None,
-                next_step: None,
             })
             .collect();
 

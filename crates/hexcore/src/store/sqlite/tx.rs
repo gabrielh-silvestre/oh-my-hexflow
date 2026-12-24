@@ -112,13 +112,13 @@ const SELECT_CURRENT_NODES: &str = select_records!(
      ORDER BY r.seq LIMIT ?8"
 );
 const SELECT_DEFINITION_RECORDS: &str =
-    select_records!("WHERE r.tenant = ?1 AND r.type = ?2 ORDER BY r.seq");
+    select_records!("WHERE r.tenant = ?1 AND r.type = ?2 ORDER BY +r.seq");
 const COUNT_OF_TYPE: &str = "SELECT COUNT(*) AS total FROM records WHERE tenant = ?1 AND type = ?2";
 const SELECT_LIVE_OF_TYPE: &str = concat!(
-    "SELECT 1 FROM records AS r WHERE r.tenant = ?1 AND r.type = ?2 AND r.lineage_kind = ?3 \
-     AND r.retired = 0 AND ",
+    "SELECT r.lineage_key FROM records AS r WHERE r.tenant = ?1 AND r.type = ?2 \
+     AND r.lineage_kind = ?3 AND r.retired = 0 AND ",
     no_successor!("r"),
-    " LIMIT 1"
+    " ORDER BY r.lineage_key"
 );
 const SELECT_DEFINITION_BEFORE: &str = select_records!(
     "WHERE r.tenant = ?1 AND r.lineage_kind = 'node' AND r.lineage_key = ?2 AND r.seq < ?3 \
@@ -575,18 +575,21 @@ impl WriteReads for Tx<'_> {
         self.records(query)
     }
 
-    fn has_live_records(
+    fn live_lineages(
         &mut self,
         tenant: &TenantId,
         kind: LineageKind,
         type_name: &str,
-    ) -> Result<bool, HexcoreError> {
+    ) -> Result<Vec<String>, HexcoreError> {
         // `bind` pede texto `'static`, e o nome do tipo é emprestado.
         let query = sqlx::query(SELECT_LIVE_OF_TYPE)
             .bind(tenant.as_str().to_owned())
             .bind(type_name.to_owned())
             .bind(kind.as_str());
-        Ok(self.fetch_optional(query)?.is_some())
+        self.fetch_all(query)?
+            .iter()
+            .map(|row| text(row, "lineage_key").map(str::to_owned))
+            .collect()
     }
 
     fn tenant(&mut self, tenant: &TenantId) -> Result<Option<TenantRow>, HexcoreError> {

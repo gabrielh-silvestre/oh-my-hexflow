@@ -56,3 +56,4 @@ mod subagent_start;
 mod telemetry;
 mod test_rules_journeys;
 mod tree_command;
+mod versioned_types;

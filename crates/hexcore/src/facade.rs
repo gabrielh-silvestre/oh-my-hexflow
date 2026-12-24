@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,8 +11,8 @@ use crate::engine::chain::{anchor, anchor_doc};
 use crate::engine::limits::Limits;
 use crate::engine::model::{
     AppendOutcome, AppendRequest, Author, BodyAuthor, BodyLineage, BodySnapshot, ChainHead,
-    ChainReport, DefinitionData, Lineage, LineageRef, ListFilter, Origin, PageRequest, RecordBody,
-    RelationQuery, Version, invalid_body, read_body,
+    ChainReport, DefinitionData, Lineage, LineageRef, ListFilter, Origin, PageRequest, PendingMove,
+    RecordBody, RelationQuery, Version, invalid_body, read_body,
 };
 use crate::engine::ports::{
     Clock, IdGenerator, LineageKind, NativeNodes, RecordRow, Store, StoreReader, StoreTimings,
@@ -19,7 +20,7 @@ use crate::engine::ports::{
 };
 use crate::engine::scan::{ScannedRecord, scan_records};
 use crate::engine::snapshot::Snapshot;
-use crate::engine::{DecideCtx, decide, instant_is_well_formed, verify_chain};
+use crate::engine::{DecideCtx, Rules, decide, instant_is_well_formed, verify_chain};
 use crate::error::{ErrorCode, HexcoreError};
 use crate::ids::{
     ExternalId, Hash, RecordId, RelationTypeName, SemanticId, SessionLabel, TenantId, TypeName,
@@ -335,6 +336,26 @@ impl<'d> Hexcore<'d> {
         self.read(tenant, |reader| scan_records(reader, tenant, &mut visit))
     }
 
+    /// The rules in force of a project; a type whose stored definition cannot be used keeps the
+    /// program's. A type with a pending move keeps the stored rule.
+    pub fn rules_in_force(&mut self, tenant: &TenantId) -> Result<Catalog, HexcoreError> {
+        let catalog = &self.deps.catalog;
+        read(&mut self.store, self.verify_policy, tenant, |reader| {
+            let rules = Rules::read(catalog, tenant, reader)?;
+            let plan = rules.plan(catalog, tenant, reader, &HashSet::new())?;
+            let replaced = rules.replacements(catalog, &plan.missing);
+            Ok(catalog.with_stored(&replaced).0)
+        })
+    }
+
+    /// The breaking versions of the program that wait for the records of their type.
+    pub fn pending_moves(&mut self, tenant: &TenantId) -> Result<Vec<PendingMove>, HexcoreError> {
+        let catalog = &self.deps.catalog;
+        read(&mut self.store, self.verify_policy, tenant, |reader| {
+            Rules::read(catalog, tenant, reader)?.pending_moves(catalog, tenant, reader)
+        })
+    }
+
     /// Time this instance has spent waiting for the write lock and committing.
     pub fn timings(&self) -> StoreTimings {
         self.store.timings()
@@ -370,22 +391,31 @@ impl<'d> Hexcore<'d> {
     fn read<T>(
         &mut self,
         tenant: &TenantId,
-        mut query: impl FnMut(&mut dyn StoreReader) -> Result<T, HexcoreError>,
+        query: impl FnMut(&mut dyn StoreReader) -> Result<T, HexcoreError>,
     ) -> Result<T, HexcoreError> {
-        let policy = self.verify_policy;
-        let mut found = None;
-        self.store.read(&mut |reader| {
-            if policy == VerifyPolicy::Full {
-                refuse_when_broken(reader, tenant)?;
-            }
-            if WriteReads::tenant(reader, tenant)?.is_none() {
-                return Err(HexcoreError::tenant_not_found());
-            }
-            found = Some(query(reader)?);
-            Ok(())
-        })?;
-        found.ok_or_else(|| HexcoreError::internal("read produced no result"))
+        read(&mut self.store, self.verify_policy, tenant, query)
     }
+}
+
+/// Takes the store alone, so a query can borrow the catalog meanwhile.
+fn read<T>(
+    store: &mut SqliteStore,
+    policy: VerifyPolicy,
+    tenant: &TenantId,
+    mut query: impl FnMut(&mut dyn StoreReader) -> Result<T, HexcoreError>,
+) -> Result<T, HexcoreError> {
+    let mut found = None;
+    store.read(&mut |reader| {
+        if policy == VerifyPolicy::Full {
+            refuse_when_broken(reader, tenant)?;
+        }
+        if WriteReads::tenant(reader, tenant)?.is_none() {
+            return Err(HexcoreError::tenant_not_found());
+        }
+        found = Some(query(reader)?);
+        Ok(())
+    })?;
+    found.ok_or_else(|| HexcoreError::internal("read produced no result"))
 }
 
 /// The version of the latest definition of the type that comes before the record and matches it.

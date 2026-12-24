@@ -20,6 +20,18 @@ _Avoid_: product, engine
 Toda gravação imutável no histórico de um tenant: a criação ou a revision de um node ou de uma relation, ou uma retirement. Node e relation não são records: são aquilo sobre o que os records falam.
 _Avoid_: link, entry, elo, registro (na conversa, use o termo em inglês)
 
+**Definition record**:
+O record que guarda na chain uma versão da regra de um node type ou de um relation type, com a política e a impressão digital. Só o programa o grava.
+_Avoid_: schema record, type record
+
+**Version**:
+O número `major.minor` da regra de um tipo. Uma versão menor só acrescenta; uma maior quebra a regra anterior e entra junto com todos os records do tipo.
+_Avoid_: revision (revision é de um node)
+
+**Policy**:
+Como a regra de um tipo pode mudar: só por acréscimo, também por quebra que leva os records junto, ou só por acréscimo sem que a própria política mude. Os valores são os de `Policy`.
+_Avoid_: mode
+
 **Tenant**:
 O espaço isolado que guarda todo o histórico de records de um projeto.
 _Avoid_: project, workspace

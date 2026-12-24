@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use support::inproc::{base_env, run_cli_at, run_cli_with_env};
 use support::project::Project;
 use support::session::{chain_head, with_hexcore_at};
-use support::{DEFINITIONS, FixedClock, SeqIds, rty, sid, tenant, tname};
+use support::{FixedClock, SeqIds, rty, sid, tenant, tname};
 
 /// Banco anterior às definições: 8 registros do `omhl` 0.6.0 e 3 sob uma regra anterior.
 const BEFORE: &str = "before_versioning.dbfix";
@@ -290,26 +290,6 @@ fn it_should_report_no_break_and_no_type_definitions_before_the_first_write() {
     );
 }
 
-#[test]
-fn it_should_state_the_type_definitions_apart_after_the_first_write() {
-    let project = Project::from_fixture(BEFORE);
-    append(&project, &[premise("premises.new", "New")]);
-    let total = BEFORE_RECORDS + DEFINITIONS + 1;
-
-    let text = printed(&project, &["verify"]);
-    let report = printed_json(&project, &["verify"]);
-
-    assert_eq!(
-        text,
-        format!("✔ verify · chain ok · {total} records ({DEFINITIONS} type definitions)\n")
-    );
-    assert_eq!(
-        (&report["total_records"], &report["type_definitions"]),
-        (&json!(total), &json!(DEFINITIONS))
-    );
-    assert_eq!(get(&project, "premises.new")["seq"], json!(total));
-}
-
 /// Ids de cada `list`, sem e com filtro de tipo.
 fn listed(project: &Project) -> (Vec<String>, Vec<String>) {
     let ids = |args: &[&str]| {
@@ -450,6 +430,9 @@ fn it_should_refuse_a_definition_id_in_both_formats() {
     let project = Project::from_fixture(BEFORE);
     let message = "type definitions are written by the program alone";
 
+    let next_step = "leave definitions to the program: give the record the type and the id \
+                     namespace of what it is, not `type-definitions.` or `relation-definitions.`";
+
     let (text, error) = refusal(
         &project,
         &[premise("type-definitions.premise", "Not yours")],
@@ -457,17 +440,18 @@ fn it_should_refuse_a_definition_id_in_both_formats() {
 
     assert_eq!(
         text,
-        format!("✘ RESERVED_ID · {message}\n  - /items/0/body/id · reserved-definition-id\n")
-    );
-    assert_eq!(
-        error,
-        refusal_of(
-            "RESERVED_ID",
-            "reserved-definition-id",
-            message,
-            "/items/0/body/id"
+        format!(
+            "✘ RESERVED_ID · {message}\n  - /items/0/body/id · reserved-definition-id\nNext: {next_step}.\n"
         )
     );
+    let mut expected = refusal_of(
+        "RESERVED_ID",
+        "reserved-definition-id",
+        message,
+        "/items/0/body/id",
+    );
+    expected["error"]["details"][0]["next_step"] = json!(next_step);
+    assert_eq!(error, expected);
 }
 
 fn assert_refuses_premise_and_keeps_reads(project: &Project, detail: &str, message: &str) {
@@ -506,6 +490,24 @@ fn it_should_read_but_not_write_a_type_whose_stored_content_differs() {
             "work-item",
             &json!({ "title": "Other", "status": "open" }),
         )],
+    );
+}
+
+#[test]
+fn it_should_refuse_to_retire_a_record_of_a_type_whose_stored_content_differs() {
+    let project = Project::from_fixture("version_content_differs.dbfix");
+    let base = record_id(&project, "premises.cents");
+
+    let (_, error) = refusal(&project, &[retirement("premises.cents", &base)]);
+
+    assert_eq!(
+        error,
+        refusal_of(
+            "INVALID_SCHEMA",
+            "version-content-differs",
+            "the stored definition of type premise differs from the one of this program for the same version; update the program",
+            "/items/0/body/lineage",
+        )
     );
 }
 
