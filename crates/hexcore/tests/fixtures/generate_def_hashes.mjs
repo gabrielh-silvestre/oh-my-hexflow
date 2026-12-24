@@ -47,7 +47,7 @@ const definitions = cases.map((c, i) => {
 });
 
 writeFileSync(`${OUT}/def_hashes.json`, JSON.stringify({
-  generated_with: 'node crates/hexlog/tests/fixtures/generate_def_hashes.mjs (from the workspace root)',
+  generated_with: 'node crates/hexcore/tests/fixtures/generate_def_hashes.mjs (from the workspace root)',
   hexlog_ts_commit: '5d1e22b',
   hexlog_ts_repo: 'hexlog TS repository, read only, node_modules as installed (HEXLOG_TS_DIR, required)',
   canonicalize_npm: canonVersion,
