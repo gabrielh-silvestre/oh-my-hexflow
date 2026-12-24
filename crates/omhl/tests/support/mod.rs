@@ -431,7 +431,7 @@ pub fn assert_resolved_command(command: &Value, program: &str, args: &[&str]) {
 }
 
 /// Registros de definição que a primeira escrita de um projeto do `omhl` grava.
-pub const DEFINITIONS: u64 = 21;
+pub const DEFINITIONS: u64 = 22;
 
 /// `output` com cada `seq`, e o id de teste que o acompanha, contado como se os registros do
 /// chamador começassem em 1.

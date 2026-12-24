@@ -19,6 +19,12 @@ use support::{FixedClock, SeqIds, rty, sid, tenant, tname};
 /// Banco anterior às definições: 8 registros do `omhl` 0.6.0 e 3 sob uma regra anterior.
 const BEFORE: &str = "before_versioning.dbfix";
 const BEFORE_RECORDS: u64 = 11;
+/// Banco do último programa que só conhecia a decision 1.0: ver `generate_decision_1_0.py`.
+const DECISION_1_0: &str = "decision_1_0.dbfix";
+const DECISION_1_0_RECORDS: u64 = 21;
+const DECISION_1_0_HASH: &str = "21d1b961b3c7bc6e3f81c826d194db82cce1580abcb4197958ec794bdfe98cbd";
+/// Regras que aquele banco não tem: fact, decision-review e a decision 1.1.
+const ADDED_DEFINITIONS: u64 = 3;
 const V1_0: Version = Version { major: 1, minor: 0 };
 const SESSION: &str = "5b1c0f3e-77a2-4c1e-9d0b-2f6a8e41c9aa";
 
@@ -215,6 +221,63 @@ fn refusal_of(code: &str, detail: &str, message: &str, path: &str) -> Value {
             "details": [{ "path": path, "code": detail, "message": message }],
         }
     })
+}
+
+#[test]
+fn it_should_add_the_current_decision_rule_beside_the_first_one_without_touching_old_records() {
+    let project = Project::from_fixture(DECISION_1_0);
+    let old = get(&project, "decisions.old");
+    let old_rule = get(&project, "type-definitions.decision")["data"].clone();
+    let head = with_hexcore_at(
+        &project.db_path(),
+        &FixedClock::default(),
+        &SeqIds::new(),
+        |hexcore| {
+            hexcore
+                .chain_head(&tenant("acme"))
+                .expect("the head is read")
+        },
+    );
+    let decision = json!({
+        "text": "drop the limit",
+        "evidence": [{ "source": "docs/limit.md", "summary": "no caller reaches it" }],
+        "discarded": { "option": "raise it", "reason": "same problem later" },
+        "work_item": "work-items.demo",
+    });
+
+    // Gravar uma decisão é o que faz o programa conferir a 1.0 gravada contra a dele.
+    append(&project, &[node("decisions.new", "decision", &decision)]);
+
+    let total = DECISION_1_0_RECORDS + ADDED_DEFINITIONS + 1;
+    let chain = with_hexcore_at(
+        &project.db_path(),
+        &FixedClock::default(),
+        &SeqIds::new(),
+        |hexcore| {
+            hexcore
+                .verify_chain(&tenant("acme"), Some(&head.hash))
+                .expect("the chain is verified")
+        },
+    );
+    let report = printed_json(&project, &["verify"]);
+    let rule = get(&project, "type-definitions.decision")["data"].clone();
+    assert_eq!(
+        (&old["version"], &old_rule["version"], &old_rule["def_hash"]),
+        (&json!("1.0"), &json!("1.0"), &json!(DECISION_1_0_HASH))
+    );
+    assert_eq!(get(&project, "decisions.old"), old);
+    assert_eq!(version_of(&project, "decisions.old"), Some(V1_0));
+    assert_eq!(rule["version"], json!("1.1"));
+    assert_eq!(get(&project, "decisions.new")["version"], json!("1.1"));
+    assert_eq!((chain.ok, chain.total_records), (true, total));
+    assert_eq!(
+        (
+            &report["ok"],
+            &report["total_records"],
+            &report["type_definitions"]
+        ),
+        (&json!(true), &json!(total), &json!(support::DEFINITIONS))
+    );
 }
 
 #[test]

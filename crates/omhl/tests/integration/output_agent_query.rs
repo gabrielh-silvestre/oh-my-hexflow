@@ -412,7 +412,7 @@ fn it_should_print_the_header_fields_and_data_of_a_node_in_the_agent_get() {
   author.client: cli
   record_id: acme:0192a000-0000-7000-8000-000000000005
   shadowed: false
-  version: 1.0
+  version: 1.1
 data
   discarded.option: the other way
   discarded.reason: it costs more
@@ -632,7 +632,7 @@ fn it_should_print_the_header_and_data_of_a_node_as_aligned_blocks_in_the_human_
   author.client: cli
   record_id:     acme:0192a000-0000-7000-8000-000000000005
   shadowed:      false
-  version:       1.0
+  version:       1.1
 
 data
   discarded.option:    the other way
@@ -1042,7 +1042,7 @@ fn it_should_print_the_node_object_in_the_json_get() {
             },
             "author": { "agent": "claude", "client": "cli" },
             "shadowed": false,
-            "version": "1.0",
+            "version": "1.1",
         }
     });
     assert_eq!(stdout, format!("{expected}\n"));
