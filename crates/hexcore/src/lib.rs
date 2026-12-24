@@ -9,7 +9,9 @@ mod store;
 #[cfg(test)]
 mod test_support;
 
-pub use crate::catalog::{Catalog, NodeHistory, RelationHistory, RelationTypeDef, TypeDef};
+pub use crate::catalog::{
+    Catalog, NodeHistory, RelationHistory, RelationTypeDef, TypeDef, read_histories,
+};
 #[doc(hidden)]
 pub use crate::catalog::{CompiledSchema, compile_schema};
 pub use crate::engine::CHECKED_FIELDS;

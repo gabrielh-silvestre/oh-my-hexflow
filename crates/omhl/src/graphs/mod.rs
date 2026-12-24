@@ -1,38 +1,34 @@
-use hexcore::{
-    Catalog, Detail, ErrorCode, HexcoreError, NodeHistory, Policy, RelationHistory, Version,
-};
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use hexcore::{Catalog, HexcoreError, NodeHistory, RelationHistory, read_histories};
+use hexlog::CallerTerms;
+use serde_json::Value;
+
+pub use hexlog::{GAP_NAMESPACE, GUIDELINE_NAMESPACE, PREMISE_NAMESPACE, RESTS_ON_RELATION};
 
 pub const WORK_ITEM_TYPE: &str = "work-item";
 pub const WORK_ITEM_TYPES: [&str; 2] = [WORK_ITEM_TYPE, "pull-request"];
 pub const ATTESTATION_TYPE: &str = "attestation";
 pub const AFTER_RELATION: &str = "after";
-pub const RESTS_ON_RELATION: &str = "rests-on";
 
-pub const PREMISE_NAMESPACE: &str = "premises";
-pub const GUIDELINE_NAMESPACE: &str = "guidelines";
-pub const GAP_NAMESPACE: &str = "gaps";
 pub const DIVERGENCE_NAMESPACE: &str = "divergences";
+
+const HEXLOG_TERMS: CallerTerms = CallerTerms {
+    context_field: "work_item",
+    guideline_successors: &["check"],
+};
 
 /// Namespace que o id de um node deve ter, por tipo.
 pub fn namespace_of(type_name: &str) -> Option<&'static str> {
     match type_name {
         "check" => Some("checks"),
-        "guideline" => Some(GUIDELINE_NAMESPACE),
-        "premise" => Some(PREMISE_NAMESPACE),
-        "decision" => Some("decisions"),
-        "gap" => Some(GAP_NAMESPACE),
         "divergence" => Some(DIVERGENCE_NAMESPACE),
         "interview-answer" => Some("interview-answers"),
         "answer-release" => Some("answer-releases"),
         "harness-adjustment" => Some("harness-adjustments"),
         "attestation" => Some("attestations"),
         "work-item" | "pull-request" => Some("work-items"),
-        _ => None,
+        _ => hexlog::namespace_of(type_name),
     }
 }
 
@@ -42,52 +38,15 @@ const SOURCES: [&str; 3] = [
     include_str!("work_items/catalog.json"),
 ];
 
-/// One catalog entry: how the rule of a type may change, its version and the rule itself.
-#[derive(Deserialize)]
-struct Declared {
-    policy: Policy,
-    version: Version,
-    #[serde(flatten)]
-    definition: Map<String, Value>,
-}
-
 fn histories() -> Result<(Vec<NodeHistory>, Vec<RelationHistory>), HexcoreError> {
-    let mut types = Vec::new();
-    let mut relations = Vec::new();
+    let (mut types, mut relations) = hexlog::histories(&HEXLOG_TERMS)?;
     for source in SOURCES {
-        let mut file: Value =
-            serde_json::from_str(source).map_err(|error| invalid_schema(&error))?;
-        for (policy, version, definition) in section(&mut file, "types")? {
-            types.push(NodeHistory {
-                policy,
-                versions: vec![(version, definition)],
-            });
-        }
-        for (policy, version, definition) in section(&mut file, "relations")? {
-            relations.push(RelationHistory {
-                policy,
-                versions: vec![(version, definition)],
-            });
-        }
+        let (more_types, more_relations) = read_histories(source)?;
+        types.extend(more_types);
+        relations.extend(more_relations);
     }
 
     Ok((types, relations))
-}
-
-fn section<D: DeserializeOwned>(
-    file: &mut Value,
-    key: &str,
-) -> Result<Vec<(Policy, Version, D)>, HexcoreError> {
-    let entries = serde_json::from_value::<Vec<Declared>>(take_section(file, key))
-        .map_err(|error| invalid_schema(&error))?;
-    entries
-        .into_iter()
-        .map(|entry| {
-            let definition = serde_json::from_value(Value::Object(entry.definition))
-                .map_err(|error| invalid_schema(&error))?;
-            Ok((entry.policy, entry.version, definition))
-        })
-        .collect()
 }
 
 /// Every property the built-in schemas declare, at any depth.
@@ -105,9 +64,9 @@ pub(crate) fn property_names() -> BTreeSet<String> {
         }
     }
     let mut names = BTreeSet::new();
-    for source in SOURCES {
-        if let Ok(file) = serde_json::from_str(source) {
-            collect(&file, &mut names);
+    if let Ok((types, _)) = histories() {
+        for (_, definition) in types.iter().flat_map(|history| &history.versions) {
+            collect(&definition.schema, &mut names);
         }
     }
 
@@ -118,25 +77,6 @@ pub fn catalog() -> Result<Catalog, HexcoreError> {
     let (types, relations) = histories()?;
 
     Catalog::with_history(types, relations)
-}
-
-fn take_section(file: &mut Value, key: &str) -> Value {
-    file.get_mut(key).map_or(Value::Null, Value::take)
-}
-
-fn invalid_schema(error: &serde_json::Error) -> HexcoreError {
-    let message = error.to_string();
-    HexcoreError {
-        code: ErrorCode::InvalidSchema,
-        details: vec![Detail {
-            path: String::new(),
-            code: "invalid-catalog-json".to_owned(),
-            message: message.clone(),
-            current: None,
-            retired: None,
-        }],
-        message,
-    }
 }
 
 #[cfg(test)]

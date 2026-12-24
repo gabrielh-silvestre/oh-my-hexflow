@@ -1,71 +1,6 @@
 {
   "types": [
     {
-      "name": "premise",
-      "policy": "grows",
-      "version": "1.0",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["text", "status"],
-        "properties": {
-          "text": {"type": "string", "minLength": 1, "maxLength": 2000},
-          "status": {"enum": ["assumed", "confirmed"]},
-          "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
-          "kind": {"enum": ["technical", "business"]},
-          "origin": {"enum": ["late"]},
-          "basis": {"enum": ["code", "measurement"]},
-          "confirmed_by": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["by", "question", "answer"],
-            "properties": {
-              "by": {"type": "string", "minLength": 1, "maxLength": 100},
-              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
-              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "guideline",
-      "policy": "grows-forever",
-      "version": "1.0",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["text"],
-        "properties": {
-          "text": {"type": "string", "minLength": 1, "maxLength": 2000},
-          "kind": {"enum": ["business", "architecture"]},
-          "confirmed_by": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["by", "question", "answer"],
-            "properties": {
-              "by": {"type": "string", "minLength": 1, "maxLength": 100},
-              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
-              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
-            }
-          },
-          "force": {"enum": ["in-force", "retired"]},
-          "retirement_reason": {"type": "string", "minLength": 1, "maxLength": 500},
-          "transposition": {"enum": ["not-transposed", "partially-transposed", "transposed"]},
-          "transposition_confirmed_by": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["by", "question", "answer"],
-            "properties": {
-              "by": {"type": "string", "minLength": 1, "maxLength": 100},
-              "question": {"type": "string", "minLength": 1, "maxLength": 2000},
-              "answer": {"type": "string", "minLength": 1, "maxLength": 2000}
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "harness-adjustment",
       "policy": "grows",
       "version": "1.0",
@@ -77,50 +12,6 @@
           "text": {"type": "string", "minLength": 1, "maxLength": 2000},
           "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
           "commit": {"type": "string", "minLength": 40, "maxLength": 64}
-        }
-      }
-    },
-    {
-      "name": "decision",
-      "policy": "grows",
-      "version": "1.0",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["text", "evidence"],
-        "properties": {
-          "text": {"type": "string", "minLength": 1, "maxLength": 2000},
-          "evidence": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 20,
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["source", "summary"],
-              "properties": {
-                "source": {"type": "string", "minLength": 1, "maxLength": 200},
-                "summary": {"type": "string", "minLength": 1, "maxLength": 2000}
-              }
-            }
-          },
-          "work_item": {"type": "string", "minLength": 1, "maxLength": 200}
-        }
-      }
-    },
-    {
-      "name": "gap",
-      "policy": "grows",
-      "version": "1.0",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["question", "context"],
-        "properties": {
-          "question": {"type": "string", "minLength": 1, "maxLength": 2000},
-          "context": {"type": "string", "minLength": 1, "maxLength": 2000},
-          "work_item": {"type": "string", "minLength": 1, "maxLength": 200},
-          "kind": {"enum": ["technical", "business"]}
         }
       }
     },
@@ -227,11 +118,6 @@
     }
   ],
   "relations": [
-    {"name": "supports", "policy": "grows", "version": "1.0", "from": ["premise", "guideline", "decision"], "to": ["decision", "premise"]},
-    {"name": "contradicts", "policy": "grows", "version": "1.0", "from": ["premise", "guideline", "decision"], "to": ["premise", "guideline", "decision"]},
-    {"name": "answers", "policy": "grows", "version": "1.0", "from": ["decision", "premise"], "to": ["premise", "gap"]},
-    {"name": "rests-on", "policy": "grows", "version": "1.0", "from": ["decision", "premise", "guideline"], "to": ["guideline", "premise"], "acyclic": true},
-    {"name": "supersedes", "policy": "grows", "version": "1.0", "from": ["guideline", "check"], "to": ["guideline"], "acyclic": true},
     {"name": "transposes", "policy": "grows", "version": "1.0", "from": ["harness-adjustment"], "to": ["guideline"], "acyclic": true}
   ]
 }
