@@ -39,7 +39,8 @@ pub fn namespace_of(type_name: &str) -> Option<&'static str> {
 pub fn histories(
     terms: &CallerTerms,
 ) -> Result<(Vec<NodeHistory>, Vec<RelationHistory>), HexcoreError> {
-    let (mut types, mut relations) = read_histories(SOURCE)?;
+    let (types, mut relations) = read_histories(SOURCE)?;
+    let mut types = join_versions(types);
     for (_, definition) in types.iter_mut().flat_map(|history| &mut history.versions) {
         if TYPES_WITH_CONTEXT.contains(&definition.name.as_str()) {
             add_context(definition, terms.context_field);
@@ -63,6 +64,32 @@ pub fn histories(
     }
 
     Ok((types, relations))
+}
+
+// O leitor devolve uma entrada por versão; as de um mesmo tipo formam um histórico só.
+fn join_versions(entries: Vec<NodeHistory>) -> Vec<NodeHistory> {
+    let mut histories: Vec<NodeHistory> = Vec::new();
+    for entry in entries {
+        match histories
+            .iter_mut()
+            .find(|history| type_name_of(history) == type_name_of(&entry))
+        {
+            Some(history) => {
+                history.policy = entry.policy;
+                history.versions.extend(entry.versions);
+            }
+            None => histories.push(entry),
+        }
+    }
+
+    histories
+}
+
+fn type_name_of(history: &NodeHistory) -> Option<&TypeName> {
+    history
+        .versions
+        .last()
+        .map(|(_, definition)| &definition.name)
 }
 
 fn add_context(definition: &mut TypeDef, field: &str) {
