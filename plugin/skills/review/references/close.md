@@ -134,7 +134,7 @@ $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"divergences.limit","type":"divergence","data":{"source_ref":"CMP-001","kind":"missing","text":"The export has no row limit.","evidence":[{"source":"src/export.rs","summary":"No limit is applied."}],"resolution":"open","work_item":"work-items.w1"}}}]}
 EOF
 ✔ append · 1 record
-- <record-id> · seq 5
+- <record-id> · seq 24
 $ omhl close work-items.w1
 2> ✘ close-refused · a refuse question failed, and --force does not override it: fix its cause before the merge, use --abandon for work that will not be delivered, or --failed-delivery --note when the evaluated commit is already on the integration branch
 2>   - /questions/0 · warn · the gate question did not pass

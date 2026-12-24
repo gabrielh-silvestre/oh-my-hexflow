@@ -67,16 +67,5 @@ pub(super) fn moved_types(
     let Some((index, pending, left)) = incomplete else {
         return Ok(moved);
     };
-    Err(HexcoreError::refused(
-        ErrorCode::InvalidRecord,
-        "move-incomplete",
-        &format!(
-            "type {} moves to version {} and these records are left out: {}; revise or retire \
-             every record of the type in one request",
-            pending.type_name.as_str(),
-            pending.version,
-            left.join(", ")
-        ),
-    )
-    .at_item(index, "body"))
+    Err(pending.incomplete(&left).at_item(index, "body"))
 }

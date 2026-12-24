@@ -112,7 +112,7 @@ const SELECT_CURRENT_NODES: &str = select_records!(
      ORDER BY r.seq LIMIT ?8"
 );
 const SELECT_DEFINITION_RECORDS: &str =
-    select_records!("WHERE r.tenant = ?1 AND r.type = ?2 ORDER BY r.seq");
+    select_records!("WHERE r.tenant = ?1 AND r.type = ?2 ORDER BY +r.seq");
 const COUNT_OF_TYPE: &str = "SELECT COUNT(*) AS total FROM records WHERE tenant = ?1 AND type = ?2";
 const SELECT_LIVE_OF_TYPE: &str = concat!(
     "SELECT r.lineage_key FROM records AS r WHERE r.tenant = ?1 AND r.type = ?2 \

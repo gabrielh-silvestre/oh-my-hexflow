@@ -59,8 +59,9 @@ impl Rules {
         let mut stored: HashMap<String, Vec<Stored>> = HashMap::new();
         for row in reads.definition_records(tenant)? {
             let body = read_body(&row.body)?;
-            let Some(data) = &body.data else { continue };
-            let data = DefinitionData::deserialize(data.as_ref()).map_err(|_| invalid_body())?;
+            let Some(data) = body.data else { continue };
+            let data =
+                DefinitionData::deserialize(data.into_owned()).map_err(|_| invalid_body())?;
             let def_hash = Hash::parse(&data.def_hash).map_err(|_| invalid_body())?;
             stored
                 .entry(row.columns.lineage_key)
@@ -448,9 +449,11 @@ fn unusable_types(
         let Some(versions) = stored.get(&id) else {
             continue;
         };
-        let readable = versions
-            .iter()
-            .all(|found| defs.is_readable(declared.kind, &found.data.definition));
+        // O documento igual ao do programa é legível, e comparar custa menos que ler o tipo.
+        let readable = versions.iter().all(|found| {
+            found.data.definition == declared.definition
+                || defs.is_readable(declared.kind, &found.data.definition)
+        });
         if !readable {
             unusable.insert(id, UNREADABLE);
             continue;

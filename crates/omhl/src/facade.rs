@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use hexcore::{
     AppendOutcome, AppendRequest, Author, Catalog, ChainHead, ChainReport, Clock, Config, Deps,
     FieldName, Hash, Hexcore, IdGenerator, Lineage, ListFilter, NodeView, Page, PageRequest,
-    RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar, ScannedRecord, SemanticId,
-    SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
+    PendingMove, RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar,
+    ScannedRecord, SemanticId, SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
 };
 use serde_json::Value;
 
@@ -193,6 +193,14 @@ impl<'d> Omhl<'d> {
 
     pub fn catalog(&self) -> &Catalog {
         self.hexcore.catalog()
+    }
+
+    pub fn rules_in_force(&mut self, tenant: &TenantId) -> Result<Catalog, OmhlError> {
+        Ok(self.hexcore.rules_in_force(tenant)?)
+    }
+
+    pub fn pending_moves(&mut self, tenant: &TenantId) -> Result<Vec<PendingMove>, OmhlError> {
+        Ok(self.hexcore.pending_moves(tenant)?)
     }
 
     pub fn append(&mut self, req: &AppendRequest) -> Result<AppendOutcome, OmhlError> {
