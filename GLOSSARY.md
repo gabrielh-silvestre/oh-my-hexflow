@@ -57,7 +57,7 @@ Um node, de um tipo do graph de checks, cuja revision grava o desfecho de um che
 _Avoid_: approval (no GitHub é aprovação humana), result, verdict, evidence
 
 **Snapshot**:
-O instante de algo externo ao qual um record fica amarrado. O motor aceita qualquer par de tipo e identificador; o `omhl` aceita `git-commit` (um commit, como o HEAD) e `git-tree` (a árvore do índice). Não é o estado aberto ou fechado de um work item.
+O instante de algo externo ao qual um record fica amarrado. O motor confere só o formato do par de tipo e identificador; o `omhl` aceita `git-commit` (um commit, como o HEAD) e `git-tree` (a árvore do índice). Não é o estado aberto ou fechado de um work item.
 _Avoid_: state, revision
 
 **Session**:
