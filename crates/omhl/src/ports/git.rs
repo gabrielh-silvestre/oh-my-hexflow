@@ -22,16 +22,19 @@ const TIDY_TIMEOUT: Duration = Duration::from_secs(30);
 /// O total das chamadas de git de uma execução do hook `spec-lock`; menor que o `timeout` do `hooks.json`.
 pub const SPEC_LOCK_GIT_BUDGET: Duration = Duration::from_secs(6);
 
-const FETCH_KEPT_ENV: [&str; 13] = [
+/// Só escolhem quais arquivos de configuração o git lê.
+pub(crate) const CONFIG_ENV: [&str; 3] = [
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
+const FETCH_KEPT_ENV: [&str; 10] = [
     "GIT_SSH",
     "GIT_SSH_COMMAND",
     "GIT_SSH_VARIANT",
     "GIT_ASKPASS",
     "GIT_TERMINAL_PROMPT",
     "GIT_PROXY_COMMAND",
-    "GIT_CONFIG_GLOBAL",
-    "GIT_CONFIG_SYSTEM",
-    "GIT_CONFIG_NOSYSTEM",
     "GIT_SSL_CAINFO",
     "GIT_SSL_CAPATH",
     "GIT_SSL_NO_VERIFY",
@@ -61,6 +64,8 @@ const OID_PREFIX: &[u8] = b"# branch.oid ";
 const DIRTY_PREFIXES: [&[u8]; 4] = [b"1 ", b"2 ", b"u ", b"? "];
 const MARK_FILE: &str = "omhl-commit-mark";
 const MARK_LINE: &[u8] = b"omhl-commit-mark v1";
+
+mod setup;
 
 #[derive(Clone)]
 pub struct GitProbe {
@@ -640,7 +645,7 @@ impl TidyGit for GitProbe {
                     command.env(key, value);
                 }
             }
-            for key in FETCH_KEPT_ENV {
+            for key in FETCH_KEPT_ENV.into_iter().chain(CONFIG_ENV) {
                 if let Some(value) = std::env::var_os(key) {
                     command.env(key, value);
                 }

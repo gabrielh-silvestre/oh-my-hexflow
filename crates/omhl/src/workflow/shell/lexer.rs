@@ -10,9 +10,10 @@ pub(super) struct Lexed {
     pub(super) commands: Vec<Vec<String>>,
     /// Quantos grupos ou substituições abertos cercam cada comando, na mesma ordem de `commands`.
     pub(super) levels: Vec<usize>,
-    pub(super) separated: bool,
-    /// Em que caractere começa a primeira palavra do primeiro comando.
-    pub(super) first_start: Option<usize>,
+    /// Algum redirecionamento de saída grava num arquivo (`/dev/null` e cópia de descritor não contam).
+    pub(super) writes_file: bool,
+    /// Há `${...=...}`, que grava um valor que a aritmética depois avalia.
+    pub(super) assigns: bool,
     pub(super) executes_heredoc: bool,
 }
 
@@ -29,13 +30,12 @@ pub(super) fn lex(source: &str) -> Result<Lexed, ReadError> {
         levels: Vec::new(),
         current: Vec::new(),
         word: None,
-        word_start: 0,
         depth: 0,
         scanned: 0,
         next_word: NextWord::Argument,
         heredocs: Vec::new(),
-        separated: false,
-        first_start: None,
+        writes_file: false,
+        assigns: false,
         executes_heredoc: false,
     };
     lexer.run(None)?;
@@ -46,8 +46,8 @@ pub(super) fn lex(source: &str) -> Result<Lexed, ReadError> {
     Ok(Lexed {
         commands: lexer.commands,
         levels: lexer.levels,
-        separated: lexer.separated,
-        first_start: lexer.first_start,
+        writes_file: lexer.writes_file,
+        assigns: lexer.assigns,
         executes_heredoc: lexer.executes_heredoc,
     })
 }
@@ -74,15 +74,13 @@ struct Lexer {
     levels: Vec<usize>,
     current: Vec<String>,
     word: Option<WordBuilder>,
-    /// Caractere em que a palavra em andamento começou.
-    word_start: usize,
     depth: usize,
     /// Caracteres lidos pelas varreduras de `opens_arithmetic` até aqui.
     scanned: usize,
     next_word: NextWord,
     heredocs: Vec<Delimiter>,
-    separated: bool,
-    first_start: Option<usize>,
+    writes_file: bool,
+    assigns: bool,
     executes_heredoc: bool,
 }
 
@@ -101,9 +99,6 @@ impl Lexer {
     }
 
     fn step(&mut self, c: char) -> Result<(), ReadError> {
-        if self.word.is_none() {
-            self.word_start = self.cursor.at - 1;
-        }
         match c {
             ' ' | '\t' => self.end_word(),
             '\n' => self.line_break()?,
@@ -141,6 +136,11 @@ impl Lexer {
         }
         match mem::take(&mut self.next_word) {
             NextWord::Ignored => {}
+            NextWord::Output => self.writes_file |= word.text != "/dev/null",
+            NextWord::Duplicate => {
+                let descriptor = word.text == "-" || word.text.chars().all(|c| c.is_ascii_digit());
+                self.writes_file |= !descriptor && word.text != "/dev/null";
+            }
             NextWord::Delimiter { strip_tabs } => self.heredocs.push(Delimiter {
                 tag: word.text,
                 strip_tabs,
@@ -150,9 +150,6 @@ impl Lexer {
                 self.separator();
             }
             NextWord::Argument => {
-                if self.current.is_empty() {
-                    self.first_start.get_or_insert(self.word_start);
-                }
                 self.current.push(word.text);
             }
         }
@@ -169,13 +166,14 @@ impl Lexer {
 
     fn separator(&mut self) {
         self.end_command();
-        self.separated = true;
     }
 
     /// A quebra de linha termina o comando mas não conta como separador; depois dela vêm os corpos de heredoc.
     fn line_break(&mut self) -> Result<(), ReadError> {
         self.end_command();
-        self.executes_heredoc |= heredoc::skip_bodies(&mut self.cursor, &mut self.heredocs)?;
+        let bodies = heredoc::skip_bodies(&mut self.cursor, &mut self.heredocs)?;
+        self.executes_heredoc |= bodies.executes;
+        self.assigns |= bodies.assigns;
 
         Ok(())
     }
@@ -206,10 +204,8 @@ impl Lexer {
 
     fn nested(&mut self, close: char) -> Result<(), ReadError> {
         let outer_word = self.word.take();
-        let outer_start = self.word_start;
         let outer_command = mem::take(&mut self.current);
         let outer_next = mem::take(&mut self.next_word);
-        self.separated = true;
         // O limite protege a pilha de um comando aninhado de propósito.
         if self.depth == MAX_DEPTH {
             return Err(ReadError::TooDeep);
@@ -219,7 +215,6 @@ impl Lexer {
         self.depth -= 1;
         result?;
         self.word = outer_word;
-        self.word_start = outer_start;
         self.current = outer_command;
         self.next_word = outer_next;
 
@@ -295,6 +290,8 @@ impl Lexer {
                 '\\' => self.escape(),
                 '\'' => self.single_quoted()?,
                 '"' => self.double_quoted()?,
+                '<' | '>' if self.cursor.eat('(') => self.nested(')')?,
+                '=' => self.assigns = true,
                 _ => {
                     self.substitution(c)?;
                 }

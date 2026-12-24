@@ -577,7 +577,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hexcore"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "futures-executor",
  "petgraph",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "hexlog"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "hexcore",
  "serde_json",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "omhl"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "hexcore",

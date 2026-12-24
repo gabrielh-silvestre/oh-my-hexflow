@@ -25,6 +25,8 @@ mod report_decision_reviews;
 mod report_sessions;
 mod report_usage;
 mod review_warnings;
+mod role_claims;
+mod setup;
 mod solo_author;
 mod spec;
 mod spec_facts;
@@ -68,6 +70,9 @@ pub use self::list_filter::ID_PREFIX_MAX;
 pub use self::merge::MERGE_CODES;
 pub use self::outcome::{RunOutcome, Target};
 pub use self::report_codes::{CodeGroup, USAGE_ERROR, code_has_group};
+pub use self::role_claims::{
+    forget_role_claims, record_main_call, record_role_claim, refuse_lost_role,
+};
 pub use self::shown::warning_counts;
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,

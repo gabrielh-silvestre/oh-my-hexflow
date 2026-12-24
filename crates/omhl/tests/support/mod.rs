@@ -34,6 +34,7 @@ pub mod run;
 pub mod runner;
 pub mod scan;
 pub mod session;
+pub mod setup;
 pub mod spec;
 pub mod sweep_lock;
 pub mod tidy;

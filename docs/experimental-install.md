@@ -1,6 +1,6 @@
 # Instalação experimental
 
-A experimental é o que já está na branch `develop` e ainda não virou versão. Ela tem o número da última versão com `-e` no fim, como `0.6.0-e`, e traz o binário `omhl` e o plugin do mesmo commit.
+A experimental é o que já está na branch `develop` e ainda não virou versão. Ela tem o número da última versão com `-e` no fim, como `X.Y.Z-e`, e traz o binário `omhl` e o plugin do mesmo commit.
 
 Você a instala num projeto por vez. Os outros projetos continuam com a estável.
 
@@ -22,7 +22,7 @@ curl -fsSL https://github.com/gabrielh-silvestre/oh-my-hexflow/releases/download
 
 Cada mudança que entra na `develop` com o CI verde publica uma experimental nova, mas nada troca sozinho no seu projeto: para atualizar, rode o mesmo comando de novo. Cada projeto fica no commit que instalou.
 
-Para conferir, rode `omhl --version` dentro do projeto. A resposta traz o commit depois do `+`, como `omhl 0.6.0-e+<commit>`, e o início da sessão do Claude Code mostra o mesmo.
+Para conferir, rode `omhl --version` dentro do projeto. A resposta traz o commit depois do `+`, como `omhl X.Y.Z-e+<commit>`, e o início da sessão do Claude Code mostra o mesmo.
 
 ## Voltar à estável
 

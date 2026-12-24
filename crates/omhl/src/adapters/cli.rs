@@ -16,7 +16,7 @@ use super::hook;
 use super::text::{CommandKey, Layout, one_line, render_failure, render_success, renderer_for};
 use crate::app::action::{Action, Caller, CheckTarget};
 use crate::app::error::AppError;
-use crate::app::input::{INPUT_MAX_BYTES, read_json_input};
+use crate::app::input::{INPUT_MAX_BYTES, read_input_bytes, read_json_input};
 use crate::app::runtime::run_action;
 use crate::app::{
     ATTEST_OUTCOMES, DEFAULT_PAGE_LIMIT, Group, ID_PREFIX_MAX, Invocation, NOTE_TEXT_MAX,
@@ -24,6 +24,7 @@ use crate::app::{
     WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX, code_has_group, page_max, record_run, warning_counts,
 };
 use crate::app::{SemanticId, Strategy};
+use crate::app::{forget_role_claims, refuse_lost_role};
 use crate::project::Env;
 
 #[derive(Debug, Parser)]
@@ -165,6 +166,14 @@ pub enum ActionCommand {
     },
     /// Write the projection of the tenant under `.omhl/projection/`.
     Project,
+    /// Set up a new project in a folder from a request read from stdin, or check the folder; a half done setup resumes with no input. Needs no project marker.
+    Setup {
+        /// The project folder; a relative one starts at --project-dir or at the current folder. Only its last part may be missing.
+        folder: PathBuf,
+        /// Check the folder, the machine and this project name without writing anything.
+        #[arg(long, value_name = "TENANT", allow_hyphen_values = true)]
+        check: Option<String>,
+    },
     /// Run mechanical checks.
     Check {
         #[command(subcommand)]
@@ -889,6 +898,7 @@ fn command_path(key: CommandKey) -> &'static str {
         CommandKey::Close => "close",
         CommandKey::Merge => "merge",
         CommandKey::Verify => "verify",
+        CommandKey::Setup => "setup",
         CommandKey::Load => "load",
         CommandKey::Project => "project",
         CommandKey::CheckRun => "check run",
@@ -975,6 +985,7 @@ fn command_key(command: &Command) -> CommandKey {
         Command::Action(ActionCommand::Close { .. }) => CommandKey::Close,
         Command::Action(ActionCommand::Merge { .. }) => CommandKey::Merge,
         Command::Action(ActionCommand::Verify) => CommandKey::Verify,
+        Command::Action(ActionCommand::Setup { .. }) => CommandKey::Setup,
         Command::Action(ActionCommand::Load { .. }) => CommandKey::Load,
         Command::Action(ActionCommand::Project) => CommandKey::Project,
         Command::Action(ActionCommand::Check {
@@ -1137,7 +1148,15 @@ fn execute(
     if owner_override && env.claude_code {
         return Err(AppError::owner_override_refused());
     }
-    let action = to_action(command, stdin, env)?;
+    // O texto cru do pedido é o que se compara com o que o hook anotou.
+    let request = match command {
+        ActionCommand::Append { .. } => Some(read_input_bytes(stdin)?),
+        _ => None,
+    };
+    let action = match &request {
+        Some(bytes) => to_action(command, &mut bytes.as_slice(), env)?,
+        None => to_action(command, stdin, env)?,
+    };
     *target = action.targets();
 
     let caller = Caller {
@@ -1145,7 +1164,15 @@ fn execute(
         ..Caller::cli_with_role(env.claude_code, env.role.as_deref())?
     };
 
-    run_action(start, db, env, &caller, &action)
+    if let Some(request) = &request {
+        refuse_lost_role(env, request)?;
+    }
+    let outcome = run_action(start, db, env, &caller, &action);
+    if let Some(request) = &request {
+        forget_role_claims(env, request);
+    }
+
+    outcome
 }
 
 /// Divide no primeiro `=`: o valor pode conter `=`.
@@ -1260,6 +1287,17 @@ fn to_action(
             base,
         },
         ActionCommand::Verify => Action::Verify,
+        ActionCommand::Setup { folder, check } => {
+            let input = match check {
+                Some(_) => Vec::new(),
+                None => read_raw_input(stdin)?,
+            };
+            Action::Setup {
+                folder,
+                check,
+                input,
+            }
+        }
         ActionCommand::Load { dry_run, .. } => Action::Load { dry_run },
         ActionCommand::Project => Action::Project,
         ActionCommand::Check {
@@ -1354,6 +1392,20 @@ fn check_run(args: CheckRunArgs, stdin: &mut impl Read) -> Result<Action, AppErr
         pre_commit: args.pre_commit,
         pre_push,
     })
+}
+
+/// O setup decide pelo estado da pasta se a entrada importa: aqui ela só é lida, com o mesmo limite.
+fn read_raw_input(stdin: &mut impl Read) -> Result<Vec<u8>, AppError> {
+    let mut bytes = Vec::new();
+    stdin
+        .take(INPUT_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AppError::input_unreadable())?;
+    if bytes.len() > INPUT_MAX_BYTES {
+        return Err(AppError::input_too_large(INPUT_MAX_BYTES));
+    }
+
+    Ok(bytes)
 }
 
 /// Lê um byte além do limite: a entrada grande demais é recusada sem ler o resto.

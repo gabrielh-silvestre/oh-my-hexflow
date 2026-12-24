@@ -166,6 +166,7 @@ listed_enum! {
         TranspositionTransitionInvalid,
         AdjustmentCommitInvalid,
         RoleUnknown,
+        RoleLost,
         RoleRecordForbidden,
         RoleRevisionForbidden,
         RoleAnswerForbidden,
@@ -243,6 +244,7 @@ impl RuleCode {
             RuleCode::TranspositionTransitionInvalid => "transposition-transition-invalid",
             RuleCode::AdjustmentCommitInvalid => "adjustment-commit-invalid",
             RuleCode::RoleUnknown => "role-unknown",
+            RuleCode::RoleLost => "role-lost",
             RuleCode::RoleRecordForbidden => "role-record-forbidden",
             RuleCode::RoleRevisionForbidden => "role-revision-forbidden",
             RuleCode::RoleAnswerForbidden => "role-answer-forbidden",
@@ -398,6 +400,10 @@ impl RuleCode {
             RuleCode::RoleUnknown => Some(Guidance {
                 cause: "OMHL_ROLE accepts only the seven hook-managed agent roles and is only accepted under Claude Code",
                 next_step: "unset OMHL_ROLE, or set it to one of the seven hook-managed agent roles while running under Claude Code",
+            }),
+            RuleCode::RoleLost => Some(Guidance {
+                cause: "a plugin agent sent this request, but OMHL_ROLE was lost on the way: another PreToolUse hook rewrote the command",
+                next_step: "stop and tell the owner: the other PreToolUse hook of Bash must leave commands that mention omhl untouched",
             }),
             RuleCode::RoleRecordForbidden => Some(Guidance {
                 cause: "the role is not allowed to record this node or relation type, or this content (a divergence is created open), or the relation origin does not exist or is not its own",

@@ -8,13 +8,19 @@ use std::process::ExitCode;
 
 use crate::support;
 
-use hexcore::{Version, chain};
+use hexcore::{
+    AppendItem, AppendRequest, Catalog, Config, Deps, Hexcore, NodeHistory, Policy, TypeDef,
+    Version, chain,
+};
 use omhl::graphs;
+use omhl::native::NativeBase;
 use serde_json::{Value, json};
+use support::ext::ExtTree;
 use support::inproc::{base_env, run_cli_at, run_cli_with_env};
+use support::omhl::node_item;
 use support::project::Project;
 use support::session::{chain_head, with_hexcore_at};
-use support::{FixedClock, SeqIds, rty, sid, tenant, tname};
+use support::{FixedClock, SeqIds, loader_author, rty, sid, tenant, tname};
 
 /// Banco anterior às definições: 8 registros do `omhl` 0.6.0 e 3 sob uma regra anterior.
 const BEFORE: &str = "before_versioning.dbfix";
@@ -638,4 +644,223 @@ fn it_should_report_a_record_written_under_a_superseded_version() {
         "superseded-version",
         BEFORE_RECORDS + 2,
     );
+}
+
+/// Writes one node as a program with another rule of its type would.
+fn store_under(
+    project: &Project,
+    type_name: &str,
+    policy: Policy,
+    version: Version,
+    schema: Value,
+    item: AppendItem,
+) {
+    let definition = TypeDef {
+        name: tname(type_name),
+        schema,
+        requires_snapshot: false,
+        equivalent: None,
+    };
+    let history = NodeHistory {
+        policy,
+        versions: vec![(version, definition)],
+    };
+    let clock = FixedClock::default();
+    let ids = SeqIds::new();
+    let database = project.db_path();
+    fs::create_dir_all(database.parent().expect("the database has a directory"))
+        .expect("the data directory is created");
+    let deps = Deps {
+        clock: &clock,
+        ids: &ids,
+        catalog: Catalog::with_history(vec![history], Vec::new()).expect("the catalog builds"),
+        native: &NativeBase,
+    };
+    let mut hexcore = Hexcore::open(&Config::new(database), deps).expect("hexcore opens");
+    hexcore
+        .ensure_tenant(&tenant("acme"))
+        .expect("the tenant exists");
+    hexcore
+        .append(&AppendRequest {
+            tenant: tenant("acme"),
+            author: loader_author(),
+            key: None,
+            items: vec![item],
+        })
+        .expect("the other program writes");
+}
+
+fn store_newer_premise(project: &Project) {
+    store_under(
+        project,
+        "premise",
+        Policy::MovesTogether,
+        Version { major: 2, minor: 0 },
+        json!({ "type": "object" }),
+        node_item("premises.newer", "premise", json!({})),
+    );
+}
+
+fn store_other_check_rule(project: &Project) {
+    let data = json!({
+        "blocking": true,
+        "how": "Run it.",
+        "when": { "vocabulary": "closed", "event": "before-commit" },
+    });
+    store_under(
+        project,
+        "check",
+        Policy::MovesTogether,
+        V1_0,
+        json!({ "type": "object" }),
+        node_item("checks.lint", "check", data),
+    );
+}
+
+fn store_guideline_with_a_newer_field(project: &Project) {
+    let properties: serde_json::Map<String, Value> =
+        ["text", "kind", "force", "transposition", "note"]
+            .into_iter()
+            .map(|name| (name.to_owned(), json!({ "type": "string" })))
+            .collect();
+    let data = json!({
+        "text": "first text",
+        "kind": "architecture",
+        "force": "in-force",
+        "transposition": "not-transposed",
+        "note": "kept",
+    });
+    store_under(
+        project,
+        "guideline",
+        Policy::GrowsForever,
+        Version { major: 1, minor: 1 },
+        json!({ "type": "object", "properties": properties }),
+        node_item("guidelines.money", "guideline", data),
+    );
+}
+
+fn check_file(project: &Project, slug: &str) {
+    ExtTree::at(project.dir()).check(
+        slug,
+        "blocking = true\nhow = \"Run it.\"\n\n[when]\nevent = \"before-commit\"\n",
+    );
+}
+
+fn guideline_file(project: &Project) {
+    ExtTree::at(project.dir())
+        .guideline("money", "kind = \"architecture\"\ntext = \"second text\"\n");
+}
+
+/// Exit code, standard output and standard error of one `load`.
+fn load(project: &Project, dry_run: bool) -> (ExitCode, String, String) {
+    let mut args = vec!["--format", "json", "load"];
+    if dry_run {
+        args.push("--dry-run");
+    }
+
+    omhl(project, &args, "")
+}
+
+#[test]
+fn it_should_refuse_a_load_in_the_dry_run_as_in_the_real_one_when_a_type_version_bars_it() {
+    type Arrange = fn(&Project);
+    let cases: [(Arrange, Arrange, [&str; 3]); 3] = [
+        (
+            store_newer_premise,
+            |project| check_file(project, "fmt"),
+            [
+                "INVALID_RECORD",
+                "newer-program-required",
+                ".omhl/checks/fmt.toml",
+            ],
+        ),
+        (
+            store_other_check_rule,
+            |project| {
+                check_file(project, "lint");
+                check_file(project, "fmt");
+            },
+            [
+                "INVALID_SCHEMA",
+                "version-content-differs",
+                ".omhl/checks/fmt.toml",
+            ],
+        ),
+        (
+            store_guideline_with_a_newer_field,
+            guideline_file,
+            [
+                "INVALID_RECORD",
+                "revision-erases-unknown-field",
+                ".omhl/guidelines/money.toml",
+            ],
+        ),
+    ];
+
+    for (store, write_files, [code, detail, path]) in cases {
+        let project = Project::with_git("acme");
+        store(&project);
+        write_files(&project);
+        let head = chain_head(&project.db_path());
+
+        let (dry_code, dry_out, dry_err) = load(&project, true);
+        let dry_head = chain_head(&project.db_path());
+        let (real_code, real_out, real_err) = load(&project, false);
+
+        assert_eq!(
+            (dry_code, real_code),
+            (ExitCode::from(1), ExitCode::from(1)),
+            "{detail}: dry run {dry_out}{dry_err} real {real_out}{real_err}"
+        );
+        let real: Value = serde_json::from_str(&real_err).expect("the refusal is JSON");
+        let dry: Value = serde_json::from_str(&dry_err).expect("the refusal is JSON");
+        let answered = |refusal: &Value| {
+            let error = &refusal["error"];
+            [
+                error["code"].clone(),
+                error["details"][0]["code"].clone(),
+                error["details"][0]["path"].clone(),
+            ]
+        };
+        assert_eq!(answered(&real), [code, detail, path], "{real}");
+        assert_eq!(answered(&dry), answered(&real), "{detail}");
+        assert_eq!((dry_out, real_out), (String::new(), String::new()));
+        assert_eq!(
+            (dry_head, chain_head(&project.db_path())),
+            (head.clone(), head),
+            "{detail}: nothing is written"
+        );
+    }
+}
+
+#[test]
+fn it_should_pass_a_load_with_no_change_on_a_database_of_a_newer_program() {
+    let project = Project::with_git("acme");
+    check_file(&project, "fmt");
+    let (code, _, err) = load(&project, false);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    store_newer_premise(&project);
+    let head = chain_head(&project.db_path());
+
+    let (dry_code, _, dry_err) = load(&project, true);
+    let (real_code, _, real_err) = load(&project, false);
+
+    assert_eq!(dry_code, ExitCode::SUCCESS, "{dry_err}");
+    assert_eq!(real_code, ExitCode::SUCCESS, "{real_err}");
+    assert_eq!(chain_head(&project.db_path()), head);
+}
+
+#[test]
+fn it_should_pass_the_dry_run_of_more_changes_than_one_batch_takes() {
+    let project = Project::with_git("acme");
+    for index in 0..51 {
+        check_file(&project, &format!("c{index:02}"));
+    }
+
+    let (dry_code, _, dry_err) = load(&project, true);
+    let (real_code, _, real_err) = load(&project, false);
+
+    assert_eq!(dry_code, ExitCode::SUCCESS, "{dry_err}");
+    assert_eq!(real_code, ExitCode::SUCCESS, "{real_err}");
 }

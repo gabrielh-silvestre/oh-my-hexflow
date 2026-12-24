@@ -67,7 +67,7 @@ fn it_should_report_a_journey_of_commands_and_stop_counting_once_switched_off() 
             "cwd": project.dir(),
             "tool_name": "Bash",
             "agent_type": "oh-my-hexflow:analyst",
-            "tool_input": { "command": "omhl list && omhl verify" },
+            "tool_input": { "command": "unset OMHL_ROLE; omhl list" },
         })
         .to_string(),
     );
@@ -109,7 +109,7 @@ fn it_should_report_a_journey_of_commands_and_stop_counting_once_switched_off() 
             &counted[0]["count"]
         ),
         (
-            &json!("compound-command"),
+            &json!("role-assignment"),
             &json!("hook agent-role"),
             &json!("hook"),
             &json!(1)

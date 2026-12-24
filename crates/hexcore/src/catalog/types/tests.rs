@@ -509,8 +509,8 @@ fn it_should_refuse_each_invalid_definition_at_its_pointer_with_its_code() {
             )],
         ),
         schema_row(
-            "reject_a_format_other_than_attachment/git-sha",
-            json!({"type": "object", "properties": {"f": {"type": "string", "format": "git-sha"}}}),
+            "reject_a_format_other_than_attachment/content-sha",
+            json!({"type": "object", "properties": {"f": {"type": "string", "format": "content-sha"}}}),
             &[(
                 "/types/t/schema/properties/f/format",
                 "format-not-supported",
