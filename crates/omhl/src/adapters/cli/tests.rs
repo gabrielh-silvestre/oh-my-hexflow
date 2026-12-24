@@ -233,7 +233,7 @@ fn it_should_read_the_attest_outcomes_from_the_single_source() {
 }
 
 /// O contrato é a ordem que o `omhl --help` imprime: a lista literal falha se `CommandKey::ALL` ou o enum mudar a ordem.
-const HELP_ORDER: [&str; 20] = [
+const HELP_ORDER: [&str; 21] = [
     "list",
     "get",
     "tree",
@@ -247,6 +247,7 @@ const HELP_ORDER: [&str; 20] = [
     "verify",
     "load",
     "project",
+    "setup",
     "check",
     "guideline",
     "byproduct",

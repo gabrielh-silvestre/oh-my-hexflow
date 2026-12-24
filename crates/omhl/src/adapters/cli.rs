@@ -165,6 +165,14 @@ pub enum ActionCommand {
     },
     /// Write the projection of the tenant under `.omhl/projection/`.
     Project,
+    /// Set up a new project in a folder from a request read from stdin, or check the folder; a half done setup resumes with no input. Needs no project marker.
+    Setup {
+        /// The project folder; a relative one starts at --project-dir or at the current folder. Only its last part may be missing.
+        folder: PathBuf,
+        /// Check the folder, the machine and this project name without writing anything.
+        #[arg(long, value_name = "TENANT", allow_hyphen_values = true)]
+        check: Option<String>,
+    },
     /// Run mechanical checks.
     Check {
         #[command(subcommand)]
@@ -883,6 +891,7 @@ fn command_path(key: CommandKey) -> &'static str {
         CommandKey::Close => "close",
         CommandKey::Merge => "merge",
         CommandKey::Verify => "verify",
+        CommandKey::Setup => "setup",
         CommandKey::Load => "load",
         CommandKey::Project => "project",
         CommandKey::CheckRun => "check run",
@@ -968,6 +977,7 @@ fn command_key(command: &Command) -> CommandKey {
         Command::Action(ActionCommand::Close { .. }) => CommandKey::Close,
         Command::Action(ActionCommand::Merge { .. }) => CommandKey::Merge,
         Command::Action(ActionCommand::Verify) => CommandKey::Verify,
+        Command::Action(ActionCommand::Setup { .. }) => CommandKey::Setup,
         Command::Action(ActionCommand::Load { .. }) => CommandKey::Load,
         Command::Action(ActionCommand::Project) => CommandKey::Project,
         Command::Action(ActionCommand::Check {
@@ -1246,6 +1256,17 @@ fn to_action(
             base,
         },
         ActionCommand::Verify => Action::Verify,
+        ActionCommand::Setup { folder, check } => {
+            let input = match check {
+                Some(_) => Vec::new(),
+                None => read_raw_input(stdin)?,
+            };
+            Action::Setup {
+                folder,
+                check,
+                input,
+            }
+        }
         ActionCommand::Load { dry_run, .. } => Action::Load { dry_run },
         ActionCommand::Project => Action::Project,
         ActionCommand::Check {
@@ -1337,6 +1358,20 @@ fn check_run(args: CheckRunArgs, stdin: &mut impl Read) -> Result<Action, AppErr
         pre_commit: args.pre_commit,
         pre_push,
     })
+}
+
+/// O setup decide pelo estado da pasta se a entrada importa: aqui ela só é lida, com o mesmo limite.
+fn read_raw_input(stdin: &mut impl Read) -> Result<Vec<u8>, AppError> {
+    let mut bytes = Vec::new();
+    stdin
+        .take(INPUT_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AppError::input_unreadable())?;
+    if bytes.len() > INPUT_MAX_BYTES {
+        return Err(AppError::input_too_large(INPUT_MAX_BYTES));
+    }
+
+    Ok(bytes)
 }
 
 /// Lê um byte além do limite: a entrada grande demais é recusada sem ler o resto.

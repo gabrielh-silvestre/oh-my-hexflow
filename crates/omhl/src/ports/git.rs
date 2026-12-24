@@ -61,6 +61,8 @@ const DIRTY_PREFIXES: [&[u8]; 4] = [b"1 ", b"2 ", b"u ", b"? "];
 const MARK_FILE: &str = "omhl-commit-mark";
 const MARK_LINE: &[u8] = b"omhl-commit-mark v1";
 
+mod setup;
+
 #[derive(Clone)]
 pub struct GitProbe {
     dir: PathBuf,
