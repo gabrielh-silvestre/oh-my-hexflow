@@ -63,6 +63,14 @@ impl<'de> Deserialize<'de> for Version {
     }
 }
 
+/// A type whose next major version waits for every record in force to be revised or retired.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingMove {
+    pub type_name: TypeName,
+    pub version: Version,
+    pub records: Vec<SemanticId>,
+}
+
 /// `data` of a definition record. Every program reads this envelope, whatever `definition` holds.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct DefinitionData {

@@ -38,11 +38,13 @@ pub trait NativeNodes: Send + Sync {
 
 // Portas internas
 
+#[derive(Clone)]
 pub(crate) struct NodeTypeInfo {
     pub(crate) requires_snapshot: bool,
     pub(crate) def_hash: Hash,
 }
 
+#[derive(Clone)]
 pub(crate) struct RelationTypeInfo {
     pub(crate) from: Option<Vec<TypeName>>,
     pub(crate) to: Option<Vec<TypeName>>,
@@ -64,8 +66,20 @@ pub(crate) trait Definitions: Send + Sync {
     fn declared(&self) -> &[DeclaredDefinition];
     /// Whether this program understands a stored definition document.
     fn is_readable(&self, kind: LineageKind, definition: &Value) -> bool;
+    /// These definitions with the given rules in place of the program's, and the lineage ids of the
+    /// rules that could not be compiled, which keep the program's.
+    fn replacing(&self, rules: &[StoredRule<'_>]) -> (Box<dyn Definitions>, Vec<String>);
 }
 
+/// A rule the database holds for a type the program knows.
+pub(crate) struct StoredRule<'a> {
+    pub(crate) kind: LineageKind,
+    pub(crate) name: &'a str,
+    pub(crate) definition: &'a Value,
+    pub(crate) def_hash: &'a Hash,
+}
+
+#[derive(Clone)]
 pub(crate) struct DeclaredDefinition {
     pub(crate) kind: LineageKind,
     pub(crate) name: String,
@@ -175,12 +189,13 @@ pub(crate) trait WriteReads {
     ) -> Result<Vec<(SemanticId, SemanticId)>, HexcoreError>;
     /// Every definition record of the tenant, in `seq` order.
     fn definition_records(&mut self, tenant: &TenantId) -> Result<Vec<RecordRow>, HexcoreError>;
-    fn has_live_records(
+    /// Lineage keys of the records of the type in force, in order.
+    fn live_lineages(
         &mut self,
         tenant: &TenantId,
         kind: LineageKind,
         type_name: &str,
-    ) -> Result<bool, HexcoreError>;
+    ) -> Result<Vec<String>, HexcoreError>;
 }
 
 pub(crate) trait QueryReads {

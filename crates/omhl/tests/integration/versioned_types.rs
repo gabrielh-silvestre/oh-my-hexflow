@@ -500,6 +500,24 @@ fn it_should_read_but_not_write_a_type_whose_stored_content_differs() {
 }
 
 #[test]
+fn it_should_refuse_to_retire_a_record_of_a_type_whose_stored_content_differs() {
+    let project = Project::from_fixture("version_content_differs.dbfix");
+    let base = record_id(&project, "premises.cents");
+
+    let (_, error) = refusal(&project, &[retirement("premises.cents", &base)]);
+
+    assert_eq!(
+        error,
+        refusal_of(
+            "INVALID_SCHEMA",
+            "version-content-differs",
+            "the stored definition of type premise differs from the one of this program for the same version; update the program",
+            "/items/0/body/lineage",
+        )
+    );
+}
+
+#[test]
 fn it_should_retire_but_not_write_a_type_whose_stored_definition_cannot_be_read() {
     let project = Project::from_fixture("version_unreadable.dbfix");
     assert_refuses_premise_and_keeps_reads(
