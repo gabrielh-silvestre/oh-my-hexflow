@@ -1,4 +1,5 @@
 use hexcore::SemanticId;
+use hexlog::guideline::GUIDELINE_KINDS;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -17,7 +18,6 @@ const EVENT_MAX_CHARS: usize = 100;
 const MATCHER_MAX_CHARS: usize = 200;
 const AFTER_MAX_ITEMS: usize = 16;
 const RESTS_ON_MAX_ITEMS: usize = 16;
-pub(crate) const GUIDELINE_KINDS: [&str; 2] = ["business", "architecture"];
 const LABEL_MAX_CHARS: usize = 40;
 
 #[derive(Deserialize)]

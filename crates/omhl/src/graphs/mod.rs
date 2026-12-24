@@ -13,7 +13,7 @@ pub const AFTER_RELATION: &str = "after";
 
 pub const DIVERGENCE_NAMESPACE: &str = "divergences";
 
-const HEXLOG_TERMS: CallerTerms = CallerTerms {
+pub(crate) const HEXLOG_TERMS: CallerTerms = CallerTerms {
     context_field: "work_item",
     guideline_successors: &["check"],
 };

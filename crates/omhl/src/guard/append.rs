@@ -4,17 +4,17 @@ use hexcore::{
     AppendItem, AppendRequest, Author, Hexcore, ItemBody, Lineage, NodeView, RecordId, SemanticId,
     Snapshot, TenantId,
 };
+use hexlog::Refusal;
+use hexlog::guideline::{only_axis_fields_changed, validate_kind};
+use hexlog::rests_on::{Target, validate_rests_on, validate_target_in_force};
 use serde_json::Value;
 
 use super::confirmation::check_confirmation;
-use super::rests_on::rests_on_allowed;
 use super::role::premise_confirmer;
 use crate::error::{OmhlError, RuleCode};
 use crate::extensions::loosening::check_loosens;
-use crate::extensions::parse::GUIDELINE_KINDS;
 use crate::graphs::{WORK_ITEM_TYPES, namespace_of};
 use crate::guideline_axes::{FORCE_RETIRED, force_of};
-use crate::loader_guideline::only_axis_fields_changed;
 use crate::mechanical::is_mechanical;
 use crate::probe::{ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 
@@ -68,6 +68,10 @@ impl<'i> NodeItem<'i> {
         OmhlError::rule_with_id(code, &format!("/items/{}/{suffix}", self.index), id)
     }
 
+    pub(super) fn refused(&self, refusal: &Refusal) -> OmhlError {
+        self.error(refusal.reason.into(), &refusal.pointer)
+    }
+
     pub(super) fn field(&self, key: &str) -> Option<&'i str> {
         self.data.get(key).and_then(Value::as_str)
     }
@@ -84,6 +88,16 @@ pub(super) struct Endpoint {
     pub(super) work_item: Option<String>,
     pub(super) force: Option<String>,
     pub(super) confirmer: Option<String>,
+}
+
+impl Endpoint {
+    fn as_target(&self) -> Target<'_> {
+        Target {
+            type_name: &self.type_name,
+            kind: self.kind.as_deref(),
+            force: self.force.as_deref(),
+        }
+    }
 }
 
 pub(super) struct Guard<'a, 'd> {
@@ -198,14 +212,6 @@ fn check_check_labels(node: &NodeItem<'_>) -> Result<(), OmhlError> {
     Ok(())
 }
 
-fn check_guideline_kind(node: &NodeItem<'_>) -> Result<(), OmhlError> {
-    match node.field("kind") {
-        Some(kind) if GUIDELINE_KINDS.contains(&kind) => Ok(()),
-        _ if node.has_field("kind") => Err(node.error(RuleCode::KindInvalid, "body/data/kind")),
-        _ => Err(node.error(RuleCode::KindMissing, "body/data/kind")),
-    }
-}
-
 impl Guard<'_, '_> {
     fn check_node(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
         check_namespace(node)?;
@@ -256,7 +262,7 @@ impl Guard<'_, '_> {
             "guideline" => {
                 let retire_revision = self.guideline_retire_axis_only_revision(node);
                 if !retire_revision {
-                    check_guideline_kind(node)?;
+                    validate_kind(node.data).map_err(|refusal| node.refused(&refusal))?;
                 }
                 self.check_reactivation(node)?;
                 super::transposition::check_guideline_axes(self, node)?;
@@ -406,16 +412,12 @@ impl Guard<'_, '_> {
         from: &SemanticId,
         to: &SemanticId,
     ) -> Result<(), OmhlError> {
-        let (Some(source), target) = (self.endpoint_of(from)?, self.endpoint_of(to)?) else {
+        let (Some(source), Some(target)) = (self.endpoint_of(from)?, self.endpoint_of(to)?) else {
             return Ok(());
         };
-        let target = target
-            .as_ref()
-            .map(|node| (node.type_name.as_str(), node.kind.as_deref()));
 
-        rests_on_allowed(&source.type_name, target)
-            .map_err(|code| OmhlError::rule(code, &format!("/items/{index}/body/to")))?;
-        super::transposition::check_rests_on_target_retired(self, index, to)
+        validate_rests_on(&source.type_name, target.as_target())
+            .map_err(|reason| OmhlError::rule(reason.into(), &format!("/items/{index}/body/to")))
     }
 
     fn check_transposes(
@@ -424,7 +426,11 @@ impl Guard<'_, '_> {
         from: &SemanticId,
         to: &SemanticId,
     ) -> Result<(), OmhlError> {
-        super::transposition::check_transposes_target(self, index, to)?;
+        if let Some(target) = self.endpoint_of(to)? {
+            validate_target_in_force(target.as_target()).map_err(|reason| {
+                OmhlError::rule(reason.into(), &format!("/items/{index}/body/to"))
+            })?;
+        }
         super::transposition::check_adjustment_work_item_open(self, index, from)
     }
 

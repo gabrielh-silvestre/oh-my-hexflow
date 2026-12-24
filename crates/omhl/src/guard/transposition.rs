@@ -1,18 +1,10 @@
+use hexlog::guideline::{is_transposition_toggle, validate_creation, validate_revision};
 use serde_json::Value;
 
 use super::append::{GUIDELINE_RETIRE_CLIENT, Guard, NodeItem, status_of};
 use crate::close_adjustments::is_lowercase_hex;
 use crate::error::{OmhlError, RuleCode};
-use crate::guideline_axes::{
-    FORCE_IN_FORCE, FORCE_RETIRED, TRANSPOSITION_FULL, TRANSPOSITION_NOT, TRANSPOSITION_PARTIAL,
-    force_of, transposition_of,
-};
-use crate::loader_guideline::{is_loader_guideline, only_axis_fields_changed};
-use crate::workflow::gap::is_person_confirmer;
-
-const TRANSPOSITION: &str = "body/data/transposition";
-const TRANSPOSITION_CONFIRMED_BY: &str = "body/data/transposition_confirmed_by";
-const RETIREMENT_REASON: &str = "body/data/retirement_reason";
+use crate::loader_guideline::is_loader_guideline;
 
 pub(super) fn skips_guideline_confirmation(guard: &mut Guard<'_, '_>, node: &NodeItem<'_>) -> bool {
     if node.base.is_none() {
@@ -22,14 +14,7 @@ pub(super) fn skips_guideline_confirmation(guard: &mut Guard<'_, '_>, node: &Nod
         return false;
     };
     is_loader_guideline(guard.hexcore, guard.tenant, node.id, &current.data).unwrap_or(false)
-        && only_axis_fields_changed(node.data, &current.data)
-        && force_of(&current.data) == FORCE_IN_FORCE
-        && force_of(node.data) == FORCE_IN_FORCE
-        && matches!(
-            (transposition_of(&current.data), transposition_of(node.data)),
-            (TRANSPOSITION_PARTIAL, TRANSPOSITION_FULL)
-                | (TRANSPOSITION_FULL, TRANSPOSITION_PARTIAL)
-        )
+        && is_transposition_toggle(node.data, &current.data)
 }
 
 pub(super) fn check_guideline_axes(
@@ -37,52 +22,15 @@ pub(super) fn check_guideline_axes(
     node: &NodeItem<'_>,
 ) -> Result<(), OmhlError> {
     if node.base.is_none() {
-        return check_guideline_creation(node);
+        return validate_creation(node.data).map_err(|refusal| node.refused(&refusal));
     }
     let Some(current) = guard.hexcore.get(guard.tenant, node.id)? else {
         return Ok(());
     };
-    check_force_change(guard, node, &current.data)?;
-    check_spurious_revocation(node, &current.data)?;
-    check_transposition_change(node, &current.data)?;
-    check_retirement_reason(guard, node, &current.data)
-}
+    let by_retirement_command = guard.author.client == GUIDELINE_RETIRE_CLIENT;
 
-pub(super) fn check_transposes_target(
-    guard: &mut Guard<'_, '_>,
-    index: usize,
-    to: &hexcore::SemanticId,
-) -> Result<(), OmhlError> {
-    check_guideline_target_in_force(guard, index, to)
-}
-
-pub(super) fn check_rests_on_target_retired(
-    guard: &mut Guard<'_, '_>,
-    index: usize,
-    to: &hexcore::SemanticId,
-) -> Result<(), OmhlError> {
-    check_guideline_target_in_force(guard, index, to)
-}
-
-fn check_guideline_target_in_force(
-    guard: &mut Guard<'_, '_>,
-    index: usize,
-    to: &hexcore::SemanticId,
-) -> Result<(), OmhlError> {
-    let Some(endpoint) = guard.endpoint_of(to)? else {
-        return Ok(());
-    };
-    if endpoint.type_name != "guideline" {
-        return Ok(());
-    }
-    let force = endpoint.force.as_deref().unwrap_or(FORCE_IN_FORCE);
-    if force == FORCE_RETIRED {
-        return Err(OmhlError::rule(
-            RuleCode::GuidelineRetired,
-            &format!("/items/{index}/body/to"),
-        ));
-    }
-    Ok(())
+    validate_revision(node.data, &current.data, by_retirement_command)
+        .map_err(|refusal| node.refused(&refusal))
 }
 
 pub(super) fn check_harness_adjustment(
@@ -120,19 +68,6 @@ pub(super) fn check_adjustment_work_item_open(
         ));
     }
 
-    Ok(())
-}
-
-fn check_guideline_creation(node: &NodeItem<'_>) -> Result<(), OmhlError> {
-    if force_of(node.data) == FORCE_RETIRED {
-        return Err(node.error(RuleCode::GuidelineRetireByCommand, "body/data/force"));
-    }
-    if node.has_field("retirement_reason") {
-        return Err(node.error(RuleCode::GuidelineRetireByCommand, RETIREMENT_REASON));
-    }
-    if transposition_of(node.data) != TRANSPOSITION_NOT {
-        return Err(node.error(RuleCode::TranspositionTransitionInvalid, TRANSPOSITION));
-    }
     Ok(())
 }
 
@@ -211,119 +146,4 @@ fn work_item_closed(
         return Err(OmhlError::rule(RuleCode::WorkItemNotFound, ""));
     };
     Ok(status_of(&view.data) == Some("closed"))
-}
-
-fn check_spurious_revocation(node: &NodeItem<'_>, current: &Value) -> Result<(), OmhlError> {
-    if transposition_of(current) == TRANSPOSITION_FULL {
-        return Ok(());
-    }
-    if transposition_of(node.data) != TRANSPOSITION_PARTIAL {
-        return Ok(());
-    }
-    let Some(new_conf) = node.data.get("transposition_confirmed_by") else {
-        return Ok(());
-    };
-    let changed = match current.get("transposition_confirmed_by") {
-        None => true,
-        Some(stored) => stored != new_conf,
-    };
-    if changed {
-        Err(node.error(RuleCode::TranspositionTransitionInvalid, TRANSPOSITION))
-    } else {
-        Ok(())
-    }
-}
-
-fn check_force_change(
-    guard: &Guard<'_, '_>,
-    node: &NodeItem<'_>,
-    current: &Value,
-) -> Result<(), OmhlError> {
-    let before = force_of(current);
-    let after = force_of(node.data);
-    if before == after {
-        return Ok(());
-    }
-    if after == FORCE_IN_FORCE && before == FORCE_RETIRED {
-        return Err(node.error(RuleCode::ReactivationUnsupported, "base"));
-    }
-    if guard.author.client != GUIDELINE_RETIRE_CLIENT {
-        return Err(node.error(RuleCode::GuidelineRetireByCommand, "base"));
-    }
-    Ok(())
-}
-
-fn check_retirement_reason(
-    guard: &Guard<'_, '_>,
-    node: &NodeItem<'_>,
-    current: &Value,
-) -> Result<(), OmhlError> {
-    let retiring = guard.author.client == GUIDELINE_RETIRE_CLIENT
-        && force_of(current) == FORCE_IN_FORCE
-        && force_of(node.data) == FORCE_RETIRED;
-    if retiring || node.data.get("retirement_reason") == current.get("retirement_reason") {
-        return Ok(());
-    }
-    Err(node.error(RuleCode::GuidelineRetireByCommand, RETIREMENT_REASON))
-}
-
-fn check_transposition_change(node: &NodeItem<'_>, current: &Value) -> Result<(), OmhlError> {
-    let before = transposition_of(current);
-    let after = transposition_of(node.data);
-    if before == after {
-        return Ok(());
-    }
-    if force_of(current) == FORCE_RETIRED || force_of(node.data) == FORCE_RETIRED {
-        return Err(node.error(RuleCode::GuidelineRetired, TRANSPOSITION));
-    }
-    match (before, after) {
-        (TRANSPOSITION_PARTIAL, TRANSPOSITION_FULL)
-        | (TRANSPOSITION_FULL, TRANSPOSITION_PARTIAL) => {
-            require_transposition_confirmation(node, current)
-        }
-        _ => Err(node.error(RuleCode::TranspositionTransitionInvalid, TRANSPOSITION)),
-    }
-}
-
-fn require_transposition_confirmation(
-    node: &NodeItem<'_>,
-    current: &Value,
-) -> Result<(), OmhlError> {
-    let Some(confirmation) = node.data.get("transposition_confirmed_by") else {
-        return Err(node.error(
-            RuleCode::TranspositionConfirmationRequired,
-            TRANSPOSITION_CONFIRMED_BY,
-        ));
-    };
-    let by_ok = confirmation
-        .get("by")
-        .and_then(Value::as_str)
-        .is_some_and(is_person_confirmer);
-    if !by_ok {
-        return Err(node.error(
-            RuleCode::TranspositionConfirmationRequired,
-            &format!("{TRANSPOSITION_CONFIRMED_BY}/by"),
-        ));
-    }
-    let missing = ["question", "answer"].iter().find(|key| {
-        !confirmation
-            .get(**key)
-            .and_then(Value::as_str)
-            .is_some_and(|text| !text.is_empty())
-    });
-    if let Some(missing) = missing {
-        return Err(node.error(
-            RuleCode::TranspositionConfirmationRequired,
-            &format!("{TRANSPOSITION_CONFIRMED_BY}/{missing}"),
-        ));
-    }
-    if let Some(stored) = current.get("transposition_confirmed_by")
-        && stored.get("answer") == confirmation.get("answer")
-    {
-        return Err(node.error(
-            RuleCode::TranspositionConfirmationReused,
-            TRANSPOSITION_CONFIRMED_BY,
-        ));
-    }
-    Ok(())
 }
