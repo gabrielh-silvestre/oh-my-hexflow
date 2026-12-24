@@ -114,6 +114,7 @@ pub fn query_project() -> Project {
             json!({
                 "text": "Use journaling for writes.",
                 "evidence": [{ "source": "docs/storage.md", "summary": "The storage doc recommends it." }],
+                "discarded": crate::support::omhl::discarded_option(),
                 "work_item": WORK_ITEM,
             }),
         ),

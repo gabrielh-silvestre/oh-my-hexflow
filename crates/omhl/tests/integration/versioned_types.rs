@@ -23,7 +23,7 @@ const V1_0: Version = Version { major: 1, minor: 0 };
 const SESSION: &str = "5b1c0f3e-77a2-4c1e-9d0b-2f6a8e41c9aa";
 
 /// `def_hash` de cada tipo dos catálogos embutidos antes das versões.
-const NODE_HASHES: [(&str, &str); 12] = [
+const NODE_HASHES: [(&str, &str); 14] = [
     (
         "premise",
         "e8170e1f4479d8a8c75fa9609206133175fd532cfd7800e2d5474c740e7ec6c1",
@@ -38,7 +38,7 @@ const NODE_HASHES: [(&str, &str); 12] = [
     ),
     (
         "decision",
-        "21d1b961b3c7bc6e3f81c826d194db82cce1580abcb4197958ec794bdfe98cbd",
+        "c36b56d9e281763c20516b971e3da2b13933ca0997a615198f5f0442f9157a6d",
     ),
     (
         "gap",
@@ -71,6 +71,14 @@ const NODE_HASHES: [(&str, &str); 12] = [
     (
         "pull-request",
         "bb78a6eab8647993c498c87503b34f3a67900717c2789e37c583e7b6ca4261b0",
+    ),
+    (
+        "fact",
+        "a9b61a6b4844c065ba2996aee4a288ca3befd735ddaf6864e9b5cf3bb368ee53",
+    ),
+    (
+        "decision-review",
+        "77d8165466a153c77d1ec19ef62212ca4595021dcbdbf98d1bb50415567391a8",
     ),
 ];
 
@@ -233,7 +241,7 @@ fn it_should_keep_the_fingerprint_of_every_built_in_type() {
 }
 
 #[test]
-fn it_should_store_each_built_in_type_at_1_0_with_its_policy() {
+fn it_should_store_each_built_in_type_at_its_version_with_its_policy() {
     let project = Project::new("acme");
     append(&project, &[premise("premises.new", "New")]);
 
@@ -249,9 +257,11 @@ fn it_should_store_each_built_in_type_at_1_0_with_its_policy() {
             _ => "grows",
         };
 
+        let version = if name == "decision" { "1.1" } else { "1.0" };
+
         assert_eq!(
             (&data["version"], &data["policy"], &data["def_hash"]),
-            (&json!("1.0"), &json!(policy), &json!(hash)),
+            (&json!(version), &json!(policy), &json!(hash)),
             "{id}"
         );
     }

@@ -79,6 +79,7 @@ fn decision(work_item: Option<&str>) -> Value {
     let data = json!({
         "text": "Use WAL",
         "evidence": [{ "source": "docs", "summary": "the docs say so" }],
+        "discarded": crate::support::omhl::discarded_option(),
     });
 
     match work_item {

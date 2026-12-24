@@ -102,3 +102,6 @@ fn line_differs(lines: &[usize], (first, last): (u32, u32)) -> Option<LineDiffer
         matches: lines.len(),
     })
 }
+
+#[cfg(test)]
+mod tests;

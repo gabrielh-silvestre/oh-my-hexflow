@@ -288,6 +288,7 @@ fn decision_payload() -> Value {
         "text": "keep the session in a cookie",
         "work_item": W1,
         "evidence": [{ "source": "docs", "summary": "the docs recommend cookies" }],
+        "discarded": crate::support::omhl::discarded_option(),
     })
 }
 

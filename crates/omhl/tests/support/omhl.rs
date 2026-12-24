@@ -207,10 +207,16 @@ pub fn premise_data(text: &str, work_item: Option<&str>) -> Value {
     data
 }
 
+/// A opção descartada que toda decisão nova nomeia.
+pub fn discarded_option() -> Value {
+    json!({ "option": "the other way", "reason": "it costs more" })
+}
+
 pub fn decision_data(text: &str, work_item: Option<&str>) -> Value {
     let mut data = json!({
         "text": text,
         "evidence": [{ "source": "docs", "summary": "the docs say so" }],
+        "discarded": discarded_option(),
     });
     if let Some(id) = work_item {
         data["work_item"] = json!(id);

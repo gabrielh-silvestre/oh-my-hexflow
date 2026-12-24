@@ -413,6 +413,8 @@ fn it_should_print_the_header_fields_and_data_of_a_node_in_the_agent_get() {
   record_id: acme:0192a000-0000-7000-8000-000000000005
   shadowed: false
 data
+  discarded.option: the other way
+  discarded.reason: it costs more
   evidence[0].source: docs/storage.md
   evidence[0].summary: The storage doc recommends it.
   text: Use journaling for writes.
@@ -453,6 +455,7 @@ fn anchored_items() -> Vec<hexcore::AppendItem> {
                 "text": "Export in background.",
                 "work_item": WORK_ITEM,
                 "evidence": [{ "source": "docs/export.md", "summary": "The doc shows the size." }],
+                "discarded": crate::support::omhl::discarded_option(),
             }),
         ),
         relation_item("rests-on", ANCHORED_DECISION, BASE_PREMISE),
@@ -630,6 +633,8 @@ fn it_should_print_the_header_and_data_of_a_node_as_aligned_blocks_in_the_human_
   shadowed:      false
 
 data
+  discarded.option:    the other way
+  discarded.reason:    it costs more
   evidence[0].source:  docs/storage.md
   evidence[0].summary: The storage doc recommends it.
   text:                Use journaling for writes.
@@ -721,6 +726,7 @@ fn injected_project() -> Project {
             json!({
                 "text": INJECTED_TEXT,
                 "evidence": [{ "source": "docs/storage.md", "summary": "The storage doc recommends it." }],
+                "discarded": crate::support::omhl::discarded_option(),
                 "work_item": WORK_ITEM,
             }),
         ),
@@ -825,12 +831,12 @@ fn it_should_split_where_at_the_first_equals_sign() {
         node_item(
             "decisions.eq",
             "decision",
-            json!({ "text": "a=b", "evidence": evidence, "work_item": WORK_ITEM }),
+            json!({ "text": "a=b", "evidence": evidence, "discarded": crate::support::omhl::discarded_option(), "work_item": WORK_ITEM }),
         ),
         node_item(
             "decisions.plain",
             "decision",
-            json!({ "text": "a", "evidence": evidence, "work_item": WORK_ITEM }),
+            json!({ "text": "a", "evidence": evidence, "discarded": crate::support::omhl::discarded_option(), "work_item": WORK_ITEM }),
         ),
     ];
     forge(&project, agent_author(), items);
@@ -919,12 +925,12 @@ fn two_decisions_with_text(text: &str) -> Project {
         node_item(
             "decisions.one",
             "decision",
-            json!({ "text": text, "evidence": evidence, "work_item": WORK_ITEM }),
+            json!({ "text": text, "evidence": evidence, "discarded": crate::support::omhl::discarded_option(), "work_item": WORK_ITEM }),
         ),
         node_item(
             "decisions.two",
             "decision",
-            json!({ "text": text, "evidence": evidence, "work_item": WORK_ITEM }),
+            json!({ "text": text, "evidence": evidence, "discarded": crate::support::omhl::discarded_option(), "work_item": WORK_ITEM }),
         ),
     ];
     forge(&project, agent_author(), items);
@@ -995,6 +1001,7 @@ fn it_should_print_one_json_line_with_items_in_the_json_list() {
             "seq": 5,
             "at": "2026-11-07T12:00:00.000Z",
             "data": {
+                "discarded": crate::support::omhl::discarded_option(),
                 "evidence": [{
                     "source": "docs/storage.md",
                     "summary": "The storage doc recommends it.",
@@ -1023,6 +1030,7 @@ fn it_should_print_the_node_object_in_the_json_get() {
             "seq": 5,
             "at": "2026-11-07T12:00:00.000Z",
             "data": {
+                "discarded": crate::support::omhl::discarded_option(),
                 "evidence": [{
                     "source": "docs/storage.md",
                     "summary": "The storage doc recommends it.",
