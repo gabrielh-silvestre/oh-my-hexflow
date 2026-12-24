@@ -1,7 +1,7 @@
 use std::thread;
 use std::time::Duration;
 
-use hexlog::ErrorCode;
+use hexcore::ErrorCode;
 
 use super::error::AppError;
 use crate::ports::meter;

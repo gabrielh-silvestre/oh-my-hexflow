@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::support;
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::{Snapshot, SnapshotKind};
 use omhl::mechanical::spec_digest;
 use serde_json::{Value, json};
 use support::agent_author;

@@ -4,7 +4,7 @@ use crate::mechanical::plan::{
 use crate::mechanical::spec::Outcome;
 use crate::test_support::omhl::check_data;
 use crate::test_support::sid as id;
-use hexlog::{SemanticId, SnapshotKind};
+use hexcore::{SemanticId, SnapshotKind};
 use serde_json::{Value, json};
 
 const LINT_RUN: [&str; 5] = ["cargo", "clippy", "--", "-D", "warnings"];

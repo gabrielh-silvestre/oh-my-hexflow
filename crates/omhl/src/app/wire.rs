@@ -1,8 +1,8 @@
 //! Fio JSON do `append`: conversão à mão sobre `serde_json::Value`, sem `deny_unknown_fields`,
 //! para que cada recusa leve o ponteiro exato da chave.
 
-use hexlog::{
-    AppendItem, AppendRequest, ExternalId, HexlogError, IdempotencyKey, ItemBody, Lineage,
+use hexcore::{
+    AppendItem, AppendRequest, ExternalId, HexcoreError, IdempotencyKey, ItemBody, Lineage,
     RecordId, RelationTypeName, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName,
     pointer_segment,
 };
@@ -239,7 +239,7 @@ impl<'a> Fields<'a> {
         &self,
         key: &str,
         text: &str,
-        parse: fn(&str) -> Result<T, HexlogError>,
+        parse: fn(&str) -> Result<T, HexcoreError>,
     ) -> Result<T, AppError> {
         parse(text).map_err(|error| AppError::from(error.at(&self.child(key))))
     }
@@ -247,14 +247,14 @@ impl<'a> Fields<'a> {
     fn optional_parsed<T>(
         &self,
         key: &str,
-        parse: fn(&str) -> Result<T, HexlogError>,
+        parse: fn(&str) -> Result<T, HexcoreError>,
     ) -> Result<Option<T>, AppError> {
         self.optional_text(key)?
             .map(|text| self.parsed(key, text, parse))
             .transpose()
     }
 
-    fn refused(&self, error: HexlogError) -> AppError {
+    fn refused(&self, error: HexcoreError) -> AppError {
         AppError::from(error.at(&self.pointer))
     }
 }

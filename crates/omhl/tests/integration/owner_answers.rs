@@ -1,6 +1,6 @@
 use crate::support;
 
-use hexlog::{RecordId, Snapshot, SnapshotKind};
+use hexcore::{RecordId, Snapshot, SnapshotKind};
 use omhl::facade::Omhl;
 use omhl::probe::{ProbeOutcome, TreeSource};
 use omhl::workflow::nesting::{OwnerAnswerFacts, OwnerRelease};

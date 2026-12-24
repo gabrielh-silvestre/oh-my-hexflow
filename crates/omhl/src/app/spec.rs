@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 use serde_json::{Value, json};
 
 use super::engine::{Engine, parse_at, require_project_root};

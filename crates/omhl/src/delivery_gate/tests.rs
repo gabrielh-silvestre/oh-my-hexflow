@@ -14,8 +14,8 @@ use crate::test_support::delivery_gate::{
 use crate::test_support::omhl::{PR_7, RUN_TESTS};
 use crate::test_support::{rty, sid, snap, tname};
 use crate::workflow::config::{NativeConfig, RequireAtom, native_run_digest};
-use hexlog::SnapshotKind::{GitCommit, GitTree};
-use hexlog::{FieldName, ListFilter, NodeView, Scalar, Snapshot, SnapshotKind};
+use hexcore::SnapshotKind::{GitCommit, GitTree};
+use hexcore::{FieldName, ListFilter, NodeView, Scalar, Snapshot, SnapshotKind};
 
 fn field(name: &str) -> FieldName {
     FieldName::parse(name).expect("valid field name")

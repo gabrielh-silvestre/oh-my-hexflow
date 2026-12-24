@@ -1,6 +1,6 @@
 use crate::byproduct::{ByproductErrorKind, ByproductHash, ByproductStore};
 use crate::ports::blob::BlobStore;
-use hexlog::TenantId;
+use hexcore::TenantId;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};

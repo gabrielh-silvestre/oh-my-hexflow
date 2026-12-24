@@ -49,7 +49,7 @@ use ::omhl::probe::{
 };
 use ::omhl::workflow::branch_policy::{BranchConfig, ExceptionMode, ExceptionRule};
 use ::omhl::workflow::config::NativeConfig;
-use hexlog::{
+use hexcore::{
     Author, Clock, IdGenerator, NativeNode, NativeNodes, RelationTypeName, SemanticId, Snapshot,
     SnapshotKind, TenantId, TypeName,
 };

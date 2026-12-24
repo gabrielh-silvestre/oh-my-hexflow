@@ -4,7 +4,7 @@ use std::path::Path;
 use ::omhl::facade::SessionSource;
 use ::omhl::graphs;
 use ::omhl::native::NativeBase;
-use hexlog::{Config, Deps, Hexlog, Lineage};
+use hexcore::{Config, Deps, Hexcore, Lineage};
 
 use super::{FixedClock, SeqIds, tenant};
 
@@ -26,16 +26,16 @@ impl Stamp {
     }
 }
 
-fn with_hexlog<T>(db_path: &Path, read: impl FnOnce(&mut Hexlog<'_>) -> T) -> T {
-    with_hexlog_at(db_path, &FixedClock::default(), &SeqIds::new(), read)
+fn with_hexcore<T>(db_path: &Path, read: impl FnOnce(&mut Hexcore<'_>) -> T) -> T {
+    with_hexcore_at(db_path, &FixedClock::default(), &SeqIds::new(), read)
 }
 
-/// O `hexlog` cru do banco, sem a camada do `omhl`.
-pub fn with_hexlog_at<T>(
+/// O `hexcore` cru do banco, sem a camada do `omhl`.
+pub fn with_hexcore_at<T>(
     db_path: &Path,
     clock: &FixedClock,
     ids: &SeqIds,
-    read: impl FnOnce(&mut Hexlog<'_>) -> T,
+    read: impl FnOnce(&mut Hexcore<'_>) -> T,
 ) -> T {
     let deps = Deps {
         clock,
@@ -43,16 +43,17 @@ pub fn with_hexlog_at<T>(
         catalog: graphs::catalog().expect("the embedded catalogs build"),
         native: &NativeBase,
     };
-    let mut hexlog = Hexlog::open(&Config::new(db_path.to_path_buf()), deps).expect("hexlog opens");
+    let mut hexcore =
+        Hexcore::open(&Config::new(db_path.to_path_buf()), deps).expect("hexcore opens");
 
-    read(&mut hexlog)
+    read(&mut hexcore)
 }
 
-/// Todo registro do tenant `acme` em ordem de `seq`; o `omhl` não imprime a sessão, só a varredura do `hexlog` a lê.
+/// Todo registro do tenant `acme` em ordem de `seq`; o `omhl` não imprime a sessão, só a varredura do `hexcore` a lê.
 pub fn stamps(db_path: &Path) -> Vec<Stamp> {
-    with_hexlog(db_path, |hexlog| {
+    with_hexcore(db_path, |hexcore| {
         let mut found = Vec::new();
-        hexlog
+        hexcore
             .scan_records(&tenant("acme"), |record| {
                 let lineage = match record.lineage {
                     Lineage::Node(id) => id.as_str().to_owned(),
@@ -77,8 +78,8 @@ pub fn raw_session(text: &str) -> SessionSource {
 }
 
 pub fn chain_head(db_path: &Path) -> (u64, String) {
-    with_hexlog(db_path, |hexlog| {
-        let head = hexlog
+    with_hexcore(db_path, |hexcore| {
+        let head = hexcore
             .chain_head(&tenant("acme"))
             .expect("the head is read");
 

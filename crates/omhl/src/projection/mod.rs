@@ -22,6 +22,6 @@ pub struct WriteReport {
 }
 
 pub struct ProjectionState {
-    pub nodes: Vec<hexlog::NodeView>,
-    pub relations: Vec<hexlog::RelationView>,
+    pub nodes: Vec<hexcore::NodeView>,
+    pub relations: Vec<hexcore::RelationView>,
 }

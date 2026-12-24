@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use hexlog::{AppendRequest, ItemBody, ListFilter, Name, PageRequest, SemanticId, TypeName};
+use hexcore::{AppendRequest, ItemBody, ListFilter, Name, PageRequest, SemanticId, TypeName};
 use serde_json::Value;
 
 use super::append::{Guard, NodeItem};
@@ -92,7 +92,7 @@ pub(super) fn check_work_item_division(
     check_children_structure(node, &incoming.children)?;
 
     let current = match node.base {
-        Some(_) => guard.hexlog.get(guard.tenant, node.id)?,
+        Some(_) => guard.hexcore.get(guard.tenant, node.id)?,
         None => None,
     };
     let stored_div = current.as_ref().and_then(|v| decode_division(&v.data));
@@ -115,7 +115,7 @@ pub(super) fn check_work_item_division(
         }
         if !stored_child_ids.contains(child.id.as_str())
             && let Ok(child_id) = SemanticId::parse(&child.id)
-            && guard.hexlog.get(guard.tenant, &child_id)?.is_some()
+            && guard.hexcore.get(guard.tenant, &child_id)?.is_some()
         {
             return Err(node.error_with_id(
                 RuleCode::DivisionInvalid,
@@ -268,7 +268,7 @@ fn load_other_reserved_ids(
     let mut reserved = HashSet::new();
     let mut after_seq = None;
     loop {
-        let page = guard.hexlog.list(
+        let page = guard.hexcore.list(
             guard.tenant,
             &filter,
             &PageRequest {

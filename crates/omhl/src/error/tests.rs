@@ -1,5 +1,5 @@
 use crate::error::{OmhlError, RuleCode};
-use hexlog::TypeName;
+use hexcore::TypeName;
 
 #[test]
 fn it_should_render_each_rule_code_as_its_contract_string() {
@@ -109,11 +109,11 @@ fn it_should_render_each_rule_code_as_its_contract_string() {
 
 #[test]
 fn it_should_wrap_a_hexlog_error_without_changing_it() {
-    let hexlog_error = TypeName::parse("Bad").expect_err("an uppercase name is refused");
+    let hexcore_error = TypeName::parse("Bad").expect_err("an uppercase name is refused");
 
-    let wrapped = OmhlError::from(hexlog_error.clone());
+    let wrapped = OmhlError::from(hexcore_error.clone());
 
-    assert_eq!(wrapped, OmhlError::Hexlog(hexlog_error));
+    assert_eq!(wrapped, OmhlError::Hexcore(hexcore_error));
 }
 
 #[test]

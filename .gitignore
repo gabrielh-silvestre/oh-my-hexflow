@@ -23,7 +23,7 @@ fuzz/coverage/
 *.snap.new
 *.pending-snap
 
-# Local hexlog databases (the tests use temporary directories)
+# Local hexcore databases (the tests use temporary directories)
 *.db
 *.db-journal
 *.db-wal

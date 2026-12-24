@@ -1,6 +1,6 @@
 use crate::support;
 
-use hexlog::{FieldName, ListFilter, Scalar};
+use hexcore::{FieldName, ListFilter, Scalar};
 use omhl::gate::{GateQuestion, Question, QuestionClass};
 use support::delivery_gate::{DECISION, PREMISE, relation_item};
 use support::omhl::{

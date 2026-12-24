@@ -1,4 +1,4 @@
-use hexlog::{FieldName, ListFilter, NodeView, PageRequest, Scalar, TenantId, TypeName};
+use hexcore::{FieldName, ListFilter, NodeView, PageRequest, Scalar, TenantId, TypeName};
 
 use super::error::AppError;
 use crate::facade::Omhl;

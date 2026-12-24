@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use ::omhl::runner::{CommandRunner, RunError, RunReport, RunSpec};
-use hexlog::{AppendRequest, Clock, Config, Deps, Hexlog, IdGenerator, TenantId};
+use hexcore::{AppendRequest, Clock, Config, Deps, Hexcore, IdGenerator, TenantId};
 use uuid::Uuid;
 
 use super::omhl::{node_item, premise_data};
@@ -46,7 +46,7 @@ impl IdGenerator for WaitingIds {
     }
 }
 
-/// Relógio cujo `now()` espera o teste largar o `Sender` que ele entrega em `attempts`. O `Hexlog`
+/// Relógio cujo `now()` espera o teste largar o `Sender` que ele entrega em `attempts`. O `Hexcore`
 /// lê o relógio uma vez por `append`, logo antes de pedir a trava de escrita: cada leitura marca uma
 /// tentativa de gravação. Depois que o teste larga o receptor, as leituras não esperam.
 pub struct AttemptClock {
@@ -79,7 +79,7 @@ impl Clock for AttemptClock {
     }
 }
 
-/// Segura a trava de escrita do banco enquanto `body` roda: grava um node pelo `Hexlog` com um
+/// Segura a trava de escrita do banco enquanto `body` roda: grava um node pelo `Hexcore` com um
 /// `IdGenerator` que espera dentro de `next()`. O tenant já deve existir. `Release::now()` solta a
 /// trava; ao fim de `body` (ou se ele entrar em pânico) ela é solta.
 pub fn with_write_lock<R>(
@@ -138,8 +138,8 @@ fn hold_write_lock<R>(
                 catalog: ::omhl::graphs::catalog().expect("the embedded catalogs build"),
                 native: &EmptyNative,
             };
-            let mut hexlog =
-                Hexlog::open(config, deps).expect("the lock holder opens the database");
+            let mut hexcore =
+                Hexcore::open(config, deps).expect("the lock holder opens the database");
             let request = AppendRequest {
                 tenant: tenant.clone(),
                 author: author(),
@@ -150,7 +150,7 @@ fn hold_write_lock<R>(
                     premise_data("holds the write lock", None),
                 )],
             };
-            hexlog
+            hexcore
                 .append(&request)
                 .expect("the lock holder writes its node");
             // ninguém esperando o aviso: nada a fazer
@@ -236,8 +236,8 @@ impl CommandRunner for AppendingRunner<'_> {
                 premise_data("written while a command runs", None),
             )],
         };
-        let appended = Hexlog::open(&self.config, deps)
-            .and_then(|mut hexlog| hexlog.append(&request))
+        let appended = Hexcore::open(&self.config, deps)
+            .and_then(|mut hexcore| hexcore.append(&request))
             .map(|_| ())
             .map_err(|error| error.to_string());
         // o teste pode já ter largado o Receiver; a resposta do runner não muda

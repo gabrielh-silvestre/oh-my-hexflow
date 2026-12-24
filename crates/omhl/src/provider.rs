@@ -1,6 +1,6 @@
 //! Porta do provedor de hospedagem: o método fala só por ela, nunca pelo programa do provedor.
 
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 
 use crate::workflow::config::ProviderName;
 

@@ -11,7 +11,7 @@ use ::omhl::app::error::AppError;
 use ::omhl::app::retry::RetryPolicy;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::probe::{NativeResolver, ProbeOutcome, TreeSource};
-use hexlog::{AppendItem, AppendRequest, Author, RelationQuery, Snapshot, SnapshotKind};
+use hexcore::{AppendItem, AppendRequest, Author, RelationQuery, Snapshot, SnapshotKind};
 use serde_json::{Value, json};
 
 use super::ext::ExtTree;
@@ -99,16 +99,16 @@ impl AppFixture {
 
     /// Grava no banco sem a guarda do `omhl append` (estado de arrange catalog-valid).
     pub fn forge(&self, author: Author, items: Vec<AppendItem>) {
-        let deps = hexlog::Deps {
+        let deps = hexcore::Deps {
             clock: &self.raw.clock,
             ids: &self.raw.ids,
             catalog: ::omhl::graphs::catalog().expect("the embedded catalogs build"),
             native: &EmptyNative,
         };
-        let mut hexlog =
-            hexlog::Hexlog::open(&self.raw.config(), deps).expect("the database opens");
-        hexlog.ensure_tenant(&acme()).expect("the tenant exists");
-        hexlog
+        let mut hexcore =
+            hexcore::Hexcore::open(&self.raw.config(), deps).expect("the database opens");
+        hexcore.ensure_tenant(&acme()).expect("the tenant exists");
+        hexcore
             .append(&AppendRequest {
                 tenant: acme(),
                 author,

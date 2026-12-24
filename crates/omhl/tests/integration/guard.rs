@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use crate::support;
 
-use hexlog::{
+use hexcore::{
     AppendItem, Author, FieldName, ListFilter, PageRequest, RecordId, Scalar, Snapshot,
     SnapshotKind,
 };
@@ -3999,9 +3999,9 @@ fn it_should_keep_the_history_of_a_no_amendment_needed_answer_that_no_amendment_
     let item = cli_current_revision(&project, ANSWER, "divergence", &reopened);
     cli_append_ok(&project, &[item]);
 
-    let history: Vec<Value> = support::forge::with_forged_hexlog(&project, |hexlog| {
-        hexlog
-            .lineage_records(&acme(), &hexlog::Lineage::Node(sid(ANSWER)))
+    let history: Vec<Value> = support::forge::with_forged_hexcore(&project, |hexcore| {
+        hexcore
+            .lineage_records(&acme(), &hexcore::Lineage::Node(sid(ANSWER)))
             .expect("the lineage is read")
             .into_iter()
             .map(|revision| revision.data.expect("a live revision"))
@@ -4046,7 +4046,7 @@ fn it_should_refuse_an_attestation_whose_program_lacks_invoked() {
         .append(&request(vec![item]))
         .expect_err("a program without invoked is refused by the schema");
 
-    let OmhlError::Hexlog(refusal) = error else {
+    let OmhlError::Hexcore(refusal) = error else {
         panic!("the schema refuses the record: {error:?}");
     };
     assert_eq!(refusal.details[0].code, "required");

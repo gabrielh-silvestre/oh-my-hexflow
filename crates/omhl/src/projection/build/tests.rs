@@ -1,7 +1,7 @@
 use crate::projection::build::build;
 use crate::projection::{ProjectedFile, ProjectionState};
 use crate::test_support::views::{NodeViewExt, RelationViewExt, node_view, relation_view};
-use hexlog::{NodeView, RelationView, SnapshotKind};
+use hexcore::{NodeView, RelationView, SnapshotKind};
 use serde_json::json;
 
 const HEADER: &str = "<!-- omhl: generated file, do not edit -->";

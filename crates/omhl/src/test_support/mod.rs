@@ -7,7 +7,7 @@ pub mod gate;
 pub mod omhl;
 pub mod views;
 
-use hexlog::{Author, RelationTypeName, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName};
+use hexcore::{Author, RelationTypeName, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName};
 
 pub const DEFAULT_INSTANT: &str = "2026-11-07T12:00:00.000Z";
 

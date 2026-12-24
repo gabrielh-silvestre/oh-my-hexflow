@@ -2,7 +2,7 @@ use crate::support;
 
 use std::fs;
 
-use hexlog::{AppendOutcome, AppendRequest, Author, Config};
+use hexcore::{AppendOutcome, AppendRequest, Author, Config};
 use omhl::facade::{Omhl, OmhlDeps, SessionSource};
 use serde_json::{Value, json};
 use support::delivery_gate::{mechanical_check_data, relation_retirement_item};
@@ -13,7 +13,7 @@ use support::omhl::{
 };
 use support::project::Project;
 use support::run::{Run, run_omhl_with_session};
-use support::session::{chain_head, raw_session, stamps, with_hexlog_at};
+use support::session::{chain_head, raw_session, stamps, with_hexcore_at};
 use support::{FakeProbe, FixedClock, SeqIds, author, loader_author, snap};
 
 const SESSION_A: &str = "sess-zulu";
@@ -67,7 +67,7 @@ impl Db {
         session: Option<&str>,
         at: &str,
         who: Author,
-        items: Vec<hexlog::AppendItem>,
+        items: Vec<hexcore::AppendItem>,
     ) -> AppendOutcome {
         let clock = FixedClock::at(at);
         let source = session.map_or(SessionSource::Absent, raw_session);
@@ -91,22 +91,22 @@ impl Db {
         &self,
         session: Option<&str>,
         at: &str,
-        items: Vec<hexlog::AppendItem>,
+        items: Vec<hexcore::AppendItem>,
     ) -> AppendOutcome {
         self.write_as(session, at, author(), items)
     }
 
-    /// Como um binário anterior grava: direto no `hexlog`, sem o campo de sessão.
-    fn write_unstamped(&self, at: &str, items: Vec<hexlog::AppendItem>) {
-        with_hexlog_at(
+    /// Como um binário anterior grava: direto no `hexcore`, sem o campo de sessão.
+    fn write_unstamped(&self, at: &str, items: Vec<hexcore::AppendItem>) {
+        with_hexcore_at(
             &self.project.db_path(),
             &FixedClock::at(at),
             &self.ids,
-            |hexlog| {
-                hexlog
+            |hexcore| {
+                hexcore
                     .ensure_tenant(&acme())
                     .expect("the tenant is created");
-                hexlog
+                hexcore
                     .append(&request(items))
                     .expect("the unstamped append is accepted");
             },
@@ -946,7 +946,7 @@ fn it_should_leave_the_chain_head_the_sequence_and_the_record_count_untouched() 
 }
 
 /// P em W1 e D sem work item; SESSION_A grava a relation `supports` de P a D.
-fn with_relation_from_w1() -> (Db, hexlog::AppendOutcome, hexlog::AppendOutcome) {
+fn with_relation_from_w1() -> (Db, hexcore::AppendOutcome, hexcore::AppendOutcome) {
     let db = with_work_items();
     let seed = db.write(
         None,
@@ -965,7 +965,7 @@ fn with_relation_from_w1() -> (Db, hexlog::AppendOutcome, hexlog::AppendOutcome)
     (db, seed, relation)
 }
 
-fn move_p_to_w2(db: &Db, seed: &hexlog::AppendOutcome) {
+fn move_p_to_w2(db: &Db, seed: &hexcore::AppendOutcome) {
     db.write(
         None,
         &on_day("11:30"),
@@ -982,8 +982,8 @@ fn retire_supports(
     db: &Db,
     session: &str,
     at: &str,
-    relation: &hexlog::AppendOutcome,
-) -> hexlog::AppendOutcome {
+    relation: &hexcore::AppendOutcome,
+) -> hexcore::AppendOutcome {
     db.write(
         Some(session),
         &on_day(at),
@@ -1001,7 +1001,7 @@ fn it_should_give_a_relation_rewritten_after_its_retirement_the_work_item_its_en
     let (db, seed, relation) = with_relation_from_w1();
     let retirement = retire_supports(&db, SESSION_B, "11:00", &relation);
     move_p_to_w2(&db, &seed);
-    let rewrite = hexlog::AppendItem {
+    let rewrite = hexcore::AppendItem {
         base: Some(retirement.records[0].id.clone()),
         ..relation_item("supports", "premises.p", "decisions.d")
     };

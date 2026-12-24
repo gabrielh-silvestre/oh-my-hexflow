@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::support;
-use hexlog::AppendItem;
+use hexcore::AppendItem;
 use serde_json::json;
 use support::agent_author;
 use support::forge::forge;

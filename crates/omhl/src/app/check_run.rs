@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::slice;
 use std::time::Duration;
 
-use hexlog::{
+use hexcore::{
     AppendItem, AppendRequest, ErrorCode, ItemBody, SemanticId, Snapshot, SnapshotKind, TypeName,
 };
 use serde_json::{Value, json};

@@ -10,7 +10,7 @@ use ::omhl::mechanical::branch::{BranchKind, classify};
 use ::omhl::ports::git::GitProbe;
 use ::omhl::probe::{CommitMark, HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 use ::omhl::workflow::branch_policy::ExceptionMode;
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::{Snapshot, SnapshotKind};
 use proc_roles::spawn_role;
 use support::git::{GitRepo, fake_program, git_command_with_env, git_in, write_executable};
 use tempfile::TempDir;

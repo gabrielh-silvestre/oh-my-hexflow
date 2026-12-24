@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::{Snapshot, SnapshotKind};
 use omhl::adapters::text::{CommandKey, Layout, render_failure, render_success};
 use omhl::app::App;
 use omhl::app::action::{Action, Caller, CheckTarget};

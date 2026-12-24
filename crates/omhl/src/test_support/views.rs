@@ -1,4 +1,4 @@
-use hexlog::{
+use hexcore::{
     Author, EndpointStatus, NodeView, Origin, RecordId, RelationView, Snapshot, SnapshotKind,
 };
 use serde_json::Value;

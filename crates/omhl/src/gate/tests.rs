@@ -8,7 +8,7 @@ use crate::test_support::gate::{
     relation_view, type_filter,
 };
 use crate::test_support::{rty, tenant};
-use hexlog::{EndpointStatus, NodeView, Origin, RelationView};
+use hexcore::{EndpointStatus, NodeView, Origin, RelationView};
 use serde_json::json;
 
 // Approved

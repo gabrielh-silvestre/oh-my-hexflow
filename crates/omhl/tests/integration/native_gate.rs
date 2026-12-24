@@ -1,6 +1,6 @@
 use crate::support;
 
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::{Snapshot, SnapshotKind};
 use omhl::delivery_gate::{CloseRefusal, GateSnapshots};
 use omhl::facade::{CloseError, Omhl};
 use omhl::probe::{ProbeOutcome, TreeSource};

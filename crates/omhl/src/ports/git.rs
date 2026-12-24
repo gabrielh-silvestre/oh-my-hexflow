@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::{Snapshot, SnapshotKind};
 
 use crate::ports::meter;
 use crate::probe::{

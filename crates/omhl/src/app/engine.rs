@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hexlog::{
-    AppendItem, AppendRequest, FieldName, HexlogError, ItemBody, Limits, Lineage, ListFilter,
+use hexcore::{
+    AppendItem, AppendRequest, FieldName, HexcoreError, ItemBody, Limits, Lineage, ListFilter,
     NodeView, Page, PageRequest, RelationQuery, RelationTypeName, Scalar, SemanticId, Snapshot,
     SnapshotKind, TenantId,
 };
@@ -78,7 +78,7 @@ pub(super) struct Engine<'d> {
 }
 
 pub(super) fn parse_at<T>(
-    parse: fn(&str) -> Result<T, HexlogError>,
+    parse: fn(&str) -> Result<T, HexcoreError>,
     text: &str,
     pointer: &str,
 ) -> Result<T, AppError> {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 
-use hexlog::{AppendItem, AppendOutcome, AppendRequest, Author, Snapshot};
+use hexcore::{AppendItem, AppendOutcome, AppendRequest, Author, Snapshot};
 use omhl::app::action::{Action, Caller, CheckTarget};
 use omhl::app::error::AppError;
 use omhl::app::retry::RetryPolicy;
@@ -131,7 +131,7 @@ impl Fixture {
 
     /// Pasta do (banco, tenant) onde o `BlobStore` grava.
     fn root(&self) -> PathBuf {
-        self.raw.dir.path().join("blobs/by-db/hexlog.db/acme")
+        self.raw.dir.path().join("blobs/by-db/hexcore.db/acme")
     }
 
     fn blob_path(&self, name: &str) -> PathBuf {
@@ -382,7 +382,7 @@ fn it_should_neither_prune_nor_create_the_stamp_without_the_retention_wired() {
 #[test]
 fn it_should_not_touch_the_blobs_of_another_tenant_in_the_same_database() {
     let fx = Fixture::new();
-    let other_root = fx.raw.dir.path().join("blobs/by-db/hexlog.db/other");
+    let other_root = fx.raw.dir.path().join("blobs/by-db/hexcore.db/other");
     let foreign = other_root.join(&B1[..2]).join(B1);
     write_aged(&foreign, b"x", days(30));
     let (probe, runner) = (probe(), no_runs());

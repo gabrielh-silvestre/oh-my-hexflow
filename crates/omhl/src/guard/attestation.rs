@@ -1,4 +1,4 @@
-use hexlog::{NativeNodes, SemanticId};
+use hexcore::{NativeNodes, SemanticId};
 use serde_json::Value;
 
 use super::append::{Guard, NodeItem, status_of};
@@ -7,7 +7,7 @@ use crate::error::{OmhlError, RuleCode};
 use crate::mechanical::is_mechanical;
 use crate::native::{CI_GREEN_ID, NativeBase};
 use crate::probe::{ProbeError, ProbeOutcome};
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::{Snapshot, SnapshotKind};
 
 const ATTESTER: &str = "executor";
 
@@ -64,7 +64,7 @@ impl Guard<'_, '_> {
         // check nativo nunca tem `run`
         let (type_name, mechanical, native) = match NativeBase.lookup(&id) {
             Some(native) => (Some(native.type_name), false, true),
-            None => match self.hexlog.get(self.tenant, &id)? {
+            None => match self.hexcore.get(self.tenant, &id)? {
                 Some(view) => (Some(view.type_name), is_mechanical(&view.data), false),
                 None => (None, false, false),
             },
@@ -115,7 +115,7 @@ impl Guard<'_, '_> {
         let Some(outcome) = node.field("outcome") else {
             return Ok(());
         };
-        let current = self.hexlog.get(self.tenant, node.id)?;
+        let current = self.hexcore.get(self.tenant, node.id)?;
         // Só a escrita do merge, e só deste check, troca o resultado: o CI é a única fonte dele.
         let merge_replaces = self.is_merge_ci() && node.field("check") == Some(CI_GREEN_ID);
         // Só o check run revisa um failed sem exit_code do próprio check run (os dois com spec_digest); attest e append crus ficam imutáveis.

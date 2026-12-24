@@ -1,7 +1,7 @@
 //! `NodeView` e `RelationView` montados à mão, sem banco: os campos que o teste não nomeia
 //! recebem valores fixos e determinísticos.
 
-use hexlog::{
+use hexcore::{
     Author, EndpointStatus, NodeView, Origin, RecordId, RelationView, Snapshot, SnapshotKind,
 };
 use serde_json::Value;

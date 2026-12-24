@@ -1,4 +1,4 @@
-use hexlog::{
+use hexcore::{
     AppendItem, AppendRequest, ItemBody, RecordId, SemanticId, Snapshot, SnapshotKind, TypeName,
 };
 use serde_json::{Value, json};
@@ -190,11 +190,11 @@ fn attest_pointers(error: OmhlError) -> OmhlError {
             pointer: attest_pointer(&pointer),
             id,
         },
-        OmhlError::Hexlog(mut error) => {
+        OmhlError::Hexcore(mut error) => {
             for detail in &mut error.details {
                 detail.path = attest_pointer(&detail.path);
             }
-            OmhlError::Hexlog(error)
+            OmhlError::Hexcore(error)
         }
     }
 }

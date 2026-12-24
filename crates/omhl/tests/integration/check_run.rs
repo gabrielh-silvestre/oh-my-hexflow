@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use hexlog::{
+use hexcore::{
     AppendItem, AppendOutcome, AppendRequest, Author, Clock, Config, Snapshot, SnapshotKind,
 };
 use omhl::app::App;
@@ -1846,11 +1846,11 @@ fn assert_marker_not_persisted(fx: &Fixture, app: &mut App<'_>) {
         assert!(!listed.contains("\"context\""), "{type_name} has context");
     }
     let db = fs::read(fx.raw.db_path()).expect("the database file is read");
-    assert!(!contains_bytes(&db, MARKER), "hexlog.db has the marker");
-    if let Ok(wal) = fs::read(fx.raw.dir.path().join("hexlog.db-wal")) {
+    assert!(!contains_bytes(&db, MARKER), "hexcore.db has the marker");
+    if let Ok(wal) = fs::read(fx.raw.dir.path().join("hexcore.db-wal")) {
         assert!(
             !contains_bytes(&wal, MARKER),
-            "hexlog.db-wal has the marker"
+            "hexcore.db-wal has the marker"
         );
     }
     assert_eq!(
@@ -2153,11 +2153,11 @@ fn it_should_refuse_a_new_outcome_once_a_retry_after_a_timeout_records_an_exit_c
     assert_eq!(details(&error)[0]["code"], json!("outcome-immutable"));
 }
 
-/// Check legado gravado direto no hexlog (a guarda recusa id fora de `checks.`); a listagem filtra
+/// Check legado gravado direto no hexcore (a guarda recusa id fora de `checks.`); a listagem filtra
 /// pelo segmento `checks`, então só o id `checks` puro chega ao plano sem o prefixo `checks.`.
 fn seed_legacy_unprefixed_check(fx: &Fixture, id: &str) {
     let native = NativeBase;
-    let mut hexlog = fx.raw.hexlog(
+    let mut hexcore = fx.raw.hexcore(
         graphs::catalog().expect("the embedded catalogs build"),
         &native,
     );
@@ -2168,7 +2168,7 @@ fn seed_legacy_unprefixed_check(fx: &Fixture, id: &str) {
         items: vec![node_item(id, "check", run_data("before-push", true, LINT))],
     };
 
-    hexlog
+    hexcore
         .append(&request)
         .expect("the legacy check is accepted");
 }

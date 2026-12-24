@@ -1,4 +1,4 @@
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 use serde_json::{Value, json};
 
 use super::engine::Engine;

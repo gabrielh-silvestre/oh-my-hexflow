@@ -4,7 +4,7 @@ use ::omhl::gate::{GateReport, QuestionReport};
 use ::omhl::native::NativeCheck;
 use ::omhl::workflow::branch_policy::BranchConfig;
 use ::omhl::workflow::config::{NativeConfig, WorkflowConfig};
-use hexlog::{
+use hexcore::{
     AppendItem, AppendOutcome, ItemBody, Lineage, NodeView, RecordId, SemanticId, Snapshot,
     SnapshotKind,
 };

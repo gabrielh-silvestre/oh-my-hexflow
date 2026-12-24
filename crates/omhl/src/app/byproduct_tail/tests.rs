@@ -3,11 +3,11 @@ use serde_json::{Value, json};
 use super::latest_per_pair;
 use crate::test_support::views::{NodeViewExt, node_view};
 
-fn attestation(id: &str, seq: u64, data: Value) -> hexlog::NodeView {
+fn attestation(id: &str, seq: u64, data: Value) -> hexcore::NodeView {
     node_view(id, "attestation", data).seq(seq)
 }
 
-fn byproducts(nodes: Vec<hexlog::NodeView>) -> Vec<String> {
+fn byproducts(nodes: Vec<hexcore::NodeView>) -> Vec<String> {
     latest_per_pair(nodes)
         .iter()
         .map(|node| {

@@ -2,7 +2,7 @@ use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use hexlog::{Clock, TenantId};
+use hexcore::{Clock, TenantId};
 use serde_json::{Value, json};
 
 use super::App;

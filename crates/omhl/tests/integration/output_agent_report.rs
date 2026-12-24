@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use crate::support;
-use hexlog::AppendItem;
+use hexcore::AppendItem;
 use omhl::adapters::cli;
 use omhl::project::Env;
 use serde_json::{Value, json};

@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::support;
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::{Snapshot, SnapshotKind};
 use omhl::provider::Strategy;
 use omhl::runner::RunReport;
 use serde_json::{Value, json};

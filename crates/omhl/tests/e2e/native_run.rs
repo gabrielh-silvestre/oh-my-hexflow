@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use ::omhl::byproduct::ByproductStore;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::ports::blob::BlobStore;
-use hexlog::{AppendRequest, Config, Snapshot, SnapshotKind};
+use hexcore::{AppendRequest, Config, Snapshot, SnapshotKind};
 use omhl::native::{NativeBase, RUN_TESTS_ID};
 use omhl::workflow::config::{NativeRun, native_run_digest};
 use serde_json::{Value, json};

@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use ::omhl::byproduct::ByproductStore;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::ports::blob::BlobStore;
-use hexlog::{AppendRequest, Config};
+use hexcore::{AppendRequest, Config};
 use serde_json::{Value, json};
 use support::child::{Output, omhl, omhl_json};
 use support::ext::ExtTree;

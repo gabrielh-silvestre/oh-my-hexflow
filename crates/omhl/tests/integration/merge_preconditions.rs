@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::support;
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 use omhl::app::action::Action;
 use omhl::provider::Strategy;
 use omhl::runner::{RunError, RunErrorKind};

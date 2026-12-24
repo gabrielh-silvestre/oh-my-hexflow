@@ -1,6 +1,6 @@
 use std::iter::once;
 
-use hexlog::{
+use hexcore::{
     AppendItem, AppendRequest, Author, FieldName, ItemBody, ListFilter, NodeView, RelationTypeName,
     Scalar, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName,
 };

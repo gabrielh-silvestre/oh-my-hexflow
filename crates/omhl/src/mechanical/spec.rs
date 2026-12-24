@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use hexlog::chain::{canonical, sha256hex};
+use hexcore::chain::{canonical, sha256hex};
 use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value};
 
@@ -130,7 +130,7 @@ fn check_fix_event(data: &Value) -> Result<(), SpecError> {
     }
 }
 
-/// A mesma régua do hexlog.
+/// A mesma régua do hexcore.
 fn check_size(
     value: &Value,
     path: &str,
@@ -297,13 +297,13 @@ pub fn is_mechanical(data: &Value) -> bool {
 }
 
 /// Não passa pelo `from_data` porque um spec inválido também tem kind.
-pub fn snapshot_for(data: &Value) -> hexlog::SnapshotKind {
+pub fn snapshot_for(data: &Value) -> hexcore::SnapshotKind {
     let before_commit =
         data.pointer("/when/event").and_then(Value::as_str) == Some("before-commit");
     if before_commit && is_mechanical(data) {
-        hexlog::SnapshotKind::GitTree
+        hexcore::SnapshotKind::GitTree
     } else {
-        hexlog::SnapshotKind::GitCommit
+        hexcore::SnapshotKind::GitCommit
     }
 }
 
@@ -326,7 +326,7 @@ pub fn spec_digest(data: &Value) -> String {
         definition.insert("fix".to_owned(), fix.clone());
     }
     let definition = Value::Object(definition);
-    // o `data` do banco já passou pela régua do hexlog, então `canonical` não falha aqui
+    // o `data` do banco já passou pela régua do hexcore, então `canonical` não falha aqui
     sha256hex(&canonical(&definition).unwrap_or_default())
         .as_str()
         .to_owned()

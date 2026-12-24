@@ -1,4 +1,4 @@
-use hexlog::{AppendItem, Snapshot, SnapshotKind};
+use hexcore::{AppendItem, Snapshot, SnapshotKind};
 use serde_json::{Value, json};
 
 use super::agent_author;

@@ -90,24 +90,24 @@ Três perguntas e um critério de módulo, de cima para baixo, decidem o grupo d
 
 1. Executa o binário `omhl` compilado (`CARGO_BIN_EXE_omhl`) ou um hook git real? É e2e (`crates/omhl/tests/e2e/`).
 2. Chama git, `sh` ou outro processo, ou espera o relógio (`sleep`, timeout)? É integração.
-3. Passa pela fachada (`Hexlog::open`, `Omhl`, `App`)? É integração.
+3. Passa pela fachada (`Hexcore::open`, `Omhl`, `App`)? É integração.
 
 Se as três respostas são não e o teste não atravessa dois módulos, ele é unitário: fica num `tests.rs` ao lado da fonte (`src/<modulo>/tests.rs`) e roda no `--lib`. Um teste atravessa dois módulos quando o que o seu assert afirma depende da lógica de outro módulo: ele chama uma função de outro módulo e afirma sobre o resultado, ou afirma o comportamento combinado dos dois. Esse teste também não é unitário: vai para a integração. Módulo, aqui, é o módulo de primeiro nível de `src/` (arquivo ou pasta) e, dentro de `adapters/`, `app/` e `workflow/`, o de segundo nível (por exemplo `adapters::text` ou `workflow::gap`). O módulo do teste é o do arquivo de onde ele vem (`src/<m>/tests.rs` ou `tests/<grupo>/<m>.rs`). Não atravessa: chamar o próprio módulo (API pública ou submódulo dele), usar outro módulo só para montar a entrada ou o valor esperado (tipo, contrato, constante, tabela, catálogo embutido, hash), nem comparar entre si tabelas ou catálogos embutidos de outros módulos.
 
 Não há teste que leia a árvore do repositório, os documentos, a configuração, o CI/CD ou o código Rust como texto: a regra está no [AGENTS.md](AGENTS.md). O `omhl-hook.sh` roda por `sh`, mas fica em ponta a ponta (`crates/omhl/tests/e2e/hook_script.rs`), porque é a entrada real dos hooks na máquina de quem usa o plugin.
 
-O `support/` tem lugar diferente em cada crate: no `hexlog` fica dentro de `integration/`, e no `omhl` fica em `tests/support/`, porque os dois binários o usam. Os testes de integração do `hexlog` usam só a API pública.
+O `support/` tem lugar diferente em cada crate: no `hexcore` fica dentro de `integration/`, e no `omhl` fica em `tests/support/`, porque os dois binários o usam. Os testes de integração do `hexcore` usam só a API pública.
 
 O merge é bloqueado em camadas (decisão `perf2-bloqueio-camada-dupla`):
 
 1. Os rulesets `main` e `develop` do GitHub exigem os statuses `style`, `compile` e `unit` do workflow `ci`, do app do GitHub Actions (`integration_id` 15368); os jobs `integration`, `e2e` e `doctest` rodam em todo PR sem bloquear o merge no GitHub, e o `omhl merge` espera todos verdes. Os rulesets também proíbem deletar a branch protegida ou reescrevê-la com force-push. O papel admin só contorna as regras no merge de um PR, marcando o bypass de forma explícita (`bypass_mode: pull_request`); um push direto na `main` ou na `develop` fica bloqueado para todos.
 2. Com `[provider]` ligado, o `omhl merge` grava a attestation de `checks.ci-green-before-merge`, e o agente não a grava. A attestation manual vale só no merge feito pelo dono no GitHub ou num projeto sem `[provider]`, e cita a execução do CI do mesmo commit (os seis jobs do workflow `ci` verdes). Selecione a execução com `gh run list --workflow ci.yml --branch <branch> --event pull_request --limit 1 --json databaseId,headSha,conclusion,url`. Exija `conclusion` igual a `success` e `headSha` igual a `git rev-parse HEAD`, e grave os dois na nota: `omhl attest checks.ci-green-before-merge work-items.<id> --outcome passed --note "<url> <headSha>"`. Depois de um rebase (por exemplo, no merge de pilha do `gh stack`), o SHA muda: espere o CI novo e ateste de novo.
 
-Se o `proptest` gravar uma semente nova em `crates/hexlog/tests/proptest-regressions/chain_properties.txt` (arquivo rastreado) numa rodada local, restaure o arquivo antes do commit.
+Se o `proptest` gravar uma semente nova em `crates/hexcore/tests/proptest-regressions/chain_properties.txt` (arquivo rastreado) numa rodada local, restaure o arquivo antes do commit.
 
 ### Reajustar o `timeout_secs` do `unit-test`
 
-O `unit-test` é exceção à regra fria (decisão `perf2-timeout-secs-incremental`): com o build frio proibido na máquina do dono, o prazo é `max(120, 2 x parede)` de uma rodada logo depois de `touch crates/hexlog/src/lib.rs`, que recompila `hexlog` e `omhl`, o pior caso incremental.
+O `unit-test` é exceção à regra fria (decisão `perf2-timeout-secs-incremental`): com o build frio proibido na máquina do dono, o prazo é `max(120, 2 x parede)` de uma rodada logo depois de `touch crates/hexcore/src/lib.rs`, que recompila `hexcore` e `omhl`, o pior caso incremental.
 
 ### O programa gravado na attestation
 

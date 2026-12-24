@@ -3,7 +3,7 @@ use crate::support;
 use std::fs;
 use std::process::ExitCode;
 
-use hexlog::{AppendItem, Snapshot, SnapshotKind};
+use hexcore::{AppendItem, Snapshot, SnapshotKind};
 use omhl::delivery_gate::{Abandonment, FailedDelivery, GateSnapshots, Integration};
 use omhl::facade::{Closing, Delivery, Omhl, WorkRequirements};
 use omhl::probe::{ProbeOutcome, TreeSource};
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use support::agent_author;
 use support::appfx::AppFixture;
 use support::delivery_gate::snapshots;
-use support::forge::{forge, with_forged_hexlog};
+use support::forge::{forge, with_forged_hexcore};
 use support::git::{git_in, git_ok};
 use support::hook::json_line;
 use support::inproc::{run_cli_at, run_inproc};
@@ -1269,7 +1269,7 @@ const SPRINT: &str = "work-items.sprint";
 const SPRINT_BRANCH: &str = "feat/wi-sprint__core";
 const CHILD_BRANCH: &str = "feat/wi-c1__sub";
 
-fn item(id: &str, data: Value) -> hexlog::AppendItem {
+fn item(id: &str, data: Value) -> hexcore::AppendItem {
     node_item(id, "work-item", data)
 }
 
@@ -1497,10 +1497,10 @@ fn it_should_refuse_more_than_49_open_descendants_and_write_nothing() {
     )];
     items.extend(open.iter().map(|id| item(id, work_item_data("Child"))));
     let rest = items.split_off(25);
-    with_forged_hexlog(&project, |hexlog| {
+    with_forged_hexcore(&project, |hexcore| {
         for batch in [items, rest] {
-            hexlog
-                .append(&hexlog::AppendRequest {
+            hexcore
+                .append(&hexcore::AppendRequest {
                     tenant: acme(),
                     author: agent_author(),
                     key: None,

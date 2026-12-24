@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use crate::support;
 
-use hexlog::{AppendRequest, Author, RecordId, Snapshot, SnapshotKind};
+use hexcore::{AppendRequest, Author, RecordId, Snapshot, SnapshotKind};
 use omhl::error::{OmhlError, RuleCode};
 use omhl::facade::Omhl;
 use serde_json::{Value, json};
@@ -125,7 +125,7 @@ fn guideline_retire_author() -> Author {
     }
 }
 
-fn loader_forge_request(items: Vec<hexlog::AppendItem>) -> AppendRequest {
+fn loader_forge_request(items: Vec<hexcore::AppendItem>) -> AppendRequest {
     AppendRequest {
         tenant: acme(),
         author: loader_author(),
@@ -150,7 +150,7 @@ fn tree(fill: char) -> Snapshot {
     Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
 }
 
-fn appended(omhl: &mut Omhl<'_>, items: Vec<hexlog::AppendItem>) -> Result<usize, OmhlError> {
+fn appended(omhl: &mut Omhl<'_>, items: Vec<hexcore::AppendItem>) -> Result<usize, OmhlError> {
     append_as(omhl, agent_author(), items).map(|outcome| outcome.records.len())
 }
 

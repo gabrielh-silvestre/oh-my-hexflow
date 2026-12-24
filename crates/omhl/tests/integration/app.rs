@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use hexlog::{ChainHead, RelationQuery, Snapshot, SnapshotKind};
+use hexcore::{ChainHead, RelationQuery, Snapshot, SnapshotKind};
 use omhl::adapters::cli;
 use omhl::app::App;
 use omhl::app::action::{Action, Caller};

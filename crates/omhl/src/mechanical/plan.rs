@@ -1,5 +1,5 @@
 use crate::guard::Origin;
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 use serde_json::Value;
 
 use super::order::order;
@@ -17,7 +17,7 @@ pub struct PlannedCheck {
     pub id: SemanticId,
     pub spec: Result<CheckSpec, SpecError>,
     pub blocking: bool,
-    pub snapshot: hexlog::SnapshotKind,
+    pub snapshot: hexcore::SnapshotKind,
     pub spec_digest: String,
     pub concern: Option<String>,
     pub variant: Option<String>,

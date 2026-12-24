@@ -1,8 +1,8 @@
 use crate::support;
-use hexlog::AppendRequest;
+use hexcore::AppendRequest;
 use serde_json::{Value, json};
 use support::agent_author;
-use support::forge::{forge, with_forged_hexlog};
+use support::forge::{forge, with_forged_hexcore};
 use support::gate::{relation_item, retirement_item};
 use support::inproc::{run_inproc, run_inproc_at};
 use support::omhl::{acme, node_item, work_item_data};
@@ -415,7 +415,7 @@ const BASE_PREMISE: &str = "premises.no-record-lost";
 const BASE_GUIDELINE: &str = "guidelines.integrity-first";
 
 /// Cada tipo que pode se apoiar em outro nó, com o vínculo gravado na ordem da lista.
-fn anchored_items() -> Vec<hexlog::AppendItem> {
+fn anchored_items() -> Vec<hexcore::AppendItem> {
     let premise = |text: &str| json!({ "text": text, "status": "assumed", "kind": "technical", "work_item": WORK_ITEM });
     let guideline = |text: &str| json!({ "text": text, "kind": "business" });
 
@@ -503,9 +503,9 @@ fn it_should_omit_rests_on_from_the_get_of_a_node_that_rests_on_nothing() {
 #[test]
 fn it_should_leave_a_retired_link_out_of_what_the_decision_rests_on() {
     let project = Project::new("acme");
-    with_forged_hexlog(&project, |hexlog| {
+    with_forged_hexcore(&project, |hexcore| {
         let mut append = |items| {
-            hexlog
+            hexcore
                 .append(&AppendRequest {
                     tenant: acme(),
                     author: agent_author(),
