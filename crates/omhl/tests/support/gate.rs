@@ -138,6 +138,7 @@ pub fn node_view(id: &str) -> NodeView {
         seq: 1,
         at: DEFAULT_INSTANT.to_owned(),
         data: json!({}),
+        version: None,
         snapshot: None,
         external_id: None,
         author: author(),
@@ -149,6 +150,7 @@ pub fn node_view(id: &str) -> NodeView {
 pub fn node_view_with(id: &str, data: Value) -> NodeView {
     NodeView {
         data,
+        version: None,
         ..node_view(id)
     }
 }

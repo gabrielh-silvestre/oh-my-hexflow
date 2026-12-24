@@ -466,10 +466,11 @@ fn list_facts(value: &Value) -> Vec<String> {
 
 fn list_page_facts(value: &Value) -> Vec<String> {
     let items = items_of(value);
+    let first = &items[0]["seq"];
     let last = &items[items.len() - 1]["seq"];
 
     vec![
-        format!("{} nodes · seq 1–{last}", items.len()),
+        format!("{} nodes · seq {first}–{last}", items.len()),
         format!(
             "{NEXT_LABEL} omhl list --after-seq {}",
             value["next_after_seq"]

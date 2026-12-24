@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 use crate::support;
 use support::catalog::reference_catalog;
-use support::{Harness, Raw, append_one, assert_refusal, node, request, revise, sid, tenant};
+use support::{
+    DEFINITIONS, Harness, Raw, append_one, assert_refusal, node, request, revise, sid, tenant,
+};
 
 const REOPEN_ROUNDS: u64 = 100;
 
@@ -25,11 +27,13 @@ fn db_code(error: &sqlx::Error) -> String {
         .expect("a database error with a code")
 }
 
-struct FixedIds;
+const FIRST_SEQ: i64 = DEFINITIONS as i64 + 1;
+
+struct FixedIds(Uuid);
 
 impl IdGenerator for FixedIds {
     fn next(&self) -> Uuid {
-        Uuid::from_u128(0x0192_a000_0000_7000_8000_0000_0000_0001)
+        self.0
     }
 }
 
@@ -76,7 +80,7 @@ fn it_should_refuse_out_of_order_seq_and_a_wrong_prev_hash() {
         .unwrap();
     drop(hexcore);
     let mut raw = Raw::open(&harness.db_path());
-    let (hash_one, def_hash) = raw.record_row("acme", 1);
+    let (hash_one, def_hash) = raw.record_row("acme", FIRST_SEQ);
 
     let out_of_order = db_failure(raw.insert_record(
         "acme",
@@ -116,11 +120,11 @@ fn it_should_refuse_a_second_root_for_the_same_lineage_at_the_index_level() {
         .unwrap();
     drop(hexcore);
     let mut raw = Raw::open(&harness.db_path());
-    let (hash_one, def_hash) = raw.record_row("acme", 1);
+    let (hash_one, def_hash) = raw.record_row("acme", FIRST_SEQ);
 
     let error = db_failure(raw.insert_record(
         "acme",
-        2,
+        FIRST_SEQ + 1,
         "acme:0192a000-0000-7000-8000-000000000099",
         &hash_one,
         &"a".repeat(64),
@@ -153,11 +157,11 @@ fn it_should_refuse_a_second_successor_of_the_same_record_at_the_index_level() {
         .unwrap();
     drop(hexcore);
     let mut raw = Raw::open(&harness.db_path());
-    let (hash_two, def_hash) = raw.record_row("acme", 2);
+    let (hash_two, def_hash) = raw.record_row("acme", FIRST_SEQ + 1);
 
     let error = db_failure(raw.insert_record(
         "acme",
-        3,
+        FIRST_SEQ + 2,
         "acme:0192a000-0000-7000-8000-000000000099",
         &hash_two,
         &"a".repeat(64),
@@ -232,27 +236,28 @@ fn it_should_keep_all_data_after_reopening_the_database() {
     let after = reopened.chain_head(&tenant("acme")).unwrap();
 
     assert_eq!(after, before);
-    assert_eq!(after.seq, 2);
+    assert_eq!(after.seq, DEFINITIONS + 2);
 }
 
 #[test]
 fn it_should_refuse_a_repeated_record_id_with_store_error_2067() {
     let harness = Harness::new();
+    let mut hexcore = harness.open_acme();
+    let first = append_one(&mut hexcore, node("a.one", "note", json!({})));
+    drop(hexcore);
+    let repeated = first
+        .as_str()
+        .rsplit(':')
+        .next()
+        .expect("record id has a uuid");
+    let ids = FixedIds(Uuid::parse_str(repeated).expect("valid uuid"));
     let deps = Deps {
         clock: &harness.clock,
-        ids: &FixedIds,
+        ids: &ids,
         catalog: reference_catalog(),
         native: &harness.native,
     };
     let mut hexcore = Hexcore::open(&harness.config(), deps).unwrap();
-    hexcore.ensure_tenant(&tenant("acme")).unwrap();
-    hexcore
-        .append(&request(
-            "acme",
-            None,
-            vec![node("a.one", "note", json!({}))],
-        ))
-        .unwrap();
 
     let id_error = hexcore
         .append(&request(
@@ -268,7 +273,9 @@ fn it_should_refuse_a_repeated_record_id_with_store_error_2067() {
 #[test]
 fn it_should_open_in_wal_mode_and_enforce_foreign_keys() {
     let harness = Harness::new();
-    drop(harness.open_acme());
+    let mut seeded = harness.open_acme();
+    append_one(&mut seeded, node("a.seed", "note", json!({})));
+    drop(seeded);
     let mut raw = Raw::open(&harness.db_path());
     let mode = raw.journal_mode();
     // The public API cannot write an orphan batch, so a trigger removes the record under it.
@@ -351,7 +358,10 @@ fn it_should_report_busy_when_another_connection_holds_the_write_lock() {
     holder.run("ROLLBACK").unwrap();
 
     assert_refusal(&error, ErrorCode::Busy, "busy", "");
-    assert_eq!(hexcore.chain_head(&tenant("acme")).unwrap().seq, 1);
+    assert_eq!(
+        hexcore.chain_head(&tenant("acme")).unwrap().seq,
+        DEFINITIONS + 1
+    );
 }
 
 #[test]
@@ -381,8 +391,11 @@ fn it_should_accept_a_new_write_after_a_non_constraint_error() {
         .unwrap();
 
     assert_refusal(&error, ErrorCode::StoreError, "1", "");
-    assert_eq!(outcome.chain_head.seq, 2);
-    assert_eq!(hexcore.chain_head(&tenant("acme")).unwrap().seq, 2);
+    assert_eq!(outcome.chain_head.seq, DEFINITIONS + 2);
+    assert_eq!(
+        hexcore.chain_head(&tenant("acme")).unwrap().seq,
+        DEFINITIONS + 2
+    );
 }
 
 #[test]
@@ -392,16 +405,16 @@ fn it_should_refuse_a_typed_read_when_a_stored_row_has_a_corrupt_value() {
     append_one(&mut hexcore, node("a.one", "note", json!({})));
     drop(hexcore);
     let mut raw = Raw::open(&harness.db_path());
-    let (hash_one, _) = raw.record_row("acme", 1);
+    let (hash_one, def_hash) = raw.record_row("acme", FIRST_SEQ);
     raw.insert_record(
         "acme",
-        2,
+        FIRST_SEQ + 1,
         "acme:0192a000-0000-7000-8000-000000000099",
         &hash_one,
         "ZZ",
         "a.corrupt",
         None,
-        "ZZ",
+        &def_hash,
     )
     .unwrap();
     raw.close();
@@ -434,5 +447,5 @@ fn it_should_reopen_the_same_database_repeatedly_without_a_lock_error() {
     let mut last = harness.open_with(&config, reference_catalog());
     let head_seq = last.chain_head(&tenant("acme")).unwrap().seq;
 
-    assert_eq!(head_seq, REOPEN_ROUNDS);
+    assert_eq!(head_seq, DEFINITIONS + REOPEN_ROUNDS);
 }

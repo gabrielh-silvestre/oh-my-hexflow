@@ -6,6 +6,7 @@ use petgraph::graphmap::DiGraphMap;
 use serde_json::Value;
 
 use crate::engine::chain::{fingerprint, hash_record};
+use crate::engine::decide::definitions::{Rules, definition_records};
 use crate::engine::limits::Limits;
 use crate::engine::model::{
     AppendItem, AppendOutcome, AppendRequest, AppendedRecord, BODY_VERSION, BodyAuthor, BodyBatch,
@@ -13,8 +14,8 @@ use crate::engine::model::{
     invalid_body, lineage_columns, read_body,
 };
 use crate::engine::ports::{
-    AppendPlan, BatchRow, Definitions, IdGenerator, LatestRow, LineageKind, NativeNodes, NewRecord,
-    RecordColumns, RelationTypeInfo, WriteReads,
+    AppendPlan, BatchRow, DeclaredDefinition, Definitions, IdGenerator, LatestRow, LineageKind,
+    NativeNodes, NewRecord, RecordColumns, RelationTypeInfo, WriteReads,
 };
 use crate::engine::rules::{
     Endpoint, endpoint_types_allowed, instant_is_well_formed, static_rules, validate_shape,
@@ -23,6 +24,8 @@ use crate::error::{ErrorCode, HexcoreError};
 use crate::ids::{
     Hash, Name, RecordId, RelationTypeName, SemanticId, SessionLabel, TenantId, TypeName,
 };
+
+mod definitions;
 
 pub struct DecideCtx<'a> {
     pub defs: &'a dyn Definitions,
@@ -62,8 +65,16 @@ pub fn decide(
         .iter()
         .map(|item| item_lineage(&item.body))
         .collect();
+    let rules = Rules::read(ctx.defs, &req.tenant, reads)?;
+    rules.refuse_unusable(req)?;
     let validated = validate_history(ctx, req, &lineages, reads)?;
-    assemble(ctx, req, &lineages, &head, batch_fingerprint, &validated)
+    let missing = rules.missing(ctx.defs, &req.tenant, reads)?;
+    let batch = CallerBatch {
+        lineages: &lineages,
+        fingerprint: batch_fingerprint,
+        validated: &validated,
+    };
+    assemble(ctx, req, &head, batch, (&rules, &missing))
 }
 
 fn find_replay(
@@ -500,6 +511,7 @@ fn subject<'a>(
     item: &'a AppendItem,
     lineage: LineageRef<'a>,
     latest: Option<&'a LatestRow>,
+    (rules, missing): (&'a Rules, &[&'a DeclaredDefinition]),
 ) -> Result<Subject<'a>, HexcoreError> {
     match (&item.body, latest) {
         (
@@ -532,7 +544,9 @@ fn subject<'a>(
         (ItemBody::Retirement { .. }, Some(latest)) => Ok(Subject {
             lineage,
             type_name: latest.type_name.clone(),
-            def_hash: &latest.def_hash,
+            def_hash: rules
+                .in_force(lineage, latest.type_name.as_str(), missing)
+                .unwrap_or(&latest.def_hash),
             data: None,
             retirement: true,
         }),
@@ -540,15 +554,26 @@ fn subject<'a>(
     }
 }
 
+/// What `decide` worked out about the items of the caller.
+struct CallerBatch<'a, 'r> {
+    lineages: &'a [LineageRef<'r>],
+    fingerprint: Hash,
+    validated: &'a [Validated],
+}
+
 /// O gerador de ids só roda aqui, depois de todas as recusas.
 fn assemble(
     ctx: &DecideCtx<'_>,
     req: &AppendRequest,
-    lineages: &[LineageRef<'_>],
     head: &ChainHead,
-    batch_fingerprint: Hash,
-    validated: &[Validated],
+    caller: CallerBatch<'_, '_>,
+    (rules, missing): (&Rules, &[&DeclaredDefinition]),
 ) -> Result<AppendPlan, HexcoreError> {
+    let CallerBatch {
+        lineages,
+        fingerprint: batch_fingerprint,
+        validated,
+    } = caller;
     if !instant_is_well_formed(ctx.now) {
         return Err(HexcoreError::refused(
             ErrorCode::Internal,
@@ -558,21 +583,25 @@ fn assemble(
     }
     let count = u32::try_from(req.items.len())
         .map_err(|_| HexcoreError::internal("batch item count out of range"))?;
-    let mut records: Vec<NewRecord> = Vec::with_capacity(req.items.len());
+    let mut records = definition_records(ctx, req, head, rules, missing)?;
+    let definitions = records.len();
     for (index, ((item, &lineage), found)) in
         req.items.iter().zip(lineages).zip(validated).enumerate()
     {
-        let (seq, prev_hash) = match records.last() {
-            Some(last) => (last.seq + 1, last.hash.clone()),
-            None => (head.seq + 1, head.hash.clone()),
-        };
         let batch = (index == 0).then(|| BodyBatch {
             fingerprint: Cow::Borrowed(batch_fingerprint.as_str()),
             key: req.key.as_ref().map(|key| Cow::Borrowed(key.as_str())),
             count,
         });
-        let link = Link { seq, prev_hash };
-        records.push(build_record(ctx, req, (item, lineage), found, link, batch)?);
+        let subject = subject(
+            ctx.defs,
+            item,
+            lineage,
+            found.latest.as_ref(),
+            (rules, missing),
+        )?;
+        let link = next_link(head, &records);
+        records.push(build_record(ctx, req, (item, subject), found, link, batch)?);
     }
     let last = records
         .last()
@@ -581,7 +610,14 @@ fn assemble(
         seq: last.seq,
         hash: last.hash.clone(),
     };
-    let outcome_records = records
+    let caller_records = records
+        .get(definitions..)
+        .ok_or_else(|| HexcoreError::internal("batch produced no record"))?;
+    let first_seq = caller_records
+        .first()
+        .map(|record| record.seq)
+        .ok_or_else(|| HexcoreError::internal("batch produced no record"))?;
+    let outcome_records = caller_records
         .iter()
         .map(|record| AppendedRecord {
             id: record.id.clone(),
@@ -591,7 +627,7 @@ fn assemble(
     let batch = req.key.as_ref().map(|key| BatchRow {
         key: key.clone(),
         fingerprint: batch_fingerprint,
-        first_seq: head.seq + 1,
+        first_seq,
         item_count: count,
     });
     Ok(AppendPlan {
@@ -610,16 +646,25 @@ struct Link {
     prev_hash: Hash,
 }
 
+fn next_link(head: &ChainHead, records: &[NewRecord]) -> Link {
+    let (seq, prev_hash) = records
+        .last()
+        .map_or((head.seq, &head.hash), |last| (last.seq, &last.hash));
+    Link {
+        seq: seq + 1,
+        prev_hash: prev_hash.clone(),
+    }
+}
+
 fn build_record(
     ctx: &DecideCtx<'_>,
     req: &AppendRequest,
-    (item, lineage): (&AppendItem, LineageRef<'_>),
+    (item, subject): (&AppendItem, Subject<'_>),
     validated: &Validated,
     link: Link,
     batch: Option<BodyBatch<'_>>,
 ) -> Result<NewRecord, HexcoreError> {
     let latest = validated.latest.as_ref();
-    let subject = subject(ctx.defs, item, lineage, latest)?;
     let id = RecordId::parse(&format!(
         "{}:{}",
         req.tenant.as_str(),

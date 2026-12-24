@@ -302,6 +302,10 @@ impl<'d> Omhl<'d> {
         Ok(self.hexcore.chain_head(tenant)?)
     }
 
+    pub fn type_definition_count(&mut self, tenant: &TenantId) -> Result<u64, OmhlError> {
+        Ok(self.hexcore.type_definition_count(tenant)?)
+    }
+
     pub fn verify_chain(
         &mut self,
         tenant: &TenantId,

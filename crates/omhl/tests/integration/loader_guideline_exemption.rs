@@ -15,7 +15,9 @@ use support::inproc::run_cli_at;
 use support::merge_app::{W1, W1_BRANCH, chore_work_item_data};
 use support::omhl::{append_as, node_item, revision_item};
 use support::project::Project;
-use support::{FakeProbe, FixedClock, NO_SESSION, SeqIds, agent_author, loader_author};
+use support::{
+    DEFINITIONS, FakeProbe, FixedClock, NO_SESSION, SeqIds, agent_author, loader_author,
+};
 
 const LOADER_TARGET: &str = "guidelines.loader-exemption-target";
 const ADJ: &str = "harness-adjustments.loader-exemption-adj";
@@ -166,7 +168,10 @@ fn run_revision_all_paths_with(
     let clock = FixedClock::default();
     let ids = SeqIds::new();
     // Skip id 1, which `forge` already used for the initial record in `prepare()`.
-    let _ = hexcore::IdGenerator::next(&ids);
+    // A escrita que preparou o banco já gastou um id por definição e um pelo registro.
+    for _ in 0..=DEFINITIONS {
+        let _ = hexcore::IdGenerator::next(&ids);
+    }
     let probe = FakeProbe::failing();
     let mut omhl = Omhl::open(
         &Config::new(api_project.db_path()),

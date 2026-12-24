@@ -2,6 +2,8 @@
   "types": [
     {
       "name": "premise",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -28,6 +30,8 @@
     },
     {
       "name": "guideline",
+      "policy": "grows-forever",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -63,6 +67,8 @@
     },
     {
       "name": "harness-adjustment",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -76,6 +82,8 @@
     },
     {
       "name": "decision",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -102,6 +110,8 @@
     },
     {
       "name": "gap",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -116,6 +126,8 @@
     },
     {
       "name": "divergence",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -156,6 +168,8 @@
     },
     {
       "name": "interview-answer",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -177,6 +191,8 @@
     },
     {
       "name": "answer-release",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -211,11 +227,11 @@
     }
   ],
   "relations": [
-    {"name": "supports", "from": ["premise", "guideline", "decision"], "to": ["decision", "premise"]},
-    {"name": "contradicts", "from": ["premise", "guideline", "decision"], "to": ["premise", "guideline", "decision"]},
-    {"name": "answers", "from": ["decision", "premise"], "to": ["premise", "gap"]},
-    {"name": "rests-on", "from": ["decision", "premise", "guideline"], "to": ["guideline", "premise"], "acyclic": true},
-    {"name": "supersedes", "from": ["guideline", "check"], "to": ["guideline"], "acyclic": true},
-    {"name": "transposes", "from": ["harness-adjustment"], "to": ["guideline"], "acyclic": true}
+    {"name": "supports", "policy": "grows", "version": "1.0", "from": ["premise", "guideline", "decision"], "to": ["decision", "premise"]},
+    {"name": "contradicts", "policy": "grows", "version": "1.0", "from": ["premise", "guideline", "decision"], "to": ["premise", "guideline", "decision"]},
+    {"name": "answers", "policy": "grows", "version": "1.0", "from": ["decision", "premise"], "to": ["premise", "gap"]},
+    {"name": "rests-on", "policy": "grows", "version": "1.0", "from": ["decision", "premise", "guideline"], "to": ["guideline", "premise"], "acyclic": true},
+    {"name": "supersedes", "policy": "grows", "version": "1.0", "from": ["guideline", "check"], "to": ["guideline"], "acyclic": true},
+    {"name": "transposes", "policy": "grows", "version": "1.0", "from": ["harness-adjustment"], "to": ["guideline"], "acyclic": true}
   ]
 }

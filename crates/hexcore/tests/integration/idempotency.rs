@@ -3,7 +3,8 @@ use crate::support;
 use hexcore::{AppendRequest, Author, ErrorCode};
 use serde_json::json;
 use support::{
-    FixedClock, Harness, append_one, assert_refusal, author, node, request, revise, sid, tenant, ty,
+    DEFINITIONS, FixedClock, Harness, append_one, assert_refusal, author, node, request, revise,
+    sid, tenant, ty,
 };
 
 #[test]
@@ -137,7 +138,7 @@ fn it_should_replay_a_multi_item_batch_with_its_records_in_order() {
     let seqs: Vec<u64> = replay.records.iter().map(|record| record.seq).collect();
     assert!(replay.replayed);
     assert_eq!(replay.records, first.records);
-    assert_eq!(seqs, [1, 2, 3]);
+    assert_eq!(seqs, [DEFINITIONS + 1, DEFINITIONS + 2, DEFINITIONS + 3]);
 }
 
 #[test]

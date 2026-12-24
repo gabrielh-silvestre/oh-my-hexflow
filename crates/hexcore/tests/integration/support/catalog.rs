@@ -1,6 +1,6 @@
-use hexcore::{Catalog, RelationTypeDef, TypeDef, TypeName};
+use hexcore::{Catalog, NodeHistory, Policy, RelationTypeDef, TypeDef, TypeName, Version};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 // Catálogo de referência das tabelas da seção 5 e da tabela de mutações: `note` (sem snapshot),
 // `strict-note` (`requires_snapshot`), `task`, a relation `after` (`acyclic`, qualquer extremo) e
@@ -66,4 +66,38 @@ pub fn catalog_of(types: Vec<(&str, Value)>) -> Catalog {
         .collect();
 
     Catalog::new(types, Vec::new()).expect("the local definitions are accepted by the catalog")
+}
+
+/// `note` fechado em que cada lista de campos opcionais de texto é uma versão: a primeira é a 1.0.
+pub fn note_history(versions: &[&str]) -> Catalog {
+    let versions = (1..=versions.len())
+        .map(|count| {
+            let properties: serde_json::Map<String, Value> = versions[..count]
+                .iter()
+                .map(|field| ((*field).to_owned(), json!({"type": "string"})))
+                .collect();
+            let version = Version {
+                major: 1,
+                minor: u32::try_from(count - 1).expect("few versions"),
+            };
+            let rule = TypeDef {
+                name: TypeName::parse("note").expect("valid type name"),
+                schema: json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": properties,
+                }),
+                requires_snapshot: false,
+                equivalent: None,
+            };
+
+            (version, rule)
+        })
+        .collect();
+    let history = NodeHistory {
+        policy: Policy::Grows,
+        versions,
+    };
+
+    Catalog::with_history(vec![history], Vec::new()).expect("the history is accepted")
 }

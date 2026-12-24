@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
-use crate::engine::chain::{self, hash_record, sha256hex};
+use serde::Deserialize;
+
+use crate::engine::chain::{self, canonical, hash_record, sha256hex};
 use crate::engine::model::{
-    BODY_VERSION, BodyLineage, BodySnapshot, BreakReason, ChainBreak, ChainReport, RecordBody,
-    read_body,
+    BODY_VERSION, BodyLineage, BodySnapshot, BreakReason, ChainBreak, ChainReport, DEFINITION_TYPE,
+    DefinitionData, RecordBody, read_body,
 };
 use crate::engine::ports::{LineageKind, StoredBatch, StoredRow, VerifyReads};
 use crate::error::HexcoreError;
@@ -84,6 +86,9 @@ struct Scan {
     breaks: BreakLog,
     batches: HashMap<String, ExpectedBatch>,
     total_records: u64,
+    type_definitions: u64,
+    /// `def_hash` of the latest definition read so far, by the id of its lineage.
+    in_force: HashMap<String, String>,
     last_recomputed: Option<Hash>,
     expected_found: bool,
 }
@@ -113,6 +118,7 @@ pub(crate) fn verify_chain(
     Ok(ChainReport {
         ok: breaks.total == 0,
         total_records: scan.total_records,
+        type_definitions: scan.type_definitions,
         chain_head: scan.last_recomputed.unwrap_or(anchor),
         breaks: breaks.shown,
         total_breaks: breaks.total,
@@ -129,6 +135,8 @@ fn scan_records(
         breaks: BreakLog::default(),
         batches: HashMap::new(),
         total_records: 0,
+        type_definitions: 0,
+        in_force: HashMap::new(),
         last_recomputed: None,
         expected_found: expected == Some(anchor),
     };
@@ -183,7 +191,8 @@ impl Scan {
         let body = read_body(&row.body).ok().filter(|body| {
             body.v == BODY_VERSION && body.canonical().is_ok_and(|text| text == row.body)
         });
-        match first_break(tenant, previous, row, &recomputed, body.as_ref()) {
+        let rule_break = body.as_ref().and_then(|body| self.check_rule(body));
+        match first_break(tenant, previous, row, &recomputed, body.as_ref()).or(rule_break) {
             Some(reason) => self.breaks.push(u64::try_from(row.seq).ok(), reason),
             None => {
                 self.expected_found |= expected.is_some_and(|wanted| wanted.as_str() == row.hash)
@@ -204,6 +213,33 @@ impl Scan {
             );
         }
         self.last_recomputed = Some(recomputed);
+    }
+
+    fn check_rule(&mut self, body: &RecordBody<'_>) -> Option<BreakReason> {
+        if body.type_name == DEFINITION_TYPE {
+            self.type_definitions += 1;
+            return self.take_definition(body);
+        }
+        let (kind, type_name) = match &body.lineage {
+            BodyLineage::Node { .. } => (LineageKind::Node, &body.type_name),
+            BodyLineage::Relation { .. } => (LineageKind::Relation, &body.type_name),
+        };
+        let wanted = self.in_force.get(&kind.definition_id(type_name))?;
+        (*wanted != body.def_hash).then_some(BreakReason::SupersededVersion)
+    }
+
+    /// A retirement carries no data and leaves the rule in force as it was.
+    fn take_definition(&mut self, body: &RecordBody<'_>) -> Option<BreakReason> {
+        let (BodyLineage::Node { id }, Some(data)) = (&body.lineage, &body.data) else {
+            return None;
+        };
+        let Ok(found) = DefinitionData::deserialize(data.as_ref()) else {
+            return Some(BreakReason::DefinitionMismatch);
+        };
+        let honest = canonical(&found.definition)
+            .is_ok_and(|text| sha256hex(&text).as_str() == found.def_hash);
+        self.in_force.insert(id.to_string(), found.def_hash);
+        (!honest).then_some(BreakReason::DefinitionMismatch)
     }
 }
 

@@ -428,3 +428,31 @@ pub fn assert_resolved_command(command: &Value, program: &str, args: &[&str]) {
         args.iter().map(|arg| json!(arg)).collect::<Vec<_>>()
     );
 }
+
+/// Registros de definição que a primeira escrita de um projeto do `omhl` grava.
+pub const DEFINITIONS: u64 = 19;
+
+/// `output` com cada `seq`, e o id de teste que o acompanha, contado como se os registros do
+/// chamador começassem em 1.
+pub fn without_definitions(output: &str) -> String {
+    let numbers = regex::Regex::new(
+        r#"(seq |seq:\s+|seq":|after-seq |–)(\d+)|(0192a000-0000-7000-8000-)([0-9a-f]{12})"#,
+    )
+    .expect("valid pattern");
+    let shifted = |number: u64| number.checked_sub(DEFINITIONS).unwrap_or(number);
+
+    numbers
+        .replace_all(output, |found: &regex::Captures<'_>| match found.get(3) {
+            Some(prefix) => {
+                let id = u64::from_str_radix(&found[4], 16).expect("a test id is hexadecimal");
+
+                format!("{}{:012x}", prefix.as_str(), shifted(id))
+            }
+            None => {
+                let seq: u64 = found[2].parse().expect("a seq is a number");
+
+                format!("{}{}", &found[1], shifted(seq))
+            }
+        })
+        .into_owned()
+}

@@ -4,7 +4,7 @@ use hexcore::{Config, ErrorCode, Hexcore, VerifyPolicy};
 use serde_json::json;
 use support::catalog::reference_catalog;
 use support::tamper::Tamper;
-use support::{Harness, assert_refusal, node, node_lineage, request, sid, tenant};
+use support::{DEFINITIONS, Harness, assert_refusal, node, node_lineage, request, sid, tenant};
 
 /// Grava um node `note` no tenant `name`, sem `key`.
 fn write_note(hexcore: &mut Hexcore<'_>, name: &str, id: &str, text: &str) {
@@ -62,7 +62,7 @@ fn it_should_keep_tenant_a_valid_when_every_row_of_tenant_b_is_removed() {
 
     let acme_ok = is_ok(&harness, "acme");
 
-    assert_eq!(removed, 2);
+    assert_eq!(removed, DEFINITIONS + 2);
     assert!(acme_ok);
 }
 
@@ -252,7 +252,7 @@ fn it_should_verify_each_tenant_against_only_its_own_batches() {
     let beta_report = hexcore.verify_chain(&tenant("beta"), None).unwrap();
 
     assert!(acme_report.ok);
-    assert_eq!(acme_report.total_records, 4);
+    assert_eq!(acme_report.total_records, DEFINITIONS + 4);
     assert!(beta_report.ok);
-    assert_eq!(beta_report.total_records, 3);
+    assert_eq!(beta_report.total_records, DEFINITIONS + 3);
 }

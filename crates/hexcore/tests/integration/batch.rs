@@ -3,10 +3,11 @@ use crate::support;
 use futures_executor::block_on;
 use hexcore::{AppendItem, AppendRequest, Author, Catalog, ErrorCode, HexcoreError};
 use serde_json::json;
+use sqlx::AssertSqlSafe;
 use sqlx::Connection;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use support::catalog::{catalog_of, reference_catalog};
-use support::{Harness, assert_refusal, author, detail_pairs, node, request, tenant};
+use support::{DEFINITIONS, Harness, assert_refusal, author, detail_pairs, node, request, tenant};
 
 const FIELDS_PER_ITEM: usize = 20;
 
@@ -240,10 +241,11 @@ fn it_should_append_records_and_batch_atomically() {
     let options = SqliteConnectOptions::new().filename(harness.db_path());
     let mut conn = block_on(SqliteConnection::connect_with(&options)).unwrap();
     block_on(
-        sqlx::raw_sql(
+        sqlx::raw_sql(AssertSqlSafe(format!(
             "CREATE TRIGGER inject_failure BEFORE INSERT ON records \
-             WHEN NEW.seq = 4 BEGIN SELECT RAISE(ABORT, 'injected'); END;",
-        )
+             WHEN NEW.seq = {} BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+            DEFINITIONS + 4
+        )))
         .execute(&mut conn),
     )
     .unwrap();
@@ -267,7 +269,7 @@ fn it_should_append_records_and_batch_atomically() {
     hexcore
         .scan_records(&tenant("acme"), |record| seqs.push(record.seq))
         .unwrap();
-    assert_eq!(seqs, [1, 2]);
+    assert_eq!(seqs, (1..=DEFINITIONS + 2).collect::<Vec<u64>>());
     drop(hexcore);
     let read_options = SqliteConnectOptions::new()
         .filename(harness.db_path())

@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::catalog::Catalog;
@@ -9,11 +10,12 @@ use crate::engine::chain::{anchor, anchor_doc};
 use crate::engine::limits::Limits;
 use crate::engine::model::{
     AppendOutcome, AppendRequest, Author, BodyAuthor, BodyLineage, BodySnapshot, ChainHead,
-    ChainReport, Lineage, LineageRef, ListFilter, Origin, PageRequest, RecordBody, RelationQuery,
-    invalid_body, read_body,
+    ChainReport, DefinitionData, Lineage, LineageRef, ListFilter, Origin, PageRequest, RecordBody,
+    RelationQuery, Version, invalid_body, read_body,
 };
 use crate::engine::ports::{
-    Clock, IdGenerator, NativeNodes, RecordRow, Store, StoreReader, StoreTimings, WriteReads,
+    Clock, IdGenerator, LineageKind, NativeNodes, RecordRow, Store, StoreReader, StoreTimings,
+    WriteReads,
 };
 use crate::engine::scan::{ScannedRecord, scan_records};
 use crate::engine::snapshot::Snapshot;
@@ -93,6 +95,8 @@ pub struct NodeView {
     pub external_id: Option<ExternalId>,
     pub author: Author,
     pub shadowed: bool,
+    /// Filled only by `get`; `None` when the record is earlier than versioning.
+    pub version: Option<Version>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -238,7 +242,9 @@ impl<'d> Hexcore<'d> {
             let row = reader
                 .record_by_id(tenant, &latest.record_id)?
                 .ok_or_else(|| HexcoreError::internal("latest record is missing"))?;
-            node_view(row, native).map(Some)
+            let mut view = node_view(row, native)?;
+            view.version = version_of(reader, tenant, &view, &latest.def_hash)?;
+            Ok(Some(view))
         })
     }
 
@@ -339,6 +345,11 @@ impl<'d> Hexcore<'d> {
     }
 
     /// `expected_chain_head` revela uma cauda apagada ou reescrita.
+    /// How many records of the tenant hold type definitions rather than what a caller wrote.
+    pub fn type_definition_count(&mut self, tenant: &TenantId) -> Result<u64, HexcoreError> {
+        self.read(tenant, |reader| reader.count_definition_records(tenant))
+    }
+
     pub fn verify_chain(
         &mut self,
         tenant: &TenantId,
@@ -375,6 +386,23 @@ impl<'d> Hexcore<'d> {
         })?;
         found.ok_or_else(|| HexcoreError::internal("read produced no result"))
     }
+}
+
+/// The version of the latest definition of the type that comes before the record and matches it.
+fn version_of(
+    reader: &mut dyn StoreReader,
+    tenant: &TenantId,
+    view: &NodeView,
+    def_hash: &Hash,
+) -> Result<Option<Version>, HexcoreError> {
+    let definition_id = LineageKind::Node.definition_id(view.type_name.as_str());
+    let Some(row) = reader.definition_before(tenant, &definition_id, def_hash, view.seq)? else {
+        return Ok(None);
+    };
+    let body = read_body(&row.body)?;
+    let data = body.data.ok_or_else(invalid_body)?;
+    let definition = DefinitionData::deserialize(data.as_ref()).map_err(|_| invalid_body())?;
+    Ok(Some(definition.version))
 }
 
 fn refuse_when_broken(reader: &mut dyn StoreReader, tenant: &TenantId) -> Result<(), HexcoreError> {
@@ -505,6 +533,7 @@ fn node_view(row: RecordRow, native: &dyn NativeNodes) -> Result<NodeView, Hexco
         external_id: external_id_from(body.external_id.as_deref())?,
         author: author_from(body.author),
         shadowed,
+        version: None,
     })
 }
 

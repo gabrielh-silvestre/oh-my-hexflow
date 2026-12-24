@@ -12,8 +12,8 @@ use support::mutations::{
 };
 use support::tamper::Tamper;
 use support::{
-    DEFAULT_INSTANT, Harness, all, assert_refusal, node, node_lineage, on_small_stack, page,
-    relation_query, request, session, sid, tenant, unused_record_id,
+    DEFAULT_INSTANT, DEFINITIONS, Harness, all, assert_refusal, node, node_lineage, on_small_stack,
+    page, relation_query, request, session, sid, tenant, unused_record_id,
 };
 
 const DELETE_RC: &str = "DELETE FROM records WHERE tenant = ? AND seq = ?";
@@ -60,7 +60,7 @@ fn it_should_verify_a_clean_chain() {
 
     let head = hexcore.chain_head(&tenant("acme")).expect("chain head");
     assert!(report.ok);
-    assert_eq!(report.total_records, 6);
+    assert_eq!(report.total_records, DEFINITIONS + 6);
     assert_eq!(report.total_breaks, 0);
     assert!(report.breaks.is_empty());
     assert_eq!(report.chain_head, head.hash);
@@ -148,7 +148,7 @@ fn it_should_detect_an_inserted_forged_record() {
     let report = verify(&harness);
 
     assert_eq!(inserted, 1);
-    assert_eq!(report.total_records, 7);
+    assert_eq!(report.total_records, DEFINITIONS + 7);
     assert_eq!(
         breaks_of(&report)[0],
         (Some(forged_seq), BreakReason::HashMismatch)
@@ -167,7 +167,7 @@ fn it_should_not_detect_a_truncated_tail_without_expected_chain_head() {
 
     assert_eq!(deleted, 1);
     assert!(report.ok);
-    assert_eq!(report.total_records, 5);
+    assert_eq!(report.total_records, DEFINITIONS + 5);
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn it_should_fail_with_chain_broken_on_write_when_the_tail_record_has_an_unreada
     );
     assert_eq!(changed, 1);
     assert_refusal(&error, ErrorCode::ChainBroken, "tail-unreadable", "");
-    assert_eq!(stored, ["6"]);
+    assert_eq!(stored, [(DEFINITIONS + 6).to_string()]);
 }
 
 #[test]
@@ -386,9 +386,9 @@ fn it_should_cap_the_reported_breaks_at_100_and_keep_counting() {
 
     let report = verify(&harness);
 
-    assert_eq!(changed, 120);
+    assert_eq!(changed, DEFINITIONS + 120);
     assert_eq!(report.breaks.len(), 100);
-    assert_eq!(report.total_breaks, 120);
+    assert_eq!(report.total_breaks, DEFINITIONS + 120);
 }
 
 /// Grava o nó `z.new` depois da cadeia de referência, de modo que a cauda seja o record corrente de um nó vivo.

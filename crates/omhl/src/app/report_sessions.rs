@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use hexcore::{Lineage, ScannedRecord, SemanticId};
+use hexcore::{DEFINITION_TYPE, Lineage, ScannedRecord, SemanticId};
 use serde_json::{Value, json};
 
 use super::engine::{Engine, parse_at};
@@ -27,6 +27,9 @@ struct Ledger {
 
 impl Ledger {
     fn record(&mut self, record: ScannedRecord) {
+        if record.type_name.as_str() == DEFINITION_TYPE {
+            return;
+        }
         let work_items = self.track_work_items(&record);
         let Some(session) = record.session.as_ref().map(|label| label.as_str()) else {
             return;

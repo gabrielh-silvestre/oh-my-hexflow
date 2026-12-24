@@ -1,5 +1,6 @@
 use crate::support;
 
+use crate::support::without_definitions;
 use serde_json::{Value, json};
 use support::delivery_gate::relation_item;
 use support::forge::forge;
@@ -33,7 +34,7 @@ fn stdout_of(project: &Project, args: &[&str]) -> String {
 
     assert_eq!(run.stderr, "", "unexpected stderr for {args:?}");
 
-    run.stdout
+    without_definitions(&run.stdout)
 }
 
 fn list_guideline_line(project: &Project, id: &str) -> String {

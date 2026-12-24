@@ -167,13 +167,18 @@ pub fn verify(report: &ChainReport) -> Value {
         })
         .collect();
 
-    json!({
+    let mut value = json!({
         "ok": report.ok,
         "total_records": report.total_records,
         "chain_head": report.chain_head,
         "breaks": breaks,
         "total_breaks": report.total_breaks,
-    })
+    });
+    if report.type_definitions > 0 {
+        value["type_definitions"] = json!(report.type_definitions);
+    }
+
+    value
 }
 
 pub fn author(author: &Author) -> Value {
@@ -225,5 +230,7 @@ fn break_reason(reason: BreakReason) -> &'static str {
         BreakReason::BatchIndexMismatch => "batch-index-mismatch",
         BreakReason::AnchorMismatch => "anchor-mismatch",
         BreakReason::ChainHeadNotFound => "chain-head-not-found",
+        BreakReason::DefinitionMismatch => "definition-mismatch",
+        BreakReason::SupersededVersion => "superseded-version",
     }
 }

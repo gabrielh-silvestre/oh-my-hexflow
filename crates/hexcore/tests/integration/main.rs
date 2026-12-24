@@ -18,3 +18,4 @@ mod store_schema;
 mod support;
 mod tenant_isolation;
 mod third_graph;
+mod type_definitions;

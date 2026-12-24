@@ -1,4 +1,5 @@
 use crate::support;
+use crate::support::{DEFINITIONS, without_definitions};
 use hexcore::AppendRequest;
 use serde_json::{Value, json};
 use support::agent_author;
@@ -21,7 +22,7 @@ fn stdout_of(project: &Project, args: &[&str]) -> String {
 
     assert_eq!(run.stderr, "", "unexpected stderr for {args:?}");
 
-    run.stdout
+    without_definitions(&run.stdout)
 }
 
 /// O stderr do comando em processo; o stdout tem de estar vazio.
@@ -327,7 +328,10 @@ fn it_should_print_the_exact_command_for_the_next_page_of_the_agent_list() {
 fn it_should_print_an_empty_page_without_node_lines() {
     let project = query_project();
 
-    let stdout = stdout_of(&project, &["list", "--after-seq", "11"]);
+    let stdout = stdout_of(
+        &project,
+        &["list", "--after-seq", &(DEFINITIONS + 11).to_string()],
+    );
 
     assert_eq!(stdout, "✔ 0 nodes\n");
 }
@@ -366,7 +370,16 @@ Next: omhl list --limit 2 --after-seq 2 --format human
 fn it_should_label_a_shadowed_node_in_the_human_list() {
     let project = query_project();
 
-    let stdout = stdout_of(&project, &["--format", "human", "list", "--after-seq", "9"]);
+    let stdout = stdout_of(
+        &project,
+        &[
+            "--format",
+            "human",
+            "list",
+            "--after-seq",
+            &(DEFINITIONS + 9).to_string(),
+        ],
+    );
 
     assert!(
         stdout.contains("    shadowed: yes\n"),

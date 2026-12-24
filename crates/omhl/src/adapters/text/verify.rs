@@ -11,6 +11,7 @@ pub static PROFILE: Profile = Profile {
     success: &[
         Entry::new(Region::Root, "ok", Shape::Derived),
         Entry::new(Region::Root, "total_records", Shape::Derived),
+        Entry::new(Region::Root, "type_definitions", Shape::Derived).optional(),
         Entry::new(Region::Root, "total_breaks", Shape::Derived),
         Entry::new(Region::Root, "chain_head", Shape::Noise),
         Entry::new(Region::Data, "reason", Shape::Closed)
@@ -46,7 +47,11 @@ impl Specialization for Verify {
     }
 
     fn summary(&self, value: &Value) -> Vec<String> {
-        let records = plural(count(value, "total_records"), "record");
+        let mut records = plural(count(value, "total_records"), "record");
+        let definitions = count(value, "type_definitions");
+        if definitions > 0 {
+            records = format!("{records} ({})", plural(definitions, "type definition"));
+        }
         match chain_ok(value) {
             true => vec!["chain ok".to_owned(), records],
             false => vec![

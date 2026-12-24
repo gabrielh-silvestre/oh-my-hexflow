@@ -6,13 +6,15 @@ use std::thread;
 use std::time::Duration;
 
 use hexcore::{
-    AppendOutcome, BreakReason, Config, Deps, ErrorCode, Hexcore, HexcoreError, IdGenerator,
-    VerifyPolicy,
+    AppendOutcome, BreakReason, Config, DEFINITION_TYPE, Deps, ErrorCode, Hexcore, HexcoreError,
+    IdGenerator, VerifyPolicy,
 };
 use serde_json::json;
 use support::catalog::reference_catalog;
 use support::tamper::{Inspect, Tamper};
-use support::{FixedClock, Harness, append_one, node, node_lineage, request, revise, sid, tenant};
+use support::{
+    DEFINITIONS, FixedClock, Harness, append_one, node, node_lineage, request, revise, sid, tenant,
+};
 
 const ROUNDS: usize = 50;
 const OPENERS: usize = 8;
@@ -73,7 +75,7 @@ fn race<'d, T: Send>(
 }
 
 /// Banco com o tenant `acme` e `nodes` nós `n.1`, `n.2`, ..., em que o `hash` do record `tampered_seq`
-/// foi trocado por 64 `f`. O `Tamper` volta aberto, para conferir o banco depois.
+/// foi trocado por 64 `f`. `tampered_seq` conta só os nós. O `Tamper` volta aberto, para conferir o banco depois.
 fn tampered_chain(nodes: usize, tampered_seq: u64) -> (Harness, Tamper) {
     let harness = Harness::new();
     let mut hexcore = harness.open_acme();
@@ -88,7 +90,11 @@ fn tampered_chain(nodes: usize, tampered_seq: u64) -> (Harness, Tamper) {
 
     let changed = tamper.execute(
         "UPDATE records SET hash = ? WHERE tenant = ? AND seq = ?",
-        &["f".repeat(64).as_str(), "acme", &tampered_seq.to_string()],
+        &[
+            "f".repeat(64).as_str(),
+            "acme",
+            &(DEFINITIONS + tampered_seq).to_string(),
+        ],
     );
 
     assert_eq!(changed, 1);
@@ -169,9 +175,9 @@ fn it_should_write_once_when_the_same_key_races() {
         .expect("chain head");
     assert_eq!(outcomes.iter().filter(|o| o.replayed).count(), 1);
     assert_eq!(outcomes[0].records, outcomes[1].records);
-    assert_eq!(head.seq, 1);
+    assert_eq!(head.seq, DEFINITIONS + 1);
     // `ids_before` e `ids_after` consumiram um id cada; o que sobra é o que a corrida gastou.
-    assert_eq!(ids_after - ids_before - 1, 1);
+    assert_eq!(ids_after - ids_before - 1, u128::from(DEFINITIONS) + 1);
 }
 
 #[test]
@@ -204,9 +210,12 @@ fn it_should_keep_seq_contiguous_when_many_threads_append() {
         .verify_chain(&tenant("acme"), None)
         .expect("verification runs");
     let total = (APPENDERS * APPENDS_PER_THREAD) as u64;
-    assert_eq!(seqs, (1..=total).collect::<Vec<u64>>());
+    assert_eq!(
+        seqs,
+        (DEFINITIONS + 1..=DEFINITIONS + total).collect::<Vec<u64>>()
+    );
     assert!(report.ok);
-    assert_eq!(report.total_records, total);
+    assert_eq!(report.total_records, DEFINITIONS + total);
 }
 
 fn require_send<T: Send>() {}
@@ -252,7 +261,7 @@ fn it_should_fail_with_chain_broken_on_write_when_the_tail_record_is_tampered() 
 
     assert_eq!(error.code, ErrorCode::ChainBroken);
     assert_eq!(error.details[0].code, "tail-hash-mismatch");
-    assert_eq!(stored_records(&mut tamper), ["3"]);
+    assert_eq!(stored_records(&mut tamper), [(DEFINITIONS + 3).to_string()]);
 }
 
 #[test]
@@ -269,9 +278,12 @@ fn it_should_not_notice_a_tampered_middle_record_on_write_under_the_tail_policy(
     let report = hexcore
         .verify_chain(&tenant("acme"), None)
         .expect("verification runs");
-    assert_eq!(outcome.expect("the write is accepted").records[0].seq, 6);
+    assert_eq!(
+        outcome.expect("the write is accepted").records[0].seq,
+        DEFINITIONS + 6
+    );
     assert!(!report.ok);
-    assert_eq!(report.breaks[0].seq, Some(2));
+    assert_eq!(report.breaks[0].seq, Some(DEFINITIONS + 2));
     assert_eq!(report.breaks[0].reason, BreakReason::HashMismatch);
 }
 
@@ -290,7 +302,7 @@ fn it_should_fail_with_chain_broken_on_write_for_a_tampered_middle_record_under_
 
     assert_eq!(error.code, ErrorCode::ChainBroken);
     assert_eq!(error.details[0].code, "hash-mismatch");
-    assert_eq!(stored_records(&mut tamper), ["5"]);
+    assert_eq!(stored_records(&mut tamper), [(DEFINITIONS + 5).to_string()]);
 }
 
 #[test]
@@ -396,7 +408,9 @@ fn it_should_accept_and_verify_out_of_order_timestamps_from_two_writers() {
     let mut stamps = Vec::new();
     writer_two
         .scan_records(&tenant("acme"), |record| {
-            stamps.push((record.seq, record.at))
+            if record.type_name.as_str() != DEFINITION_TYPE {
+                stamps.push((record.seq, record.at))
+            }
         })
         .unwrap();
     let report = writer_two.verify_chain(&tenant("acme"), None).unwrap();
@@ -404,8 +418,8 @@ fn it_should_accept_and_verify_out_of_order_timestamps_from_two_writers() {
     assert_eq!(
         stamps,
         [
-            (1, "2026-11-07T14:00:00.000Z".to_owned()),
-            (2, "2026-11-07T12:00:00.000Z".to_owned()),
+            (DEFINITIONS + 1, "2026-11-07T14:00:00.000Z".to_owned()),
+            (DEFINITIONS + 2, "2026-11-07T12:00:00.000Z".to_owned()),
         ]
     );
     assert_eq!((report.ok, report.total_breaks), (true, 0));

@@ -527,12 +527,8 @@ fn it_should_print_ok_true_json_on_an_intact_chain_in_verify() {
 
 #[test]
 fn it_should_use_the_singular_one_record_in_the_agent_verify_header() {
-    let project = Project::new("acme");
-    forge(
-        &project,
-        agent_author(),
-        vec![node_item(WORK_ITEM, "work-item", work_item_data("One"))],
-    );
+    // Um banco anterior às definições é o único que tem um só registro.
+    let project = Project::from_fixture("one_record.dbfix");
 
     let printed = stdout_of(&project, &["--format", "agent", "verify"]);
 

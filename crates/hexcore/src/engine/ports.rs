@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 pub(crate) use crate::engine::model::LineageKind;
 use crate::engine::model::{
-    AppendOutcome, ChainHead, LineageRef, ListFilter, Origin, PageRequest, RelationQuery,
+    AppendOutcome, ChainHead, LineageRef, ListFilter, Origin, PageRequest, Policy, RelationQuery,
+    Version,
 };
 use crate::engine::snapshot::Snapshot;
 use crate::error::HexcoreError;
@@ -59,6 +60,19 @@ pub(crate) trait Definitions: Send + Sync {
     fn node_type(&self, name: &TypeName) -> Option<&NodeTypeInfo>;
     fn relation_type(&self, name: &RelationTypeName) -> Option<&RelationTypeInfo>;
     fn validate_data(&self, name: &TypeName, data: &Value) -> Result<(), Vec<DataViolation>>;
+    /// Every version the program carries: node types first, then by name, oldest version first.
+    fn declared(&self) -> &[DeclaredDefinition];
+    /// Whether this program understands a stored definition document.
+    fn is_readable(&self, kind: LineageKind, definition: &Value) -> bool;
+}
+
+pub(crate) struct DeclaredDefinition {
+    pub(crate) kind: LineageKind,
+    pub(crate) name: String,
+    pub(crate) version: Version,
+    pub(crate) policy: Policy,
+    pub(crate) definition: Value,
+    pub(crate) def_hash: Hash,
 }
 
 /// Accumulated time of a store: waiting for the write lock and saving to disk.
@@ -159,6 +173,14 @@ pub(crate) trait WriteReads {
         tenant: &TenantId,
         relation_type: &RelationTypeName,
     ) -> Result<Vec<(SemanticId, SemanticId)>, HexcoreError>;
+    /// Every definition record of the tenant, in `seq` order.
+    fn definition_records(&mut self, tenant: &TenantId) -> Result<Vec<RecordRow>, HexcoreError>;
+    fn has_live_records(
+        &mut self,
+        tenant: &TenantId,
+        kind: LineageKind,
+        type_name: &str,
+    ) -> Result<bool, HexcoreError>;
 }
 
 pub(crate) trait QueryReads {
@@ -173,6 +195,15 @@ pub(crate) trait QueryReads {
         tenant: &TenantId,
         lineage: LineageRef<'_>,
     ) -> Result<Vec<RecordRow>, HexcoreError>;
+    fn count_definition_records(&mut self, tenant: &TenantId) -> Result<u64, HexcoreError>;
+    /// Latest definition record of the lineage before `seq` that states `def_hash`.
+    fn definition_before(
+        &mut self,
+        tenant: &TenantId,
+        definition_id: &str,
+        def_hash: &Hash,
+        seq: u64,
+    ) -> Result<Option<RecordRow>, HexcoreError>;
     fn latest_relations(
         &mut self,
         tenant: &TenantId,

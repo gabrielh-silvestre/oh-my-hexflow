@@ -4,10 +4,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use super::history::{NodeHistory, RelationHistory};
 use super::validate::{CompiledSchema, REPORT_MAX, compile, detail, violation};
 use crate::engine::chain::{canonical, sha256hex};
 use crate::engine::limits::json_issues;
-use crate::engine::ports::{DataViolation, Definitions, NodeTypeInfo, RelationTypeInfo};
+use crate::engine::model::{DEFINITION_TYPE, Policy, Version};
+use crate::engine::ports::{
+    DataViolation, DeclaredDefinition, Definitions, LineageKind, NodeTypeInfo, RelationTypeInfo,
+};
 use crate::error::{Detail, ErrorCode, HexcoreError, TOO_MANY_ERRORS};
 use crate::ids::{Hash, RelationTypeName, TypeName};
 
@@ -54,7 +58,10 @@ struct RelationEntry {
 pub struct Catalog {
     types: HashMap<String, TypeEntry>,
     relations: HashMap<String, RelationEntry>,
+    declared: Vec<DeclaredDefinition>,
 }
+
+const FIRST_VERSION: Version = Version { major: 1, minor: 0 };
 
 /// URI bem formada: o `url` aceita e não há espaço nem controle (o `url` apara as pontas em silêncio).
 fn is_wellformed_uri(text: &str) -> bool {
@@ -147,6 +154,72 @@ fn refuse_repeated_names<'n>(
     }
 }
 
+/// An empty history has no current rule, and the engine keeps its own type name for itself.
+fn refuse_history<'n>(
+    collection: &str,
+    names: impl Iterator<Item = Option<&'n str>>,
+    details: &mut Vec<Detail>,
+) {
+    for (index, name) in names.enumerate() {
+        match name {
+            None => details.push(detail(format!("/{collection}/{index}"), "empty-history")),
+            Some(DEFINITION_TYPE) => details.push(detail(
+                format!("/{collection}/{DEFINITION_TYPE}"),
+                "reserved-type-name",
+            )),
+            Some(_) => {}
+        }
+    }
+}
+
+fn declared_definitions(
+    types: Vec<NodeHistory>,
+    relations: Vec<RelationHistory>,
+) -> Result<Vec<DeclaredDefinition>, HexcoreError> {
+    let mut declared = Vec::new();
+    for history in types {
+        for (version, def) in &history.versions {
+            declared.push(declared_definition(
+                (LineageKind::Node, def.name.as_str()),
+                (*version, history.policy),
+                def,
+            )?);
+        }
+    }
+    for history in relations {
+        for (version, def) in &history.versions {
+            declared.push(declared_definition(
+                (LineageKind::Relation, def.name.as_str()),
+                (*version, history.policy),
+                def,
+            )?);
+        }
+    }
+    // A ordenação é estável: as versões de um tipo ficam na ordem declarada.
+    declared.sort_by(|a, b| {
+        let rank = |found: &DeclaredDefinition| found.kind == LineageKind::Relation;
+        (rank(a), &a.name).cmp(&(rank(b), &b.name))
+    });
+    Ok(declared)
+}
+
+fn declared_definition<T: Serialize>(
+    (kind, name): (LineageKind, &str),
+    (version, policy): (Version, Policy),
+    def: &T,
+) -> Result<DeclaredDefinition, HexcoreError> {
+    let definition = serde_json::to_value(def)
+        .map_err(|_| HexcoreError::internal("definition cannot be serialized"))?;
+    Ok(DeclaredDefinition {
+        kind,
+        name: name.to_owned(),
+        version,
+        policy,
+        def_hash: sha256hex(&canonical(&definition)?),
+        definition,
+    })
+}
+
 impl Catalog {
     fn type_entry(&self, name: &TypeName) -> Option<&TypeEntry> {
         self.types.get(name.as_str())
@@ -156,11 +229,56 @@ impl Catalog {
         self.relations.get(name.as_str())
     }
 
+    /// Every type at version 1.0, free to grow.
     pub fn new(
         types: Vec<TypeDef>,
         relations: Vec<RelationTypeDef>,
     ) -> Result<Catalog, HexcoreError> {
+        let types = types
+            .into_iter()
+            .map(|def| NodeHistory {
+                policy: Policy::Grows,
+                versions: vec![(FIRST_VERSION, def)],
+            })
+            .collect();
+        let relations = relations
+            .into_iter()
+            .map(|def| RelationHistory {
+                policy: Policy::Grows,
+                versions: vec![(FIRST_VERSION, def)],
+            })
+            .collect();
+        Catalog::with_history(types, relations)
+    }
+
+    /// Only the current rule of each type is validated; earlier versions are stored as declared.
+    pub fn with_history(
+        type_histories: Vec<NodeHistory>,
+        relation_histories: Vec<RelationHistory>,
+    ) -> Result<Catalog, HexcoreError> {
         let mut details = Vec::new();
+        refuse_history(
+            "types",
+            type_histories
+                .iter()
+                .map(|history| history.versions.last().map(|(_, def)| def.name.as_str())),
+            &mut details,
+        );
+        refuse_history(
+            "relations",
+            relation_histories
+                .iter()
+                .map(|history| history.versions.last().map(|(_, def)| def.name.as_str())),
+            &mut details,
+        );
+        let types: Vec<TypeDef> = type_histories
+            .iter()
+            .filter_map(|history| history.versions.last().map(|(_, def)| def.clone()))
+            .collect();
+        let relations: Vec<RelationTypeDef> = relation_histories
+            .iter()
+            .filter_map(|history| history.versions.last().map(|(_, def)| def.clone()))
+            .collect();
         let mut schemas = Vec::with_capacity(types.len());
         refuse_repeated_names(
             types.iter().map(|def| def.name.as_str()),
@@ -220,6 +338,7 @@ impl Catalog {
         Ok(Catalog {
             types: type_entries,
             relations: relation_entries,
+            declared: declared_definitions(type_histories, relation_histories)?,
         })
     }
 
@@ -263,5 +382,16 @@ impl Definitions for Catalog {
 
     fn validate_data(&self, name: &TypeName, data: &Value) -> Result<(), Vec<DataViolation>> {
         Catalog::validate_data(self, name, data)
+    }
+
+    fn declared(&self) -> &[DeclaredDefinition] {
+        &self.declared
+    }
+
+    fn is_readable(&self, kind: LineageKind, definition: &Value) -> bool {
+        match kind {
+            LineageKind::Node => TypeDef::deserialize(definition).is_ok(),
+            LineageKind::Relation => RelationTypeDef::deserialize(definition).is_ok(),
+        }
     }
 }

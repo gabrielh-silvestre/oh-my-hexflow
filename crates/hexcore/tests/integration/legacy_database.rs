@@ -4,7 +4,7 @@ use crate::support;
 
 use hexcore::IdGenerator;
 use serde_json::json;
-use support::{Harness, append_one, commit, node, sid, tenant, tree, with_snapshot};
+use support::{DEFINITIONS, Harness, append_one, commit, node, sid, tenant, tree, with_snapshot};
 
 // Banco gravado enquanto o motor só conhecia referências de git. Não regenerar: o valor do
 // arquivo é ter sido escrito pelo código antigo.
@@ -42,5 +42,6 @@ fn it_should_open_verify_and_extend_a_database_written_with_git_references_only(
     assert_eq!(commit_view.snapshot, Some(commit('a')));
     assert_eq!(tree_view.snapshot, Some(tree('b')));
     assert!(after.ok);
-    assert_eq!(after.total_records, 3);
+    // Os três records mais as cinco definições do catálogo de referência, gravadas na primeira escrita.
+    assert_eq!(after.total_records, DEFINITIONS + 3);
 }
