@@ -228,6 +228,7 @@ impl Engine<'_> {
             Action::CheckSweep
             | Action::GateWorktree { .. }
             | Action::ReportCodes
+            | Action::Setup { .. }
             | Action::ReportUsage { .. } => Err(AppError::action_outside_engine()),
         }
     }

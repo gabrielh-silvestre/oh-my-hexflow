@@ -40,13 +40,13 @@ fn it_should_defer_exactly_the_machine_read_commands() {
 }
 
 #[test]
-fn it_should_give_a_renderer_to_twenty_seven_of_the_thirty_nine_commands() {
+fn it_should_give_a_renderer_to_twenty_eight_of_the_forty_commands() {
     let with_renderer = CommandKey::ALL
         .into_iter()
         .filter(|key| renderer_for(*key).is_some())
         .count();
 
-    assert_eq!((with_renderer, CommandKey::ALL.len()), (27, 39));
+    assert_eq!((with_renderer, CommandKey::ALL.len()), (28, 40));
 }
 
 #[test]

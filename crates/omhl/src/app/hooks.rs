@@ -112,7 +112,11 @@ fn drift_line(drift: &HooksDrift) -> String {
     }
 }
 
-fn install(git: &GitHooks, hooks_dir: Option<&Path>, force: bool) -> Result<Value, AppError> {
+pub(super) fn install(
+    git: &GitHooks,
+    hooks_dir: Option<&Path>,
+    force: bool,
+) -> Result<Value, AppError> {
     let probe_failed = |reason: String| AppError::probe_failed(&reason);
     let current = git.resolved_hooks_dir().map_err(probe_failed)?;
     let hooks_text = hooks_dir.map(Path::to_string_lossy);
@@ -154,7 +158,7 @@ fn install(git: &GitHooks, hooks_dir: Option<&Path>, force: bool) -> Result<Valu
     Ok(installed)
 }
 
-fn refuse_conflict(
+pub(super) fn refuse_conflict(
     git: &GitHooks,
     current: &Path,
     hooks_text: Option<&str>,

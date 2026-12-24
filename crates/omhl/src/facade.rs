@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use hexcore::{
     AppendOutcome, AppendRequest, Author, Catalog, ChainHead, ChainReport, Clock, Config, Deps,
-    FieldName, Hash, Hexcore, IdGenerator, Lineage, ListFilter, NodeView, Page, PageRequest,
-    RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar, ScannedRecord, SemanticId,
-    SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
+    ErrorCode, FieldName, Hash, Hexcore, IdGenerator, Lineage, ListFilter, NodeView, Page,
+    PageRequest, RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar,
+    ScannedRecord, SemanticId, SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
 };
 use serde_json::Value;
 
@@ -296,6 +296,15 @@ impl<'d> Omhl<'d> {
             read_consistent(&mut source, tenant, |source| source.nodes(tenant, &filter))?;
 
         Ok(Nesting::from_nodes(head, nodes))
+    }
+
+    /// Lê sem criar o tenant.
+    pub fn tenant_exists(&mut self, tenant: &TenantId) -> Result<bool, OmhlError> {
+        match self.hexcore.chain_head(tenant) {
+            Ok(_) => Ok(true),
+            Err(error) if error.code == ErrorCode::TenantNotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, OmhlError> {

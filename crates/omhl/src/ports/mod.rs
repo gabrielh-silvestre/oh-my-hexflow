@@ -11,6 +11,7 @@ pub(crate) mod paths;
 pub mod pipes;
 pub mod process;
 pub mod provider;
+pub mod setup;
 pub mod specs;
 pub(crate) mod telemetry;
 pub mod workflow;

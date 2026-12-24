@@ -90,6 +90,7 @@ Skills de orquestração dos agentes, em `plugin/skills/`:
 
 | Skill | O que cobre |
 |---|---|
+| `project-setup` | O setup guiado de um projeto novo: descobre a pasta, entrevista o dono, mostra um resumo com os textos exatos, pede uma aprovação e entrega tudo ao [`omhl setup`](plugin/skills/project-setup/references/setup.md). |
 | `interview` | A entrevista de negócio com o dono, antes do work item: placar de ambiguidade, rodadas de perguntas e a gravação do work item e das premissas confirmadas. |
 | `plan-consensus` | O consenso do plano: chama o analyst, o planner, o architect e o critic em sequência, limita as voltas, escala o impasse ao dono e retira os `contradicts` resolvidos antes do `spec validate`. |
 | `review` | A revisão da entrega: chama o code-reviewer, o security-reviewer e o verifier, grava os achados, monta a tabela do PR e confere o `gate-delivery`. Traz também a referência dos checks mecânicos e do fechamento do work item. |
@@ -102,7 +103,9 @@ O ciclo passo a passo, com os dois fluxos (fluxo com papéis e fluxo autocontido
 
 ## Marcar um projeto
 
-Crie o marcador `.omhl.toml` na raiz do repositório.
+Num projeto novo, ainda sem código, peça numa sessão do Claude Code para configurar um projeto novo com o
+omhl: a skill [project-setup](plugin/skills/project-setup/SKILL.md) cria o marcador e o resto. Para marcar à
+mão, crie o marcador `.omhl.toml` na raiz do repositório.
 
 A opção `--db` troca o caminho do banco, mas o
 `omhl` recusa (`db-inside-project`) um banco dentro da raiz do projeto: a pasta
@@ -139,6 +142,7 @@ A opção `--db` troca o caminho do banco, mas o
 
 | Comando | O que faz |
 |---|---|
+| [`setup <pasta>`](plugin/skills/project-setup/references/setup.md) | Configura um projeto novo a partir do pedido aprovado, lido do stdin, e retoma sozinho um setup parado. Com `--check <tenant>`, só diz o que a pasta, a máquina e o nome permitem |
 | `check retire <check-id>` | É definitivo e vale para todos os clones e branches: o id não volta. Se a branch ou a worktree é anterior ao check, faça rebase sobre a `main` (ou restaure o arquivo) em vez de aposentar |
 | `guideline retire <id> --reason "<motivo>" [--by <id-novo>]` | Grava por que a diretiva sai. Com `--by`, grava também a diretiva ou o check que ocupa o lugar dela; sem ele, avisa que nada ocupou. O `omhl get` mostra os dois. É definitivo e vale para todos os clones e branches |
 
@@ -227,6 +231,14 @@ rode `omhl load`. Detalhes em
 ## Avisos de atualização
 
 Uma entrada por mudança que exige ação de quem atualiza, a mais nova primeiro.
+
+### v0.7.0: setup guiado de projeto novo
+
+A skill [project-setup](plugin/skills/project-setup/SKILL.md) e o comando
+[`omhl setup`](plugin/skills/project-setup/references/setup.md) configuram um projeto novo. Um projeto já
+marcado não muda. O que muda para quem atualiza:
+
+1. Atualize o binário junto com o plugin: a versão mínima do `omhl` passa a ser a 0.7.0.
 
 ### v0.6.0: work items aninhados, fluxo autocontido e telemetria local
 

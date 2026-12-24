@@ -39,6 +39,56 @@ const TEXT_CODES: &[Row] = &[
         "The command line did not parse; fix the command or option and run again.",
     ),
     (
+        "setup-parent-missing",
+        Friction,
+        "The parent of the project folder does not exist; create it or choose another folder.",
+    ),
+    (
+        "setup-folder-not-new",
+        Protection,
+        "The folder already holds a project; choose an empty or missing one.",
+    ),
+    (
+        "setup-tenant-taken",
+        Protection,
+        "Another project on this machine has the name; choose another one.",
+    ),
+    (
+        "setup-tenant-invalid",
+        Friction,
+        "The project name has a character or a size the marker refuses.",
+    ),
+    (
+        "setup-identity-missing",
+        Protection,
+        "Git has no user.name or user.email; the human has to set them.",
+    ),
+    (
+        "setup-request-missing",
+        Friction,
+        "The folder is new and no request came on stdin; send it.",
+    ),
+    (
+        "setup-request-invalid",
+        Friction,
+        "The setup request has a missing or refused field; fix it and send it again.",
+    ),
+    (
+        "setup-request-differs",
+        Friction,
+        "A half done setup got another request; run it with no input.",
+    ),
+    (
+        "setup-git-refused",
+        Protection,
+        "Git refused a step of the setup; remove the cause and run it again.",
+    ),
+    (
+        "setup-write-failed",
+        OmhlFailure,
+        "The setup could not write a file; remove the cause and run it again.",
+    ),
+    (
         "append-invalid",
         Friction,
         "The append request has a wrong shape; send it again in the documented one.",
