@@ -12,6 +12,14 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 **Profundidade.** O seam se paga porque mantém o engine sem SQL.
 
+### 3.3 Camada das decisões: `hexlog`
+
+**Papel.** Responde por que algo foi escolhido: declara diretiva, premissa, decisão e lacuna, as relações entre elas e as regras que decidem só com os dados do registro. O `omhl` responde em que pé está a entrega. É uma camada interna: nenhum projeto a usa sozinha.
+
+**Interface.** Quem usa informa os seus termos (`CallerTerms`): o nome do campo de contexto, que o hexlog guarda sem interpretar, e os tipos que também substituem uma diretiva. A regra devolve o motivo e o campo; o código e o texto da recusa são de quem usa, porque citam comandos dele.
+
+**Mover mais um tipo.** A entrada do tipo e as relações dele passam de um `catalog.json` para o outro, junto com o namespace e a regra pura. O fingerprint não muda enquanto a definição montada for a mesma, com as listas na mesma ordem. Um módulo movido inteiro continua no caminho antigo por uma reexportação, e os comandos não são tocados.
+
 ### 3.5 Núcleo do domínio: `omhl::facade` (`Omhl`)
 
 **Profundidade.** Média. Pelo teste da exclusão, sumir com a facade espalharia a guarda e o gate por todos os chamadores; é por isso que ela existe, mas ela é mais larga do que funda.
@@ -29,6 +37,8 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 **Profundidade.** Média: política em forma de função. Interface e interior têm tamanho parecido; é aceitável porque é a tabela de política do plugin e muda por motivo próprio.
 
 ### 3.9 Aninhada: `omhl::graphs`
+
+**Papel.** Junta os tipos do `hexlog` aos do andamento da entrega e entrega o catálogo completo ao motor.
 
 **Profundidade.** Funda como função.
 

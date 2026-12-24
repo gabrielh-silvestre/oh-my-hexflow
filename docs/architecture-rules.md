@@ -12,7 +12,7 @@ As regras abaixo são obrigatórias. Nenhum teste as confere: quem planeja desen
 - **Referência a um módulo** é qualquer forma de chegar nele: `use`, grupo (`use crate::{a, b}`), caminho solto no corpo, `crate::`, `super::` ou `omhl::`.
 - Comentário e texto dentro de string não contam como referência a módulo, tipo ou função.
 - Regra sobre um texto literal olha as strings, como a própria regra diz. Comentário também conta em três delas: OMHL-25, OMHL-31 e OMHL-34.
-- Os caminhos são relativos a `crates/omhl/src/` nas regras `OMHL` e a `crates/hexcore/src/` nas regras `HEXCORE`.
+- Os caminhos são relativos a `crates/omhl/src/` nas regras `OMHL`, a `crates/hexlog/src/` nas regras `HEXLOG` e a `crates/hexcore/src/` nas regras `HEXCORE`.
 
 ## Camadas do omhl
 
@@ -101,9 +101,18 @@ Quem muda o lado do código atualiza o outro lado na mesma entrega.
 
 ## Dependências do omhl
 
-- **OMHL-36. Lista fechada.** `[dependencies]` e toda `[target.*.dependencies]` de `crates/omhl/Cargo.toml` têm, somadas, exatamente: `clap`, `hexcore`, `nix`, `opentelemetry-proto`, `regex`, `serde`, `serde-saphyr`, `serde_json`, `sha2`, `tempfile`, `toml` e `uuid`. `tempfile` é dependência de produção, não só de teste.
+- **OMHL-36. Lista fechada.** `[dependencies]` e toda `[target.*.dependencies]` de `crates/omhl/Cargo.toml` têm, somadas, exatamente: `clap`, `hexcore`, `hexlog`, `nix`, `opentelemetry-proto`, `regex`, `serde`, `serde-saphyr`, `serde_json`, `sha2`, `tempfile`, `toml` e `uuid`. `tempfile` é dependência de produção, não só de teste.
 - **OMHL-37. `sha2` igual nos dois crates.** `crates/omhl/Cargo.toml` e `crates/hexcore/Cargo.toml` fixam a mesma versão do `sha2`.
 - **OMHL-38. Pacotes proibidos no `Cargo.lock`**, mesmo como dependência indireta: `tokio`, `hyper`, `reqwest`, `ureq`, `git2`, `async-std`, `serde_yaml` e todo pacote cujo nome começa por `gix`.
+
+## Camada do hexlog
+
+O `hexlog` guarda o porquê de uma escolha: diretiva, premissa, decisão e lacuna, com as relações entre elas. O que diz em que pé está uma entrega fica no `omhl`.
+
+- **HEXLOG-01. O hexlog não conhece o andamento.** Nenhum identificador ou string de `src/`, inclusive `catalog.json`, contém, como palavra inteira, `work`, `pull`, `check`, `attestation`, `divergence`, `harness`, `interview`, `omhl`, `hexflow` ou `claude`. As palavras são separadas como na HEXCORE-01. O nome do campo de contexto e os tipos de fora que substituem uma diretiva chegam por `CallerTerms`.
+- **HEXLOG-02. Dependências: lista fechada.** `[dependencies]` de `crates/hexlog/Cargo.toml` tem só `hexcore` e `serde_json`.
+- **HEXLOG-03. Regra sem efeito.** O hexlog decide com os dados que recebe: não referencia `Hexcore`, `std::fs`, `std::env` nem `std::process`. Quem lê o banco e quem escolhe o código e o texto da recusa é o `omhl`.
+- **HEXLOG-04. Relação que cruza a linha é de quem está acima.** Relação que sai de um tipo do `omhl` e chega a um do hexlog é declarada no `omhl`. A exceção é `supersedes`, que também liga diretiva a diretiva: ela é do hexlog, e o `omhl` só acrescenta os seus tipos à origem.
 
 ## Camadas do hexcore
 
@@ -129,7 +138,7 @@ Visibilidade dos filhos de `engine` (HEXCORE-06):
 
 - **HEXCORE-07. Pacotes proibidos**, diretos ou indiretos: `git2`, `gix`, `reqwest`, `ureq`, `hyper`, `tokio`, `async-std`, `smol`, `async-global-executor` e `sqlx-macros`. Vale a árvore de dependências normais (`cargo tree -p hexcore -e normal --target all --locked`), não o `Cargo.lock`, que cita `sqlx-macros` como opcional do `sqlx`. Vale o nome exato: `sqlx`, `smol_str` e `hyper-util` são aceitos.
 - **HEXCORE-08. `serde_json` sem `arbitrary_precision` nem `preserve_order`**, inclusive quando outro pacote liga a feature.
-- **HEXCORE-09. O `hexcore` não depende do `omhl`**, nem indiretamente. A dependência é só no outro sentido.
+- **HEXCORE-09. O `hexcore` não depende do `hexlog` nem do `omhl`**, nem indiretamente. A dependência vai só do `omhl` para o `hexlog` e deles para o `hexcore`.
 
 ## Memória e lints do workspace
 
@@ -143,6 +152,7 @@ As perguntas que decidem entre unitário, integração e ponta a ponta estão no
 
 - **TEST-01. Pastas de `crates/omhl/tests/`:** só `integration`, `e2e`, `support` e `fixtures`. Nenhum arquivo solto.
 - **TEST-02. Pastas de `crates/hexcore/tests/`:** só `integration`, `fixtures` e `proptest-regressions`. Nenhum arquivo solto.
+- **TEST-07. Pastas de `crates/hexlog/tests/`:** só `integration`. Nenhum arquivo solto. A integração usa só a API pública e um campo de contexto que não é o do `omhl`.
 - **TEST-03. Todo arquivo de teste é declarado.** Em `integration/` e `e2e/`, cada `.rs` e cada subpasta tem o seu `mod` no `main.rs` do grupo ou no `mod.rs` da subpasta. Sem o `mod`, o arquivo não compila e o teste não roda, sem nenhum aviso. `fixtures` guarda dado e não é módulo.
 - **TEST-04. O unitário fica em `tests.rs`**, declarado no módulo pai com `#[cfg(test)] mod tests;`. Nenhum `#[test]` nem módulo `#[cfg(test)]` com corpo dentro da fonte de produção. Os helpers ficam em `src/test_support/`.
 - **TEST-05. O unitário não sai do crate.** Ele não inicia processo (`process::Command`, `Command::new`, `CARGO_BIN_EXE`), não espera pelo relógio (`thread::sleep`, `recv_timeout`, `wait_timeout`, `wait_timeout_while`, `wait_timeout_ms`, `park_timeout`, `park_timeout_ms`, nem por `use` com outro nome) e não abre a fachada (`Hexcore::open`; no omhl, também `Omhl` e `App`). A única exceção é o `recv_timeout` de `crates/omhl/src/ports/files/tests.rs`, que abre um FIFO numa thread e espera o resultado.
@@ -152,8 +162,8 @@ As perguntas que decidem entre unitário, integração e ponta a ponta estão no
 
 | Regras | Onde valem |
 |---|---|
-| DOC-01, DOC-02 e DOC-03 | comentários `///` e `//!` de `src/` dos dois crates, menos os `tests.rs`, e os documentos `README.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, `AGENTS.md` e `docs/*.md`, menos este arquivo |
-| DOC-04 | comentários `///` e `//!` de `src/` dos dois crates, menos os `tests.rs` |
+| DOC-01, DOC-02 e DOC-03 | comentários `///` e `//!` de `src/` de todos os crates, menos os `tests.rs`, e os documentos `README.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, `AGENTS.md` e `docs/*.md`, menos este arquivo |
+| DOC-04 | comentários `///` e `//!` de `src/` de todos os crates, menos os `tests.rs` |
 | DOC-05 | todo comentário da fonte de produção |
 
 `crates/omhl/src/adapters/cli.rs` fica fora das regras DOC-01 a DOC-04, porque ali o comentário é o texto da ajuda. A DOC-05 vale nele também.

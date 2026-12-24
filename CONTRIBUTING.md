@@ -96,7 +96,7 @@ Se as três respostas são não e o teste não atravessa dois módulos, ele é u
 
 Não há teste que leia a árvore do repositório, os documentos, a configuração, o CI/CD ou o código Rust como texto: a regra está no [AGENTS.md](AGENTS.md). O `omhl-hook.sh` roda por `sh`, mas fica em ponta a ponta (`crates/omhl/tests/e2e/hook_script.rs`), porque é a entrada real dos hooks na máquina de quem usa o plugin.
 
-O `support/` tem lugar diferente em cada crate: no `hexcore` fica dentro de `integration/`, e no `omhl` fica em `tests/support/`, porque os dois binários o usam. Os testes de integração do `hexcore` usam só a API pública.
+O `support/` tem lugar diferente em cada crate: no `hexcore` fica dentro de `integration/`, e no `omhl` fica em `tests/support/`, porque os dois binários o usam. Os testes de integração do `hexcore` e do `hexlog` usam só a API pública.
 
 O merge é bloqueado em camadas (decisão `perf2-bloqueio-camada-dupla`):
 
