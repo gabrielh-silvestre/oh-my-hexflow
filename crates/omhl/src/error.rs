@@ -1,6 +1,7 @@
 use std::fmt;
 
 use hexcore::HexcoreError;
+use hexlog::Reason;
 
 use crate::guidance::Guidance;
 
@@ -41,6 +42,31 @@ impl OmhlError {
             code,
             pointer: pointer.to_owned(),
             id: id.to_owned(),
+        }
+    }
+}
+
+impl From<Reason> for RuleCode {
+    fn from(reason: Reason) -> Self {
+        match reason {
+            Reason::ContextMissing => RuleCode::WorkItemNotFound,
+            Reason::OriginInvalid => RuleCode::OriginInvalid,
+            Reason::OriginImmutable => RuleCode::OriginImmutable,
+            Reason::BasisNotAllowed => RuleCode::BasisNotAllowed,
+            Reason::ConfirmationRequired => RuleCode::ConfirmationRequired,
+            Reason::ConfirmationInvalid => RuleCode::ConfirmationInvalid,
+            Reason::KindMissing => RuleCode::KindMissing,
+            Reason::KindInvalid => RuleCode::KindInvalid,
+            Reason::RestsOnTargetType => RuleCode::RestsOnTargetType,
+            Reason::RestsOnArchitecture => RuleCode::RestsOnArchitecture,
+            Reason::GuidelineRetired => RuleCode::GuidelineRetired,
+            Reason::RetirementByCommandOnly => RuleCode::GuidelineRetireByCommand,
+            Reason::ReactivationUnsupported => RuleCode::ReactivationUnsupported,
+            Reason::TranspositionConfirmationRequired => {
+                RuleCode::TranspositionConfirmationRequired
+            }
+            Reason::TranspositionConfirmationReused => RuleCode::TranspositionConfirmationReused,
+            Reason::TranspositionTransitionInvalid => RuleCode::TranspositionTransitionInvalid,
         }
     }
 }

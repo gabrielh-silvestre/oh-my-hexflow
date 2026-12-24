@@ -1,7 +1,7 @@
 pub mod branch_policy;
 pub mod config;
 pub mod division;
-pub mod gap;
+pub use hexlog::gap;
 pub mod lock;
 pub mod matrix;
 pub mod names;

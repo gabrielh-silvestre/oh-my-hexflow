@@ -1,5 +1,5 @@
 use hexcore::{FieldName, ListFilter, PageRequest, Scalar, TypeName};
-use serde_json::Value;
+use hexlog::premise::{lacks_late_mark, validate_origin_unchanged};
 
 use super::append::{Guard, NodeItem};
 use crate::error::{OmhlError, RuleCode};
@@ -12,16 +12,12 @@ impl Guard<'_, '_> {
             Some(_) => self.hexcore.get(self.tenant, node.id)?,
             None => None,
         };
-        if let Some(view) = &current
-            && view.data.get("origin") != node.data.get("origin")
-        {
-            return Err(node.error(RuleCode::OriginImmutable, ORIGIN));
+        let current = current.as_ref().map(|view| &view.data);
+        if let Some(current) = current {
+            validate_origin_unchanged(node.data, current)
+                .map_err(|refusal| node.refused(&refusal))?;
         }
-
-        let unmarked_business = node.field("kind") == Some("business") && !node.has_field("origin");
-        let was_business = current
-            .is_some_and(|view| view.data.get("kind").and_then(Value::as_str) == Some("business"));
-        if unmarked_business && !was_business && self.work_item_has_decision(node)? {
+        if lacks_late_mark(node.data, current) && self.work_item_has_decision(node)? {
             return Err(node.error(RuleCode::OriginRequired, ORIGIN));
         }
 

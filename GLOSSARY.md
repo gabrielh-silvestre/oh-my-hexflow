@@ -1,6 +1,6 @@
 # oh-my-hexflow
 
-Plugin de desenvolvimento opinativo, construído sobre grafos, e o motor HexCore (o crate `hexcore`) que os guarda. Termo em inglês (o mesmo identificador do código), definição em pt-BR.
+Plugin de desenvolvimento opinativo, construído sobre grafos, o motor HexCore (o crate `hexcore`) que os guarda e a camada HexLog (o crate `hexlog`) das decisões. Termo em inglês (o mesmo identificador do código), definição em pt-BR.
 
 ## Language
 
@@ -9,8 +9,12 @@ O motor agnóstico que guarda os records append-only de cada tenant e valida cad
 _Avoid_: core, framework, runtime
 
 **Product**:
-Um conjunto de graphs, com seus gates, construído sobre o engine e ligado a um host por um plugin. O primeiro é o HexLog (decisões, checks e work items); cada graph de um product tem fronteira própria.
+Um conjunto de graphs, com seus gates, construído sobre o engine e ligado a um host por um plugin. O primeiro é o `omhl` (work items, checks e a entrega), apoiado na camada HexLog; cada graph de um product tem fronteira própria.
 _Avoid_: app, module, extension (extension é outra coisa)
+
+**HexLog**:
+A camada, entre o engine e o `omhl`, que guarda por que algo foi escolhido: diretiva, premissa, decisão e lacuna, com as relações entre elas. Não conhece work item, PR nem check: o work item é só um contexto que ela guarda sem interpretar. É interna e nenhum projeto a usa sozinha.
+_Avoid_: product, engine
 
 **Record**:
 Toda gravação imutável no histórico de um tenant: a criação ou a revision de um node ou de uma relation, ou uma retirement. Node e relation não são records: são aquilo sobre o que os records falam.

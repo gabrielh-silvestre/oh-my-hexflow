@@ -2,7 +2,7 @@
 
 Vocabulário em [GLOSSARY.md](../GLOSSARY.md). Visão geral e primeiros passos no [README](../README.md). A branch, a marca de commit e os checks mecânicos estão em [mechanical-gates.md](mechanical-gates.md).
 
-O humano define diretivas e premissas. O agente escolhe os comportamentos e escreve a spec a partir delas. Este fluxo roda no binário `omhl`, sem o hexlog em TypeScript.
+O humano define diretivas e premissas. O agente escolhe os comportamentos e escreve a spec a partir delas. Este fluxo roda no binário `omhl`.
 
 **Estado de ativação.** A ordem da ativação e o que o dono faz a cada mudança estão na seção 10.
 

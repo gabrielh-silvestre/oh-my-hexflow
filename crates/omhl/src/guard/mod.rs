@@ -4,7 +4,6 @@ mod confirmation;
 mod division;
 mod filter;
 mod origin;
-mod rests_on;
 mod role;
 mod role_guard;
 mod transposition;
