@@ -23,6 +23,7 @@ mod report;
 mod report_codes;
 mod report_sessions;
 mod report_usage;
+mod review_warnings;
 mod solo_author;
 mod spec;
 mod spec_facts;
@@ -195,6 +196,15 @@ impl<'d> App<'d> {
 
     pub fn work_item_type(&mut self, id: &SemanticId) -> Result<Option<String>, AppError> {
         work_item::work_item_type(&mut self.engine, id)
+    }
+
+    pub(super) fn review_warnings(
+        &mut self,
+        work_item: &SemanticId,
+    ) -> Result<Vec<serde_json::Value>, AppError> {
+        let App { engine, retry } = self;
+
+        with_retry(retry, || engine.review_warnings(work_item))
     }
 
     pub fn premise_facts(&mut self, work_item: &SemanticId) -> Result<Vec<PremiseFact>, AppError> {

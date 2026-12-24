@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::error::AppError;
 use super::gate_worktree::{self, Decision, REFUSAL_CODES};
 use super::heal_branch_marks;
+use super::review_warnings;
 use super::runtime::Runtime;
 use crate::error::RuleCode;
 use crate::ports::git::GitProbe;
@@ -298,7 +299,7 @@ fn unread_write() -> GuardOutcome {
 
 fn creation_gate(cwd: &Path, branch: &str, env: &Env<'_>, outcome: &mut GuardOutcome) {
     match gate_verdict(cwd, branch, env) {
-        Ok(()) => {}
+        Ok(notice) => outcome.context.extend(notice),
         Err(error) if REFUSAL_CODES.contains(&error.code()) => {
             outcome.refuse(error.code(), refusal_reason(branch, &error));
         }
@@ -321,15 +322,22 @@ fn gate_enabled(cwd: &Path) -> Result<bool, AppError> {
     Ok(read_workflow(&main_dir)?.creation_gate.enabled)
 }
 
-fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<(), AppError> {
+/// An allowed branch may carry the notice of the decision reviews of its work item.
+fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<Option<String>, AppError> {
     if !gate_enabled(cwd)? {
-        return Ok(());
+        return Ok(None);
     }
     let Decision::NeedsDatabase(pending) = gate_worktree::decide(cwd, branch)? else {
-        return Ok(());
+        return Ok(None);
     };
     let runtime = Runtime::discover(cwd, None, env)?;
-    gate_worktree::finish(&mut runtime.app()?, pending).map(|_| ())
+    let mut app = runtime.app()?;
+    let work_item = pending.work_item().clone();
+    gate_worktree::finish(&mut app, pending)?;
+    // A failed read of the warnings must not change what the gate answered.
+    let warnings = app.review_warnings(&work_item).unwrap_or_default();
+
+    Ok(review_warnings::notice(&work_item, &warnings))
 }
 
 fn refusal_reason(branch: &str, error: &AppError) -> String {

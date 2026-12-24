@@ -11,6 +11,7 @@ pub mod premise;
 mod refusal;
 pub mod rests_on;
 pub mod review;
+pub mod review_state;
 pub mod source;
 
 pub use crate::catalog::{

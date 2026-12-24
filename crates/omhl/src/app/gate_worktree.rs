@@ -43,6 +43,12 @@ pub(super) struct PendingLookup {
     main_dir: PathBuf,
 }
 
+impl PendingLookup {
+    pub(super) fn work_item(&self) -> &SemanticId {
+        &self.work_item
+    }
+}
+
 pub(super) fn decide(start: &Path, branch: &str) -> Result<Decision, AppError> {
     let located = find_marker(start)?.ok_or_else(AppError::no_marker)?;
     let probe = GitProbe::new(&located.root);

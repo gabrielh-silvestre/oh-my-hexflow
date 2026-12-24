@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::App;
 use super::action::{Action, Caller};
+use super::engine::add_warnings;
 use super::error::AppError;
 use super::gate_worktree::{self, Decision};
 use super::git_version;
@@ -191,7 +192,11 @@ fn run_gate_worktree(
         Decision::Final(verdict) => Ok(verdict),
         Decision::NeedsDatabase(pending) => {
             let runtime = Runtime::discover(start, db, env)?;
-            gate_worktree::finish(&mut runtime.app()?, pending)
+            let mut app = runtime.app()?;
+            let work_item = pending.work_item().clone();
+            let mut verdict = gate_worktree::finish(&mut app, pending)?;
+            add_warnings(&mut verdict, app.review_warnings(&work_item)?);
+            Ok(verdict)
         }
     }
 }

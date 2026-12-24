@@ -379,6 +379,7 @@ impl Engine<'_> {
             value["review_base"] = review_base;
         }
         self.add_ignored_run_warnings(&mut value, &enabled);
+        add_warnings(&mut value, self.review_warnings(&work_item)?);
 
         Ok(value)
     }
