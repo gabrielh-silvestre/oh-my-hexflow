@@ -30,17 +30,16 @@ impl Refusal {
     }
 }
 
-fn refusal(arrange: impl FnOnce(&Machine, &mut Refusal)) -> Refusal {
+fn refusal(arrange: impl FnOnce(&mut Refusal)) -> Refusal {
     let machine = Machine::new();
     let folder = machine.folder("p");
     let mut refusal = Refusal {
-        machine: Machine::new(),
+        machine,
         folder,
         check: None,
         input: request().to_string(),
     };
-    arrange(&machine, &mut refusal);
-    refusal.machine = machine;
+    arrange(&mut refusal);
 
     refusal
 }
@@ -67,45 +66,46 @@ fn it_should_tell_each_refusal_in_plain_words_and_by_its_code() {
         (
             "setup-parent-missing",
             "the parent folder does not exist; the setup creates only the last folder",
-            refusal(|_, case| case.folder = case.folder.join("deeper")),
+            refusal(|case| case.folder = case.folder.join("deeper")),
         ),
         (
             "setup-folder-not-new",
             "this folder is not a new project",
-            refusal(|_, case| write(&case.folder, "main.rs", "")),
+            refusal(|case| write(&case.folder, "main.rs", "")),
         ),
         (
             "setup-tenant-taken",
             "this name is already used by another project on this machine",
-            refusal(|machine, case| {
-                machine.set_up(&machine.folder("first"), &request());
+            refusal(|case| {
+                case.machine
+                    .set_up(&case.machine.folder("first"), &request());
                 case.check = Some(TENANT);
             }),
         ),
         (
             "setup-tenant-invalid",
             "a project name has 1 to 63 characters of a-z, 0-9 and -, and does not start with -",
-            refusal(|_, case| case.check = Some("Not Valid")),
+            refusal(|case| case.check = Some("Not Valid")),
         ),
         (
             "setup-identity-missing",
             "git does not know who you are; set user.name and user.email",
-            refusal(|machine, _| machine.write_gitconfig("")),
+            refusal(|case| case.machine.write_gitconfig("")),
         ),
         (
             "setup-request-missing",
             "this folder is new and no request came on stdin",
-            refusal(|_, case| case.input = String::new()),
+            refusal(|case| case.input = String::new()),
         ),
         (
             "setup-request-invalid",
             "the request is invalid: ",
-            refusal(|_, case| case.input = "{}".to_owned()),
+            refusal(|case| case.input = "{}".to_owned()),
         ),
         (
             "setup-request-differs",
             "a setup of this folder is half done; run it with no input to finish it",
-            refusal(|_, case| {
+            refusal(|case| {
                 write(&case.folder, REQUEST_PATH, &request().to_string());
                 case.input = "{}".to_owned();
             }),
@@ -113,15 +113,15 @@ fn it_should_tell_each_refusal_in_plain_words_and_by_its_code() {
         (
             "setup-git-refused",
             "git refused a step of the setup: ",
-            refusal(|machine, _| {
-                machine.sign_with_fake_program();
-                machine.refuse_signing();
+            refusal(|case| {
+                case.machine.sign_with_fake_program();
+                case.machine.refuse_signing();
             }),
         ),
         (
             "setup-write-failed",
             "cannot write ",
-            refusal(|_, case| {
+            refusal(|case| {
                 fs::create_dir(&case.folder).expect("create");
                 set_mode(&case.folder, 0o555);
             }),

@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -6,8 +7,8 @@ use serde_json::{Value, json};
 use crate::support::git::git_ok;
 use crate::support::setup::{
     GUIDELINE, Machine, PLAN_PATH, PRODUCT, REQUEST_PATH, STACK, WORK_ITEM, assert_set_up,
-    committed, done, error_code, has_commit, local_hooks_path, request, set_mode, staged, tree,
-    write,
+    committed, done, error, error_code, has_commit, local_hooks_path, request, set_mode, staged,
+    tree, write,
 };
 
 type Build = fn(&Path);
@@ -317,4 +318,67 @@ fn it_should_find_the_folder_new_again_when_storing_the_request_fails() {
     machine.set_up(&folder, &request());
 
     assert_set_up(&machine, &folder, &request());
+}
+
+/// A folder that holds only `stored` as its request is refused by that file, and nothing under the
+/// place of the projects changes.
+fn assert_stored_request_refused(stored: &str, reason: &str) {
+    let machine = Machine::new();
+    let folder = machine.folder("p");
+    write(&folder, ".omhl/notes/.gitignore", "*\n");
+    write(&folder, REQUEST_PATH, stored);
+    fs::create_dir(machine.folder("out")).expect("create");
+    let before = tree(&machine.work());
+
+    let refusal = error(&machine.setup(&folder, ""));
+
+    assert_eq!(refusal["code"], "setup-request-invalid", "{stored}");
+    let message = refusal["message"].as_str().expect("message");
+    let named = format!(
+        "the stored request {} cannot be used: ",
+        folder.join(REQUEST_PATH).display()
+    );
+    assert!(message.starts_with(&named), "{message}");
+    assert!(message.contains(reason), "{message}");
+    assert_eq!(tree(&machine.work()), before, "{stored}");
+    assert!(!machine.database().exists(), "{stored}");
+}
+
+#[test]
+fn it_should_refuse_a_stored_request_whose_work_item_climbs_out_of_the_folder() {
+    let mut planted = request();
+    planted["work_item"]["id"] = json!("../../../out/planted");
+
+    assert_stored_request_refused(&planted.to_string(), "invalid semantic id");
+}
+
+#[test]
+fn it_should_refuse_a_stored_request_that_cannot_be_read_as_a_request() {
+    let cases = [
+        ("{bad", "not valid JSON"),
+        (r#"{"tenant":"a"}"#, "/confirmed_by: missing field"),
+    ];
+
+    for (stored, reason) in cases {
+        assert_stored_request_refused(stored, reason);
+    }
+}
+
+#[test]
+fn it_should_resume_in_a_repository_that_the_git_template_filled_with_a_link() {
+    let machine = Machine::new();
+    let template = machine.home().join("template");
+    fs::create_dir(&template).expect("create");
+    write(&machine.home(), "shared-description", "shared\n");
+    symlink(
+        machine.home().join("shared-description"),
+        template.join("description"),
+    )
+    .expect("link");
+    machine.add_gitconfig(&format!("[init]\n\ttemplateDir = {}\n", template.display()));
+    let folder = machine.folder("p");
+    machine.stopped_at_commit(&folder, &request());
+    assert!(folder.join(".git/description").is_symlink());
+
+    Stopped { machine, folder }.assert_resumes_to_the_end();
 }

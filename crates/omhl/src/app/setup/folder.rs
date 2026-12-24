@@ -15,11 +15,9 @@ use crate::project::marker::MARKER_FILE;
 
 const REQUEST_FILE: &str = "setup-request.json";
 pub(super) const PLANS_DIR: &str = "plans";
-/// Aponta o git para outro repositório sem ser um link.
-const COMMONDIR_NAME: &str = "commondir";
 const ATTRIBUTES_NAME: &str = ".gitattributes";
 const KEPT_PREFIXES: [&str; 2] = ["README", "LICENSE"];
-const MAIN_BRANCH: &str = "main";
+pub(super) const MAIN_BRANCH: &str = "main";
 
 pub(super) struct Found {
     pub(super) gitignore: bool,
@@ -68,10 +66,16 @@ pub(super) fn resolve(start: &Path, folder: &Path) -> Result<PathBuf, AppError> 
     }
 }
 
-fn is_missing_or_dir(path: &Path) -> bool {
-    match fs::symlink_metadata(path) {
+/// Recusa um link ou algo que não é pasta; o que falta passa.
+fn refuse_unless_real_dir(folder: &Path, name: &Path) -> Result<(), AppError> {
+    let path = folder.join(name);
+    let accepted = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata.is_dir(),
         Err(error) => error.kind() == ErrorKind::NotFound,
+    };
+    match accepted {
+        true => Ok(()),
+        false => Err(linked_path(&path, name)),
     }
 }
 
@@ -83,34 +87,15 @@ pub(super) fn refuse_linked_records(folder: &Path) -> Result<(), AppError> {
         omhl.join(NOTES_DIR),
         omhl.join(PLANS_DIR),
     ] {
-        let path = folder.join(&name);
-        if !is_missing_or_dir(&path) {
-            return Err(linked_path(&path, &name));
-        }
+        refuse_unless_real_dir(folder, &name)?;
     }
 
     Ok(())
 }
 
-/// O git escreve através de um link em `.git`, e o commit iria parar em outro repositório.
+/// O git escreve através de um `.git` que é link, e o commit iria parar em outro repositório.
 pub(super) fn refuse_linked_repository(folder: &Path) -> Result<(), AppError> {
-    let dot_git = Path::new(DOT_GIT_DIR);
-    let repository = folder.join(dot_git);
-    if !is_missing_or_dir(&repository) {
-        return Err(linked_path(&repository, dot_git));
-    }
-    if !repository.is_dir() {
-        return Ok(());
-    }
-    for name in names(&repository)? {
-        let path = repository.join(&name);
-        let linked = fs::symlink_metadata(&path).map_or(true, |metadata| metadata.is_symlink());
-        if linked || name == COMMONDIR_NAME {
-            return Err(linked_path(&path, &dot_git.join(&name)));
-        }
-    }
-
-    Ok(())
+    refuse_unless_real_dir(folder, Path::new(DOT_GIT_DIR))
 }
 
 /// O pedido guardado vem antes do marcador, e o marcador de uma pasta pai não conta.
@@ -191,22 +176,17 @@ fn foreign_repository(folder: &Path) -> Result<Option<String>, AppError> {
 }
 
 /// Só o que uma parada no meio da criação da pasta de notas deixa para trás.
+/// `refuse_linked_records` já garantiu que `.omhl` e `notes` são pastas reais.
 fn is_own_omhl_dir(dir: &Path) -> Result<bool, AppError> {
-    let is_real_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
-    if !is_real_dir(dir) {
+    let entries = names(dir)?;
+    if entries.iter().any(|name| name != NOTES_DIR) {
         return Ok(false);
     }
-    let notes = dir.join(NOTES_DIR);
-    for name in names(dir)? {
-        if name != NOTES_DIR || !is_real_dir(&notes) {
-            return Ok(false);
-        }
-    }
-    if !is_real_dir(&notes) {
+    if entries.is_empty() {
         return Ok(true);
     }
 
-    Ok(names(&notes)?.iter().all(|name| {
+    Ok(names(&dir.join(NOTES_DIR))?.iter().all(|name| {
         name == GITIGNORE_NAME || (name.starts_with(TMP_PREFIX) && name.ends_with(TMP_SUFFIX))
     }))
 }

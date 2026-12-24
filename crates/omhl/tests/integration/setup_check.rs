@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -233,6 +234,119 @@ fn it_should_refuse_a_folder_that_is_not_new_and_name_what_it_found() {
         assert_eq!(tree(&folder), before, "{name}");
         assert!(!machine.database().exists(), "{name}");
     }
+}
+
+/// A repository of someone else, with one commit on main.
+fn repository(outside: &Path) {
+    init(outside, "main");
+    commit_one_file(outside);
+}
+
+fn store_request(folder: &Path) {
+    write(folder, ".omhl/notes/.gitignore", "*\n");
+    write(folder, REQUEST_PATH, &request().to_string());
+}
+
+#[test]
+fn it_should_refuse_a_link_or_a_redirected_git_without_touching_what_is_outside() {
+    type Plant = fn(&Path, &Path);
+    let builds: [(&str, Plant, &str); 5] = [
+        (
+            "omhl folder is a link",
+            |folder, outside| {
+                write(outside, "notes/setup-request.json", &request().to_string());
+                symlink(outside, folder.join(".omhl")).expect("link");
+            },
+            ".omhl",
+        ),
+        (
+            "notes folder is a link",
+            |folder, outside| {
+                write(outside, "setup-request.json", &request().to_string());
+                fs::create_dir(folder.join(".omhl")).expect("create");
+                symlink(outside, folder.join(".omhl/notes")).expect("link");
+            },
+            ".omhl/notes",
+        ),
+        (
+            "plans folder is a link",
+            |folder, outside| {
+                store_request(folder);
+                symlink(outside, folder.join(".omhl/plans")).expect("link");
+            },
+            ".omhl/plans",
+        ),
+        (
+            "git is a link",
+            |folder, outside| {
+                repository(outside);
+                symlink(outside.join(".git"), folder.join(".git")).expect("link");
+            },
+            ".git",
+        ),
+        (
+            "git points elsewhere",
+            |folder, outside| {
+                repository(outside);
+                let pointer = format!("gitdir: {}\n", outside.join(".git").display());
+                write(folder, ".git", &pointer);
+            },
+            ".git",
+        ),
+    ];
+
+    for (name, plant, found) in builds {
+        let machine = Machine::new();
+        let folder = machine.folder("p");
+        let outside = machine.folder("outside");
+        fs::create_dir(&folder).expect("create");
+        fs::create_dir(&outside).expect("create");
+        plant(&folder, &outside);
+        let before = tree(&machine.work());
+
+        let outputs = [
+            machine.check(&folder, TENANT),
+            machine.setup(&folder, &request().to_string()),
+            machine.setup(&folder, ""),
+        ];
+
+        for output in &outputs {
+            let refusal = error(output);
+            assert_eq!(refusal["code"], "setup-folder-not-new", "{name}");
+            assert_eq!(
+                refusal["details"][0]["context"]["found"],
+                json!([found]),
+                "{name}"
+            );
+        }
+        assert_eq!(tree(&machine.work()), before, "{name}");
+        assert!(!machine.database().exists(), "{name}");
+    }
+}
+
+#[test]
+fn it_should_refuse_a_file_given_with_a_trailing_slash() {
+    let machine = Machine::new();
+    let file = machine.folder("p");
+    fs::write(&file, "x").expect("write");
+    let given = file.join("");
+    assert!(given.to_str().expect("utf-8").ends_with('/'));
+
+    let outputs = [
+        machine.check(&given, TENANT),
+        machine.setup(&given, &request().to_string()),
+    ];
+
+    for output in &outputs {
+        let refusal = error(output);
+        assert_eq!(refusal["code"], "setup-folder-not-new");
+        assert_eq!(
+            refusal["details"][0]["context"]["found"],
+            json!(["the path is not a folder"])
+        );
+    }
+    assert_eq!(fs::read_to_string(&file).expect("read"), "x");
+    assert!(!machine.database().exists());
 }
 
 #[test]

@@ -278,7 +278,10 @@ pub fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         let Ok(metadata) = fs::symlink_metadata(&next) else {
             continue;
         };
-        if metadata.is_dir() {
+        if metadata.is_symlink() {
+            let target = fs::read_link(&next).expect("read the link");
+            found.insert(next, target.into_os_string().into_encoded_bytes());
+        } else if metadata.is_dir() {
             found.insert(next.clone(), Vec::new());
             for entry in fs::read_dir(&next).expect("read the folder") {
                 pending.push(entry.expect("read the entry").path());

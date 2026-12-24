@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 use super::super::action::Action;
 use super::super::error::AppError;
 use super::super::hooks::{install, refuse_conflict};
-use super::super::runtime::Runtime;
+use super::super::runtime::{Runtime, user_hooks_dir};
 use super::Setup;
-use super::folder::{PLANS_DIR, is_kept_file, request_path};
+use super::folder::{MAIN_BRANCH, PLANS_DIR, is_kept_file, request_path};
 use super::refusal;
 use super::request::Request;
 use crate::ports::git::GitProbe;
@@ -78,7 +78,7 @@ impl Setup<'_> {
         let (Some(name), Some(_)) = (value("user.name")?, value("user.email")?) else {
             return Err(refusal::identity_missing());
         };
-        let hooks_dir = self.hooks_dir();
+        let hooks_dir = user_hooks_dir(self.env);
         let hooks_text = hooks_dir.as_deref().map(Path::to_string_lossy);
         if own {
             let hooks = GitHooks::new(&self.folder);
@@ -158,7 +158,7 @@ impl Setup<'_> {
         self.commit_once(&git, &plan)?;
         let installed = install(
             &GitHooks::new(&self.folder),
-            self.hooks_dir().as_deref(),
+            user_hooks_dir(self.env).as_deref(),
             false,
         )?;
         let mut app = runtime.app()?;
@@ -228,7 +228,7 @@ impl Setup<'_> {
                 .head_branch()
                 .map_err(|error| probe_failed(&error))?
                 .as_deref()
-                != Some("main")
+                != Some(MAIN_BRANCH)
         {
             git.point_head_at_main()
                 .map_err(|error| git_refused(&error))?;

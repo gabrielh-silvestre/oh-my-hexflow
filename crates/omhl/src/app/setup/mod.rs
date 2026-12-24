@@ -15,7 +15,7 @@ use self::request::Request;
 use super::action::Caller;
 use super::error::AppError;
 use super::input::parse_json_text;
-use super::runtime::{Runtime, is_inside, user_hooks_dir};
+use super::runtime::{Runtime, is_inside};
 use crate::ports::files::read_regular_utf8;
 use crate::project::paths::default_db_path;
 use crate::project::{Env, ProjectError};
@@ -162,9 +162,5 @@ impl Setup<'_> {
             })?;
 
         self.apply(&tenant, &request, None)
-    }
-
-    fn hooks_dir(&self) -> Option<PathBuf> {
-        user_hooks_dir(self.env)
     }
 }
