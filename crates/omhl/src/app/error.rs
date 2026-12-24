@@ -8,6 +8,7 @@ use crate::error::{OmhlError, RuleCode};
 use crate::extensions::model::ExtensionIssue;
 use crate::facade::CloseError;
 use crate::gate::QuestionClass;
+use crate::guard::Explanation;
 use crate::guidance::Guidance;
 use crate::project::ProjectError;
 use crate::project::layout::ISSUES_MAX;
@@ -371,6 +372,17 @@ impl AppError {
         detail.message = guidance.cause.to_owned();
         detail.next_step = Some(guidance.next_step.to_owned());
         self.message = guidance.cause.to_owned();
+
+        self
+    }
+
+    /// Replaces the fixed text of a refusal with one that names what was read.
+    pub(crate) fn explained(mut self, explanation: Explanation) -> AppError {
+        if let Some(detail) = self.details.first_mut() {
+            detail.message.clone_from(&explanation.cause);
+            detail.next_step = Some(explanation.next_step);
+            self.message = explanation.cause;
+        }
 
         self
     }

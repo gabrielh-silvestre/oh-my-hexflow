@@ -111,6 +111,25 @@ pub static PROFILE: Profile = Profile {
         Entry::data("decision", "work_item", Shape::Literal).optional(),
         Entry::data("decision", "source", Shape::Literal).under("evidence"),
         Entry::data("decision", "summary", Shape::Literal).under("evidence"),
+        Entry::data("decision", "option", Shape::Literal)
+            .under("discarded")
+            .optional(),
+        Entry::data("decision", "reason", Shape::Literal)
+            .under("discarded")
+            .optional(),
+        Entry::data("fact", "text", Shape::Literal),
+        Entry::data("fact", "basis", Shape::Closed),
+        Entry::data("fact", "source", Shape::Literal),
+        Entry::data("fact", "excerpt", Shape::Literal).optional(),
+        Entry::data("fact", "head_commit", Shape::Literal).optional(),
+        Entry::data("fact", "work_item", Shape::Literal),
+        Entry::data("decision-review", "decision", Shape::Literal),
+        Entry::data("decision-review", "verdict", Shape::Closed),
+        Entry::data("decision-review", "failed", Shape::Literal),
+        Entry::data("decision-review", "reason", Shape::Literal),
+        Entry::data("decision-review", "blind", Shape::Derived).optional(),
+        Entry::data("decision-review", "judged", Shape::Literal),
+        Entry::data("decision-review", "work_item", Shape::Literal),
         Entry::data("gap", "question", Shape::Literal),
         Entry::data("gap", "context", Shape::Literal),
         Entry::data("gap", "work_item", Shape::Literal).optional(),

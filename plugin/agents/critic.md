@@ -8,7 +8,7 @@ skills: [oh-my-hexflow:role-critic]
 omhl-allow:
   commands: [append, "spec validate", list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
   append:
-    nodes: [decision, premise]
+    nodes: [decision, premise, fact]
     relations: [supports, contradicts, answers, rests-on]
     retire: []
 ---

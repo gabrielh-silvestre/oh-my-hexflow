@@ -8,7 +8,7 @@ skills: [oh-my-hexflow:role-security-reviewer]
 omhl-allow:
   commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
   append:
-    nodes: [divergence, decision]
+    nodes: [divergence, decision, fact]
     relations: [contradicts, rests-on]
     retire: []
 ---

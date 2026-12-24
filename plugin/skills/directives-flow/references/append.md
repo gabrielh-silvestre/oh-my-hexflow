@@ -39,9 +39,15 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 | `guideline` | `text` | `kind` (`business`, `architecture`), `confirmed_by` |
 | `gap` | `question`, `context` | `kind` (`technical`, `business`), `work_item` |
 | `divergence` | `source_ref`, `kind` (`missing`, `partial`, `contradicts`, `unrequested`), `text`, `evidence`, `resolution` (`open`, `spec-stale`, `code-fixed`, `accepted`, `no-amendment-needed`), `work_item` | `confirmed_by`, `amendment` |
-| `decision` | `text`, `evidence` | `work_item` |
+| `decision` | `text`, `evidence`, `discarded` (`option`, `reason`) | `work_item` |
+| `fact` (id `facts.<name>`) | `text`, `basis` (`code` or `measurement`), `source`, `work_item` | `excerpt` (literal lines); `omhl` fills `head_commit` |
+| `decision-review` (id `decision-reviews.<name>`) | `decision`, `verdict` (`supported`, `unsupported`), `failed` (evidence sources; empty when `supported`), `reason` | `blind`; `omhl` fills `judged` and `work_item` |
 | `interview-answer` | `work_item`, `confirmed_by` | — |
 | `answer-release` | `work_item`, `confirmed_by`, `reason`, `answers`, `min_owner_answers`, `ambiguity`, `ambiguity_limit` | — |
+
+`discarded` is required in a new decision and in a revision of one that has it; a revision of an older decision without it may omit it.
+
+The `source` of a fact is `path`, `path:line` or `path:first-last`, relative to the project folder (the one with `.omhl.toml`), or what was run. A source whose first word is a file of the project needs an `excerpt`, and `basis: code` needs such a source. In a decision, `evidence.source` cites a file only through the id of a fact.
 
 Record the `type` when creating the work item, in `data.type`; it picks what the prefix requires.
 
@@ -58,7 +64,7 @@ Record the `type` when creating the work item, in `data.type`; it picks what the
 
 ## Output
 
-Text on stdout, exit 0: `✔ append · N records` (`1 record` in the singular) and one `- <record-id> · seq S` line per recorded item, in the order of the request. The whole `<record-id>` is the `base` of a future revision. When the `key` of the request had already recorded exactly these `items`, the header gains `· replayed` (see the Inputs section). The chain head does not appear in the text. With `--format json` it is a JSON line: `chain_head` (`hash` and `seq` of the chain head), `records` (the `id` and `seq` of each recorded item) and `replayed` (`true` or `false`). An error goes to stderr, with exit 1, as text (`✘ code · message`, one `- path · code · message` line per detail and `Next:` when there is `next_step`; with `--format json`, as a JSON line).
+Text on stdout, exit 0: `✔ append · N records` (`1 record` in the singular) and one `- <record-id> · seq S` line per recorded item, in the order of the request. The whole `<record-id>` is the `base` of a future revision. When the `key` of the request had already recorded exactly these `items`, the header gains `· replayed` (see the Inputs section). The chain head does not appear in the text. With `--format json` it is a JSON line: `chain_head` (`hash` and `seq` of the chain head), `records` (the `id` and `seq` of each recorded item) and `replayed` (`true` or `false`). When the excerpt of a fact does not start at the cited line, the fact is recorded and the output has a warning `excerpt-line-differs` with the fact, the source, the `line` of the nearest occurrence and `matches`, the lines where one starts; the JSON key `warnings` exists only when there is one. An error goes to stderr, with exit 1, as text (`✘ code · message`, one `- path · code · message` line per detail and `Next:` when there is `next_step`; with `--format json`, as a JSON line).
 
 ## Errors
 
@@ -94,10 +100,22 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `transposition-transition-invalid` (exit 1): this change of transposition is not allowed through `append`. Declare `transposed` only from `partially-transposed` and revoke only from `transposed`; close writes `partially-transposed`.
 - `adjustment-commit-invalid` (exit 1): a harness adjustment `commit` must be 40 to 64 lowercase hexadecimal characters. Pin the full lowercase SHA of the commit that made the adjustment.
 - `role-unknown` (exit 1): `OMHL_ROLE` has a value outside the seven hook-managed agent roles, or was set outside Claude Code. Fix or remove the variable.
-- `role-record-forbidden` (exit 1): the role records a node type or relation that is not its own, a divergence created outside `open`, or a relation from a node of another role or a nonexistent one. Record only what the role line allows.
+- `role-record-forbidden` (exit 1): the role records a node type or relation that is not its own, a divergence created outside `open`, or a relation from a node of another role or a nonexistent one. A `decision-review` is recorded only by `omhl:verifier` or `user`. Record only what the role line allows.
 - `role-revision-forbidden` (exit 1): the role revises a node of another (outside allowed premise confirmation), an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
 - `role-answer-forbidden` (exit 1): the critic links `answers` to a target that is not a `technical` gap, or `solo` answers a business or untyped gap without a person-confirmed premise. Leave the gap to the owner, confirm the premise with a person, or point at a technical gap.
 - `role-retirement-forbidden` (exit 1): the caller cannot retire this node or relation, or the `contradicts` is its own. Ask the verifier or the owner.
+- `field-set-by-omhl` (exit 1): the request sends `head_commit` of a fact, or `judged` or `work_item` of a review. Drop the field.
+- `discarded-option-required` (exit 1): a decision without `discarded`. Add the option and the reason, or record what was seen as a `fact`.
+- `file-source-in-evidence` (exit 1): an `evidence.source` of a decision is a file of the project. Record a fact with that source and cite its id.
+- `cited-fact-missing` (exit 1): an `evidence.source` names a `facts.<name>` that does not exist or is retired. Record it, earlier in the same request or before.
+- `file-source-required` (exit 1): a fact with `basis: code` or an `excerpt` without a file of the project as source, or a file source that is absolute, has `..` or belongs to another work tree. Give the relative path, run with `--project-dir` on the work tree the message names, or record a `measurement` without excerpt.
+- `excerpt-required` (exit 1): a fact with a file source and no `excerpt`. When the first word is a file only because it is the command, write the program first (`sh scripts/x.sh --flag`).
+- `file-source-unreadable` (exit 1): the file is not UTF-8, is above 1 MiB or cannot be read. Record a `measurement` whose source is the command that shows it.
+- `excerpt-not-found` (exit 1): the excerpt is not in the file; nothing of the request is recorded. The message names the file read and the `HEAD`.
+- `review-target-invalid` (exit 1): the decision does not exist, is retired, has no `discarded` or has no `work_item`.
+- `review-failed-sources-invalid` (exit 1): `failed` has a string outside the evidence, or contradicts the `verdict`. The message lists the sources.
+- `review-immutable` (exit 1): a review is revised or retired. Record a new one; the latest counts.
+- `review-author-forbidden` (exit 1): the reviewer wrote a revision of the decision. Ask the verifier or a person at a terminal.
 - `mixed-authors` (exit 1): the batch mixes records of the solo role with records of the main session. Send one append request per author.
 - `INVALID_INPUT` (exit 1): a value of the request has an invalid form for the database (for example, a malformed semantic id, `batch-size` with an empty batch or one of more than 50 items, or `idempotency-key-format`). The `path` and the `code` of the detail say which.
 - `INVALID_RECORD` (exit 1): the `data` does not match the schema of the table above, or the relation points to a nonexistent node. Each violation comes in `details`, with `code` (`required`, `enum`, `additional-properties`, `min-length`, `endpoint-not-found`, among others) and the `path` of the field; the `message` does not carry the valid values, look at the table. Fix all the listed fields at once.

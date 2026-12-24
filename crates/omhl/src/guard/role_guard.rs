@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::append::{GUIDELINE_RETIRE_CLIENT, Guard};
 use super::role::{
     CLAUDE, CRITIC, Revision, SOLO, contradicts_retirement_allowed, creation_allowed, known_role,
-    matrix_lists, node_allowed, revision_allowed,
+    matrix_lists, node_allowed, review_refused_to, revision_allowed,
 };
 use crate::error::{OmhlError, RuleCode};
 use crate::workflow::gap::{SOLO_CONFIRMATION, is_person_confirmer};
@@ -58,6 +58,12 @@ impl Guard<'_, '_> {
         {
             let pointer = if base.is_some() { "base" } else { "body/type" };
             return Err(refusal(RuleCode::RoleRetirementForbidden, index, pointer));
+        }
+        if let Some(cause) = review_refused_to(&self.author.agent, type_name) {
+            let pointer = format!("/items/{index}/body/type");
+            let next_step = "leave the review to the verifier or to the owner".to_owned();
+            let error = OmhlError::rule(RuleCode::RoleRecordForbidden, &pointer);
+            return Err(self.explain(error, cause, next_step));
         }
         let role = known_role(&self.author.agent);
         if role.is_some_and(|role| !node_allowed(role, type_name, data)) {

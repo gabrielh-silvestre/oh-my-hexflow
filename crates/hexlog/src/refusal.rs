@@ -17,6 +17,17 @@ pub enum Reason {
     TranspositionConfirmationRequired,
     TranspositionConfirmationReused,
     TranspositionTransitionInvalid,
+    DiscardedOptionRequired,
+    FileSourceInEvidence,
+    CitedFactMissing,
+    FileSourceRequired,
+    ExcerptRequired,
+    FileSourceUnreadable,
+    ExcerptNotFound,
+    ReviewTargetInvalid,
+    ReviewTargetWithoutContext,
+    ReviewFailedSourcesInvalid,
+    ReviewAuthorForbidden,
 }
 
 /// The reason and the pointer, inside the item, of what caused it.

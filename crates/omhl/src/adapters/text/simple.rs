@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use super::check_run::warning_line;
+
 use super::base::{Entry, Profile, Region, Shape, Specialization};
 use super::doc::{Closing, Line, dash, field, has_items, items, joined, one_line, opt_text, text};
 use super::error;
@@ -140,6 +142,21 @@ pub static APPEND_PROFILE: Profile = Profile {
         Entry::new(Region::Data, "id", Shape::Literal).under("records"),
         Entry::new(Region::Data, "seq", Shape::Literal).under("records"),
         Entry::new(Region::Root, "replayed", Shape::Derived),
+        Entry::new(Region::Data, "code", Shape::Closed)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "fact", Shape::Literal)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "source", Shape::Literal)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "line", Shape::Literal)
+            .under("warnings")
+            .optional(),
+        Entry::new(Region::Data, "matches", Shape::Literal)
+            .under("warnings")
+            .optional(),
         // O cabeçalho da cadeia só serve a quem verifica a cadeia (`omhl verify`).
         Entry::new(Region::Data, "seq", Shape::Noise).under("chain_head"),
         Entry::new(Region::Data, "hash", Shape::Noise).under("chain_head"),
@@ -468,6 +485,13 @@ impl Specialization for Append {
         &APPEND_PROFILE
     }
 
+    fn state(&self, value: &Value) -> State {
+        match has_items(value, "warnings") {
+            true => State::Warning,
+            false => State::Ok,
+        }
+    }
+
     fn summary(&self, value: &Value) -> Vec<String> {
         let mut parts = vec![plural(items(value, "records").count(), "record")];
         if value["replayed"] == true {
@@ -480,6 +504,7 @@ impl Specialization for Append {
     fn detail_lines(&self, value: &Value) -> Vec<Line> {
         items(value, "records")
             .map(|record| dash(vec![text(record, "id"), seq_label(&record["seq"])]))
+            .chain(items(value, "warnings").map(|warning| warning_line(warning, "")))
             .collect()
     }
 }

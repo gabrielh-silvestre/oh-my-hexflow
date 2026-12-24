@@ -9,6 +9,7 @@ mod check_run;
 mod context;
 mod edge_hooks;
 mod engine;
+mod filled_fields;
 mod gate_worktree;
 mod git_version;
 mod guideline_retire;

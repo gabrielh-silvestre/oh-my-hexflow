@@ -6,6 +6,7 @@ mod filter;
 mod origin;
 mod role;
 mod role_guard;
+mod sources;
 mod transposition;
 
 use hexcore::{SemanticId, Snapshot};
@@ -15,6 +16,7 @@ pub(crate) use self::attestation::probe_refusal;
 pub(crate) use self::filter::{check_question_filters, check_where_eq};
 pub(crate) use self::role::{CLAUDE, SOLO, known_agent_role, known_role};
 pub use self::role::{ROLE_PREFIX, ROLE_REFERENCE_COMMANDS, ROLE_VARIABLE};
+pub(crate) use self::sources::{AppendNotes, ExcerptWarning, Explanation};
 use crate::error::{OmhlError, RuleCode};
 
 pub const WHERE_EQ_PAIRS_MAX: usize = 8;

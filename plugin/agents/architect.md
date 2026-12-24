@@ -8,7 +8,7 @@ skills: [oh-my-hexflow:role-architect]
 omhl-allow:
   commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
   append:
-    nodes: [decision]
+    nodes: [decision, fact]
     relations: [rests-on]
     retire: []
 ---

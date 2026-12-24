@@ -2,16 +2,20 @@
 
 mod catalog;
 pub mod confirmation;
+pub mod decision;
+pub mod fact;
 pub mod gap;
 pub mod guideline;
 pub mod guideline_axes;
 pub mod premise;
 mod refusal;
 pub mod rests_on;
+pub mod review;
+pub mod source;
 
 pub use crate::catalog::{
-    CallerTerms, GAP_NAMESPACE, GUIDELINE_NAMESPACE, PREMISE_NAMESPACE, RESTS_ON_RELATION,
-    histories, namespace_of,
+    CallerTerms, DECISION_REVIEW_NAMESPACE, FACT_NAMESPACE, GAP_NAMESPACE, GUIDELINE_NAMESPACE,
+    PREMISE_NAMESPACE, RESTS_ON_RELATION, histories, namespace_of,
 };
 pub use crate::refusal::{Reason, Refusal};
 

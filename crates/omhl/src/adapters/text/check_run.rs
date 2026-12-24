@@ -565,6 +565,13 @@ pub(super) fn warning_line(warning: &Value, event: &str) -> Line {
         "no-checks-for-event" => format!(
             "{code}: no check is planned for {event}, so nothing ran and this is not a pass. {NEXT_LABEL} add a mechanical check for this event if one is expected."
         ),
+        "excerpt-line-differs" => format!(
+            "{code}: {} cites {}, but the nearest line where the excerpt starts is {} (matching lines: {}).",
+            text(warning, "fact"),
+            text(warning, "source"),
+            warning["line"],
+            warning["matches"]
+        ),
         "check-orphaned" => format!(
             "{code}: {} did not run. {}",
             text(warning, "check"),

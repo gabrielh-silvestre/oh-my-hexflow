@@ -4,10 +4,13 @@ use serde_json::json;
 pub const PREMISE_NAMESPACE: &str = "premises";
 pub const GUIDELINE_NAMESPACE: &str = "guidelines";
 pub const GAP_NAMESPACE: &str = "gaps";
+pub const FACT_NAMESPACE: &str = "facts";
+pub const DECISION_REVIEW_NAMESPACE: &str = "decision-reviews";
 pub const RESTS_ON_RELATION: &str = "rests-on";
 
 const SOURCE: &str = include_str!("catalog.json");
-const TYPES_WITH_CONTEXT: [&str; 3] = ["premise", "decision", "gap"];
+const TYPES_WITH_CONTEXT: [&str; 5] = ["premise", "decision", "gap", "fact", "decision-review"];
+const TYPES_REQUIRING_CONTEXT: [&str; 2] = ["fact", "decision-review"];
 const SUPERSEDES_RELATION: &str = "supersedes";
 
 /// What the layer above names, because this crate does not know it.
@@ -26,6 +29,8 @@ pub fn namespace_of(type_name: &str) -> Option<&'static str> {
         "premise" => Some(PREMISE_NAMESPACE),
         "decision" => Some("decisions"),
         "gap" => Some(GAP_NAMESPACE),
+        "fact" => Some(FACT_NAMESPACE),
+        "decision-review" => Some(DECISION_REVIEW_NAMESPACE),
         _ => None,
     }
 }
@@ -63,4 +68,9 @@ pub fn histories(
 fn add_context(definition: &mut TypeDef, field: &str) {
     definition.schema["properties"][field] =
         json!({"type": "string", "minLength": 1, "maxLength": 200});
+    if TYPES_REQUIRING_CONTEXT.contains(&definition.name.as_str())
+        && let Some(required) = definition.schema["required"].as_array_mut()
+    {
+        required.push(json!(field));
+    }
 }

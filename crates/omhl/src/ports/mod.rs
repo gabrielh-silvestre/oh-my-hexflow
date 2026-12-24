@@ -10,6 +10,7 @@ pub(crate) mod paths;
 pub mod pipes;
 pub mod process;
 pub mod provider;
+pub(crate) mod sources;
 pub mod specs;
 pub(crate) mod telemetry;
 pub mod workflow;
