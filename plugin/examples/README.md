@@ -2,6 +2,8 @@
 
 Copyable files for the `.omhl/` folder of a project. Every example is to copy and adjust. Every example is off until someone copies it: nothing here runs, and nothing here is read by `omhl`, until the file is inside the `.omhl/` of a marked project.
 
+A new project, still without code, has an alternative to copying by hand: the guided setup (skill [project-setup](../skills/project-setup/SKILL.md)) offers the example guidelines that fit the project, records the ones the owner approves and turns on git hooks and the creation gate. It copies no check.
+
 The layout mirrors `.omhl/`:
 
 | In this folder | Copy it to |
