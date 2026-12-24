@@ -15,12 +15,7 @@ const COUNTS: [(&str, &str); 8] = [
     ("judged_sources", "judged sources"),
     ("failed_sources", "failed sources"),
 ];
-const TOTAL_COUNTS: [(&str, &str); 4] = [
-    ("facts", "facts"),
-    ("warnings", "warned decisions"),
-    ("blind_sources", "blind sources"),
-    ("blind_disagreements", "blind disagreements"),
-];
+const TOTAL_COUNTS: [(&str, &str); 2] = [("facts", "facts"), ("warnings", "warned decisions")];
 const HANDLED: [(&str, &str); 3] = [
     ("corrected", "handled by correction"),
     ("retired", "handled by retirement"),
@@ -37,7 +32,6 @@ pub static PROFILE: Profile = Profile {
     label: "report decision-reviews",
     nodes: None,
     success: &[
-        Entry::new(Region::Root, "rigor", Shape::Closed),
         count_of("work_items", "work_item"),
         count_of("work_items", "to_review"),
         count_of("work_items", "decisions"),
@@ -58,8 +52,6 @@ pub static PROFILE: Profile = Profile {
         count_of("totals", "failed_sources"),
         count_of("totals", "facts"),
         count_of("totals", "warnings"),
-        count_of("totals", "blind_sources"),
-        count_of("totals", "blind_disagreements"),
         count_of("totals", "shown"),
         count_of("handled", "corrected"),
         count_of("handled", "retired"),
@@ -86,10 +78,7 @@ impl Specialization for DecisionReviews {
     }
 
     fn summary(&self, value: &Value) -> Vec<String> {
-        vec![
-            format!("rigor {}", text(value, "rigor")),
-            counted(items(value, "work_items").count(), "work item"),
-        ]
+        vec![counted(items(value, "work_items").count(), "work item")]
     }
 
     fn detail_lines(&self, value: &Value) -> Vec<Line> {

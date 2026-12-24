@@ -46,9 +46,46 @@ impl ProjectFile {
         })
     }
 
-    pub(crate) fn read(&self) -> Result<String, &'static str> {
-        read_followed_regular_utf8(&self.path, FILE_SOURCE_MAX_BYTES)
+    /// The file as `commit` has it; the disk answers only outside a repository and for what git ignores.
+    pub(crate) fn content(&self, commit: Option<&str>) -> Result<Content, ProbeError> {
+        let Some(tree) = &self.folder_tree else {
+            return Ok(self.content_on_disk());
+        };
+        let git = GitProbe::new(tree);
+        let path = self.path.strip_prefix(tree).unwrap_or(&self.path);
+        let path = path.to_string_lossy();
+        if git.is_ignored(&path)? {
+            return Ok(self.content_on_disk());
+        }
+        let blob = match commit {
+            Some(commit) => git.read_blob_within(commit, &path, FILE_SOURCE_MAX_BYTES)?,
+            None => None,
+        };
+        let text = match blob {
+            // A file the commit lacks holds no excerpt.
+            None => Some(String::new()),
+            Some(blob) if blob.size > FILE_SOURCE_MAX_BYTES => None,
+            Some(blob) => String::from_utf8(blob.content).ok(),
+        };
+
+        Ok(Content {
+            on_disk: false,
+            text,
+        })
     }
+
+    fn content_on_disk(&self) -> Content {
+        Content {
+            on_disk: true,
+            text: read_followed_regular_utf8(&self.path, FILE_SOURCE_MAX_BYTES).ok(),
+        }
+    }
+}
+
+/// What a file source holds; no text means it cannot be read as text.
+pub(crate) struct Content {
+    pub(crate) on_disk: bool,
+    pub(crate) text: Option<String>,
 }
 
 fn work_tree_of(path: &Path) -> Option<PathBuf> {

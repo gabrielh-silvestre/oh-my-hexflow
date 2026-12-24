@@ -2,11 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hexcore::{Lineage, NodeView, RelationQuery, RelationTypeName, RevisionView, SemanticId};
 use hexlog::decision::has_discarded;
-use hexlog::review_quality::latest_failure;
 use hexlog::review_state::{
     Review, ReviewState, cited_facts, counting_review, is_taken_to_owner, review_state,
 };
-use hexlog::rigor::{Candidate, RIGOR_PREMISE, Rigor, area, rigor, sample};
+use hexlog::sample::{Candidate, area, sample};
 use hexlog::source::parse_source;
 use serde_json::{Value, json};
 
@@ -44,8 +43,7 @@ impl Engine<'_> {
 
         let reviews = all_nodes(&mut self.omhl, &self.tenant, "decision-review")?;
         let by_decision = reviews_by_decision(&reviews);
-        let rigor = self.review_rigor(&by_decision)?;
-        let required = self.required_decisions(rigor, &decisions)?;
+        let required = self.required_decisions(&decisions)?;
 
         let mut warnings = Vec::new();
         for decision in &decisions {
@@ -87,38 +85,11 @@ impl Engine<'_> {
         Ok(warnings)
     }
 
-    /// The rigor of the project, which a failed source of any review can tighten.
-    pub(super) fn review_rigor(
-        &mut self,
-        by_decision: &BTreeMap<&str, Vec<Review<'_>>>,
-    ) -> Result<Rigor, AppError> {
-        let latest_failure = by_decision
-            .values()
-            .filter_map(|reviews| latest_failure(reviews))
-            .max();
-        let premise = self
-            .omhl
-            .get(&self.tenant, &SemanticId::parse(RIGOR_PREMISE)?)?;
-
-        Ok(rigor(
-            premise.as_ref().map(|view| (&view.data, view.seq)),
-            latest_failure,
-        ))
-    }
-
     /// Of the reviewable decisions of one work item, the ids that must be reviewed.
     pub(super) fn required_decisions(
         &mut self,
-        rigor: Rigor,
         decisions: &[NodeView],
     ) -> Result<BTreeSet<String>, AppError> {
-        if rigor == Rigor::Full {
-            return Ok(decisions
-                .iter()
-                .map(|decision| decision.id.as_str().to_owned())
-                .collect());
-        }
-
         let mut candidates = Vec::new();
         for decision in decisions {
             let records = self.node_records(&decision.id)?;

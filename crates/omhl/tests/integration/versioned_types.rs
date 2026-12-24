@@ -80,11 +80,11 @@ const NODE_HASHES: [(&str, &str); 14] = [
     ),
     (
         "fact",
-        "a9b61a6b4844c065ba2996aee4a288ca3befd735ddaf6864e9b5cf3bb368ee53",
+        "23bb42f922ce75e45aeaff8bb6ad82c61c638fb805813481a28f96bcf3943cb5",
     ),
     (
         "decision-review",
-        "77d8165466a153c77d1ec19ef62212ca4595021dcbdbf98d1bb50415567391a8",
+        "eec1468c4b2651abd45c77d2e2f65241b3e21c552a694af28bcc1a101b60018f",
     ),
 ];
 

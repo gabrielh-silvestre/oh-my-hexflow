@@ -5,11 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use hexcore::{NodeView, SemanticId};
 use hexlog::decision::has_discarded;
 use hexlog::review_quality::{
-    CompleteContext, Handled, blind_reference, blind_reviews, can_loosen, disagrees, first_review,
-    handled, handling_below_target, is_corrected, judged, latest_negative, source_counts,
+    Handled, first_review, handled, handling_below_target, is_corrected, judged, latest_negative,
+    source_counts,
 };
 use hexlog::review_state::{Review, ReviewState, counting_review, review_state};
-use hexlog::rigor::Rigor;
 use serde_json::{Value, json};
 
 use super::engine::{Engine, parse_at};
@@ -17,9 +16,7 @@ use super::error::AppError;
 use super::read::all_nodes;
 use super::review_warnings::reviews_by_decision;
 
-const CAN_LOOSEN: &str = "review-rigor-can-loosen";
 const BELOW_TARGET: &str = "review-handling-below-target";
-const CAN_LOOSEN_HINT: &str = "the latest reviewed work items are clean; the owner may loosen the rigor to a sample by confirming premises.decision-review-rigor-loosened";
 const BELOW_TARGET_HINT: &str = "less than 8 in 10 warned decisions were handled; the owner decides whether a negative review starts to hold the work";
 
 /// The counts of one work item, and their sum for the project.
@@ -66,10 +63,7 @@ struct WorkItem {
     counts: Counts,
     to_review: Vec<String>,
     reviewable: Vec<NodeView>,
-    /// Position of the earliest review that counts; `None` when nothing was reviewed.
-    first_review: Option<u64>,
-    blind_sources: usize,
-    blind_disagreements: usize,
+    reviewed: bool,
 }
 
 #[derive(Default)]
@@ -120,9 +114,8 @@ impl Engine<'_> {
             self.tally_decision(id, current.get(id), reviews, &mut work_items, &mut warned)?;
         }
 
-        let rigor = self.review_rigor(&by_decision)?;
         for work in work_items.values_mut() {
-            let required = self.required_decisions(rigor, &work.reviewable)?;
+            let required = self.required_decisions(&work.reviewable)?;
             for decision in &work.reviewable {
                 let id = decision.id.as_str();
                 let reviews = by_decision.get(id).map_or(&[][..], Vec::as_slice);
@@ -135,13 +128,7 @@ impl Engine<'_> {
             }
         }
 
-        Ok(report_json(
-            rigor,
-            &work_items,
-            &warned,
-            facts,
-            only.as_deref(),
-        ))
+        Ok(report_json(&work_items, &warned, facts, only.as_deref()))
     }
 
     fn state_of<'a>(
@@ -207,30 +194,11 @@ impl Engine<'_> {
         }
 
         if let Some(first) = first_review(reviews) {
-            work.first_review = Some(
-                work.first_review
-                    .map_or(first.seq, |seq| seq.min(first.seq)),
-            );
+            work.reviewed = true;
             if let Some(judged_data) = data_of(judged(first)) {
                 let (judged_sources, failed_sources) = source_counts(first, judged_data);
                 work.counts.judged_sources += judged_sources;
                 work.counts.failed_sources += failed_sources;
-            }
-        }
-
-        let mut read_blind = BTreeSet::new();
-        for blind in blind_reviews(reviews) {
-            let Some(reference) = blind_reference(blind, reviews) else {
-                continue;
-            };
-            if disagrees(blind, reference) {
-                work.blind_disagreements += 1;
-            }
-            // Two blind readings of one record cover its sources once.
-            if let Some(judged_data) = data_of(judged(blind))
-                && read_blind.insert(judged(blind))
-            {
-                work.blind_sources += source_counts(blind, judged_data).0;
             }
         }
 
@@ -255,41 +223,20 @@ impl Engine<'_> {
 }
 
 fn report_json(
-    rigor: Rigor,
     work_items: &BTreeMap<String, WorkItem>,
     warned: &Warned,
     facts: usize,
     only: Option<&str>,
 ) -> Value {
     let mut totals = Counts::default();
-    let mut blind_sources = 0;
-    let mut blind_disagreements = 0;
     let mut reviewed = 0;
-    let mut complete = Vec::new();
     for work in work_items.values() {
         totals.add(&work.counts);
-        blind_sources += work.blind_sources;
-        blind_disagreements += work.blind_disagreements;
-        let Some(first_review_seq) = work.first_review else {
-            continue;
-        };
-        reviewed += 1;
-        if work.counts.missing == 0 {
-            complete.push(CompleteContext {
-                first_review_seq,
-                judged_sources: work.counts.judged_sources,
-                failed_sources: work.counts.failed_sources,
-                blind_sources: work.blind_sources,
-                blind_disagreements: work.blind_disagreements,
-            });
-        }
+        reviewed += usize::from(work.reviewed);
     }
 
     let handled = warned.corrected + warned.retired + warned.taken_to_owner;
     let mut notices = Vec::new();
-    if rigor == Rigor::Full && can_loosen(&complete) {
-        notices.push(json!({"code": CAN_LOOSEN, "hint": CAN_LOOSEN_HINT}));
-    }
     if handling_below_target(reviewed, warned.decisions, handled) {
         notices.push(json!({"code": BELOW_TARGET, "hint": BELOW_TARGET_HINT}));
     }
@@ -319,14 +266,8 @@ fn report_json(
         "retired": warned.retired,
         "taken_to_owner": warned.taken_to_owner,
     });
-    sums["blind_sources"] = json!(blind_sources);
-    sums["blind_disagreements"] = json!(blind_disagreements);
 
     json!({
-        "rigor": match rigor {
-            Rigor::Full => "full",
-            Rigor::Sample => "sample",
-        },
         "work_items": entries,
         "totals": sums,
         "notices": notices,

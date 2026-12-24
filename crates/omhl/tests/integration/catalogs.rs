@@ -373,7 +373,7 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 14] = [
             "basis",
             "source",
             "excerpt",
-            "head_commit",
+            "snapshot",
             "work_item",
         ],
         &[],
@@ -381,7 +381,7 @@ const WHERE_FIELDS: [(&str, &[&str], &[&str]); 14] = [
     (
         "decision-review",
         &["decision", "verdict", "reason", "judged", "work_item"],
-        &["failed", "blind"],
+        &["failed"],
     ),
     ("gap", &["question", "context", "work_item", "kind"], &[]),
     (

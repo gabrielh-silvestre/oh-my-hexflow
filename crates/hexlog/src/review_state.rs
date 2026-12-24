@@ -22,12 +22,9 @@ pub enum ReviewState<'a> {
     },
 }
 
-/// Blind reviews only measure the reviewer, so they never count.
+/// The latest review is the one that counts.
 pub fn counting_review<'r, 'a>(reviews: &'r [Review<'a>]) -> Option<&'r Review<'a>> {
-    reviews
-        .iter()
-        .filter(|review| review.data.get("blind").and_then(Value::as_bool) != Some(true))
-        .max_by_key(|review| review.seq)
+    reviews.iter().max_by_key(|review| review.seq)
 }
 
 /// `cited_changed_at` is the position of the latest record of the facts the decision cites.

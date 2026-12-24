@@ -94,19 +94,14 @@ fn it_should_fill_the_judged_record_and_the_work_item_of_a_review() {
 #[test]
 fn it_should_accept_an_unsupported_verdict_that_lists_the_failed_sources() {
     let project = project_with_decision();
-    let mut data = review(DECISION, "unsupported", &["docs"]);
-    data["blind"] = json!(true);
+    let data = review(DECISION, "unsupported", &["docs"]);
 
     accept(&project, VERIFIER, &[node(REVIEW, "decision-review", data)]);
 
     let stored = stored(&project, REVIEW);
-    assert_eq!(
-        (&stored["data"]["failed"], &stored["data"]["blind"]),
-        (&json!(["docs"]), &json!(true))
-    );
+    assert_eq!(stored["data"]["failed"], json!(["docs"]));
     let text = text_of(&project, REVIEW);
     for line in [
-        "blind: true",
         "decision: decisions.limit",
         "failed: docs",
         "reason: read the sources again",

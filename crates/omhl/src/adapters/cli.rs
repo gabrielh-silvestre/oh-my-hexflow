@@ -311,7 +311,7 @@ pub enum ReportCommand {
         #[arg(long)]
         min: Option<u32>,
     },
-    /// Report the reviews of the decisions: rigor, counts per work item and in total, what to review and notices; read-only.
+    /// Report the reviews of the decisions: counts per work item and in total, what to review and notices; read-only.
     DecisionReviews {
         /// Id of a work item, such as work-items.w1; keeps only its counts, while totals and notices stay project-wide.
         #[arg(long)]

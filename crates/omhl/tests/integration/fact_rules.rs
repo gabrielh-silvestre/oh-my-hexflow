@@ -34,8 +34,8 @@ fn refused_fact(project: &Project, data: Value) -> Refused {
     refuse(project, Who::Claude, &[node("facts.limit", "fact", data)])
 }
 
-fn head_commit_of(project: &Project) -> Value {
-    stored(project, "facts.limit")["data"]["head_commit"].clone()
+fn snapshot_of(project: &Project) -> Value {
+    stored(project, "facts.limit")["data"]["snapshot"].clone()
 }
 
 fn command_of(source: &str) -> Value {
@@ -84,18 +84,18 @@ fn it_should_show_the_fields_of_a_fact_in_text_and_json() {
 }
 
 #[test]
-fn it_should_fill_head_commit_with_the_head_of_the_project_folder() {
+fn it_should_fill_snapshot_with_the_head_of_the_project_folder() {
     let project = git_ledger_project();
     let expected = head(project.dir());
 
     record_fact(&project, limit_fact());
 
-    assert_eq!(head_commit_of(&project), json!(expected));
-    assert!(text_of(&project, "facts.limit").contains(&format!("head_commit: {expected}")));
+    assert_eq!(snapshot_of(&project), json!(expected));
+    assert!(text_of(&project, "facts.limit").contains(&format!("snapshot: {expected}")));
 }
 
 #[test]
-fn it_should_fill_head_commit_from_the_current_folder_without_project_dir() {
+fn it_should_fill_snapshot_from_the_current_folder_without_project_dir() {
     let project = git_ledger_project();
     let request = json!({ "items": [node("facts.limit", "fact", limit_fact())] });
 
@@ -106,11 +106,11 @@ fn it_should_fill_head_commit_from_the_current_folder_without_project_dir() {
         .run();
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert_eq!(head_commit_of(&project), json!(head(project.dir())));
+    assert_eq!(snapshot_of(&project), json!(head(project.dir())));
 }
 
 #[test]
-fn it_should_fill_head_commit_again_on_a_revision() {
+fn it_should_fill_snapshot_again_on_a_revision() {
     let project = git_ledger_project();
     record_fact(&project, limit_fact());
     git_ok(
@@ -125,42 +125,28 @@ fn it_should_fill_head_commit_again_on_a_revision() {
         &[revision("facts.limit", "fact", limit_fact(), &base)],
     );
 
-    assert_eq!(head_commit_of(&project), json!(head(project.dir())));
+    assert_eq!(snapshot_of(&project), json!(head(project.dir())));
 }
 
 #[test]
-fn it_should_record_a_fact_without_head_commit_outside_a_repository() {
+fn it_should_record_a_fact_without_snapshot_outside_a_repository() {
     let project = ledger_project();
     assert!(!project.dir().join(".git").exists());
 
     record_fact(&project, limit_fact());
 
-    assert_eq!(head_commit_of(&project), Value::Null);
+    assert_eq!(snapshot_of(&project), Value::Null);
 }
 
 #[test]
-fn it_should_record_a_fact_without_head_commit_before_the_first_commit() {
-    let project = ledger_project();
-    git_ok(project.dir(), &["init", "-q", "-b", "main"]);
-
-    record_fact(&project, limit_fact());
-
-    assert_eq!(head_commit_of(&project), Value::Null);
-}
-
-#[test]
-fn it_should_refuse_a_head_commit_sent_by_the_caller() {
+fn it_should_refuse_a_snapshot_sent_in_the_data_of_a_fact() {
     let project = git_ledger_project();
     let mut data = limit_fact();
-    data["head_commit"] = json!(head(project.dir()));
+    data["snapshot"] = json!(head(project.dir()));
 
     let refused = refused_fact(&project, data);
 
-    assert_refused(
-        &refused,
-        "field-set-by-omhl",
-        "/items/0/body/data/head_commit",
-    );
+    assert_refused(&refused, "field-set-by-omhl", "/items/0/body/data/snapshot");
 }
 
 #[test]
@@ -174,30 +160,195 @@ fn it_should_refuse_a_record_snapshot_on_a_fact() {
     assert_refused(&refused, "snapshot-not-allowed", "/items/0/snapshot");
 }
 
-#[test]
-fn it_should_accept_a_fact_on_a_file_changed_since_the_commit() {
-    let project = git_ledger_project();
-    write_source(project.dir(), SOURCE_FILE, "let limit = 11;\n");
+// ---------------------------------------------------------------- conteúdo conferido
 
-    record_fact(&project, fact("code", SOURCE_FILE, Some("let limit = 11;")));
+const LOCAL_FILE: &str = "src/local.rs";
+const COMMIT_FIRST: &str = "commit the file first";
+const AS_AT_HEAD: &str = "as the file is at HEAD";
+const AS_ON_DISK: &str = "as the file is on disk";
 
-    assert_eq!(
-        stored(&project, "facts.limit")["data"]["excerpt"],
-        json!("let limit = 11;")
-    );
+/// O estado do arquivo para o git: os dois caracteres do `status`, ou `clean` se rastreado e igual.
+fn git_state(dir: &Path, path: &str) -> String {
+    let status = git_ok(dir, &["status", "--porcelain", "--ignored", "--", path]);
+    if let Some(code) = status.get(..2) {
+        return code.to_owned();
+    }
+    git_ok(dir, &["ls-files", "--error-unmatch", "--", path]);
+
+    "clean".to_owned()
+}
+
+fn ignore_local_file(dir: &Path) {
+    write_source(dir, ".gitignore", format!("{LOCAL_FILE}\n"));
+}
+
+fn local_fact(excerpt: &str) -> Value {
+    fact("code", LOCAL_FILE, Some(excerpt))
+}
+
+fn assert_asks_to_commit(refused: &Refused) {
+    assert_refused(refused, "excerpt-not-found", EXCERPT_POINTER);
+    for part in [COMMIT_FIRST, AS_AT_HEAD] {
+        assert!(refused.text.contains(part), "{part}: {}", refused.text);
+    }
 }
 
 #[test]
-fn it_should_accept_a_fact_on_an_untracked_file() {
+fn it_should_accept_a_fact_on_a_changed_file_when_the_excerpt_is_at_head() {
     let project = git_ledger_project();
-    write_source(project.dir(), "src/new.rs", "let fee = 2;\n");
+    write_source(project.dir(), SOURCE_FILE, "let limit = 11;\n");
+    assert_eq!(git_state(project.dir(), SOURCE_FILE), " M");
 
-    record_fact(&project, fact("code", "src/new.rs:1", Some("let fee = 2;")));
+    record_fact(&project, limit_fact());
 
-    assert_eq!(
-        stored(&project, "facts.limit")["data"]["source"],
-        json!("src/new.rs:1")
+    assert_eq!(snapshot_of(&project), json!(head(project.dir())));
+}
+
+#[test]
+fn it_should_refuse_an_excerpt_that_is_only_on_disk_and_ask_to_commit_the_file() {
+    let project = git_ledger_project();
+    write_source(project.dir(), SOURCE_FILE, "let limit = 11;\n");
+    write_source(project.dir(), "src/new.rs", "let limit = 11;\n");
+    write_source(project.dir(), "src/staged.rs", "let limit = 11;\n");
+    git_ok(project.dir(), &["add", "src/staged.rs"]);
+
+    for (path, state) in [
+        (SOURCE_FILE, " M"),
+        ("src/new.rs", "??"),
+        ("src/staged.rs", "A "),
+    ] {
+        assert_eq!(git_state(project.dir(), path), state);
+
+        let refused = refused_fact(&project, fact("code", path, Some("let limit = 11;")));
+
+        assert_asks_to_commit(&refused);
+    }
+}
+
+#[test]
+fn it_should_refuse_a_fact_on_a_file_of_a_repository_without_commit() {
+    let project = ledger_project();
+    git_ok(project.dir(), &["init", "-q", "-b", "main"]);
+    assert_eq!(git_state(project.dir(), SOURCE_FILE), "??");
+
+    let refused = refused_fact(&project, limit_fact());
+
+    assert_asks_to_commit(&refused);
+}
+
+#[test]
+fn it_should_record_without_snapshot_what_needs_no_commit_before_the_first_one() {
+    let project = ledger_project();
+    git_ok(project.dir(), &["init", "-q", "-b", "main"]);
+    ignore_local_file(project.dir());
+    write_source(project.dir(), LOCAL_FILE, "let fee = 2;\n");
+    assert_eq!(git_state(project.dir(), LOCAL_FILE), "!!");
+
+    for (id, data) in [
+        ("facts.ignored", local_fact("let fee = 2;")),
+        ("facts.measured", command_of("cargo metadata")),
+    ] {
+        accept(&project, Who::Claude, &[node(id, "fact", data)]);
+
+        assert_eq!(
+            stored(&project, id)["data"]["snapshot"],
+            Value::Null,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn it_should_read_an_ignored_file_from_disk() {
+    let project = ledger_project();
+    ignore_local_file(project.dir());
+    commit_marker(project.dir());
+    write_source(project.dir(), LOCAL_FILE, "let fee = 2;\n");
+    assert_eq!(git_state(project.dir(), LOCAL_FILE), "!!");
+
+    record_fact(&project, local_fact("let fee = 2;"));
+
+    assert_eq!(snapshot_of(&project), json!(head(project.dir())));
+}
+
+#[test]
+fn it_should_ask_for_the_text_on_disk_when_an_ignored_file_lacks_the_excerpt() {
+    let project = ledger_project();
+    ignore_local_file(project.dir());
+    commit_marker(project.dir());
+    write_source(project.dir(), LOCAL_FILE, "let fee = 2;\n");
+    assert_eq!(git_state(project.dir(), LOCAL_FILE), "!!");
+
+    let refused = refused_fact(&project, local_fact("let fee = 3;"));
+
+    assert_refused(&refused, "excerpt-not-found", EXCERPT_POINTER);
+    assert!(refused.text.contains(AS_ON_DISK), "{}", refused.text);
+}
+
+#[test]
+fn it_should_read_at_head_a_tracked_file_that_matches_an_ignore_pattern() {
+    let project = ledger_project();
+    write_source(project.dir(), LOCAL_FILE, "let fee = 2;\n");
+    commit_marker(project.dir());
+    ignore_local_file(project.dir());
+    write_source(project.dir(), LOCAL_FILE, "let fee = 3;\n");
+    git_ok(
+        project.dir(),
+        &["check-ignore", "-q", "--no-index", LOCAL_FILE],
     );
+    assert_eq!(git_state(project.dir(), LOCAL_FILE), " M");
+
+    let refused = refused_fact(&project, local_fact("let fee = 3;"));
+    record_fact(&project, local_fact("let fee = 2;"));
+
+    assert_asks_to_commit(&refused);
+}
+
+#[test]
+fn it_should_count_the_cited_line_at_head_after_a_later_edit() {
+    let project = git_ledger_project();
+    write_source(
+        project.dir(),
+        SOURCE_FILE,
+        format!("// one\n// two\n{SOURCE_TEXT}"),
+    );
+    assert_eq!(git_state(project.dir(), SOURCE_FILE), " M");
+
+    let at_head = accept(
+        &project,
+        Who::Claude,
+        &[node("facts.head", "fact", cited(2))],
+    );
+    let on_disk = accept(
+        &project,
+        Who::Claude,
+        &[node("facts.disk", "fact", cited(4))],
+    );
+
+    assert!(at_head.get("warnings").is_none(), "{at_head}");
+    assert_eq!(on_disk["warnings"][0]["line"], json!(2), "{on_disk}");
+}
+
+#[test]
+fn it_should_check_the_size_and_encoding_of_the_content_at_head() {
+    let project = ledger_project();
+    write_source(project.dir(), "latin.txt", [b'a', 0xff, b'\n']);
+    write_source(project.dir(), "big.txt", "a".repeat(ONE_MIB + 1));
+    write_source(project.dir(), "grown.txt", "a\n");
+    commit_marker(project.dir());
+    write_source(project.dir(), "latin.txt", "a\n");
+    write_source(project.dir(), "big.txt", "a\n");
+    write_source(project.dir(), "grown.txt", "a".repeat(ONE_MIB + 1));
+    for path in ["latin.txt", "big.txt", "grown.txt"] {
+        assert_eq!(git_state(project.dir(), path), " M", "{path}");
+    }
+
+    for path in ["latin.txt", "big.txt"] {
+        let refused = refused_fact(&project, fact("code", path, Some("a")));
+
+        assert_refused(&refused, "file-source-unreadable", SOURCE_POINTER);
+    }
+    record_fact(&project, fact("code", "grown.txt", Some("a")));
 }
 
 // ---------------------------------------------------------------- fonte
@@ -356,7 +507,7 @@ fn it_should_record_the_head_of_the_work_tree_given_as_project_dir() {
         &[node("facts.limit", "fact", limit_fact())],
     );
 
-    assert_eq!(head_commit_of(&project), json!(head(&nested)));
+    assert_eq!(snapshot_of(&project), json!(head(&nested)));
 }
 
 #[test]

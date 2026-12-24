@@ -13,7 +13,7 @@ pub mod rests_on;
 pub mod review;
 pub mod review_quality;
 pub mod review_state;
-pub mod rigor;
+pub mod sample;
 pub mod source;
 
 pub use crate::catalog::{

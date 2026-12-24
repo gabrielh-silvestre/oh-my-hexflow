@@ -7,7 +7,7 @@ use crate::error::{OmhlError, RuleCode};
 use crate::graphs::HEXLOG_TERMS;
 use crate::ports::sources::head_commit;
 
-const HEAD_COMMIT: &str = "head_commit";
+const SNAPSHOT: &str = "snapshot";
 const JUDGED: &str = "judged";
 
 impl Engine<'_> {
@@ -29,7 +29,7 @@ impl Engine<'_> {
                 continue;
             };
             let filled: &[&str] = match type_name.as_str() {
-                "fact" => &[HEAD_COMMIT],
+                "fact" => &[SNAPSHOT],
                 "decision-review" => &[JUDGED, context],
                 _ => continue,
             };
@@ -42,7 +42,7 @@ impl Engine<'_> {
                     head = Some(self.project_head()?);
                 }
                 if let Some(Some(commit)) = &head {
-                    fields.insert(HEAD_COMMIT.to_owned(), json!(commit));
+                    fields.insert(SNAPSHOT.to_owned(), json!(commit));
                 }
                 continue;
             }

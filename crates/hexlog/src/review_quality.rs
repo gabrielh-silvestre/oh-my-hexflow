@@ -1,4 +1,4 @@
-//! What the recorded reviews say about the decisions and about the reviewers.
+//! What the recorded reviews say about the decisions.
 
 use std::collections::BTreeSet;
 
@@ -7,11 +7,6 @@ use serde_json::Value;
 use crate::decision::evidence_sources;
 use crate::review_state::{Review, counting_review};
 
-/// How many of the latest complete contexts have to be clean before the rigor can loosen.
-const CLEAN_CONTEXTS: usize = 10;
-const BLIND_SOURCES: usize = 10;
-/// At most one failed source in each 50 judged.
-const SOURCES_PER_FAILURE: usize = 50;
 const REVIEWED_CONTEXTS: usize = 10;
 const WARNED_DECISIONS: usize = 10;
 
@@ -20,10 +15,6 @@ pub enum Handled {
     Corrected,
     Retired,
     TakenToOwner,
-}
-
-fn is_blind(review: &Review<'_>) -> bool {
-    review.data.get("blind").and_then(Value::as_bool) == Some(true)
 }
 
 fn text<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
@@ -39,32 +30,20 @@ fn failed_of(data: &Value) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The position of the latest review that counts and failed a source.
-pub fn latest_failure(reviews: &[Review<'_>]) -> Option<u64> {
-    reviews
-        .iter()
-        .filter(|review| !is_blind(review) && !failed_of(review.data).is_empty())
-        .map(|review| review.seq)
-        .max()
-}
-
 pub fn judged<'a>(review: &Review<'a>) -> Option<&'a str> {
     text(review.data, "judged")
 }
 
-/// The first review that counts; it is the one that measures the sources.
+/// The first review is the one that measures the sources.
 pub fn first_review<'r, 'a>(reviews: &'r [Review<'a>]) -> Option<&'r Review<'a>> {
-    reviews
-        .iter()
-        .filter(|review| !is_blind(review))
-        .min_by_key(|review| review.seq)
+    reviews.iter().min_by_key(|review| review.seq)
 }
 
-/// The latest negative review that counts; with one, the decision is a warned decision.
+/// The latest negative review; with one, the decision is a warned decision.
 pub fn latest_negative<'r, 'a>(reviews: &'r [Review<'a>]) -> Option<&'r Review<'a>> {
     reviews
         .iter()
-        .filter(|review| !is_blind(review) && text(review.data, "verdict") == Some("unsupported"))
+        .filter(|review| text(review.data, "verdict") == Some("unsupported"))
         .max_by_key(|review| review.seq)
 }
 
@@ -100,53 +79,6 @@ pub fn source_counts(review: &Review<'_>, judged_data: &Value) -> (usize, usize)
         .count();
 
     (sources.len(), count)
-}
-
-/// The review a blind one is compared with: the first that counts over the same record.
-pub fn blind_reference<'r, 'a>(
-    blind: &Review<'_>,
-    reviews: &'r [Review<'a>],
-) -> Option<&'r Review<'a>> {
-    reviews
-        .iter()
-        .filter(|review| !is_blind(review) && judged(review) == judged(blind))
-        .min_by_key(|review| review.seq)
-}
-
-pub fn blind_reviews<'r, 'a>(reviews: &'r [Review<'a>]) -> impl Iterator<Item = &'r Review<'a>> {
-    reviews.iter().filter(|review| is_blind(review))
-}
-
-pub fn disagrees(blind: &Review<'_>, reference: &Review<'_>) -> bool {
-    text(blind.data, "verdict") != text(reference.data, "verdict")
-        || failed_of(blind.data) != failed_of(reference.data)
-}
-
-/// The quality of one context whose reviewable decisions all have a review.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CompleteContext {
-    pub first_review_seq: u64,
-    pub judged_sources: usize,
-    pub failed_sources: usize,
-    pub blind_sources: usize,
-    pub blind_disagreements: usize,
-}
-
-pub fn can_loosen(complete: &[CompleteContext]) -> bool {
-    let mut latest = complete.to_vec();
-    latest.sort_by_key(|context| std::cmp::Reverse(context.first_review_seq));
-    let Some(latest) = latest.get(..CLEAN_CONTEXTS) else {
-        return false;
-    };
-
-    latest.iter().all(|context| {
-        context.failed_sources * SOURCES_PER_FAILURE <= context.judged_sources
-            && context.blind_disagreements == 0
-    }) && latest
-        .iter()
-        .map(|context| context.blind_sources)
-        .sum::<usize>()
-        >= BLIND_SOURCES
 }
 
 /// Below 8 in 10 handled, once there is enough to judge it.

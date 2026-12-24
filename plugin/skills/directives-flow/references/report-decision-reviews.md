@@ -20,7 +20,7 @@ To see how the decisions fared in review: the counts of each work item, the deci
 
 Text on stdout, exit 0: `✔ report decision-reviews · N work items`, one line per work item, a `totals` line and one line per notice. With `--format json` it is a JSON line, `{"work_items": [...], "totals": {...}, "notices": [...]}`.
 
-A review here is the latest one that is not blind. A decision is reviewable when it has `discarded` and `work_item` and is not retired.
+The review of a decision is its latest `decision-review`. A decision is reviewable when it has `discarded` and `work_item` and is not retired.
 
 The review always works on a sample: 60 percent of the decisions of a work item, covering each author and each area of the files their facts cite; with fewer than 4 decisions, all of them. The same set of decisions always gives the same sample.
 
@@ -38,7 +38,6 @@ Each entry of `work_items` has:
 - `facts`: the facts that are not retired.
 - `warnings`: the warned decisions, those that ever got an `unsupported` review.
 - `handled`: the warned decisions that were dealt with, each one counted once: `corrected` (approved later, over another record or after a cited fact changed), `retired` or `taken_to_owner` (a premise that a person confirmed after the negative review supports or contradicts it).
-- `blind_sources` and `blind_disagreements`: the sources covered by blind reviews that have a review of the same record to compare with, and the blind reviews whose verdict or failed sources differ from it.
 - `shown`: how many times each warning code was shown, from the telemetry of this project; `unavailable` when the telemetry is off or unreadable. See [docs/telemetry.md](../../../../docs/telemetry.md).
 
 A notice is advice to the owner:

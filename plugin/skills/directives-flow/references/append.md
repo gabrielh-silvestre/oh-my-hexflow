@@ -41,14 +41,14 @@ An extra field is refused. Texts have 1 to 2000 characters (`title`, 1 to 200).
 | `gap` | `question`, `context` | `kind` (`technical`, `business`), `work_item` |
 | `divergence` | `source_ref`, `kind` (`missing`, `partial`, `contradicts`, `unrequested`), `text`, `evidence`, `resolution` (`open`, `spec-stale`, `code-fixed`, `accepted`, `no-amendment-needed`), `work_item` | `confirmed_by`, `amendment` |
 | `decision` | `text`, `evidence`, `discarded` (`option`, `reason`) | `work_item` |
-| `fact` (id `facts.<name>`) | `text`, `basis` (`code` or `measurement`), `source`, `work_item` | `excerpt` (literal lines); `omhl` fills `head_commit` |
-| `decision-review` (id `decision-reviews.<name>`) | `decision`, `verdict` (`supported`, `unsupported`), `failed` (evidence sources; empty when `supported`), `reason` | `blind`; `omhl` fills `judged` and `work_item` |
+| `fact` (id `facts.<name>`) | `text`, `basis` (`code` or `measurement`), `source`, `work_item` | `excerpt` (literal lines); `omhl` fills `snapshot` |
+| `decision-review` (id `decision-reviews.<name>`) | `decision`, `verdict` (`supported`, `unsupported`), `failed` (evidence sources; empty when `supported`), `reason` | none; `omhl` fills `judged` and `work_item` |
 | `interview-answer` | `work_item`, `confirmed_by` | — |
 | `answer-release` | `work_item`, `confirmed_by`, `reason`, `answers`, `min_owner_answers`, `ambiguity`, `ambiguity_limit` | — |
 
 `discarded` is required in a new decision and in a revision of one that has it; a revision of an older decision without it may omit it.
 
-The `source` of a fact is `path`, `path:line` or `path:first-last`, relative to the project folder (the one with `.omhl.toml`), or what was run. The line part may also be a list of lines and ranges (`path:17,198`, `path:95-97,169-173`), and one comma or semicolon at the end of the first word is ignored. A source whose first word is a file of the project needs an `excerpt`, and `basis: code` needs such a source. For what was read in a worktree, use `--project-dir <worktree>` and a path relative to it. The excerpt of a file that git does not ignore must be in the last commit of that folder, so commit first: text that is only on disk is refused. A file that git ignores (a spec, `.ignore/`) is read from disk.
+The `source` of a fact is `path`, `path:line` or `path:first-last`, relative to the project folder (the one with `.omhl.toml`), or what was run. The line part may also be a list of lines and ranges (`path:17,198`, `path:95-97,169-173`), and one comma or semicolon at the end of the first word is ignored. A source whose first word is a file of the project needs an `excerpt`, and `basis: code` needs such a source. For what was read in a worktree, use `--project-dir <worktree>` and a path relative to it. The excerpt of a file that git does not ignore must be in the last commit of that folder, so commit first: text that is only on disk is refused. A file that git ignores (a spec, `.ignore/`), and any file outside a repository, is read from disk. `omhl` records that commit in the data field `snapshot` of the fact; it is absent outside a repository and before the first commit.
 
 A fact is what already exists in the code; a premise is the goal to reach after the work. Fact: "`load.rs` has two responsibilities". Premise: "`load.rs` ends with one responsibility". A fact never takes the place of the technical premise that `refactor` and `tests` require.
 
@@ -113,7 +113,7 @@ Each error carries the code (`error.code` in the JSON) and, in the details, the 
 - `role-revision-forbidden` (exit 1): the role revises a node of another (outside allowed premise confirmation), an already confirmed premise or an already resolved divergence, changes the `kind` of a premise or gap, or moves a divergence out of `open` outside the verifier closing. Record a node of your own or ask the owner.
 - `role-answer-forbidden` (exit 1): the critic links `answers` to a target that is not a `technical` gap, or `solo` answers a business or untyped gap without a person-confirmed premise. Leave the gap to the owner, confirm the premise with a person, or point at a technical gap.
 - `role-retirement-forbidden` (exit 1): the caller cannot retire this node or relation, or the `contradicts` is its own. Ask the verifier or the owner.
-- `field-set-by-omhl` (exit 1): the request sends `head_commit` of a fact, or `judged` or `work_item` of a review. Drop the field.
+- `field-set-by-omhl` (exit 1): the request sends `snapshot` in the data of a fact, or `judged` or `work_item` of a review. Drop the field.
 - `discarded-option-required` (exit 1): a decision without `discarded`. Add the option and the reason, or record what was seen as a `fact`.
 - `file-source-in-evidence` (exit 1): an `evidence.source` of a decision is a file of the project. Record a fact with that source and cite its id.
 - `cited-fact-missing` (exit 1): an `evidence.source` starts with `facts.` and is not exactly the id of a current fact: the fact does not exist, is retired, or there is something beside the id, a second id included. Cite one id per source; record the fact earlier in the same request or before.

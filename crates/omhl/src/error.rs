@@ -377,7 +377,7 @@ impl RuleCode {
             }),
             RuleCode::ExcerptNotFound => Some(Guidance {
                 cause: "the excerpt is not in the source file",
-                next_step: "copy the text as the file is now, without line numbers",
+                next_step: "commit the file first, then copy the text as the file is at HEAD, without line numbers; a file git ignores is read from disk",
             }),
             RuleCode::ReviewTargetInvalid => Some(Guidance {
                 cause: "only a current decision with discarded and work_item can be reviewed",

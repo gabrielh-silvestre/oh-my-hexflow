@@ -1,37 +1,11 @@
-//! How much of the decisions of one context has to be reviewed: all of them, or a sample.
+//! Which decisions of one context have to be reviewed: a sample of them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use hexcore::chain::sha256hex;
-use serde_json::Value;
-
-use crate::gap::{confirmer, is_person_confirmer};
-
-/// The premise that loosens the rigor while a person keeps it confirmed.
-pub const RIGOR_PREMISE: &str = "premises.decision-review-rigor-loosened";
 
 /// Below this count the sample is every decision.
 const SAMPLE_FLOOR: usize = 4;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rigor {
-    Full,
-    Sample,
-}
-
-/// `premise` is the current record of `RIGOR_PREMISE` and its position; a source that failed
-/// in a review recorded after it brings the full review back.
-pub fn rigor(premise: Option<(&Value, u64)>, latest_failure: Option<u64>) -> Rigor {
-    let Some((data, seq)) = premise else {
-        return Rigor::Full;
-    };
-    let loosened = data.get("status").and_then(Value::as_str) == Some("confirmed")
-        && confirmer(data).is_some_and(is_person_confirmer);
-    match loosened && latest_failure.is_none_or(|failed_at| failed_at < seq) {
-        true => Rigor::Sample,
-        false => Rigor::Full,
-    }
-}
 
 /// One decision that may be sampled; no area means that it cites no file.
 pub struct Candidate<'a> {

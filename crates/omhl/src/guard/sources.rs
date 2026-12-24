@@ -8,7 +8,7 @@ use hexlog::{FACT_NAMESPACE, Reason};
 use super::append::{Guard, NodeItem};
 use crate::error::{OmhlError, RuleCode};
 use crate::graphs::HEXLOG_TERMS;
-use crate::ports::sources::{ProjectFile, head_commit};
+use crate::ports::sources::ProjectFile;
 
 const DECISION_TYPE: &str = "decision";
 const FACT_TYPE: &str = "fact";
@@ -49,13 +49,23 @@ impl Guard<'_, '_> {
         let unreachable = file
             .as_ref()
             .and_then(|(file, path)| file.unreachable_from(path));
+        // Filled before the guard, so the content read and the commit recorded are the same.
+        let commit = node.field("snapshot");
         let content = match (&file, unreachable) {
-            (Some((file, _)), None) => Some(file.read()),
+            (Some((file, _)), None) => Some(file.content(commit).map_err(|error| {
+                self.explain(
+                    node.error(RuleCode::ProbeFailed, "body/data/source"),
+                    error.message,
+                    "check that git can read the repository and append again".to_owned(),
+                )
+            })?),
             _ => None,
         };
         let state = match &content {
-            Some(Ok(text)) => SourceFile::Text(text),
-            Some(Err(_)) => SourceFile::Unreadable,
+            Some(content) => content
+                .text
+                .as_deref()
+                .map_or(SourceFile::Unreadable, SourceFile::Text),
             None if unreachable.is_some() => SourceFile::Unreachable,
             None => SourceFile::NotAFile,
         };
@@ -85,7 +95,8 @@ impl Guard<'_, '_> {
                 }
                 (Reason::ExcerptNotFound, _, Some((file, _))) => {
                     let error = node.error(RuleCode::ExcerptNotFound, &refusal.pointer);
-                    Err(self.excerpt_not_found(error, source, file))
+                    let on_disk = content.as_ref().is_some_and(|content| content.on_disk);
+                    Err(self.excerpt_not_found(error, source, file, commit, on_disk))
                 }
                 _ => Err(node.refused(&refusal)),
             },
@@ -97,19 +108,26 @@ impl Guard<'_, '_> {
         error: OmhlError,
         source: &str,
         file: &ProjectFile,
+        commit: Option<&str>,
+        on_disk: bool,
     ) -> OmhlError {
-        let head = self
-            .project_root
-            .and_then(|root| head_commit(root).ok().flatten())
-            .unwrap_or_else(|| "none".to_owned());
+        let head = commit.unwrap_or("none");
         let path = file.path.display();
+        let copy = match on_disk {
+            true => "copy the text as the file is on disk",
+            false => {
+                "commit the file first when the text is only on disk; copy the text as the file is at HEAD"
+            }
+        };
 
         self.explain(
             error,
             format!(
                 "the excerpt is not in {source}: read {path}, HEAD of the project folder {head}"
             ),
-            "copy the text as the file is now, without line numbers; if you read it in a worktree, run omhl with --project-dir on that worktree; when what you saw is no longer in the file, or is an absence, record a measurement without excerpt whose source is the command that shows it, such as `git show <commit>:<path>` or a search".to_owned(),
+            format!(
+                "{copy}, without line numbers; if you read it in a worktree, run omhl with --project-dir on that worktree; when what you saw is no longer in the file, or is an absence, record a measurement without excerpt whose source is the command that shows it, such as `git show <commit>:<path>` or a search"
+            ),
         )
     }
 

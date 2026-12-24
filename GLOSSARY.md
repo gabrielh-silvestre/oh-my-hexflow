@@ -165,7 +165,7 @@ A opção que uma decisão considerou e não escolheu, com o motivo: o campo `di
 _Avoid_: alternative
 
 **Fact**:
-Um node do graph de decisões que registra o que um agente viu no código ou obteve de um comando. Quando a fonte é um arquivo, carrega o trecho que o `omhl` conferiu ao gravar. Em pt-BR, fato.
+Um node do graph de decisões que registra o que um agente viu no código ou obteve de um comando. Quando a fonte é um arquivo, carrega o trecho que o `omhl` conferiu ao gravar. O snapshot de um fato é um campo de dado; o de um check é um campo do record. Em pt-BR, fato.
 _Avoid_: technical premise, observation
 
 **Decision review**:

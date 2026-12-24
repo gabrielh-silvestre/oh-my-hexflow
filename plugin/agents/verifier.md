@@ -75,12 +75,11 @@ Ported from oh-my-claudecode 5.7.19 (MIT), agents/verifier.md. Adapted to the oh
   </Solo_Review>
 
   <Decision_Review>
-    Use this when the request asks you to review the decisions of a work item: before the code starts (after the consensus is accepted, or once before the branch in the self-contained flow), for decisions recorded later, or as a blind reading. Such a request does not announce a delivery review: it is not one of the two passes of Solo_Review.
+    Use this when the request asks you to review the decisions of a work item: before the code starts (after the consensus is accepted, or once before the branch in the self-contained flow), or for decisions recorded later. Such a request does not announce a delivery review: it is not one of the two passes of Solo_Review.
     - The list to work from is `to_review` in `omhl report decision-reviews --work-item work-items.<id>`: the decisions that must be reviewed and are missing a review or have one out of date.
     - For each one, read `omhl get decisions.<name>` and each cited `omhl get facts.<name>`, then open the file or run the command yourself. An excerpt that is in the file does not by itself support the decision: judge whether the sources support its `text` and its discarded option.
     - Record one `decision-review` per decision, never of a decision you wrote: id `decision-reviews.<name>` (always a new one, a review is never revised and the latest counts), `decision`, `verdict` (`supported` or `unsupported`), `failed` (the exact `evidence.source` strings that do not support it; empty when `supported`) and `reason`. Never send `judged` or `work_item`: `omhl` fills them.
     - When no single source fails but the conclusion does not follow, list in `failed` every source the conclusion leans on.
-    - Blind reading: the request carries the decision and its facts without the first verdict. Do not read earlier reviews, and record the review with `blind` `true`.
     - A negative review only warns: it does not turn your verdict into `FAIL` and you do not fix the decision.
     - When the request asks only for reviews, the final message is one line per review (decision, verdict, failed, reason) under `### Records Written`, then `### Handoff`, instead of the Verification Report.
     - Example: one review of a decision whose source does not support it.

@@ -1,4 +1,4 @@
-//! O `report decision-reviews`: as contagens, o que conta como tratado, o rigor, a amostra, os
+//! O `report decision-reviews`: as contagens, o que conta como tratado, a amostra, os
 //! avisos ao dono e o que foi mostrado.
 
 use std::collections::BTreeSet;
@@ -18,7 +18,6 @@ use crate::support::project::Project;
 
 const DECISION: &str = "decisions.limit";
 const FACT: &str = "facts.limit";
-const RIGOR: &str = "premises.decision-review-rigor-loosened";
 const ANSWER: &str = "premises.owner-answer";
 const OTHER: &str = "work-items.other";
 const BRANCH: &str = "chore/wi-ledger__work";
@@ -28,7 +27,6 @@ const CRITIC: Who = Who::Role("omhl:critic");
 const MISSING: &str = "decision-review-missing";
 const STALE: &str = "decision-review-stale";
 const UNSUPPORTED: &str = "decision-review-unsupported";
-const CAN_LOOSEN: &str = "review-rigor-can-loosen";
 const BELOW_TARGET: &str = "review-handling-below-target";
 const TELEMETRY_OFF: &str = "version = 1\n\n[telemetry]\nenabled = false\n";
 
@@ -73,26 +71,11 @@ fn review_item(id: &str, decision: &str, verdict: &str, failed: &[&str]) -> Valu
     node(id, "decision-review", review(decision, verdict, failed))
 }
 
-fn blind_item(id: &str, decision: &str, verdict: &str, failed: &[&str]) -> Value {
-    let mut item = review_item(id, decision, verdict, failed);
-    item["body"]["data"]["blind"] = json!(true);
-
-    item
-}
-
 fn judge(project: &Project, id: &str, decision: &str, verdict: &str, failed: &[&str]) {
     accept(
         project,
         VERIFIER,
         &[review_item(id, decision, verdict, failed)],
-    );
-}
-
-fn read_blind(project: &Project, id: &str, decision: &str, verdict: &str, failed: &[&str]) {
-    accept(
-        project,
-        VERIFIER,
-        &[blind_item(id, decision, verdict, failed)],
     );
 }
 
@@ -125,18 +108,6 @@ fn owner_data(confirmed_by: Option<&str>, answer: &str) -> Value {
     }
 
     data
-}
-
-fn premise(project: &Project, id: &str, confirmed_by: Option<&str>) {
-    accept(
-        project,
-        Who::Claude,
-        &[node(id, "premise", owner_data(confirmed_by, "Yes."))],
-    );
-}
-
-fn loosen(project: &Project) {
-    premise(project, RIGOR, Some("person:ana"));
 }
 
 fn answer_of_the_owner(project: &Project, relation_type: &str, confirmed_by: Option<&str>) {
@@ -176,23 +147,6 @@ fn ten_work_items(reviews: impl Fn(usize, &str) -> Vec<Value>) -> Project {
     accept(&project, VERIFIER, &recorded);
 
     project
-}
-
-fn read_twice(index: usize, decision: &str) -> Vec<Value> {
-    vec![
-        review_item(
-            &format!("decision-reviews.r{index}"),
-            decision,
-            "supported",
-            &[],
-        ),
-        blind_item(
-            &format!("decision-reviews.b{index}"),
-            decision,
-            "supported",
-            &[],
-        ),
-    ]
 }
 
 fn repository() -> Project {
@@ -242,17 +196,12 @@ fn warned_and_handled(project: &Project) -> (Value, Value) {
     (totals["warnings"].clone(), totals["handled"].clone())
 }
 
-/// Julgadas, reprovadas, lidas às cegas e discordâncias, no projeto.
-fn source_totals(project: &Project) -> [u64; 4] {
+/// Fontes julgadas e reprovadas no projeto.
+fn source_totals(project: &Project) -> [u64; 2] {
     let totals = report(project)["totals"].clone();
 
-    [
-        "judged_sources",
-        "failed_sources",
-        "blind_sources",
-        "blind_disagreements",
-    ]
-    .map(|key| totals[key].as_u64().expect("the count is a number"))
+    ["judged_sources", "failed_sources"]
+        .map(|key| totals[key].as_u64().expect("the count is a number"))
 }
 
 fn strings(value: &Value) -> Vec<String> {
@@ -266,27 +215,6 @@ fn strings(value: &Value) -> Vec<String> {
 
 fn to_review(project: &Project) -> Vec<String> {
     strings(&report(project)["work_items"][0]["to_review"])
-}
-
-fn rigor_of(project: &Project) -> String {
-    report(project)["rigor"]
-        .as_str()
-        .expect("the rigor is text")
-        .to_owned()
-}
-
-fn notice_codes(project: &Project) -> Vec<String> {
-    report(project)["notices"]
-        .as_array()
-        .expect("the notices are a list")
-        .iter()
-        .map(|notice| {
-            notice["code"]
-                .as_str()
-                .expect("the code is text")
-                .to_owned()
-        })
-        .collect()
 }
 
 fn shown(project: &Project) -> Value {
@@ -309,17 +237,11 @@ fn wrong_line_fact() -> Value {
 /// Um work item com uma decisão em cada estado e outro com uma sem parecer.
 fn every_state() -> Project {
     let project = project();
-    for id in ["decisions.ok", "decisions.stale", "decisions.new"] {
+    // Menos de 4 revisáveis no work item do ledger, para a amostra pegar todas.
+    for id in ["decisions.stale", "decisions.new"] {
         decide(&project, id, &[FACT]);
     }
     decide(&project, "decisions.bad", &[FACT, "docs"]);
-    judge(
-        &project,
-        "decision-reviews.ok",
-        "decisions.ok",
-        "supported",
-        &[],
-    );
     judge(
         &project,
         "decision-reviews.stale",
@@ -356,6 +278,20 @@ fn every_state() -> Project {
         Who::Claude,
         &[node("decisions.other", "decision", other)],
     );
+    let mut approved = decision(&[FACT]);
+    approved["work_item"] = json!(OTHER);
+    accept(
+        &project,
+        Who::Claude,
+        &[node("decisions.ok", "decision", approved)],
+    );
+    judge(
+        &project,
+        "decision-reviews.ok",
+        "decisions.ok",
+        "supported",
+        &[],
+    );
 
     project
 }
@@ -363,14 +299,14 @@ fn every_state() -> Project {
 fn ledger_entry() -> Value {
     json!({
         "work_item": WORK_ITEM,
-        "decisions": 5,
-        "supported": 1,
+        "decisions": 4,
+        "supported": 0,
         "unsupported": 1,
         "stale": 1,
         "missing": 1,
         "not_reviewable": 1,
         "to_review": ["decisions.new", "decisions.stale"],
-        "judged_sources": 4,
+        "judged_sources": 3,
         "failed_sources": 1,
     })
 }
@@ -389,14 +325,14 @@ fn it_should_count_the_decisions_of_each_work_item_by_state() {
             ledger_entry(),
             {
                 "work_item": OTHER,
-                "decisions": 1,
-                "supported": 0,
+                "decisions": 2,
+                "supported": 1,
                 "unsupported": 0,
                 "stale": 0,
                 "missing": 1,
                 "not_reviewable": 0,
                 "to_review": ["decisions.other"],
-                "judged_sources": 0,
+                "judged_sources": 1,
                 "failed_sources": 0,
             },
         ])
@@ -423,8 +359,6 @@ fn it_should_sum_the_work_items_in_the_totals() {
             "facts": 1,
             "warnings": 1,
             "handled": handled(0, 0, 0),
-            "blind_sources": 0,
-            "blind_disagreements": 0,
             "shown": shown_of(0, 0, 0, 0),
         })
     );
@@ -439,10 +373,10 @@ fn it_should_print_each_work_item_and_the_totals_in_the_default_output() {
     assert_eq!(
         text.lines().collect::<Vec<_>>(),
         [
-            "✔ report decision-reviews · rigor full · 2 work items",
-            "work-items.ledger · decisions 5 · supported 1 · unsupported 1 · stale 1 · missing 1 · not reviewable 1 · judged sources 4 · failed sources 1 · to review decisions.new, decisions.stale",
-            "work-items.other · decisions 1 · supported 0 · unsupported 0 · stale 0 · missing 1 · not reviewable 0 · judged sources 0 · failed sources 0 · to review decisions.other",
-            "totals · decisions 6 · supported 1 · unsupported 1 · stale 1 · missing 2 · not reviewable 1 · judged sources 4 · failed sources 1 · facts 1 · warned decisions 1 · blind sources 0 · blind disagreements 0 · handled by correction 0 · handled by retirement 0 · handled by the owner 0 · shown decision-review-missing 0 · shown decision-review-stale 0 · shown decision-review-unsupported 0 · shown excerpt-line-differs 0",
+            "✔ report decision-reviews · 2 work items",
+            "work-items.ledger · decisions 4 · supported 0 · unsupported 1 · stale 1 · missing 1 · not reviewable 1 · judged sources 3 · failed sources 1 · to review decisions.new, decisions.stale",
+            "work-items.other · decisions 2 · supported 1 · unsupported 0 · stale 0 · missing 1 · not reviewable 0 · judged sources 1 · failed sources 0 · to review decisions.other",
+            "totals · decisions 6 · supported 1 · unsupported 1 · stale 1 · missing 2 · not reviewable 1 · judged sources 4 · failed sources 1 · facts 1 · warned decisions 1 · handled by correction 0 · handled by retirement 0 · handled by the owner 0 · shown decision-review-missing 0 · shown decision-review-stale 0 · shown decision-review-unsupported 0 · shown excerpt-line-differs 0",
         ]
     );
 }
@@ -457,7 +391,6 @@ fn it_should_print_the_counts_in_the_human_output() {
     );
 
     for part in [
-        "rigor full",
         "work-items.ledger",
         "work-items.other",
         "totals",
@@ -488,7 +421,6 @@ fn it_should_show_only_the_named_work_item_and_keep_the_totals_of_the_project() 
     assert_eq!(
         filtered,
         json!({
-            "rigor": "full",
             "work_items": [ledger_entry()],
             "totals": whole["totals"],
             "notices": [],
@@ -500,13 +432,6 @@ fn it_should_show_only_the_named_work_item_and_keep_the_totals_of_the_project() 
 fn it_should_measure_the_sources_on_the_first_review_of_each_decision() {
     let project = project();
     decide(&project, DECISION, &[FACT, "docs"]);
-    read_blind(
-        &project,
-        "decision-reviews.early",
-        DECISION,
-        "unsupported",
-        &[FACT, "docs"],
-    );
     judge(
         &project,
         "decision-reviews.first",
@@ -523,7 +448,7 @@ fn it_should_measure_the_sources_on_the_first_review_of_each_decision() {
         &[],
     );
 
-    let [judged, failed, ..] = source_totals(&project);
+    let [judged, failed] = source_totals(&project);
 
     assert_eq!((judged, failed), (2, 1));
 }
@@ -533,90 +458,9 @@ fn it_should_keep_measuring_the_sources_of_a_reviewed_decision_that_was_retired(
     let project = rejected();
     retire(&project, DECISION);
 
-    let [judged, failed, ..] = source_totals(&project);
+    let [judged, failed] = source_totals(&project);
 
     assert_eq!((judged, failed), (1, 1));
-}
-
-#[test]
-fn it_should_count_the_sources_of_one_record_read_blind_only_once() {
-    let project = project();
-    decide(&project, DECISION, &[FACT, "docs"]);
-    judge(&project, "decision-reviews.ok", DECISION, "supported", &[]);
-    read_blind(&project, "decision-reviews.b1", DECISION, "supported", &[]);
-    read_blind(&project, "decision-reviews.b2", DECISION, "supported", &[]);
-
-    let [.., sources, disagreements] = source_totals(&project);
-
-    assert_eq!((sources, disagreements), (2, 0));
-}
-
-#[test]
-fn it_should_count_a_blind_reading_with_another_verdict_as_a_disagreement() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-    judge(&project, "decision-reviews.ok", DECISION, "supported", &[]);
-    read_blind(
-        &project,
-        "decision-reviews.blind",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-
-    let [.., disagreements] = source_totals(&project);
-
-    assert_eq!(disagreements, 1);
-}
-
-#[test]
-fn it_should_count_a_blind_reading_that_fails_other_sources_as_a_disagreement() {
-    let project = project();
-    decide(&project, DECISION, &[FACT, "docs"]);
-    judge(
-        &project,
-        "decision-reviews.bad",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-    read_blind(
-        &project,
-        "decision-reviews.blind",
-        DECISION,
-        "unsupported",
-        &["docs"],
-    );
-
-    let [.., disagreements] = source_totals(&project);
-
-    assert_eq!(disagreements, 1);
-}
-
-#[test]
-fn it_should_compare_a_blind_reading_with_the_first_review_of_the_same_record() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-    judge(&project, "decision-reviews.ok", DECISION, "supported", &[]);
-    revise_decision(&project, Who::Claude, DECISION, &[FACT]);
-    judge(
-        &project,
-        "decision-reviews.bad",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-    read_blind(
-        &project,
-        "decision-reviews.blind",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-
-    let [.., sources, disagreements] = source_totals(&project);
-
-    assert_eq!((sources, disagreements), (1, 0));
 }
 
 // ---------------------------------------------------------------- tratada
@@ -727,218 +571,14 @@ fn it_should_count_a_corrected_and_later_retired_decision_only_once() {
     assert_eq!((warned, times), (json!(1), 1), "{ways}");
 }
 
-#[test]
-fn it_should_not_count_a_decision_failed_only_by_a_blind_reading_as_warned() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-    read_blind(
-        &project,
-        "decision-reviews.blind",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-
-    let counted = warned_and_handled(&project);
-
-    assert_eq!(counted, (json!(0), handled(0, 0, 0)));
-}
-
-// ---------------------------------------------------------------- rigor
-
-#[test]
-fn it_should_be_full_while_nobody_loosened_the_rigor() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-
-    let rigor = rigor_of(&project);
-
-    assert_eq!(rigor, "full");
-}
-
-#[test]
-fn it_should_sample_after_the_main_session_records_the_premise_a_person_confirmed() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-    loosen(&project);
-
-    let text = printed(&project, &["report", "decision-reviews"]);
-
-    assert_eq!(rigor_of(&project), "sample");
-    assert!(text.contains("rigor sample"), "{text}");
-}
-
-#[test]
-fn it_should_stay_full_while_the_premise_is_not_confirmed() {
-    let project = project();
-    premise(&project, RIGOR, None);
-
-    let rigor = rigor_of(&project);
-
-    assert_eq!(rigor, "full");
-}
-
-#[test]
-fn it_should_stay_full_when_the_premise_is_not_confirmed_by_a_person() {
-    let project = project();
-    // The command refuses this confirmation, so it is stored as an older omhl could have left it.
-    forge(
-        &project,
-        agent_author(),
-        vec![node_item(
-            RIGOR,
-            "premise",
-            owner_data(Some("agent:critic"), "Yes."),
-        )],
-    );
-    assert_eq!(
-        stored(&project, RIGOR)["data"]["confirmed_by"]["by"],
-        json!("agent:critic")
-    );
-
-    let rigor = rigor_of(&project);
-
-    assert_eq!(rigor, "full");
-}
-
-#[test]
-fn it_should_go_back_to_full_after_a_source_fails_later() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-    loosen(&project);
-    assert_eq!(rigor_of(&project), "sample");
-
-    judge(
-        &project,
-        "decision-reviews.bad",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-
-    assert_eq!(rigor_of(&project), "full");
-}
-
-#[test]
-fn it_should_keep_sampling_after_a_blind_reading_fails_a_source() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-    loosen(&project);
-
-    read_blind(
-        &project,
-        "decision-reviews.blind",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-
-    assert_eq!(rigor_of(&project), "sample");
-}
-
-#[test]
-fn it_should_loosen_again_only_with_a_new_revision_of_the_premise() {
-    let project = project();
-    decide(&project, DECISION, &[FACT]);
-    loosen(&project);
-    judge(
-        &project,
-        "decision-reviews.bad",
-        DECISION,
-        "unsupported",
-        &[FACT],
-    );
-    assert_eq!(rigor_of(&project), "full");
-    let base = record_id(&project, RIGOR);
-
-    accept(
-        &project,
-        Who::Claude,
-        &[revision(
-            RIGOR,
-            "premise",
-            owner_data(Some("person:ana"), "Yes, again."),
-            &base,
-        )],
-    );
-
-    assert_eq!(rigor_of(&project), "sample");
-}
-
-#[test]
-fn it_should_go_back_to_full_after_the_premise_is_retired() {
-    let project = project();
-    loosen(&project);
-    assert_eq!(rigor_of(&project), "sample");
-
-    retire(&project, RIGOR);
-
-    assert_eq!(rigor_of(&project), "full");
-}
-
-#[test]
-fn it_should_refuse_an_omhl_role_creating_the_rigor_premise() {
-    let project = project();
-    let item = node(RIGOR, "premise", owner_data(Some("person:ana"), "Yes."));
-
-    let refused = refuse(&project, ARCHITECT, &[item]);
-
-    assert_refused(&refused, "role-record-forbidden", "/items/0/body/id");
-}
-
-#[test]
-fn it_should_refuse_an_omhl_role_revising_the_rigor_premise() {
-    let project = project();
-    loosen(&project);
-    let base = record_id(&project, RIGOR);
-    let item = revision(
-        RIGOR,
-        "premise",
-        owner_data(Some("person:ana"), "Yes, again."),
-        &base,
-    );
-
-    let refused = refuse(&project, ARCHITECT, &[item]);
-
-    assert_eq!(refused.code, "role-record-forbidden", "{refused:?}");
-    assert!(
-        refused.text.contains("role-record-forbidden"),
-        "{}",
-        refused.text
-    );
-}
-
-#[test]
-fn it_should_refuse_an_omhl_role_retiring_the_rigor_premise() {
-    let project = project();
-    loosen(&project);
-    let base = record_id(&project, RIGOR);
-
-    let refused = refuse(&project, ARCHITECT, &[retirement(RIGOR, &base)]);
-
-    assert_eq!(refused.code, "role-record-forbidden", "{refused:?}");
-    assert!(
-        refused.text.contains("role-record-forbidden"),
-        "{}",
-        refused.text
-    );
-    let next_step = refused.text.lines().find(|line| line.starts_with("Next: "));
-    assert!(
-        next_step.is_some_and(|line| line.contains("owner")),
-        "{}",
-        refused.text
-    );
-}
-
 // ---------------------------------------------------------------- amostra
 
 #[test]
-fn it_should_ask_in_a_sample_only_for_the_reviews_of_the_sampled_decisions() {
+fn it_should_ask_only_for_the_reviews_of_the_sampled_decisions() {
     let project = repository();
     for index in 0..5 {
         decide(&project, &format!("decisions.d{index}"), &[FACT]);
     }
-    loosen(&project);
 
     let asked = to_review(&project);
     let gate = json_line(&printed(
@@ -960,13 +600,11 @@ fn it_should_ask_in_a_sample_only_for_the_reviews_of_the_sampled_decisions() {
 }
 
 #[test]
-fn it_should_ask_for_every_decision_in_a_sample_of_fewer_than_four() {
+fn it_should_ask_for_every_decision_of_a_work_item_with_fewer_than_four() {
     let project = project();
     for id in ["decisions.a", "decisions.b", "decisions.c"] {
         decide(&project, id, &[FACT]);
     }
-    loosen(&project);
-    assert_eq!(rigor_of(&project), "sample");
 
     let asked = to_review(&project);
 
@@ -988,7 +626,6 @@ fn it_should_sample_at_least_one_decision_of_each_first_author() {
             &[FACT],
         );
     }
-    loosen(&project);
 
     let asked = to_review(&project);
 
@@ -1013,7 +650,6 @@ fn it_should_sample_at_least_one_decision_of_each_area_of_the_cited_files() {
         );
         decide(&project, &format!("decisions.d{index}"), &[&source]);
     }
-    loosen(&project);
 
     let asked = to_review(&project);
 
@@ -1021,50 +657,6 @@ fn it_should_sample_at_least_one_decision_of_each_area_of_the_cited_files() {
 }
 
 // ---------------------------------------------------------------- avisos ao dono
-
-#[test]
-fn it_should_offer_to_loosen_after_ten_clean_work_items_in_text_and_json() {
-    let project = ten_work_items(read_twice);
-
-    let notices = report(&project)["notices"].clone();
-    let text = printed(&project, &["report", "decision-reviews"]);
-
-    let hint = notices[0]["hint"].as_str().unwrap_or_default();
-    assert_eq!(notices, json!([{ "code": CAN_LOOSEN, "hint": hint }]));
-    assert!(hint.contains(RIGOR), "{hint}");
-    assert!(text.contains(&format!("⚠ {CAN_LOOSEN}: {hint}")), "{text}");
-}
-
-#[test]
-fn it_should_not_offer_to_loosen_while_one_of_the_ten_work_items_has_an_unreviewed_decision() {
-    let project = ten_work_items(read_twice);
-    assert_eq!(notice_codes(&project), [CAN_LOOSEN]);
-    let mut data = decision(&["docs"]);
-    data["work_item"] = json!("work-items.w3");
-
-    accept(
-        &project,
-        Who::Claude,
-        &[node("decisions.late", "decision", data)],
-    );
-
-    assert_eq!(notice_codes(&project), Vec::<String>::new());
-}
-
-#[test]
-fn it_should_not_offer_to_loosen_a_rigor_already_loosened() {
-    let project = ten_work_items(read_twice);
-    accept(
-        &project,
-        Who::Claude,
-        &[node(WORK_ITEM, "work-item", work_item_data("Ledger"))],
-    );
-
-    loosen(&project);
-
-    assert_eq!(rigor_of(&project), "sample");
-    assert_eq!(notice_codes(&project), Vec::<String>::new());
-}
 
 #[test]
 fn it_should_tell_in_text_and_json_that_the_handling_is_below_the_target() {

@@ -98,16 +98,6 @@ fn unsupported(project: &Project) {
     assert_eq!(warnings(project), [unsupported_entry()]);
 }
 
-fn blind_review(project: &Project, verdict: &str, failed: &[&str]) {
-    let mut data = review(DECISION, verdict, failed);
-    data["blind"] = json!(true);
-    accept(
-        project,
-        VERIFIER,
-        &[node("decision-reviews.blind", "decision-review", data)],
-    );
-}
-
 fn revise_decision(project: &Project) {
     let mut data = decision(&[FACT]);
     data["text"] = json!("Keep the limit at eleven");
@@ -309,25 +299,6 @@ fn it_should_warn_a_stale_review_after_a_cited_fact_is_retired() {
     retire(&project, FACT);
 
     assert_eq!(warnings(&project), [entry(STALE)]);
-}
-
-#[test]
-fn it_should_keep_a_review_missing_when_there_is_only_a_blind_one() {
-    let project = unreviewed();
-
-    blind_review(&project, "supported", &[]);
-
-    assert_eq!(warnings(&project), [entry(MISSING)]);
-}
-
-#[test]
-fn it_should_keep_a_supported_review_after_a_later_blind_unsupported_one() {
-    let project = unreviewed();
-    supported(&project);
-
-    blind_review(&project, "unsupported", &[FACT]);
-
-    assert_eq!(warnings(&project), Vec::<Value>::new());
 }
 
 #[test]
