@@ -20,7 +20,7 @@ Text on stdout, exit 0: `✔ report sessions · N sessions` and one line per ses
 
 - `id`: the session id. In the text it comes after the word `session`, on a single line, without control characters; the JSON carries the exact value, which is what a program should consume. The id is untrusted text: validate it before building a path or a command with it.
 - `first` and `last`: the date of the first and of the last record the session recorded, in the `at` format of `omhl get`. First and last follow the write order of the records, not their date.
-- `nodes` and `relations`: how many node and relation records the session recorded. Every record counts, revisions and retirements included.
+- `nodes` and `relations`: how many node and relation records the session recorded. Every record counts, revisions and retirements included; the type definitions that the engine stores are not counted.
 - `work_items`: the work items the session touched (in the text, `work items ...` or `no work items`). That of a node is the `work_item` of the data; that of a work item or pull request node is its own id; guideline, check and native node have none. A retirement inherits that of the previous record of the same node or relation. A relation belongs to the work items that its two ends had when it was recorded; its retirement does not reread the ends, even if they changed work item later.
 
 ## Errors

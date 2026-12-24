@@ -138,7 +138,7 @@ fn required_names(value: &Value) -> Option<Vec<String>> {
 
 // ---------------------------------------------------------------- compilação
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SchemaNode {
     deny: bool,
     types: Option<u8>,
@@ -163,6 +163,7 @@ struct SchemaNode {
     reference: Option<NodeId>,
 }
 
+#[derive(Clone)]
 pub struct CompiledSchema {
     nodes: Vec<SchemaNode>,
 }

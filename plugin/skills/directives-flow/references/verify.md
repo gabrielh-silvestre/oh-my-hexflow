@@ -18,12 +18,13 @@ To prove that the project database was not tampered with: `verify` walks the has
 
 ## Output
 
-Text on stdout, **exit 1 on a broken chain** (exit 0 on a closed chain), in every format: read the symbol of the first line. Closed chain: `✔ verify · chain ok · N records` (`1 record` when there is one). Broken chain: `✘ verify · chain broken · N records · M breaks`, one `- reason · seq S` line per break found (the first 100) and, only then, `Next:` with what to do. With `--format json` it is a JSON line, whose fields are:
+Text on stdout, **exit 1 on a broken chain** (exit 0 on a closed chain), in every format: read the symbol of the first line. Closed chain: `✔ verify · chain ok · N records` (`1 record` when there is one). The total counts every record, type definitions included, so it equals the `seq` of the last record; when there are definition records, both headers say apart how many, as in `N records (19 type definitions)` (`1 type definition` in the singular), and without any there are no parentheses. Broken chain: `✘ verify · chain broken · N records · M breaks`, one `- reason · seq S` line per break found (the first 100) and, only then, `Next:` with what to do. With `--format json` it is a JSON line, whose fields are:
 
 - `ok`: `true` when the chain closes.
 - `total_records`: how many records were walked.
+- `type_definitions`: how many of them are type definitions; absent when there are none.
 - `chain_head`: the hash of the chain head.
-- `breaks`: the breaks found, each with `reason` and, when it applies, `seq`. The reasons are `diverging-seq`, `hash-mismatch`, `invalid-body`, `column-mismatch`, `batch-index-mismatch`, `anchor-mismatch` e `chain-head-not-found`.
+- `breaks`: the breaks found, each with `reason` and, when it applies, `seq`. The reasons are `diverging-seq`, `hash-mismatch`, `invalid-body`, `column-mismatch`, `batch-index-mismatch`, `anchor-mismatch`, `chain-head-not-found`, `definition-mismatch` e `superseded-version`. `definition-mismatch` proves that a definition record carries a fingerprint that is not the one of its own rule; `superseded-version`, that a record was written under a rule that was no longer the one in force at its position. Neither judges whether a new version was an honest addition.
 - `total_breaks`: the total of breaks.
 
 With `✘ verify · chain broken` (in JSON, `ok: false`), record nothing new in the database and do not trust the attestations: warn the owner, with the `reason` and the `seq` of the first break.
@@ -35,11 +36,11 @@ An error goes to stderr, with exit 1, as text (`✘ code · message`; with `--fo
 
 ## Examples
 
-Verifies a database with two records (the work item and the premise):
+Verifies a database with the work item and the premise, after the definitions that its first write stored:
 
 ```omhl-example fixture=project
 $ omhl verify
-✔ verify · chain ok · 2 records
+✔ verify · chain ok · 21 records (19 type definitions)
 ```
 
 The chain grows with each record, and `verify` follows it; with `--format json` the same answer comes out for machines:
@@ -49,7 +50,7 @@ $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}}]}
 EOF
 ✔ append · 1 record
-- <record-id> · seq 3
+- <record-id> · seq 22
 $ omhl verify --format json
-{"breaks":[],"chain_head":"<hash>","ok":true,"total_breaks":0,"total_records":3}
+{"breaks":[],"chain_head":"<hash>","ok":true,"total_breaks":0,"total_records":22,"type_definitions":19}
 ```

@@ -6,7 +6,8 @@ use petgraph::graphmap::DiGraphMap;
 use serde_json::Value;
 
 use crate::engine::chain::{fingerprint, hash_record};
-use crate::engine::decide::definitions::{Rules, definition_records};
+use crate::engine::decide::definitions::definition_records;
+use crate::engine::decide::moves::moved_types;
 use crate::engine::limits::Limits;
 use crate::engine::model::{
     AppendItem, AppendOutcome, AppendRequest, AppendedRecord, BODY_VERSION, BodyAuthor, BodyBatch,
@@ -26,6 +27,10 @@ use crate::ids::{
 };
 
 mod definitions;
+mod evolution;
+mod moves;
+
+pub(crate) use definitions::Rules;
 
 pub struct DecideCtx<'a> {
     pub defs: &'a dyn Definitions,
@@ -41,7 +46,12 @@ pub fn decide(
     req: &AppendRequest,
     reads: &mut dyn WriteReads,
 ) -> Result<AppendPlan, HexcoreError> {
-    validate_shape(req, ctx.limits)?;
+    // A move may exceed the batch limit; whether this is one is only known from the database.
+    let shape_limits = Limits {
+        batch_items: ctx.limits.batch_items.max(req.items.len()),
+        ..*ctx.limits
+    };
+    validate_shape(req, &shape_limits)?;
     if reads.tenant(&req.tenant)?.is_none() {
         return Err(HexcoreError::tenant_not_found());
     }
@@ -49,6 +59,30 @@ pub fn decide(
     if let Some(replay) = find_replay(req, &batch_fingerprint, reads)? {
         return Ok(replay);
     }
+    let mut rules = Rules::read(ctx.defs, &req.tenant, reads)?;
+    rules.refuse_newer_program(ctx.defs, req, reads)?;
+    let pending = rules.pending_moves(ctx.defs, &req.tenant, reads)?;
+    let moved = moved_types(req, &pending, ctx.limits.batch_items)?;
+    let plan = rules.plan(ctx.defs, &req.tenant, reads, &moved)?;
+    let replaced = rules.replacements(ctx.defs, &plan.missing);
+    let (in_force, unreadable) = match replaced.is_empty() {
+        true => (None, Vec::new()),
+        false => {
+            let (defs, unreadable) = ctx.defs.replacing(&replaced);
+            (Some(defs), unreadable)
+        }
+    };
+    drop(replaced);
+    rules.mark_unreadable(unreadable);
+    rules.refuse_unusable(req, reads)?;
+    if let Some(refusal) = plan.refusal {
+        return Err(refusal);
+    }
+    let program = ctx.defs;
+    let ctx = &DecideCtx {
+        defs: in_force.as_deref().unwrap_or(program),
+        ..*ctx
+    };
     static_rules(req, ctx.defs, ctx.native, ctx.limits)?;
     // Número fora de ±2^53 já foi recusado pelo catálogo; chegar aqui com `Err` é defeito do motor.
     let batch_fingerprint = batch_fingerprint.map_err(|_| {
@@ -65,16 +99,14 @@ pub fn decide(
         .iter()
         .map(|item| item_lineage(&item.body))
         .collect();
-    let rules = Rules::read(ctx.defs, &req.tenant, reads)?;
-    rules.refuse_unusable(req)?;
     let validated = validate_history(ctx, req, &lineages, reads)?;
-    let missing = rules.missing(ctx.defs, &req.tenant, reads)?;
+    rules.refuse_erasure(program, &plan.missing, req, &validated, reads)?;
     let batch = CallerBatch {
         lineages: &lineages,
         fingerprint: batch_fingerprint,
         validated: &validated,
     };
-    assemble(ctx, req, &head, batch, (&rules, &missing))
+    assemble(ctx, req, &head, batch, (&rules, &plan.missing))
 }
 
 fn find_replay(

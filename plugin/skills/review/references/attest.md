@@ -62,7 +62,7 @@ With `--format json` the answer carries the attestation `id`, the whole `snapsho
 
 ```omhl-example fixture=checks
 $ omhl attest checks.review work-items.w1 --outcome passed --format json
-{"attestation":{"check":"checks.review","id":"attestations.5c008b85e4c4c8cb1c31b8ab9f9fb681.c2445976.checks.review.work-items.w1","ok":true,"outcome":"passed","snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"},"chain_head":{"hash":"<hash>","seq":5},"records":[{"id":"<record-id>","seq":5}],"replayed":false}
+{"attestation":{"check":"checks.review","id":"attestations.5c008b85e4c4c8cb1c31b8ab9f9fb681.c2445976.checks.review.work-items.w1","ok":true,"outcome":"passed","snapshot":{"id":"<commit>","kind":"git-commit"},"work_item":"work-items.w1"},"chain_head":{"hash":"<hash>","seq":24},"records":[{"id":"<record-id>","seq":24}],"replayed":false}
 ```
 
 Refusal: the check has `run`, so it is mechanical:

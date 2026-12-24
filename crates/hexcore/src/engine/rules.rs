@@ -27,14 +27,18 @@ pub fn instant_is_well_formed(text: &str) -> bool {
         })
 }
 
+pub fn batch_size() -> HexcoreError {
+    HexcoreError::refused(
+        ErrorCode::InvalidInput,
+        "batch-size",
+        "batch must hold between 1 and the maximum number of items",
+    )
+    .at("/items")
+}
+
 pub fn validate_shape(req: &AppendRequest, limits: &Limits) -> Result<(), HexcoreError> {
     if !(1..=limits.batch_items).contains(&req.items.len()) {
-        return Err(HexcoreError::refused(
-            ErrorCode::InvalidInput,
-            "batch-size",
-            "batch must hold between 1 and the maximum number of items",
-        )
-        .at("/items"));
+        return Err(batch_size());
     }
     validate_author(&req.author, limits.author_field_max)?;
     req.items

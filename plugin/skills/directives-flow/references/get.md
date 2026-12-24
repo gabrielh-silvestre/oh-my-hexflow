@@ -31,14 +31,16 @@ To read a node of the database when you already know the id: a work item, a prem
 
 ## Output
 
-Text on stdout, exit 0. The whole node comes out like this: the first line is `✔ get · <id> · <type> · seq N`; below it, one field per line with `at`, `author.agent`, `author.client`, `record_id` (the `base` of a revision of the node), `shadowed` and, when the node has them, `snapshot.kind`, `snapshot.id` (the whole hash) and `external_id`; then the `data` line and the fields of the node, one per line, with the path (`confirmed_by.by`, `evidence[0].source`, `gate.snapshot.id`). With `--format human` the header with the fields and the `data` block come out in two blocks, with aligned labels.
+Text on stdout, exit 0. The whole node comes out like this: the first line is `✔ get · <id> · <type> · seq N`; below it, one field per line with `at`, `author.agent`, `author.client`, `record_id` (the `base` of a revision of the node), `shadowed`, then `snapshot.kind`, `snapshot.id` (the whole hash) and `external_id` when the node has them, and `version`; then the `data` line and the fields of the node, one per line, with the path (`confirmed_by.by`, `evidence[0].source`, `gate.snapshot.id`). With `--format human` the header with the fields and the `data` block come out in two blocks, with aligned labels.
 
 When **no node has that id**, the output is `⚠ get · node not found` and a `Next:` line that says to check the id with `omhl list`. This is **not an error** (exit 0): the id is valid and does not exist (or was never recorded). The native checks (`checks.run-tests`, for example) are not in the database, so their `get` also says the node does not exist.
 
 With `--format json` the output is one line, always with the `node` field:
 
-- an object with `id`, `type`, `record_id`, `seq`, `at`, `data` (the node fields), `author` and `shadowed`, plus `snapshot` and `external_id` when the node has them;
+- an object with `id`, `type`, `record_id`, `seq`, `at`, `data` (the node fields), `author`, `shadowed` and `version`, plus `snapshot` and `external_id` when the node has them;
 - `null` when no node has that id.
+
+`version` is the version of the type rule the record was written under, as `major.minor`. A record written before rules had versions shows `before-versioning` in the text and `null` in the JSON. A definition record (`type-definitions.<name>` or `relation-definitions.<name>`, the way to read a stored rule) has no `version` of its own here, and no list shows the version: only `get` does.
 
 When a `work-item` has a parent or a recorded `division`, both text output and `--format json` expose `ancestor_chain` beside `node` in item-to-root order (the item itself first, then its direct parent up to the root).
 
@@ -60,12 +62,13 @@ Reads a premise that exists; `--format json` returns the node for machines and `
 
 ```omhl-example fixture=project
 $ omhl get premises.p1
-✔ get · premises.p1 · premise · seq 2
+✔ get · premises.p1 · premise · seq 21
   at: <at>
   author.agent: claude
   author.client: cli
   record_id: <record-id>
   shadowed: false
+  version: 1.0
 data
   confirmed_by.answer: In cents.
   confirmed_by.by: person:ana
@@ -75,14 +78,15 @@ data
   text: Money is stored in cents.
   work_item: work-items.w1
 $ omhl get premises.p1 --format json
-{"node":{"at":"<at>","author":{"agent":"claude","client":"cli"},"data":{"confirmed_by":{"answer":"In cents.","by":"person:ana","question":"How is money stored?"},"kind":"business","status":"confirmed","text":"Money is stored in cents.","work_item":"work-items.w1"},"id":"premises.p1","record_id":"<record-id>","seq":2,"shadowed":false,"type":"premise"}}
+{"node":{"at":"<at>","author":{"agent":"claude","client":"cli"},"data":{"confirmed_by":{"answer":"In cents.","by":"person:ana","question":"How is money stored?"},"kind":"business","status":"confirmed","text":"Money is stored in cents.","work_item":"work-items.w1"},"id":"premises.p1","record_id":"<record-id>","seq":21,"shadowed":false,"type":"premise","version":"1.0"}}
 $ omhl get premises.p1 --format human
-✔ get · premises.p1 · premise · seq 2
+✔ get · premises.p1 · premise · seq 21
   at:            <at>
   author.agent:  claude
   author.client: cli
   record_id:     <record-id>
   shadowed:      false
+  version:       1.0
 
 data
   confirmed_by.answer:   In cents.

@@ -17,6 +17,7 @@ pub static PROFILE: Profile = Profile {
         Entry::new(Region::Root, "seq", Shape::Literal),
         Entry::new(Region::Root, "at", Shape::Literal),
         Entry::new(Region::Root, "shadowed", Shape::Derived),
+        Entry::new(Region::Root, "version", Shape::Closed).optional(),
         Entry::new(Region::Root, "record_id", Shape::Literal),
         Entry::new(Region::Root, "external_id", Shape::Literal).optional(),
         Entry::new(Region::Root, "superseded_by", Shape::Literal).optional(),
@@ -194,6 +195,7 @@ pub static PROFILE: Profile = Profile {
 
 pub struct Get;
 
+const BEFORE_VERSIONING: &str = "before-versioning";
 const NOT_IN_IDENTITY: [&str; 4] = ["id", "type", "seq", "data"];
 
 impl Specialization for Get {
@@ -228,7 +230,12 @@ impl Specialization for Get {
         let identity = fields
             .iter()
             .filter(|(key, _)| !NOT_IN_IDENTITY.contains(&key.as_str()))
-            .flat_map(|(key, field)| scalar_fields(key, field));
+            .flat_map(|(key, field)| match key.as_str() {
+                "version" if field.is_null() => {
+                    vec![(key.clone(), BEFORE_VERSIONING.to_owned())]
+                }
+                _ => scalar_fields(key, field),
+            });
         let data = scalar_fields("", &node["data"]);
 
         let mut lines: Vec<Line> = identity

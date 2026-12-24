@@ -19,7 +19,7 @@ pub use crate::engine::limits::Limits;
 pub use crate::engine::model::{
     AppendItem, AppendOutcome, AppendRequest, AppendedRecord, Author, BreakReason, ChainBreak,
     ChainHead, ChainReport, DEFINITION_TYPE, FieldName, ItemBody, Lineage, ListFilter, Origin,
-    PageRequest, Policy, RelationQuery, Scalar, Version,
+    PageRequest, PendingMove, Policy, RelationQuery, Scalar, Version,
 };
 pub use crate::engine::ports::{
     Clock, DataViolation, IdGenerator, NativeNode, NativeNodes, StoreTimings,

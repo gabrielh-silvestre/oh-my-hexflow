@@ -7,6 +7,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Só a prova com dois programas liga; nenhum build de release a habilita.
+test-catalog = []
+
+[[bin]]
+name = "omhl-test-catalog"
+path = "src/bin/omhl-test-catalog.rs"
+required-features = ["test-catalog"]
+
 [dependencies]
 hexcore = { path = "../hexcore" }
 hexlog = { path = "../hexlog" }

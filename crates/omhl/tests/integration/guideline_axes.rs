@@ -77,6 +77,7 @@ fn it_should_read_force_and_transposition_defaults_in_the_agent_get_of_a_legacy_
   author.client: loader
   record_id: acme:0192a000-0000-7000-8000-000000000001
   shadowed: false
+  version: 1.0
 data
   force: in-force
   kind: business
@@ -108,6 +109,7 @@ fn it_should_read_force_and_transposition_defaults_in_the_json_get_of_a_legacy_g
             },
             "author": { "agent": "loader", "client": "loader" },
             "shadowed": false,
+            "version": "1.0",
         },
         "adjustments": [],
     });
@@ -744,6 +746,7 @@ fn it_should_show_transposition_confirmed_by_in_the_agent_get_of_a_guideline() {
   author.client: loader
   record_id: acme:0192a000-0000-7000-8000-000000000001
   shadowed: false
+  version: 1.0
 data
   force: in-force
   kind: business
@@ -779,6 +782,7 @@ fn it_should_show_transposition_confirmed_by_in_the_json_get_of_a_guideline() {
             },
             "author": { "agent": "loader", "client": "loader" },
             "shadowed": false,
+            "version": "1.0",
         },
         "adjustments": [],
     });
@@ -800,6 +804,7 @@ fn it_should_show_adjustments_with_holds_false_for_an_open_work_item_in_agent_ge
   author.client: loader
   record_id: acme:0192a000-0000-7000-8000-000000000002
   shadowed: false
+  version: 1.0
 data
   force: in-force
   kind: business
@@ -833,6 +838,7 @@ fn it_should_show_adjustments_in_the_json_get_of_a_guideline() {
             },
             "author": { "agent": "loader", "client": "loader" },
             "shadowed": false,
+            "version": "1.0",
         },
         "adjustments": [{
             "id": ADJ_OPEN,
@@ -859,6 +865,7 @@ fn it_should_report_holds_true_for_an_adjustment_on_a_delivered_work_item_in_age
   author.client: loader
   record_id: acme:0192a000-0000-7000-8000-000000000002
   shadowed: false
+  version: 1.0
 data
   force: in-force
   kind: business
@@ -885,6 +892,7 @@ fn it_should_report_holds_true_for_an_adjustment_on_a_delivery_failure_work_item
   author.client: loader
   record_id: acme:0192a000-0000-7000-8000-000000000002
   shadowed: false
+  version: 1.0
 data
   force: in-force
   kind: business
@@ -927,6 +935,7 @@ fn it_should_report_holds_false_for_an_adjustment_on_an_abandoned_work_item_in_a
   author.client: loader
   record_id: acme:0192a000-0000-7000-8000-000000000002
   shadowed: false
+  version: 1.0
 data
   force: in-force
   kind: business

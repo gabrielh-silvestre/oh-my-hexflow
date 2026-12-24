@@ -6,6 +6,9 @@ use serde_json::Value;
 
 pub use hexlog::{GAP_NAMESPACE, GUIDELINE_NAMESPACE, PREMISE_NAMESPACE, RESTS_ON_RELATION};
 
+#[cfg(feature = "test-catalog")]
+mod test_catalog;
+
 pub const WORK_ITEM_TYPE: &str = "work-item";
 pub const WORK_ITEM_TYPES: [&str; 2] = [WORK_ITEM_TYPE, "pull-request"];
 pub const ATTESTATION_TYPE: &str = "attestation";
@@ -75,6 +78,8 @@ pub(crate) fn property_names() -> BTreeSet<String> {
 
 pub fn catalog() -> Result<Catalog, HexcoreError> {
     let (types, relations) = histories()?;
+    #[cfg(feature = "test-catalog")]
+    let types = test_catalog::with_next_version(types)?;
 
     Catalog::with_history(types, relations)
 }

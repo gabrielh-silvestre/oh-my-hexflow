@@ -143,6 +143,10 @@ jobs:
       - name: zsh
         run: sudo apt-get install -y zsh
 
+      # A prova entre duas versões roda o normal contra um programa com o catálogo de teste.
+      - name: test catalog build
+        run: cargo build -p omhl --features test-catalog --bin omhl-test-catalog --locked
+
       - name: test
         id: test
         shell: bash

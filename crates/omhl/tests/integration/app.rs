@@ -813,6 +813,7 @@ fn it_should_get_a_node_by_semantic_id() {
         "data": data,
         "author": { "agent": "user", "client": "cli" },
         "shadowed": false,
+        "version": "1.0",
     });
     assert_eq!(stored["node"], expected);
 }

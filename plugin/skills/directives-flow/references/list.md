@@ -64,8 +64,8 @@ $ omhl list --type divergence --where work_item=work-items.w1 --where resolution
 
 ```omhl-example fixture=project
 $ omhl list --where work_item=work-items.w1 --limit 200
-✔ 1 node · seq 2
-  premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
+✔ 1 node · seq 21
+  premises.p1 · premise · seq 21 · confirmed · business · work-items.w1 · Money is stored in cents.
 ```
 
 ## Inputs
@@ -124,34 +124,34 @@ Lists everything. The fixture has a work item and a premise; with `--format json
 
 ```omhl-example fixture=project
 $ omhl list
-✔ 2 nodes · seq 1–2
-  work-items.w1 · work-item · seq 1 · open · First item
-  premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
+✔ 2 nodes · seq 20–21
+  work-items.w1 · work-item · seq 20 · open · First item
+  premises.p1 · premise · seq 21 · confirmed · business · work-items.w1 · Money is stored in cents.
 $ omhl list --format json
-{"items":[{"at":"<at>","author":{"agent":"claude","client":"cli"},"data":{"status":"open","title":"First item"},"id":"work-items.w1","record_id":"<record-id>","seq":1,"shadowed":false,"type":"work-item"},{"at":"<at>","author":{"agent":"claude","client":"cli"},"data":{"confirmed_by":{"answer":"In cents.","by":"person:ana","question":"How is money stored?"},"kind":"business","status":"confirmed","text":"Money is stored in cents.","work_item":"work-items.w1"},"id":"premises.p1","record_id":"<record-id>","seq":2,"shadowed":false,"type":"premise"}]}
+{"items":[{"at":"<at>","author":{"agent":"claude","client":"cli"},"data":{"status":"open","title":"First item"},"id":"work-items.w1","record_id":"<record-id>","seq":20,"shadowed":false,"type":"work-item"},{"at":"<at>","author":{"agent":"claude","client":"cli"},"data":{"confirmed_by":{"answer":"In cents.","by":"person:ana","question":"How is money stored?"},"kind":"business","status":"confirmed","text":"Money is stored in cents.","work_item":"work-items.w1"},"id":"premises.p1","record_id":"<record-id>","seq":21,"shadowed":false,"type":"premise"}]}
 ```
 
 Filters by type and by a text field, and filters by a field alone without `--type`:
 
 ```omhl-example fixture=project
 $ omhl list --type premise --where status=confirmed
-✔ 1 node · seq 2
-  premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
+✔ 1 node · seq 21
+  premises.p1 · premise · seq 21 · confirmed · business · work-items.w1 · Money is stored in cents.
 $ omhl list --where status=open
-✔ 1 node · seq 1
-  work-items.w1 · work-item · seq 1 · open · First item
+✔ 1 node · seq 20
+  work-items.w1 · work-item · seq 20 · open · First item
 ```
 
 Paginates: the first page carries `next_after_seq`; the second does not. An `--after-seq` beyond the head is the true empty page:
 
 ```omhl-example fixture=project
 $ omhl list --limit 1
-✔ 1 node · seq 1
-  work-items.w1 · work-item · seq 1 · open · First item
-Next: omhl list --limit 1 --after-seq 1
-$ omhl list --limit 1 --after-seq 1
-✔ 1 node · seq 2
-  premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
+✔ 1 node · seq 20
+  work-items.w1 · work-item · seq 20 · open · First item
+Next: omhl list --limit 1 --after-seq 20
+$ omhl list --limit 1 --after-seq 20
+✔ 1 node · seq 21
+  premises.p1 · premise · seq 21 · confirmed · business · work-items.w1 · Money is stored in cents.
 $ omhl list --after-seq 99
 ✔ 0 nodes
 ```
@@ -160,7 +160,7 @@ With `--format human` the same facts come out in blocks, one per node:
 
 ```omhl-example fixture=project
 $ omhl list --format human
-✔ 2 nodes · seq 1–2
+✔ 2 nodes · seq 20–21
 
   work-items.w1
     type:   work-item
@@ -181,8 +181,8 @@ The prefix matches by whole segment: `premises.p1` matches, `premises.p` does no
 
 ```omhl-example fixture=project
 $ omhl list --id-prefix premises.p1
-✔ 1 node · seq 2
-  premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
+✔ 1 node · seq 21
+  premises.p1 · premise · seq 21 · confirmed · business · work-items.w1 · Money is stored in cents.
 $ omhl list --id-prefix premises.p
 ✔ 0 nodes
 ```
@@ -264,8 +264,8 @@ $ omhl list --type premise --where status=confirmed --where status=assumed
 2>   - /where/1
 # exit 1
 $ omhl list --type premise --where status=confirmed --where status=confirmed
-✔ 1 node · seq 2
-  premises.p1 · premise · seq 2 · confirmed · business · work-items.w1 · Money is stored in cents.
+✔ 1 node · seq 21
+  premises.p1 · premise · seq 21 · confirmed · business · work-items.w1 · Money is stored in cents.
 ```
 
 Refusal: without `--type`, no type declares all the `--where` fields:
