@@ -209,6 +209,9 @@ impl Engine<'_> {
             Action::SpecInit { work_item, slug } => self.spec_init(work_item, slug),
             Action::SpecValidate { work_item } => self.spec_validate(work_item),
             Action::ReportAnswers { work_item } => self.report_answers(work_item.as_deref()),
+            Action::ReportDecisionReviews { work_item } => {
+                self.report_decision_reviews(work_item.as_deref())
+            }
             Action::ReportRecurrences { min } => self.report_recurrences(*min),
             Action::ReportRetro { work_item } => self.report_retro(work_item),
             Action::ReportSessions { work_items } => self.report_sessions(work_items),

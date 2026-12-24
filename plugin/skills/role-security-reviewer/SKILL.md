@@ -20,5 +20,5 @@ stages:
       - "omhl get guidelines.<name>"
       - "omhl append"
     records: {nodes: [divergence, decision], relations: [contradicts, rests-on], retire: []}
-unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
 ```

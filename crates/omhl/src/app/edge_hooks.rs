@@ -1,8 +1,10 @@
 //! Os hooks de borda do Claude Code: marca de nascimento, portão de criação e avisos de push.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use hexcore::SemanticId;
 use serde_json::{Value, json};
 
 use super::error::AppError;
@@ -10,6 +12,7 @@ use super::gate_worktree::{self, Decision, REFUSAL_CODES};
 use super::heal_branch_marks;
 use super::review_warnings;
 use super::runtime::Runtime;
+use super::shown::warning_counts;
 use crate::error::RuleCode;
 use crate::ports::git::GitProbe;
 use crate::ports::provider::build_unattended;
@@ -67,6 +70,8 @@ pub struct GuardOutcome {
     pub context: Vec<String>,
     /// The code of the denial, or of the failure that left the guard undecided; a plain warning has none.
     pub code: Option<String>,
+    /// The review warnings the context tells about, counted by code.
+    pub warnings: BTreeMap<String, u64>,
 }
 
 impl GuardOutcome {
@@ -299,7 +304,15 @@ fn unread_write() -> GuardOutcome {
 
 fn creation_gate(cwd: &Path, branch: &str, env: &Env<'_>, outcome: &mut GuardOutcome) {
     match gate_verdict(cwd, branch, env) {
-        Ok(notice) => outcome.context.extend(notice),
+        Ok(Some((work_item, warnings))) => {
+            let notice = review_warnings::notice(&work_item, &warnings);
+            outcome.context.extend(notice);
+            // One command line may create more than one branch.
+            for (code, count) in warning_counts(&warnings) {
+                *outcome.warnings.entry(code).or_default() += count;
+            }
+        }
+        Ok(None) => {}
         Err(error) if REFUSAL_CODES.contains(&error.code()) => {
             outcome.refuse(error.code(), refusal_reason(branch, &error));
         }
@@ -322,8 +335,12 @@ fn gate_enabled(cwd: &Path) -> Result<bool, AppError> {
     Ok(read_workflow(&main_dir)?.creation_gate.enabled)
 }
 
-/// An allowed branch may carry the notice of the decision reviews of its work item.
-fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<Option<String>, AppError> {
+/// An allowed branch may carry the review warnings of its work item.
+fn gate_verdict(
+    cwd: &Path,
+    branch: &str,
+    env: &Env<'_>,
+) -> Result<Option<(SemanticId, Vec<Value>)>, AppError> {
     if !gate_enabled(cwd)? {
         return Ok(None);
     }
@@ -337,7 +354,7 @@ fn gate_verdict(cwd: &Path, branch: &str, env: &Env<'_>) -> Result<Option<String
     // A failed read of the warnings must not change what the gate answered.
     let warnings = app.review_warnings(&work_item).unwrap_or_default();
 
-    Ok(review_warnings::notice(&work_item, &warnings))
+    Ok(Some((work_item, warnings)))
 }
 
 fn refusal_reason(branch: &str, error: &AppError) -> String {

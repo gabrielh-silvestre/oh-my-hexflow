@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -20,6 +21,8 @@ pub struct RunOutcome {
     /// The request path the refusal points at, not yet cut to the segments omhl knows.
     pub field: Option<String>,
     pub target: Vec<Target>,
+    /// The warnings the run showed, counted by code.
+    pub warnings: BTreeMap<String, u64>,
 }
 
 impl RunOutcome {
@@ -33,6 +36,7 @@ impl RunOutcome {
             code: None,
             field: None,
             target: Vec::new(),
+            warnings: BTreeMap::new(),
         }
     }
 
@@ -48,6 +52,11 @@ impl RunOutcome {
             field: error.first_path().map(str::to_owned),
             ..RunOutcome::with_code(exit, error.code())
         }
+    }
+
+    pub fn showing(mut self, warnings: BTreeMap<String, u64>) -> RunOutcome {
+        self.warnings = warnings;
+        self
     }
 
     pub fn about(mut self, target: Vec<Target>) -> RunOutcome {

@@ -113,6 +113,7 @@ fn bash_event(input: &Value) -> Result<BashEvent, AppError> {
 struct Decision {
     output: Option<Value>,
     code: Option<String>,
+    warnings: BTreeMap<String, u64>,
 }
 
 impl Decision {
@@ -122,6 +123,7 @@ impl Decision {
                 json!({ "permissionDecision": "deny", "permissionDecisionReason": reason }),
             ),
             code: Some(code.to_owned()),
+            ..Decision::default()
         }
     }
 }
@@ -130,6 +132,7 @@ fn guard_decision(outcome: GuardOutcome) -> Decision {
     Decision {
         output: guard_output(&outcome),
         code: outcome.code,
+        warnings: outcome.warnings,
     }
 }
 
@@ -336,7 +339,7 @@ pub fn agent_role(
                     "permissionDecisionReason": reason,
                     "updatedInput": updated_input,
                 })),
-                code: None,
+                ..Decision::default()
             },
         })
     })
@@ -350,13 +353,18 @@ fn pre_tool_use(
     decide: impl FnOnce(&Value) -> Result<Decision, AppError>,
 ) -> RunOutcome {
     match read_json_input(stdin).and_then(|input| decide(&input)) {
-        Ok(Decision { output, code }) => {
+        Ok(Decision {
+            output,
+            code,
+            warnings,
+        }) => {
             if let Some(mut output) = output {
                 output["hookEventName"] = json!("PreToolUse");
                 let _ = writeln!(out, "{}", json!({ "hookSpecificOutput": output }));
             }
             RunOutcome {
                 code,
+                warnings,
                 ..RunOutcome::success()
             }
         }

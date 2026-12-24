@@ -91,7 +91,8 @@ macro_rules! commands {
         &[
             $($own,)*
             "list", "get", "tree", "render", "verify", "byproduct",
-            "report answers", "report recurrences", "report retro", "help",
+            "report answers", "report recurrences", "report retro",
+            "report decision-reviews", "help",
         ]
     };
 }

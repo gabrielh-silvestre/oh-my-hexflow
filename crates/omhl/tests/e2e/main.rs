@@ -14,6 +14,7 @@ mod check_run_tree;
 mod check_sweep_cli;
 mod cli;
 mod close_retro;
+mod decision_review_journey;
 mod directives_flow_e2e;
 mod edge_hooks;
 mod extensions_e2e;

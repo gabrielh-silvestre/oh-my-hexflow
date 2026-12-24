@@ -376,6 +376,10 @@ const LEAF_SAMPLES: &[(&str, &str)] = &[
         "omhl report sessions --work-item work-items.w1",
     ),
     ("report codes", "omhl report codes"),
+    (
+        "report decision-reviews",
+        "omhl report decision-reviews --work-item work-items.w1",
+    ),
     ("report usage", "omhl report usage"),
     ("report retro", "omhl report retro work-items.w1"),
     ("help", "omhl help"),
@@ -606,6 +610,13 @@ fn it_should_allow_omhl_report_answers_recurrences_and_retro_to_every_role() {
         "report recurrences",
         "report retro",
     ]));
+
+    cases.iter().for_each(assert_case);
+}
+
+#[test]
+fn it_should_allow_omhl_report_decision_reviews_to_every_role() {
+    let cases = cases_for(&samples_of(&["report decision-reviews"]));
 
     cases.iter().for_each(assert_case);
 }

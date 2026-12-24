@@ -11,6 +11,7 @@ Uma linha por execução que termina (sucesso, recusa, erro de uso, ajuda e hook
 - o id alvo (de um record, de um check ou do work item lido do nome da branch ou do caminho da spec), o papel, a sessão, o work item e o projeto (o tenant do marcador);
 - a versão do `omhl`, quem chamou (hook do Claude Code, hook do git, agente ou não identificado) e se rodou dentro do Claude Code;
 - o código e o campo da recusa;
+- os códigos dos avisos de revisão de decisão e do aviso de linha do trecho que a execução mostrou, com a contagem de cada um, sem texto, caminho nem id de decisão;
 - o número de records do projeto, quando a execução abriu o banco.
 
 Um id dado como argumento ou dentro de um pedido é guardado, mesmo quando não existe: um texto digitado no lugar de um id, se tiver o formato de um id, também é guardado. Fora esses ids, nunca entram mensagem, corpo de pedido, saída, valor de opção, nome de branch nem caminho. O campo da recusa é cortado antes do primeiro nome que o `omhl` não conhece. Um erro de uso, uma ajuda ou uma versão não registra opções nem formato.
@@ -35,6 +36,8 @@ O `omhl report usage` mostra o projeto atual; `--all-projects` soma todos os pro
 As entradas, a saída e os erros estão na [página do comando](../plugin/skills/directives-flow/references/report-usage.md).
 
 Os números são contagens, nunca percentuais, dos últimos 30 dias; só a comparação entre versões usa todo o histórico, inclusive os totais. Execuções sem sessão são ligadas pelo horário, quando começam no máximo 10 minutos depois do fim da anterior, e aparecem à parte, como `approximate (no session)`. `no later success` diz só que não houve sucesso depois na mesma cadeia, não que o agente desistiu.
+
+O [`omhl report decision-reviews`](../plugin/skills/directives-flow/references/report-decision-reviews.md) mostra quantas vezes cada aviso apareceu no projeto (`shown`), contando todo o histórico, e responde `unavailable` com a telemetria desligada ou ilegível.
 
 ## Onde fica
 
@@ -63,7 +66,7 @@ Apague o `telemetry.jsonl` e o `telemetry.jsonl.tmp`, que sobra quando uma limpe
 
 Uma vez por dia (UTC), o primeiro comando reescreve o arquivo; hooks nunca fazem essa limpeza. Os eventos que acontecem durante a limpeza se perdem.
 
-- Execuções com mais de 30 dias viram totais sem horário, por versão, projeto, papel, comando, código e campo, sem sessão, work item nem alvo.
+- Execuções com mais de 30 dias viram totais sem horário, por versão, projeto, papel, comando, código e campo, sem sessão, work item nem alvo. Os totais somam também as contagens dos avisos.
 - Passagens de hook (execução de `omhl hook` sem código) viram totais já na primeira limpeza; o total guarda o dia enquanto ele está dentro dos 30 dias.
 - Os totais ficam para sempre.
 - Uma linha que o `omhl` não entende por inteiro é copiada como está.

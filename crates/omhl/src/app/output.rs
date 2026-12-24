@@ -62,6 +62,8 @@ pub fn appended(outcome: &AppendOutcome) -> Value {
     })
 }
 
+pub(super) const EXCERPT_LINE_DIFFERS: &str = "excerpt-line-differs";
+
 pub(super) fn add_excerpt_warnings(value: &mut Value, warnings: &[ExcerptWarning]) {
     if warnings.is_empty() {
         return;
@@ -70,7 +72,7 @@ pub(super) fn add_excerpt_warnings(value: &mut Value, warnings: &[ExcerptWarning
         .iter()
         .map(|warning| {
             json!({
-                "code": "excerpt-line-differs",
+                "code": EXCERPT_LINE_DIFFERS,
                 "fact": warning.fact,
                 "source": warning.source,
                 "line": warning.lines.line,

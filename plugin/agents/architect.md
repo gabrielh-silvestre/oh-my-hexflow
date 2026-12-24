@@ -6,7 +6,7 @@ disallowedTools: Write, Edit, Agent, Monitor
 omitClaudeMd: true
 skills: [oh-my-hexflow:role-architect]
 omhl-allow:
-  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: [append, list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
   append:
     nodes: [decision, fact]
     relations: [rests-on]

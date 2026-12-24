@@ -4,7 +4,7 @@ description: Fixture agent. Checks the delivery against the spec and closes dive
 model: sonnet
 tools: Read, Grep, Glob, Bash
 omhl-allow:
-  commands: [append, "spec validate", list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+  commands: [append, "spec validate", list, get, tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
   append:
     nodes: [divergence]
     relations: []

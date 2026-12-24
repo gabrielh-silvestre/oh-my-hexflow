@@ -14,6 +14,7 @@ use super::git_version;
 use super::report_codes::report_codes;
 use super::report_usage::report_usage;
 use super::retry::RetryPolicy;
+use super::shown::shown_counts;
 use crate::facade::{OmhlDeps, SessionSource};
 use crate::ports::blob::BlobStore;
 use crate::ports::clock::SystemClock;
@@ -229,6 +230,12 @@ pub fn run_action(
     let runtime = Runtime::discover(start, db, env)?;
 
     match action {
+        // The times shown come from the telemetry file, which the engine never reads.
+        Action::ReportDecisionReviews { .. } => {
+            let mut report = runtime.app()?.dispatch(caller, action)?;
+            report["totals"]["shown"] = shown_counts(start, env);
+            Ok(report)
+        }
         Action::CheckSweep => runtime.check_sweep(),
         Action::CheckRun { .. } => {
             runtime.sweep_quietly();

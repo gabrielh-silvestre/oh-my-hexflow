@@ -28,5 +28,5 @@ stages:
       - "omhl list --type guideline --where force=in-force"
       - "omhl append"
     records: {nodes: [decision], relations: [rests-on], retire: []}
-unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
 ```

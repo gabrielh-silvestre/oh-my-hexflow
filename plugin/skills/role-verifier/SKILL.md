@@ -26,7 +26,7 @@ stages:
       - "omhl spec validate work-items.<id>"
       - "omhl append"
     records: {nodes: [divergence], relations: [], retire: [contradicts]}
-unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", help]
+unused: [tree, render, verify, byproduct, "report answers", "report recurrences", "report retro", "report decision-reviews", help]
 ```
 
 When verifying a fix from review, apply the neighbouring-site rule in [review](../review/SKILL.md) step 3.

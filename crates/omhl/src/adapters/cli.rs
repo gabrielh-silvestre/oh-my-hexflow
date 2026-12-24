@@ -21,7 +21,7 @@ use crate::app::runtime::run_action;
 use crate::app::{
     ATTEST_OUTCOMES, DEFAULT_PAGE_LIMIT, Group, ID_PREFIX_MAX, Invocation, NOTE_TEXT_MAX,
     RUNNABLE_EVENTS, RunClock, RunOutcome, TAIL_DEFAULT, TAIL_MAX, Target, USAGE_ERROR,
-    WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX, code_has_group, page_max, record_run,
+    WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX, code_has_group, page_max, record_run, warning_counts,
 };
 use crate::app::{SemanticId, Strategy};
 use crate::project::Env;
@@ -310,6 +310,12 @@ pub enum ReportCommand {
         /// Minimum number of distinct work items; without it, `promotion.min_work_items` of workflow.toml applies.
         #[arg(long)]
         min: Option<u32>,
+    },
+    /// Report the reviews of the decisions: rigor, counts per work item and in total, what to review and notices; read-only.
+    DecisionReviews {
+        /// Id of a work item, such as work-items.w1; keeps only its counts, while totals and notices stay project-wide.
+        #[arg(long)]
+        work_item: Option<String>,
     },
     /// Print the retro of a work item (open or closed): divergences, amendments and unanswered gaps.
     Retro {
@@ -901,6 +907,7 @@ fn command_path(key: CommandKey) -> &'static str {
         CommandKey::ReportRetro => "report retro",
         CommandKey::ReportSessions => "report sessions",
         CommandKey::ReportCodes => "report codes",
+        CommandKey::ReportDecisionReviews => "report decision-reviews",
         CommandKey::ReportUsage => "report usage",
         CommandKey::HookSessionStart => "hook session-start",
         CommandKey::HookSpecLock => "hook spec-lock",
@@ -1018,6 +1025,9 @@ fn command_key(command: &Command) -> CommandKey {
             command: ReportCommand::Codes,
         }) => CommandKey::ReportCodes,
         Command::Action(ActionCommand::Report {
+            command: ReportCommand::DecisionReviews { .. },
+        }) => CommandKey::ReportDecisionReviews,
+        Command::Action(ActionCommand::Report {
             command: ReportCommand::Usage { .. },
         }) => CommandKey::ReportUsage,
     }
@@ -1030,7 +1040,11 @@ fn report(
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
 ) -> RunOutcome {
-    let outcome = |value: &Value| RunOutcome::exited(success_code(key, value));
+    let outcome = |value: &Value| {
+        let warnings = value["warnings"].as_array();
+        RunOutcome::exited(success_code(key, value))
+            .showing(warning_counts(warnings.into_iter().flatten()))
+    };
     match (result, format) {
         (Ok(value), OutputFormat::Json) => {
             // Sem a feature `preserve_order` do serde_json, as chaves saem em ordem alfabética, não na de inserção.
@@ -1309,6 +1323,9 @@ fn to_action(
         ActionCommand::Report {
             command: ReportCommand::Codes,
         } => Action::ReportCodes,
+        ActionCommand::Report {
+            command: ReportCommand::DecisionReviews { work_item },
+        } => Action::ReportDecisionReviews { work_item },
         ActionCommand::Report {
             command: ReportCommand::Usage { all_projects },
         } => Action::ReportUsage {

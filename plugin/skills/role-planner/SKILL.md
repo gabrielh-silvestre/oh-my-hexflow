@@ -24,7 +24,7 @@ stages:
   - stage: 7
     commands:
       - "omhl spec validate work-items.<id>"
-unused: [render, verify, byproduct, "report recurrences", "report retro", help]
+unused: [render, verify, byproduct, "report recurrences", "report retro", "report decision-reviews", help]
 ```
 
 For the test levels that are on (the `# Test rule: <level>` sections injected at start): write the expected integration test in PO-level language in each `CMP-###`, and the e2e journeys and the critical spots with their criterion as `CMP-###` or `CA-###` items. In deliberate mode, the expanded test plan follows those rules and observability stays a separate item.

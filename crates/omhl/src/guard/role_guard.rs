@@ -2,12 +2,13 @@ use hexcore::{
     AppendItem, EndpointStatus, ItemBody, Lineage, RecordId, RelationQuery, RelationTypeName,
     RelationView, SemanticId,
 };
+use hexlog::rigor::RIGOR_PREMISE;
 use serde_json::Value;
 
 use super::append::{GUIDELINE_RETIRE_CLIENT, Guard};
 use super::role::{
-    CLAUDE, CRITIC, Revision, SOLO, contradicts_retirement_allowed, creation_allowed, known_role,
-    matrix_lists, node_allowed, review_refused_to, revision_allowed,
+    CLAUDE, CRITIC, Revision, SOLO, USER, contradicts_retirement_allowed, creation_allowed,
+    known_role, matrix_lists, node_allowed, review_refused_to, revision_allowed,
 };
 use crate::error::{OmhlError, RuleCode};
 use crate::workflow::gap::{SOLO_CONFIRMATION, is_person_confirmer};
@@ -66,6 +67,13 @@ impl Guard<'_, '_> {
             return Err(self.explain(error, cause, next_step));
         }
         let role = known_role(&self.author.agent);
+        if role.is_some() && id.as_str() == RIGOR_PREMISE {
+            let pointer = format!("/items/{index}/body/id");
+            let next_step = "ask the owner, then record it from the main session".to_owned();
+            let cause = format!("{RIGOR_PREMISE} is recorded only by {CLAUDE} or by {USER}");
+            let error = OmhlError::rule(RuleCode::RoleRecordForbidden, &pointer);
+            return Err(self.explain(error, cause, next_step));
+        }
         if role.is_some_and(|role| !node_allowed(role, type_name, data)) {
             return Err(refusal(RuleCode::RoleRecordForbidden, index, "body/type"));
         }
@@ -196,6 +204,13 @@ impl Guard<'_, '_> {
         index: usize,
         id: &SemanticId,
     ) -> Result<(), OmhlError> {
+        if known_role(&self.author.agent).is_some() && id.as_str() == RIGOR_PREMISE {
+            let pointer = format!("/items/{index}/base");
+            let next_step = "leave the rigor to the owner, through the main session".to_owned();
+            let cause = format!("{RIGOR_PREMISE} is retired only by {CLAUDE} or by {USER}");
+            let error = OmhlError::rule(RuleCode::RoleRecordForbidden, &pointer);
+            return Err(self.explain(error, cause, next_step));
+        }
         let forbidden = known_role(&self.author.agent).is_some()
             || (self.author.agent == CLAUDE && self.contradicts_a_decision(id)?);
 

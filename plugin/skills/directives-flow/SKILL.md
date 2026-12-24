@@ -74,7 +74,7 @@ Open the reference of a command before using it: it has the inputs, the output, 
 | `omhl spec validate` | [references/spec-validate.md](references/spec-validate.md) |
 | `omhl gate-worktree` | [references/gate-worktree.md](references/gate-worktree.md) |
 | `omhl guideline retire` | [references/guideline-retire.md](references/guideline-retire.md) |
-| `omhl list`, `omhl get`, `omhl tree`, `omhl render`, `omhl verify`, `omhl project`, `omhl report answers`, `omhl report recurrences`, `omhl report sessions`, `omhl report codes`, `omhl report usage` | [references/consulta.md](references/consulta.md) |
+| `omhl list`, `omhl get`, `omhl tree`, `omhl render`, `omhl verify`, `omhl project`, `omhl report answers`, `omhl report recurrences`, `omhl report decision-reviews`, `omhl report sessions`, `omhl report codes`, `omhl report usage` | [references/consulta.md](references/consulta.md) |
 | Guideline transposition into the harness | [references/transposition.md](references/transposition.md) |
 | Harness locations (Claude Code and omhl surfaces) | [references/harness-locations.md](references/harness-locations.md) |
 | Common errors | [references/errors.md](references/errors.md) |

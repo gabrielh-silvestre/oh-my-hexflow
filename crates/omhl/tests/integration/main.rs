@@ -31,6 +31,7 @@ mod command_formats_output;
 mod command_guard_hook;
 mod creation_gate;
 mod cross_cutting_output;
+mod decision_review_report;
 mod decision_review_rules;
 mod decision_review_warnings;
 mod decision_rules;

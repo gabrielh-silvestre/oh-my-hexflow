@@ -107,6 +107,9 @@ pub enum Action {
         work_items: Vec<String>,
     },
     ReportCodes,
+    ReportDecisionReviews {
+        work_item: Option<String>,
+    },
     ReportUsage {
         all_projects: bool,
         /// Every leaf command of the CLI, hooks left out, as the command line defines them.
@@ -162,7 +165,9 @@ impl Action {
             Action::GuidelineRetire { id, by, .. } => {
                 std::iter::once(id).chain(by).map(String::as_str).collect()
             }
-            Action::ReportAnswers { work_item } => work_item.iter().map(String::as_str).collect(),
+            Action::ReportAnswers { work_item } | Action::ReportDecisionReviews { work_item } => {
+                work_item.iter().map(String::as_str).collect()
+            }
             Action::ReportSessions { work_items } => {
                 work_items.iter().map(String::as_str).collect()
             }

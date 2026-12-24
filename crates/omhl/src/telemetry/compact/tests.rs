@@ -29,6 +29,7 @@ fn run(at_ns: u64, caller: Who, code: Option<&str>) -> Run {
         claude: false,
         code: code.map(str::to_owned),
         field: None,
+        warnings: BTreeMap::new(),
     }
 }
 
@@ -72,6 +73,7 @@ fn it_should_fold_an_old_run_into_a_total_without_session_work_item_target_or_da
             output_bytes: 40,
             records: 5,
             records_runs: 1,
+            warnings: BTreeMap::new(),
         }
     );
 }

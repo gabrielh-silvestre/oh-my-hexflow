@@ -21,6 +21,7 @@ mod outcome;
 mod read;
 mod report;
 mod report_codes;
+mod report_decision_reviews;
 mod report_sessions;
 mod report_usage;
 mod review_warnings;
@@ -42,6 +43,7 @@ pub mod list_filter;
 pub mod output;
 pub mod retry;
 pub mod runtime;
+mod shown;
 
 pub use crate::byproduct::read_command as byproduct_read_command;
 pub use crate::extensions::model::ExtensionKind;
@@ -66,6 +68,7 @@ pub use self::list_filter::ID_PREFIX_MAX;
 pub use self::merge::MERGE_CODES;
 pub use self::outcome::{RunOutcome, Target};
 pub use self::report_codes::{CodeGroup, USAGE_ERROR, code_has_group};
+pub use self::shown::warning_counts;
 pub use self::spec::{
     SpecLockEvent, SpecLockOutcome, branch_created, heal_branch_marks, spec_lock,
 };

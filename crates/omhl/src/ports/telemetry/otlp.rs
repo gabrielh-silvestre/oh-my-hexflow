@@ -21,6 +21,7 @@ const DURATION: &str = "omhl.duration_us";
 const LOCK: &str = "omhl.lock_us";
 const DISK: &str = "omhl.disk_us";
 const CHILD_PREFIX: &str = "omhl.child_us.";
+const WARNING_PREFIX: &str = "omhl.warning.";
 const COMMAND: &str = "omhl.command";
 const OPTIONS: &str = "omhl.options";
 const FORMAT: &str = "omhl.format";
@@ -187,7 +188,8 @@ fn write_run(into: &mut Vec<KeyValue>, run: &Run) -> Option<()> {
     into.push(int(DURATION, run.duration_us)?);
     into.push(int(LOCK, run.lock_us)?);
     into.push(int(DISK, run.disk_us)?);
-    write_children(into, &run.child_us)?;
+    write_counts(into, CHILD_PREFIX, &run.child_us)?;
+    write_counts(into, WARNING_PREFIX, &run.warnings)?;
     push_text(into, COMMAND, run.command.as_deref());
     push_list(into, OPTIONS, &run.options);
     push_text(into, FORMAT, run.format.as_deref());
@@ -217,7 +219,7 @@ fn run(from: &mut Attributes<'_>, version: String, at_ns: u64) -> Option<Run> {
         duration_us: from.int(DURATION)?,
         lock_us: from.int(LOCK)?,
         disk_us: from.int(DISK)?,
-        child_us: from.children()?,
+        child_us: from.counts(CHILD_PREFIX)?,
         command: from.optional(COMMAND, Attributes::text)?,
         options: from
             .optional(OPTIONS, Attributes::list)?
@@ -234,6 +236,7 @@ fn run(from: &mut Attributes<'_>, version: String, at_ns: u64) -> Option<Run> {
         claude: from.boolean(CLAUDE)?,
         code: from.optional(CODE, Attributes::text)?,
         field: from.optional(FIELD, Attributes::text)?,
+        warnings: from.counts(WARNING_PREFIX)?,
     })
 }
 
@@ -248,7 +251,8 @@ fn write_total(into: &mut Vec<KeyValue>, total: &Total) -> Option<()> {
     into.push(int(DURATION, sums.duration_us)?);
     into.push(int(LOCK, sums.lock_us)?);
     into.push(int(DISK, sums.disk_us)?);
-    write_children(into, &sums.child_us)?;
+    write_counts(into, CHILD_PREFIX, &sums.child_us)?;
+    write_counts(into, WARNING_PREFIX, &sums.warnings)?;
     into.push(int(OUTPUT_BYTES, sums.output_bytes)?);
     into.push(int(RECORDS, sums.records)?);
     into.push(int(RECORDS_RUNS, sums.records_runs)?);
@@ -273,18 +277,24 @@ fn total(from: &mut Attributes<'_>, version: String, observed_ns: u64) -> Option
             duration_us: from.int(DURATION)?,
             lock_us: from.int(LOCK)?,
             disk_us: from.int(DISK)?,
-            child_us: from.children()?,
+            child_us: from.counts(CHILD_PREFIX)?,
             output_bytes: from.int(OUTPUT_BYTES)?,
             records: from.int(RECORDS)?,
             records_runs: from.int(RECORDS_RUNS)?,
+            warnings: from.counts(WARNING_PREFIX)?,
         },
         observed_ns,
     })
 }
 
-fn write_children(into: &mut Vec<KeyValue>, times: &BTreeMap<String, u64>) -> Option<()> {
-    for (program, time) in times {
-        into.push(int(&format!("{CHILD_PREFIX}{program}"), *time)?);
+/// One attribute for each name, under the prefix of its map.
+fn write_counts(
+    into: &mut Vec<KeyValue>,
+    prefix: &str,
+    counts: &BTreeMap<String, u64>,
+) -> Option<()> {
+    for (name, value) in counts {
+        into.push(int(&format!("{prefix}{name}"), *value)?);
     }
 
     Some(())
@@ -391,15 +401,15 @@ impl<'a> Attributes<'a> {
             .collect()
     }
 
-    fn children(&mut self) -> Option<BTreeMap<String, u64>> {
+    fn counts(&mut self, prefix: &str) -> Option<BTreeMap<String, u64>> {
         let keys: Vec<&str> = self
             .0
             .keys()
             .copied()
-            .filter(|key| key.starts_with(CHILD_PREFIX))
+            .filter(|key| key.starts_with(prefix))
             .collect();
         keys.into_iter()
-            .map(|key| Some((key[CHILD_PREFIX.len()..].to_owned(), self.int(key)?)))
+            .map(|key| Some((key[prefix.len()..].to_owned(), self.int(key)?)))
             .collect()
     }
 }

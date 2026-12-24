@@ -1,6 +1,7 @@
 mod base;
 mod check_run;
 mod codes;
+mod decision_reviews;
 mod doc;
 mod error;
 mod gate;
@@ -67,6 +68,7 @@ pub enum CommandKey {
     SpecValidate,
     ReportAnswers,
     ReportRecurrences,
+    ReportDecisionReviews,
     ReportRetro,
     ReportSessions,
     ReportCodes,
@@ -83,7 +85,7 @@ pub enum CommandKey {
 }
 
 impl CommandKey {
-    pub const ALL: [CommandKey; 39] = [
+    pub const ALL: [CommandKey; 40] = [
         Self::List,
         Self::Get,
         Self::Tree,
@@ -110,6 +112,7 @@ impl CommandKey {
         Self::SpecValidate,
         Self::ReportAnswers,
         Self::ReportRecurrences,
+        Self::ReportDecisionReviews,
         Self::ReportRetro,
         Self::ReportSessions,
         Self::ReportCodes,
@@ -143,6 +146,7 @@ pub fn renderer_for(key: CommandKey) -> Option<&'static dyn Renderer> {
         CommandKey::Render => Some(&render::Render),
         CommandKey::ReportAnswers => Some(&BaseRenderer(report::Answers)),
         CommandKey::ReportRecurrences => Some(&BaseRenderer(report::Recurrences)),
+        CommandKey::ReportDecisionReviews => Some(&BaseRenderer(decision_reviews::DecisionReviews)),
         CommandKey::ReportRetro => Some(&BaseRenderer(report::Retro)),
         CommandKey::ReportSessions => Some(&BaseRenderer(sessions::Sessions)),
         CommandKey::ReportCodes => Some(&BaseRenderer(codes::Codes)),
@@ -187,6 +191,7 @@ pub fn profile_for(key: CommandKey) -> &'static Profile {
         CommandKey::Render => &render::PROFILE,
         CommandKey::ReportAnswers => &report::ANSWERS_PROFILE,
         CommandKey::ReportRecurrences => &report::RECURRENCES_PROFILE,
+        CommandKey::ReportDecisionReviews => &decision_reviews::PROFILE,
         CommandKey::ReportRetro => &report::RETRO_PROFILE,
         CommandKey::ReportSessions => &sessions::PROFILE,
         CommandKey::ReportCodes => &codes::PROFILE,
@@ -286,6 +291,7 @@ pub fn deferred(key: CommandKey) -> bool {
         | CommandKey::SpecValidate
         | CommandKey::ReportAnswers
         | CommandKey::ReportRecurrences
+        | CommandKey::ReportDecisionReviews
         | CommandKey::ReportRetro
         | CommandKey::ReportSessions
         | CommandKey::ReportCodes
