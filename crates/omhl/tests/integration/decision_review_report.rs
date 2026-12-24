@@ -922,6 +922,12 @@ fn it_should_refuse_an_omhl_role_retiring_the_rigor_premise() {
         "{}",
         refused.text
     );
+    let next_step = refused.text.lines().find(|line| line.starts_with("Next: "));
+    assert!(
+        next_step.is_some_and(|line| line.contains("owner")),
+        "{}",
+        refused.text
+    );
 }
 
 // ---------------------------------------------------------------- amostra
