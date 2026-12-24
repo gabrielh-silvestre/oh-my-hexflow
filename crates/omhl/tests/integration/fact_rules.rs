@@ -521,3 +521,121 @@ fn it_should_keep_the_fact_when_a_revision_brings_an_invented_excerpt_or_drops_i
     }
     assert_eq!(stored(&project, "facts.limit"), before);
 }
+
+// ---------------------------------------------------------------- listas e pontuação
+
+#[test]
+fn it_should_record_a_code_fact_with_every_list_and_punctuation_form_of_a_file_source() {
+    let project = ledger_project();
+
+    let outcomes: Vec<(&str, String)> = LIST_AND_PUNCTUATION_FORMS
+        .into_iter()
+        .enumerate()
+        .map(|(case, form)| {
+            let data = fact("code", form, Some("let limit = 10;"));
+            let items = [node(&format!("facts.case-{case}"), "fact", data)];
+
+            (form, attempt(&project, &items).0)
+        })
+        .collect();
+
+    let expected = LIST_AND_PUNCTUATION_FORMS.map(|form| (form, "recorded".to_owned()));
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn it_should_require_an_excerpt_from_every_list_and_punctuation_form_of_a_file_source() {
+    let project = ledger_project();
+
+    let outcomes: Vec<(&str, String, String)> = LIST_AND_PUNCTUATION_FORMS
+        .into_iter()
+        .map(|form| {
+            let items = [node("facts.limit", "fact", command_of(form))];
+            let (code, path, _) = attempt(&project, &items);
+
+            (form, code, path)
+        })
+        .collect();
+
+    let expected = LIST_AND_PUNCTUATION_FORMS.map(|form| {
+        (
+            form,
+            "excerpt-required".to_owned(),
+            EXCERPT_POINTER.to_owned(),
+        )
+    });
+    assert_eq!(outcomes, expected);
+}
+
+const MARKS_FILE: &str = "src/marks.rs";
+
+/// Arquivo de 16 linhas em que o trecho `mark` começa só nas linhas 4 e 14.
+fn marks_project() -> Project {
+    let project = ledger_project();
+    let content: String = (1..=16)
+        .map(|line| match line {
+            4 | 14 => "mark\n",
+            _ => "other\n",
+        })
+        .collect();
+    write_source(project.dir(), MARKS_FILE, content);
+
+    project
+}
+
+/// Os avisos de um fato de código que cita `lines` do arquivo de `marks_project`.
+fn warnings_of(project: &Project, case: usize, lines: &str) -> Value {
+    let data = fact("code", &format!("{MARKS_FILE}:{lines}"), Some("mark"));
+    let output = accept(
+        project,
+        Who::Claude,
+        &[node(&format!("facts.case-{case}"), "fact", data)],
+    );
+
+    output.get("warnings").cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn it_should_not_warn_when_the_excerpt_is_at_any_cited_line_or_range_of_the_list() {
+    const LISTS: [&str; 6] = ["1,14", "14,1", "1,4;", "1-2,13-15", "1,3-5", "3-5,9,"];
+    let project = marks_project();
+
+    let outcomes: Vec<(&str, Value)> = LISTS
+        .into_iter()
+        .enumerate()
+        .map(|(case, lines)| (lines, warnings_of(&project, case, lines)))
+        .collect();
+
+    assert_eq!(outcomes, LISTS.map(|lines| (lines, Value::Null)));
+}
+
+#[test]
+fn it_should_warn_with_the_occurrence_nearest_to_the_first_cited_line_of_the_list() {
+    // Cada lista, menos a de um número só, tem depois do primeiro outro mais perto da outra
+    // ocorrência.
+    const LISTS: [(&str, u32); 4] = [("12,3", 14), ("6,15", 4), ("6-7,15", 4), ("12;", 14)];
+    let project = marks_project();
+
+    let outcomes: Vec<(&str, Value)> = LISTS
+        .into_iter()
+        .enumerate()
+        .map(|(case, (lines, _))| (lines, warnings_of(&project, case, lines)))
+        .collect();
+
+    let expected: Vec<(&str, Value)> = LISTS
+        .into_iter()
+        .enumerate()
+        .map(|(case, (lines, line))| {
+            let warning = json!([{
+                "code": "excerpt-line-differs",
+                "fact": format!("facts.case-{case}"),
+                "source": format!("{MARKS_FILE}:{lines}"),
+                "line": line,
+                "matches": 2,
+            }]);
+
+            (lines, warning)
+        })
+        .collect();
+    assert_eq!(outcomes, expected);
+}

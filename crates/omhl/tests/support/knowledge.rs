@@ -17,6 +17,37 @@ pub const SOURCE_FILE: &str = "src/ledger.rs";
 pub const SOURCE_TEXT: &str =
     "fn total() -> u32 {\n    let limit = 10;\n    limit + 1\n}\n// end\n";
 
+/// Fontes que citam o arquivo de `ledger_project` com lista de linhas ou pontuação no fim.
+pub const LIST_AND_PUNCTUATION_FORMS: [&str; 9] = [
+    "src/ledger.rs:2,4",
+    "src/ledger.rs:1-2,4-5",
+    "src/ledger.rs:2,3-4",
+    "src/ledger.rs:2,",
+    "src/ledger.rs:1-3;",
+    "src/ledger.rs,",
+    "src/ledger.rs;",
+    "src/ledger.rs:2,4;",
+    "src/ledger.rs:2, the limit",
+];
+
+/// O desfecho de um pedido como `(código, ponteiro, texto)`, para tabelas de casos que mostram
+/// todos os desvios de uma vez.
+pub fn attempt(project: &Project, items: &[Value]) -> (String, String, String) {
+    let (code, stdout, _) = run(
+        project.dir(),
+        project.xdg(),
+        Who::Claude,
+        &["--format", "json", "append"],
+        &request(items),
+    );
+    if code == ExitCode::SUCCESS {
+        return ("recorded".to_owned(), String::new(), stdout);
+    }
+    let refused = refuse(project, Who::Claude, items);
+
+    (refused.code, refused.path, refused.text)
+}
+
 /// Quem roda o comando: a pessoa no terminal, a sessão do Claude Code ou um papel.
 #[derive(Clone, Copy, Debug)]
 pub enum Who {

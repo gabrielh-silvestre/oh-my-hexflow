@@ -244,3 +244,101 @@ fn it_should_accept_evidence_that_is_not_a_project_file() {
         .collect();
     assert_eq!(json!(stored_sources), json!(sources));
 }
+
+#[test]
+fn it_should_refuse_every_list_and_punctuation_form_of_a_file_source_in_the_evidence() {
+    let project = ledger_project();
+
+    let outcomes: Vec<(&str, String, String)> = LIST_AND_PUNCTUATION_FORMS
+        .into_iter()
+        .map(|form| {
+            let items = [node(DECISION, "decision", decision(&[form]))];
+            let (code, path, _) = attempt(&project, &items);
+
+            (form, code, path)
+        })
+        .collect();
+
+    let expected = LIST_AND_PUNCTUATION_FORMS.map(|form| {
+        (
+            form,
+            "file-source-in-evidence".to_owned(),
+            EVIDENCE_POINTER.to_owned(),
+        )
+    });
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn it_should_refuse_a_fact_id_with_anything_else_in_the_source_and_ask_for_one_id() {
+    const FORMS: [&str; 11] = [
+        "facts.limit,",
+        "facts.limit;",
+        "facts.limit.",
+        "facts.limit ",
+        "facts.limit:2",
+        "facts.limit (see note)",
+        "facts.limit see note",
+        "facts.a, facts.b",
+        "facts.a,facts.b",
+        "facts.a; facts.b",
+        "facts.a facts.b",
+    ];
+    let project = ledger_project();
+    accept(
+        &project,
+        Who::Claude,
+        &["facts.limit", "facts.a", "facts.b"].map(|id| node(id, "fact", limit_fact())),
+    );
+
+    let outcomes: Vec<(&str, String, String, bool)> = FORMS
+        .into_iter()
+        .map(|form| {
+            let items = [node(DECISION, "decision", decision(&[form]))];
+            let (code, path, text) = attempt(&project, &items);
+
+            (form, code, path, text.contains("cite one id per source"))
+        })
+        .collect();
+
+    let expected = FORMS.map(|form| {
+        (
+            form,
+            "cited-fact-missing".to_owned(),
+            EVIDENCE_POINTER.to_owned(),
+            true,
+        )
+    });
+    assert_eq!(outcomes, expected);
+    record_decision(&project, decision(&["facts.limit"]));
+}
+
+#[test]
+fn it_should_refuse_a_decorated_id_of_a_fact_recorded_earlier_in_the_same_request() {
+    let project = ledger_project();
+
+    let refused = refuse(
+        &project,
+        Who::Claude,
+        &[
+            node("facts.limit", "fact", limit_fact()),
+            node(DECISION, "decision", decision(&["facts.limit,"])),
+        ],
+    );
+
+    assert_refused(
+        &refused,
+        "cited-fact-missing",
+        "/items/1/body/data/evidence/0/source",
+    );
+}
+
+#[test]
+fn it_should_read_a_project_file_named_like_a_fact_id_as_a_file() {
+    let project = ledger_project();
+    write_source(project.dir(), "facts.md", SOURCE_TEXT);
+
+    let refused = refused_decision(&project, decision(&["facts.md,"]));
+
+    assert_refused(&refused, "file-source-in-evidence", EVIDENCE_POINTER);
+}
