@@ -13,8 +13,8 @@ use crate::app::input::{absolute_path, read_json_input};
 use crate::app::runtime::Runtime;
 use crate::app::{
     AgentRoleEnv, EditInput, LanguageRungs, Replacement, RoleVerdict, SpecLockEvent, Tool, Verdict,
-    agent_role as check_agent_role, language_line, record_role_claim, resolve_language,
-    settings_language, spec_lock as check_spec_lock, user_settings_language,
+    agent_role as check_agent_role, language_line, record_main_call, record_role_claim,
+    resolve_language, settings_language, spec_lock as check_spec_lock, user_settings_language,
 };
 use crate::app::{
     BashEvent, GuardOutcome, MergeToolEvent, PUSH_WARNING_TIMEOUT, ProviderAccess, WriteToolEvent,
@@ -325,7 +325,10 @@ pub fn agent_role(
 
     pre_tool_use(stdin, out, err, ExitCode::SUCCESS, |input| {
         Ok(match check_agent_role(input, &role_env) {
-            RoleVerdict::Pass => Decision::default(),
+            RoleVerdict::Pass => {
+                record_main_call(env, input);
+                Decision::default()
+            }
             RoleVerdict::Deny { code, reason } => Decision::deny(code, &reason),
             RoleVerdict::Rewrite {
                 approval,

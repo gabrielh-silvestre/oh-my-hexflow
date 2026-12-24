@@ -1143,12 +1143,12 @@ fn execute(
     if let Some(request) = &request {
         refuse_lost_role(env, request)?;
     }
-    let outcome = run_action(start, db, env, &caller, &action)?;
+    let outcome = run_action(start, db, env, &caller, &action);
     if let Some(request) = &request {
         forget_role_claims(env, request);
     }
 
-    Ok(outcome)
+    outcome
 }
 
 /// Divide no primeiro `=`: o valor pode conter `=`.

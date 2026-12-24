@@ -12,6 +12,8 @@ pub(super) struct Lexed {
     pub(super) levels: Vec<usize>,
     /// Algum redirecionamento de saída grava num arquivo (`/dev/null` e cópia de descritor não contam).
     pub(super) writes_file: bool,
+    /// Há `${...=...}`, que grava um valor que a aritmética depois avalia.
+    pub(super) assigns: bool,
     pub(super) executes_heredoc: bool,
 }
 
@@ -33,6 +35,7 @@ pub(super) fn lex(source: &str) -> Result<Lexed, ReadError> {
         next_word: NextWord::Argument,
         heredocs: Vec::new(),
         writes_file: false,
+        assigns: false,
         executes_heredoc: false,
     };
     lexer.run(None)?;
@@ -44,6 +47,7 @@ pub(super) fn lex(source: &str) -> Result<Lexed, ReadError> {
         commands: lexer.commands,
         levels: lexer.levels,
         writes_file: lexer.writes_file,
+        assigns: lexer.assigns,
         executes_heredoc: lexer.executes_heredoc,
     })
 }
@@ -76,6 +80,7 @@ struct Lexer {
     next_word: NextWord,
     heredocs: Vec<Delimiter>,
     writes_file: bool,
+    assigns: bool,
     executes_heredoc: bool,
 }
 
@@ -166,7 +171,9 @@ impl Lexer {
     /// A quebra de linha termina o comando mas não conta como separador; depois dela vêm os corpos de heredoc.
     fn line_break(&mut self) -> Result<(), ReadError> {
         self.end_command();
-        self.executes_heredoc |= heredoc::skip_bodies(&mut self.cursor, &mut self.heredocs)?;
+        let bodies = heredoc::skip_bodies(&mut self.cursor, &mut self.heredocs)?;
+        self.executes_heredoc |= bodies.executes;
+        self.assigns |= bodies.assigns;
 
         Ok(())
     }
@@ -283,6 +290,8 @@ impl Lexer {
                 '\\' => self.escape(),
                 '\'' => self.single_quoted()?,
                 '"' => self.double_quoted()?,
+                '<' | '>' if self.cursor.eat('(') => self.nested(')')?,
+                '=' => self.assigns = true,
                 _ => {
                     self.substitution(c)?;
                 }

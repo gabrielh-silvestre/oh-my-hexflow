@@ -24,6 +24,7 @@ pub enum ReadError {
 pub struct CommandLine {
     pub commands: Vec<SimpleCommand>,
     pub writes_file: bool,
+    pub assigns: bool,
     pub executes_heredoc: bool,
     pub mentions_omhl: bool,
 }
@@ -109,6 +110,7 @@ pub fn read_command(command: &str) -> Result<CommandLine, ReadError> {
     Ok(CommandLine {
         commands,
         writes_file: lexed.writes_file,
+        assigns: lexed.assigns,
         executes_heredoc: lexed.executes_heredoc,
         mentions_omhl: mentions_omhl(command),
     })

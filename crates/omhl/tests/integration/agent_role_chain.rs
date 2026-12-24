@@ -233,3 +233,114 @@ fn it_should_give_the_role_to_lines_that_were_refused_for_their_form() {
         );
     }
 }
+
+fn assert_not_approved(project: &Project, commands: &[&str]) {
+    for command in commands {
+        let decision = hook(project, command);
+
+        assert_eq!(decision.get("permissionDecision"), None, "{command}");
+    }
+}
+
+#[test]
+fn it_should_not_approve_a_line_with_an_expansion_that_can_run_a_command() {
+    let project = Project::new("acme");
+
+    assert_not_approved(
+        &project,
+        &[
+            "omhl get a.b; head ${x:-<(touch m)}",
+            "omhl get a.b ${x:->(rm m)}",
+            "omhl list; head < ${x:-<(touch m)}",
+            "omhl list; head ${x:='y[$(touch m)]'} $((x))",
+            "omhl list; grep a <<EOF\n${x:='y[$v]'}\nEOF",
+        ],
+    );
+}
+
+#[test]
+fn it_should_not_approve_a_line_that_may_run_another_program_as_omhl() {
+    let project = Project::new("acme");
+
+    assert_not_approved(
+        &project,
+        &[
+            "cd /tmp/x && ./omhl get a.b",
+            "PATH=/tmp/x omhl list",
+            "LD_PRELOAD=/tmp/x.so omhl list",
+            "env PATH=/tmp/x omhl list",
+        ],
+    );
+}
+
+#[test]
+fn it_should_not_approve_commands_hidden_by_a_continued_line_in_an_unquoted_heredoc() {
+    let project = Project::new("acme");
+
+    let decision = hook(
+        &project,
+        "omhl list; cat <<EOF\na\\\nEOF\nEOF\nomhl list; grep <<X\n",
+    );
+    let joined = hook(
+        &project,
+        "omhl list; grep a <<EOF\nEO\\\nF\ntouch m\n: <<EOF\nEOF\n",
+    );
+
+    assert_ne!(decision["permissionDecision"], json!("allow"));
+    assert_eq!(joined.get("permissionDecision"), None);
+}
+
+#[test]
+fn it_should_check_the_matrix_of_a_call_inside_a_process_substitution_in_an_expansion() {
+    let project = Project::new("acme");
+
+    let decision = hook(&project, "omhl list ${x:-<(omhl close work-items.x)}");
+
+    assert_eq!(decision["permissionDecision"], json!("deny"));
+}
+
+fn main_hook(project: &Project, command: &str) {
+    let plugin = critic_plugin();
+    omhl(&["hook", "agent-role"])
+        .env("CLAUDE_PLUGIN_ROOT", plugin.path())
+        .xdg(project.xdg())
+        .stdin(bash_call(command, None))
+        .run();
+}
+
+#[test]
+fn it_should_record_the_request_a_role_was_refused_when_the_main_session_sends_it() {
+    let project = Project::new("acme");
+    let refused = heredoc_append().replace(r#""type":"decision""#, r#""type":"gap""#);
+    let attempt = shell(&project, &rewritten(&hook(&project, &refused)));
+    assert_ne!(attempt.code, Some(0), "the role may not record a gap");
+
+    let output = shell(&project, &refused);
+
+    assert!(!output.stderr.contains("role-lost"), "{}", output.stderr);
+}
+
+#[test]
+fn it_should_record_a_main_session_append_of_the_request_a_role_command_never_ran() {
+    let project = Project::new("acme");
+    hook(&project, &heredoc_append());
+    main_hook(&project, &heredoc_append());
+
+    let output = shell(&project, &heredoc_append());
+
+    assert_eq!(output.code, Some(0), "stderr: {}", output.stderr);
+    assert_eq!(recorded(&project)["author"]["agent"], json!("claude"));
+}
+
+#[test]
+fn it_should_refuse_a_lost_role_after_the_main_session_used_its_own_call() {
+    let project = Project::new("acme");
+    let other = heredoc_append().replace("decisions.x", "decisions.y");
+    hook(&project, &heredoc_append());
+    main_hook(&project, &other);
+    shell(&project, &other);
+
+    let output = shell(&project, &heredoc_append());
+
+    assert!(output.stderr.contains("role-lost"), "{}", output.stderr);
+}

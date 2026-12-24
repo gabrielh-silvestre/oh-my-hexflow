@@ -297,23 +297,38 @@ fn unknown_role_denial(role: &str) -> Option<RoleVerdict> {
     })
 }
 
-/// Aprovar a linha aprova tudo o que há nela: fora o `omhl`, só leitores chamados pelo nome, sem nada aninhado.
+/// Aprovar a linha aprova tudo o que há nela: só o `omhl` e leitores chamados pelo nome, sem nada aninhado.
 fn only_role_calls_and_readers(line: &CommandLine) -> bool {
     !line.writes_file
-        && line
-            .commands
-            .iter()
-            .any(|simple| simple.program().is_some_and(is_omhl_word))
+        && !line.assigns
+        && line.commands.iter().any(is_role_call)
         && line.commands.iter().all(|simple| {
             let (prefix, program, _) = simple.split();
             simple.level() == 0
-                && program.is_some_and(|program| {
-                    is_omhl_word(program)
-                        || (prefix.is_empty()
-                            && READERS.contains(&program)
-                            && simple.words()[0] == program)
-                })
+                && ((is_role_call(simple) && !may_run_another_program(simple))
+                    || (prefix.is_empty()
+                        && program.is_some_and(|program| {
+                            READERS.contains(&program) && simple.words()[0] == program
+                        })))
         })
+}
+
+fn is_role_call(simple: &SimpleCommand) -> bool {
+    simple.program().is_some_and(is_omhl_word)
+}
+
+/// Um caminho relativo, o `PATH` ou o carregador podem pôr outro programa no lugar do `omhl`.
+fn may_run_another_program(simple: &SimpleCommand) -> bool {
+    let (prefix, _, _) = simple.split();
+    let relative_path = simple
+        .words()
+        .get(prefix.len())
+        .is_some_and(|word| word.contains('/') && !word.starts_with('/') && !word.starts_with('$'));
+
+    relative_path
+        || prefix
+            .iter()
+            .any(|word| word.starts_with("PATH=") || word.starts_with("LD_"))
 }
 
 fn rewrite(input: &Value, role: &str, approval: Option<String>) -> RoleVerdict {
