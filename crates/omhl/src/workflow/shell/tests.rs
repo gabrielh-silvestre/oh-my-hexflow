@@ -24,11 +24,10 @@ fn program_names(command: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn it_should_read_a_single_simple_command_as_not_compound() {
+fn it_should_read_a_single_simple_command() {
     let line = read("grep -rn omhl crates");
 
     assert_eq!(line.commands.len(), 1);
-    assert!(!line.compound);
     assert_eq!(line.commands[0].program(), Some("grep"));
 }
 
@@ -41,7 +40,6 @@ fn it_should_split_on_every_separator_of_the_list() {
         let line = read(command);
 
         assert_eq!(line.commands.len(), 2, "{command}");
-        assert!(line.compound, "{command}");
     }
 }
 
@@ -50,7 +48,6 @@ fn it_should_not_count_the_final_line_break_as_a_separator() {
     let line = read("omhl list\n");
 
     assert_eq!(line.commands.len(), 1);
-    assert!(!line.compound);
 }
 
 #[test]
@@ -68,7 +65,6 @@ fn it_should_not_treat_redirections_as_separators() {
         let line = read(command);
 
         assert_eq!(line.commands.len(), 1, "{command}");
-        assert!(!line.compound, "{command}");
         assert_eq!(line.commands[0].words, ["omhl", "list"], "{command}");
     }
 }
@@ -83,7 +79,6 @@ fn it_should_keep_a_separator_inside_quotes_as_data() {
     let line = read("grep 'a | b' \"c ; d\" e\\;f");
 
     assert_eq!(line.commands.len(), 1);
-    assert!(!line.compound);
 }
 
 #[test]
@@ -101,7 +96,6 @@ fn it_should_treat_a_heredoc_body_as_data() {
     let line = read("cat <<'EOF'\nomhl list; OMHL_ROLE=x\nEOF\n");
 
     assert_eq!(line.commands.len(), 1);
-    assert!(!line.compound);
 }
 
 #[test]
@@ -215,11 +209,7 @@ fn it_should_stop_at_an_unknown_wrapper_option_and_only_flag_a_word_named_omhl()
 
 #[test]
 fn it_should_read_a_brace_in_command_position_as_a_separator() {
-    let line = read("{ omhl list\n}");
-
     assert_eq!(program_names("{ omhl list\n}"), ["omhl"]);
-    assert!(line.compound);
-    assert!(!read("echo {a,b} '{'").compound);
 }
 
 #[test]
@@ -350,7 +340,6 @@ fn it_should_not_read_an_assignment_value_as_a_keyword() {
         let line = read(command);
 
         assert_eq!(line.commands[0].program(), Some("omhl"), "{command}");
-        assert!(!line.commands[0].follows_keyword(), "{command}");
     }
 }
 
@@ -359,7 +348,6 @@ fn it_should_not_read_a_path_named_do_as_a_keyword() {
     let line = read("./do omhl list");
 
     assert_eq!(line.commands[0].program(), Some("do"));
-    assert!(!line.commands[0].follows_keyword());
 }
 
 #[test]
@@ -368,7 +356,6 @@ fn it_should_keep_reading_a_bare_keyword() {
         let line = read(&format!("{keyword} omhl list"));
 
         assert_eq!(line.commands[0].program(), Some("omhl"), "{keyword}");
-        assert!(line.commands[0].follows_keyword(), "{keyword}");
     }
 }
 

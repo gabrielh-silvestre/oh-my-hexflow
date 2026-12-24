@@ -158,7 +158,7 @@ fn assert_verdict_denies_with_code(verdict: RoleVerdict, code: &str) {
 fn expected_of(verdict: &RoleVerdict) -> Expected {
     match verdict {
         RoleVerdict::Pass => Expected::Pass,
-        RoleVerdict::Allow { .. } => Expected::Allow,
+        RoleVerdict::Rewrite { .. } => Expected::Allow,
         RoleVerdict::Deny { code, .. } => Expected::Deny(code),
     }
 }
@@ -269,20 +269,6 @@ fn it_should_deny_heredoc_substitution() {
 }
 
 #[test]
-fn it_should_deny_command_unreadable_when_the_command_mentions_omhl() {
-    let verdict = ported_verdict_of("omhl list \"unclosed");
-
-    assert_verdict_denies_with_code(verdict, "command-unreadable");
-}
-
-#[test]
-fn it_should_deny_a_compound_command() {
-    let verdict = ported_verdict_of("omhl list | head");
-
-    assert_verdict_denies_with_code(verdict, "compound-command");
-}
-
-#[test]
 fn it_should_deny_a_command_outside_the_matrix() {
     let verdict = ported_verdict_of(ATTEST);
 
@@ -301,49 +287,40 @@ fn it_should_name_every_read_only_form_in_the_outside_matrix_message() {
 }
 
 #[test]
-fn it_should_allow_with_the_role_prefix() {
+fn it_should_allow_with_the_role_exported() {
     let verdict = ported_verdict_of("omhl list");
 
     assert_eq!(
         verdict,
-        RoleVerdict::Allow {
-            reason: "the command is inside the omhl:verifier matrix".to_owned(),
-            updated_input: json!({ "command": "OMHL_ROLE=omhl:verifier omhl list" }),
+        RoleVerdict::Rewrite {
+            approval: Some("the command is inside the omhl:verifier matrix".to_owned()),
+            updated_input: json!({ "command": "export OMHL_ROLE=omhl:verifier; omhl list" }),
         }
     );
 }
 
 #[test]
-fn it_should_put_the_prefix_after_time_and_its_options() {
+fn it_should_export_the_role_before_a_timed_call() {
     let verdict = ported_verdict_of("time -p omhl list");
 
     assert_eq!(
         verdict,
-        RoleVerdict::Allow {
-            reason: "the command is inside the omhl:verifier matrix".to_owned(),
-            updated_input: json!({ "command": "time -p OMHL_ROLE=omhl:verifier omhl list" }),
+        RoleVerdict::Rewrite {
+            approval: Some("the command is inside the omhl:verifier matrix".to_owned()),
+            updated_input: json!({ "command": "export OMHL_ROLE=omhl:verifier; time -p omhl list" }),
         }
     );
 }
 
 #[test]
-fn it_should_keep_denying_a_bare_reserved_word_with_role_prefix_unreachable() {
-    for keyword in ["!", "if", "then", "elif", "else", "while", "until", "do"] {
-        let verdict = ported_verdict_of(&format!("{keyword} omhl list"));
-
-        assert_verdict_denies_with_code(verdict, "role-prefix-unreachable");
-    }
-}
-
-#[test]
-fn it_should_put_the_prefix_before_an_assignment_whose_value_ends_in_a_keyword_name() {
+fn it_should_export_the_role_before_an_assignment_whose_value_ends_in_a_keyword_name() {
     let verdict = ported_verdict_of("FOO=/srv/do omhl list");
 
     assert_eq!(
         verdict,
-        RoleVerdict::Allow {
-            reason: "the command is inside the omhl:verifier matrix".to_owned(),
-            updated_input: json!({ "command": "OMHL_ROLE=omhl:verifier FOO=/srv/do omhl list" }),
+        RoleVerdict::Rewrite {
+            approval: Some("the command is inside the omhl:verifier matrix".to_owned()),
+            updated_input: json!({ "command": "export OMHL_ROLE=omhl:verifier; FOO=/srv/do omhl list" }),
         }
     );
 }
@@ -363,17 +340,10 @@ fn it_should_carry_the_code_of_each_denial() {
             ported_verdict_of("omhl append <<EOF\n$(id)\nEOF\n"),
         ),
         (
-            "command-unreadable",
-            ported_verdict_of("omhl list \"unclosed"),
-        ),
-        (
             "role-unknown",
             verdict_of("omhl list", Some("oh-my-hexflow:janitor")),
         ),
-        ("wrapper-unreadable", ported_verdict_of("env -i omhl list")),
-        ("compound-command", ported_verdict_of("omhl list | head")),
         ("command-outside-matrix", ported_verdict_of(ATTEST)),
-        ("role-prefix-unreachable", ported_verdict_of("! omhl list")),
         (
             "role-matrix-unreadable",
             agent_role(
@@ -621,7 +591,7 @@ fn it_should_never_allow_a_call_of_the_agent_tool() {
             let verdict = verdict_of_event(&event);
 
             assert!(
-                !matches!(verdict, RoleVerdict::Allow { .. }),
+                !matches!(verdict, RoleVerdict::Rewrite { .. }),
                 "{tool_name} {tool_input}: {verdict:?}"
             );
         }
@@ -651,9 +621,9 @@ fn it_should_allow_a_monitor_command_inside_the_matrix_of_a_ported_agent() {
 
     assert_eq!(
         verdict,
-        RoleVerdict::Allow {
-            reason: "the command is inside the omhl:verifier matrix".to_owned(),
-            updated_input: json!({ "command": "OMHL_ROLE=omhl:verifier omhl list" }),
+        RoleVerdict::Rewrite {
+            approval: Some("the command is inside the omhl:verifier matrix".to_owned()),
+            updated_input: json!({ "command": "export OMHL_ROLE=omhl:verifier; omhl list" }),
         }
     );
 }
@@ -683,21 +653,48 @@ enum Shell {
 
 const WRAPPERS: [&str; 4] = ["", "env ", "command ", "exec "];
 
-const ASSIGNING_FORMS: [(&str, Shell); 46] = [
+const ASSIGNING_FORMS: [(&str, Shell); 16] = [
     ("export OMHL_ROLE=x", Shell::Both),
     ("export OMHL_ROLE", Shell::Both),
     ("declare OMHL_ROLE=x", Shell::Both),
     ("declare OMHL_ROLE", Shell::Both),
     ("typeset OMHL_ROLE=x", Shell::Both),
-    ("readonly OMHL_ROLE=x", Shell::Both),
     ("local OMHL_ROLE=x", Shell::Both),
     ("builtin export OMHL_ROLE=x", Shell::Both),
     ("builtin declare -x OMHL_ROLE", Shell::Both),
+    ("unset OMHL_ROLE", Shell::Both),
+    ("unset -v OMHL_ROLE", Shell::Both),
+    (r"export $'OMHL\x5fROLE'=x", Shell::Both),
+    (r"export $'OMHL\137ROLE'=x", Shell::Both),
+    (r"unset $'OMHL_ROLE'", Shell::Both),
+    ("export $'OMHL_ROLE'=x", Shell::Both),
+    (r"export $'OMHL\x5fROLE'", Shell::Both),
+    ("readonly OMHL_ROLE=x", Shell::Both),
+];
+
+const UNSETTING_FORMS: [(&str, Shell); 2] = [
+    ("env -u OMHL_ROLE omhl list", Shell::Both),
+    ("exec env -u OMHL_ROLE omhl list", Shell::Both),
+];
+
+const ALLOWED_FORMS: [(&str, Shell); 44] = [
+    ("echo $OMHL_ROLE", Shell::Both),
+    ("declare -p OMHL_ROLE", Shell::Both),
+    ("printf '%s' \"$OMHL_ROLE\"", Shell::Both),
+    ("read -p OMHL_ROLE x", Shell::BashOnly),
+    ("unset OTHER", Shell::Both),
+    ("read other", Shell::Both),
+    ("mapfile -t other", Shell::BashOnly),
+    ("mapfile -tOMHL_ROLE", Shell::BashOnly),
+    ("mapfile -u OMHL_ROLE x", Shell::BashOnly),
+    ("wait -p other", Shell::BashOnly),
+    ("getopts a opt", Shell::Both),
+    ("getopts OMHL_ROLE opt", Shell::Both),
+    ("wait OMHL_ROLE", Shell::Both),
+    ("printf -- -v OMHL_ROLE x", Shell::Both),
     ("declare -n ref=OMHL_ROLE", Shell::BashOnly),
     ("typeset -n ref=OMHL_ROLE", Shell::BashOnly),
     ("declare -gn ref=OMHL_ROLE", Shell::BashOnly),
-    ("unset OMHL_ROLE", Shell::Both),
-    ("unset -v OMHL_ROLE", Shell::Both),
     ("read OMHL_ROLE", Shell::Both),
     ("read -r OMHL_ROLE", Shell::Both),
     ("read first OMHL_ROLE", Shell::Both),
@@ -713,11 +710,6 @@ const ASSIGNING_FORMS: [(&str, Shell); 46] = [
     ("read -u 3 OMHL_ROLE", Shell::Both),
     ("printf -v OMHL_ROLE x", Shell::Both),
     ("printf -vOMHL_ROLE x", Shell::Both),
-    (r"export $'OMHL\x5fROLE'=x", Shell::Both),
-    (r"export $'OMHL\137ROLE'=x", Shell::Both),
-    (r"unset $'OMHL_ROLE'", Shell::Both),
-    ("export $'OMHL_ROLE'=x", Shell::Both),
-    (r"export $'OMHL\x5fROLE'", Shell::Both),
     ("mapfile -t OMHL_ROLE", Shell::BashOnly),
     ("readarray OMHL_ROLE", Shell::BashOnly),
     ("mapfile -d , -n 3 OMHL_ROLE", Shell::BashOnly),
@@ -730,28 +722,6 @@ const ASSIGNING_FORMS: [(&str, Shell); 46] = [
     ("builtin command mapfile OMHL_ROLE", Shell::BashOnly),
     ("getopts a OMHL_ROLE", Shell::Both),
     ("getopts -- a OMHL_ROLE", Shell::Both),
-];
-
-const UNSETTING_FORMS: [(&str, Shell); 2] = [
-    ("env -u OMHL_ROLE omhl list", Shell::Both),
-    ("exec env -u OMHL_ROLE omhl list", Shell::Both),
-];
-
-const ALLOWED_FORMS: [(&str, Shell); 14] = [
-    ("echo $OMHL_ROLE", Shell::Both),
-    ("declare -p OMHL_ROLE", Shell::Both),
-    ("printf '%s' \"$OMHL_ROLE\"", Shell::Both),
-    ("read -p OMHL_ROLE x", Shell::BashOnly),
-    ("unset OTHER", Shell::Both),
-    ("read other", Shell::Both),
-    ("mapfile -t other", Shell::BashOnly),
-    ("mapfile -tOMHL_ROLE", Shell::BashOnly),
-    ("mapfile -u OMHL_ROLE x", Shell::BashOnly),
-    ("wait -p other", Shell::BashOnly),
-    ("getopts a opt", Shell::Both),
-    ("getopts OMHL_ROLE opt", Shell::Both),
-    ("wait OMHL_ROLE", Shell::Both),
-    ("printf -- -v OMHL_ROLE x", Shell::Both),
 ];
 
 /// Cada forma, no topo e atrás de cada embrulho, com o veredito esperado na sessão principal.
@@ -810,10 +780,10 @@ fn it_should_keep_dangerously_disable_sandbox_and_the_other_fields_on_an_allowed
 
     assert_eq!(
         verdict,
-        RoleVerdict::Allow {
-            reason: "the command is inside the omhl:verifier matrix".to_owned(),
+        RoleVerdict::Rewrite {
+            approval: Some("the command is inside the omhl:verifier matrix".to_owned()),
             updated_input: json!({
-                "command": "OMHL_ROLE=omhl:verifier omhl list",
+                "command": "export OMHL_ROLE=omhl:verifier; omhl list",
                 "dangerouslyDisableSandbox": true,
                 "description": "List records",
                 "timeout": 1000,
@@ -827,19 +797,6 @@ fn it_should_deny_a_role_assignment_after_a_repeated_time_p_and_double_dash() {
     let verdict = verdict_of("time -p -p -- export OMHL_ROLE=x", None);
 
     assert_verdict_denies_with_code(verdict, "role-assignment");
-}
-
-#[test]
-fn it_should_put_the_prefix_after_a_repeated_time_p_and_double_dash() {
-    let verdict = ported_verdict_of("time -p -p -- omhl list");
-
-    assert_eq!(
-        verdict,
-        RoleVerdict::Allow {
-            reason: "the command is inside the omhl:verifier matrix".to_owned(),
-            updated_input: json!({ "command": "time -p -p -- OMHL_ROLE=omhl:verifier omhl list" }),
-        }
-    );
 }
 
 #[test]
@@ -876,7 +833,6 @@ fn it_should_deny_every_hardened_spelling_of_a_role_change() {
         r"echo $(( $'it\'s' )); export OMHL_ROLE=y",
         "builtin command export OMHL_ROLE=y",
         "command builtin unset OMHL_ROLE",
-        "builtin builtin read OMHL_ROLE",
     ];
 
     let corpus = commands

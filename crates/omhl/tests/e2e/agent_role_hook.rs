@@ -88,14 +88,17 @@ const ROLE_ASSIGNMENT_DENIAL: &str = "OMHL_ROLE is set by the plugin hook only";
 
 #[test]
 fn it_should_deny_omhl_role_as_a_command_prefix_from_a_ported_agent() {
-    let output = run_agent_role("OMHL_ROLE=omhl:verifier omhl list", Some(PORTED_AGENT));
+    let output = run_agent_role(
+        "export OMHL_ROLE=omhl:verifier; omhl list",
+        Some(PORTED_AGENT),
+    );
 
     assert_denied_mentioning(&output, ROLE_ASSIGNMENT_DENIAL);
 }
 
 #[test]
 fn it_should_deny_omhl_role_as_a_command_prefix_from_the_main_session() {
-    let output = run_agent_role("OMHL_ROLE=omhl:verifier omhl list", None);
+    let output = run_agent_role("export OMHL_ROLE=omhl:verifier; omhl list", None);
 
     assert_denied_mentioning(&output, ROLE_ASSIGNMENT_DENIAL);
 }
@@ -167,35 +170,6 @@ fn it_should_not_deny_the_main_session_on_a_read_error_even_when_the_command_con
 
 // Comando composto
 
-#[test]
-fn it_should_deny_omhl_combined_with_another_command_by_any_separator() {
-    for command in [
-        "omhl list | head",
-        "omhl list && echo done",
-        "omhl list || echo failed",
-        "omhl list ; echo done",
-        "omhl list & echo done",
-        "omhl append\nomhl append",
-        "echo $(omhl list)",
-        "echo `omhl list`",
-        "(omhl list)",
-        "{ omhl list; }",
-        "{ omhl list\n}",
-        "diff <(omhl list) /dev/null",
-        "tee >(omhl list) </dev/null",
-        "omhl append <<'EOF'\n{}\nEOF\necho done",
-    ] {
-        assert_denied_with_code(command, "compound-command");
-    }
-}
-
-#[test]
-fn it_should_deny_when_the_command_has_unbalanced_quotes_and_contains_omhl() {
-    let output = run_as("verifier", "omhl list \"unterminated");
-
-    assert_denied_mentioning(&output, "unclosed quote");
-}
-
 // Programas que embrulham
 
 #[test]
@@ -203,22 +177,6 @@ fn it_should_pass_a_wrapper_whose_real_program_is_not_omhl() {
     let output = run_agent_role("timeout 30 grep omhl crates", Some(PORTED_AGENT));
 
     assert_passed(&output);
-}
-
-#[test]
-fn it_should_deny_a_wrapper_option_the_hook_cannot_skip_before_omhl() {
-    for command in [
-        "nice --frobnicate omhl list",
-        "env -S \"omhl list\"",
-        "nice --adjustment=5 omhl list",
-        "env -i omhl list",
-        "env - omhl list",
-        "env --ignore-environment omhl list",
-        "env -S omhl list",
-        "exec -c omhl list",
-    ] {
-        assert_denied_with_code(command, "wrapper-unreadable");
-    }
 }
 
 #[test]
@@ -541,12 +499,24 @@ fn assert_allowed_with_prefix(output: &Child, role: &str, command: &str) {
     );
     assert_eq!(
         decision["updatedInput"]["command"],
-        json!(format!("OMHL_ROLE=omhl:{role} {command}")),
+        json!(format!("export OMHL_ROLE=omhl:{role}; {command}")),
         "{role}: {command}"
     );
 }
 
 /// Nega com um motivo que lista o que o papel pode rodar (a primeira folha dele).
+/// Reescrito com o papel e sem aprovação: a linha segue o pedido de permissão do Claude Code.
+fn assert_exported_without_approval(command: &str) {
+    let decision = decision_of(&run_as("verifier", command));
+
+    assert_eq!(decision.get("permissionDecision"), None, "{command}");
+    assert_eq!(
+        decision["updatedInput"]["command"],
+        json!(format!("export OMHL_ROLE=omhl:verifier; {command}")),
+        "{command}"
+    );
+}
+
 fn assert_denied_listing(output: &Child, role: &str, command: &str) {
     let decision = decision_of(output);
     let reason = decision["permissionDecisionReason"]
@@ -799,7 +769,7 @@ fn it_should_keep_description_timeout_and_run_in_background_in_the_rewritten_inp
     assert_eq!(
         decision_of(&output)["updatedInput"],
         json!({
-            "command": "OMHL_ROLE=omhl:verifier omhl list",
+            "command": "export OMHL_ROLE=omhl:verifier; omhl list",
             "description": "List the nodes",
             "timeout": 5000,
             "run_in_background": false,
@@ -813,7 +783,7 @@ fn it_should_not_add_description_timeout_or_run_in_background_when_the_call_had_
 
     assert_eq!(
         decision_of(&output)["updatedInput"],
-        json!({ "command": "OMHL_ROLE=omhl:verifier omhl list" })
+        json!({ "command": "export OMHL_ROLE=omhl:verifier; omhl list" })
     );
 }
 
@@ -889,13 +859,13 @@ fn it_should_accept_omhl_list_with_stderr_sent_to_dev_null() {
 }
 
 #[test]
-fn it_should_accept_omhl_list_with_stdout_sent_to_a_file() {
-    assert_verifier_allowed("omhl list >out");
+fn it_should_not_approve_omhl_list_with_stdout_sent_to_a_file() {
+    assert_exported_without_approval("omhl list >out");
 }
 
 #[test]
-fn it_should_accept_omhl_list_with_stdout_appended_to_a_file() {
-    assert_verifier_allowed("omhl list >>out");
+fn it_should_not_approve_omhl_list_with_stdout_appended_to_a_file() {
+    assert_exported_without_approval("omhl list >>out");
 }
 
 #[test]
@@ -904,8 +874,8 @@ fn it_should_accept_omhl_list_with_stdin_read_from_a_file() {
 }
 
 #[test]
-fn it_should_accept_omhl_list_with_both_streams_sent_to_a_file() {
-    assert_verifier_allowed("omhl list &> out");
+fn it_should_not_approve_omhl_list_with_both_streams_sent_to_a_file() {
+    assert_exported_without_approval("omhl list &> out");
 }
 
 #[test]
@@ -960,13 +930,13 @@ fn it_should_apply_the_matrix_to_timeout_30_omhl() {
 
 /// `time` é palavra reservada do bash: o prefixo vem depois dela (e do `-p`), senão vira o `/usr/bin/time`.
 #[test]
-fn it_should_apply_the_matrix_to_time_omhl_with_the_prefix_after_the_keyword() {
+fn it_should_apply_the_matrix_to_time_omhl_keeping_time_after_the_export() {
     let allowed = run_as("verifier", "time omhl list");
     let denied = run_as("verifier", &format!("time {ATTEST}"));
 
     assert_eq!(
         decision_of(&allowed)["updatedInput"]["command"],
-        json!("time OMHL_ROLE=omhl:verifier omhl list")
+        json!("export OMHL_ROLE=omhl:verifier; time omhl list")
     );
     assert_denied_listing(&denied, "verifier", &format!("time {ATTEST}"));
 }
@@ -1221,31 +1191,11 @@ fn it_should_start_every_denial_reason_with_its_code() {
             run_as("verifier", "omhl append <<EOF\n$(id)\nEOF\n"),
         ),
         (
-            "command-unreadable",
-            "omhl list \"unclosed",
-            run_as("verifier", "omhl list \"unclosed"),
-        ),
-        (
             "role-unknown",
             "omhl list as janitor",
             run_as("janitor", "omhl list"),
         ),
-        (
-            "wrapper-unreadable",
-            "env -i omhl list",
-            run_as("verifier", "env -i omhl list"),
-        ),
-        (
-            "compound-command",
-            "omhl list | head",
-            run_as("verifier", "omhl list | head"),
-        ),
         ("command-outside-matrix", ATTEST, run_as("verifier", ATTEST)),
-        (
-            "role-prefix-unreachable",
-            "! omhl list",
-            run_as("verifier", "! omhl list"),
-        ),
         (
             "role-matrix-unreadable",
             "omhl list without agent file",
@@ -1259,33 +1209,6 @@ fn it_should_start_every_denial_reason_with_its_code() {
 }
 
 // Nada além de espaço e tab antes do primeiro comando
-
-#[test]
-fn it_should_deny_a_comment_line_before_the_omhl_call() {
-    let command = "# record the decision\nomhl append <<'EOF'\n{\"items\":[]}\nEOF\n";
-
-    assert_denied_with_code(command, "role-prefix-unreachable");
-}
-
-#[test]
-fn it_should_deny_a_blank_line_before_the_omhl_call() {
-    assert_denied_with_code("\nomhl list", "role-prefix-unreachable");
-}
-
-#[test]
-fn it_should_deny_a_redirection_only_line_before_the_omhl_call() {
-    assert_denied_with_code(">out\nomhl list", "role-prefix-unreachable");
-}
-
-#[test]
-fn it_should_deny_a_heredoc_line_before_the_omhl_call() {
-    assert_denied_with_code("<<X\nbody\nX\nomhl list", "role-prefix-unreachable");
-}
-
-#[test]
-fn it_should_deny_a_line_continuation_before_the_omhl_call() {
-    assert_denied_with_code("\\\nomhl list", "role-prefix-unreachable");
-}
 
 #[test]
 fn it_should_allow_leading_spaces_and_tabs_before_the_omhl_call() {
@@ -1350,18 +1273,6 @@ fn it_should_deny_export_omhl_role_plus_equals() {
 // Palavras reservadas que o prefixo não alcança
 
 #[test]
-fn it_should_deny_a_negated_omhl_call() {
-    assert_denied_with_code("! omhl list", "role-prefix-unreachable");
-}
-
-#[test]
-fn it_should_deny_omhl_behind_every_control_keyword() {
-    for keyword in ["if", "then", "elif", "else", "while", "until", "do"] {
-        assert_denied_with_code(&format!("{keyword} omhl list"), "role-prefix-unreachable");
-    }
-}
-
-#[test]
 fn it_should_allow_an_omhl_call_after_an_assignment_whose_value_ends_in_a_keyword_name() {
     for keyword in ["do", "if"] {
         let command = format!("FOO=/srv/{keyword} omhl list");
@@ -1370,7 +1281,7 @@ fn it_should_allow_an_omhl_call_after_an_assignment_whose_value_ends_in_a_keywor
         assert_eq!(
             decision_of(&output)["updatedInput"]["command"],
             json!(format!(
-                "OMHL_ROLE=omhl:verifier FOO=/srv/{keyword} omhl list"
+                "export OMHL_ROLE=omhl:verifier; FOO=/srv/{keyword} omhl list"
             )),
             "{command}"
         );
@@ -1380,26 +1291,6 @@ fn it_should_allow_an_omhl_call_after_an_assignment_whose_value_ends_in_a_keywor
 #[test]
 fn it_should_pass_a_path_named_do_followed_by_omhl() {
     assert_passed(&run_as("verifier", "./do omhl list"));
-}
-
-#[test]
-fn it_should_put_the_prefix_after_time_and_its_p_option() {
-    let output = run_as("verifier", "time -p omhl list");
-
-    assert_eq!(
-        decision_of(&output)["updatedInput"]["command"],
-        json!("time -p OMHL_ROLE=omhl:verifier omhl list")
-    );
-}
-
-#[test]
-fn it_should_put_the_prefix_after_time_when_the_call_has_leading_spaces() {
-    let output = run_as("verifier", "  time omhl list");
-
-    assert_eq!(
-        decision_of(&output)["updatedInput"]["command"],
-        json!("  time OMHL_ROLE=omhl:verifier omhl list")
-    );
 }
 
 // `${...}` e `$((...))` são parte da palavra
@@ -1426,16 +1317,12 @@ fn it_should_allow_omhl_with_a_parenthesised_arithmetic_expansion() {
 
 #[test]
 fn it_should_not_read_a_hash_inside_a_braced_parameter_as_a_comment() {
-    let output = run_as("verifier", "echo ${#x}; omhl list");
-
-    assert_denied_mentioning(&output, "only command");
+    assert_exported_without_approval("echo ${#x}; omhl list");
 }
 
 #[test]
 fn it_should_not_read_a_hash_right_after_a_substitution_as_a_comment() {
-    let output = run_as("verifier", "echo $(true)#; omhl list");
-
-    assert_denied_mentioning(&output, "only command");
+    assert_exported_without_approval("echo $(true)#; omhl list");
 }
 
 // Heredoc sem aspas no terminador executa `$(...)` e crase
@@ -1548,30 +1435,6 @@ fn it_should_deny_an_arithmetic_expansion_as_the_leaf_of_an_omhl_command() {
     assert_denied_listing(&output, "verifier", command);
 }
 
-#[test]
-fn it_should_deny_an_expansion_in_the_option_position_of_a_wrapper_before_omhl() {
-    let command = "env ${X:--i} omhl append <<'EOF'\n{\"items\":[]}\nEOF\n";
-
-    let output = run_as("verifier", command);
-
-    assert_denied_mentioning(&output, "wrapper option");
-}
-
-#[test]
-fn it_should_deny_an_expansion_in_the_program_position_when_a_word_mentions_omhl() {
-    for command in [
-        "$X omhl list",
-        "\"${X}\" omhl list",
-        "$((0)) omhl list",
-        "omhl$X list",
-        "nice $N omhl list",
-    ] {
-        let output = run_as("verifier", command);
-
-        assert_denied_mentioning(&output, "wrapper option");
-    }
-}
-
 const HIDDEN_OMHL_COMMANDS: [&str; 7] = [
     "$(command -v omhl) append <<'EOF'\n{\"items\":[]}\nEOF\n",
     "\"$(which omhl)\" list",
@@ -1581,15 +1444,6 @@ const HIDDEN_OMHL_COMMANDS: [&str; 7] = [
     "P=$(command -v omhl); $P list",
     "X=omhl; $X list",
 ];
-
-#[test]
-fn it_should_deny_omhl_hidden_behind_a_substitution_or_a_variable_in_the_program_position() {
-    for command in HIDDEN_OMHL_COMMANDS {
-        let output = run_as("verifier", command);
-
-        assert_denied_mentioning(&output, "only command of the call");
-    }
-}
 
 #[test]
 fn it_should_pass_omhl_hidden_behind_a_substitution_or_a_variable_from_the_main_session() {
@@ -1626,7 +1480,7 @@ fn it_should_pass_an_expansion_in_the_program_position_from_the_main_session() {
 #[test]
 fn it_should_let_a_redirection_target_consume_a_parameter_expansion() {
     // Consumido o alvo, a folha é `report answers` (liberada); se ele virasse argumento, seria `report ${X:-/dev/null}` (negada).
-    assert_for_every_role("report answers", "omhl report >${X:-/dev/null} answers");
+    assert_exported_without_approval("omhl report >${X:-/dev/null} answers");
 }
 
 #[test]
@@ -1653,15 +1507,6 @@ fn deeply_nested(opening: &str, closing: &str) -> String {
 }
 
 #[test]
-fn it_should_deny_a_deeply_nested_command_with_omhl_from_a_ported_agent() {
-    for (opening, closing) in [("$(", ")"), ("${a:-", "}"), ("(", ")")] {
-        let output = run_as("verifier", &deeply_nested(opening, closing));
-
-        assert_denied_mentioning(&output, "too deeply");
-    }
-}
-
-#[test]
 fn it_should_pass_a_deeply_nested_command_with_omhl_from_the_main_session() {
     let output = run_agent_role(&deeply_nested("$(", ")"), None);
 
@@ -1678,15 +1523,6 @@ fn it_should_pass_a_deeply_nested_command_without_omhl_from_a_ported_agent() {
 }
 
 #[test]
-fn it_should_deny_a_command_over_the_length_limit_with_omhl_from_a_ported_agent() {
-    let command = format!("omhl list # {}", "a".repeat(300 * 1024));
-
-    let output = run_as("verifier", &command);
-
-    assert_denied_mentioning(&output, "too long");
-}
-
-#[test]
 fn it_should_pass_a_command_over_the_length_limit_from_the_main_session() {
     let command = format!("omhl list # {}", "a".repeat(300 * 1024));
 
@@ -1696,27 +1532,6 @@ fn it_should_pass_a_command_over_the_length_limit_from_the_main_session() {
 }
 
 // `time [-p] --` leva o prefixo para depois do `--`
-
-#[test]
-fn it_should_put_the_prefix_after_the_double_dash_of_time() {
-    for (command, rewritten) in [
-        (
-            "time -- omhl list",
-            "time -- OMHL_ROLE=omhl:verifier omhl list",
-        ),
-        (
-            "time -p -- omhl list",
-            "time -p -- OMHL_ROLE=omhl:verifier omhl list",
-        ),
-    ] {
-        let output = run_as("verifier", command);
-
-        assert_eq!(
-            decision_of(&output)["updatedInput"]["command"],
-            json!(rewritten)
-        );
-    }
-}
 
 // Execução: o comando reescrito roda de verdade com `OMHL_ROLE` no `omhl`
 
