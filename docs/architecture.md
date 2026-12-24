@@ -8,6 +8,8 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 **Profundidade.** Funda.
 
+**Regras dos tipos no banco.** A regra de cada tipo, com versão e política, é um record de definição na própria chain: a primeira gravação de um programa num projeto guarda o que falta, na mesma transação. Gatilhos do banco recusam um record escrito numa regra que já não está em vigor, o que detém também um programa anterior às versões. O motor lê do envelope do record se o programa é mais antigo que o banco.
+
 ### 3.2 Aninhada: `hexcore::engine`
 
 **Profundidade.** O seam se paga porque mantém o engine sem SQL.

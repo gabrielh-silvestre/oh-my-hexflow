@@ -2,6 +2,8 @@
   "types": [
     {
       "name": "work-item",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -147,6 +149,8 @@
     },
     {
       "name": "pull-request",
+      "policy": "grows",
+      "version": "1.0",
       "schema": {
         "type": "object",
         "additionalProperties": false,

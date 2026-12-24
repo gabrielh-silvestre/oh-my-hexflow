@@ -281,7 +281,7 @@ impl<'d> App<'d> {
 fn ensure_tenant(omhl: &mut Omhl<'_>, tenant: &TenantId) -> Result<(), AppError> {
     match omhl.chain_head(tenant) {
         Ok(head) => {
-            meter::records(head.seq);
+            meter::records(head.seq.saturating_sub(omhl.type_definition_count(tenant)?));
             Ok(())
         }
         Err(OmhlError::Hexcore(error)) if error.code == ErrorCode::TenantNotFound => {

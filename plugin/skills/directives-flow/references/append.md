@@ -26,6 +26,7 @@ To record in the project database: work item, premise, gap, divergence, decision
   - The same `key` with different `items` is `IDEMPOTENCY_CONFLICT` (`path` `/key`): the `key` already belongs to another request. Use a new `key` if the content changed on purpose.
   - Only `items` counts in the comparison: the author does not. An empty `key` or one with more than 200 characters is `INVALID_INPUT`.
   - The omhl guard runs before the `key`: if the state changed and the guard started refusing the request (for example, `work-item-closed`), the retry comes out with the guard error, not with `replayed: true`.
+  - A request above the item limit is accepted only when it moves a type to a breaking version, and then it goes without `key`.
   - Without `key`, the retry is a new request. A revision (with `base`) that had already recorded comes back as `FORK_REJECTED` (`not-current`) instead of `replayed`. So: a request you may have to repeat carries `key`; a quick request with no retry can go without.
 
 ### `data` fields by type
@@ -55,6 +56,10 @@ Record the `type` when creating the work item, in `data.type`; it picks what the
 - **Opening a listed child**: the reserved id must open as a `work-item` whose parent is open, has an approved `division`, has that exact `division.branch` in local git branches, and passes `omhl spec validate`.
 
 `interview-answer` (id `interview-answers.<name>`) and `answer-release` (id `answer-releases.<name>`) require an open `work_item` persisted by an earlier append and `confirmed_by` with `by` as `person:<name>` (plugin roles are refused; only the main session transcribes them; in a division, the one of the [conductor of the top](nested-work-items.md#conductor)). In `answer-release`, `confirmed_by.question` is the literal release request, `confirmed_by.answer` is the owner's literal phrase, `answers` is an integer `0..4294967295`, `min_owner_answers` is `1..4294967295`, and `ambiguity` and `ambiguity_limit` are percent integers `0..100` (the session derives `ambiguity_limit` as `interview.threshold * 100` rounded to the nearest integer). Correct either record by revision (`base` = current `record_id`), keeping the original `work_item` (even if that item is now closed), never by appending a second node for the same question; to withdraw a release or move a misfiled record, retire the record and append to the correct open work item.
+
+The first write of a program in a project also stores, before the items of the request, the type definitions the project lacks. They do not appear in the output, do not count towards the item limit and are not part of the `key`; the `seq` of your records is higher because of them. The namespaces `type-definitions.` and `relation-definitions.` are reserved for them.
+
+A breaking version of a type enters only in one request that revises or retires every record of that type in force; a request that leaves one out is refused and records nothing. The refusals are in [errors.md](errors.md#refusals-about-type-versions).
 
 ## Output
 
@@ -134,8 +139,8 @@ $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}},{"body":{"kind":"relation","relation_type":"answers","from":"premises.p1","to":"gaps.limit"}}]}
 EOF
 ✔ append · 2 records
-- <record-id> · seq 3
-- <record-id> · seq 4
+- <record-id> · seq 22
+- <record-id> · seq 23
 ```
 
 With `--format json` the answer also carries the chain head:
@@ -144,7 +149,7 @@ With `--format json` the answer also carries the chain head:
 $ omhl append --format json <<'EOF'
 {"items":[{"body":{"kind":"node","id":"work-items.w8","type":"work-item","data":{"title":"Export PDF","status":"open"}}}]}
 EOF
-{"chain_head":{"hash":"<hash>","seq":3},"records":[{"id":"<record-id>","seq":3}],"replayed":false}
+{"chain_head":{"hash":"<hash>","seq":22},"records":[{"id":"<record-id>","seq":22}],"replayed":false}
 ```
 
 Creates the work item (step 2 of the protocol):
@@ -154,7 +159,7 @@ $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"work-items.w9","type":"work-item","data":{"title":"Export CSV","status":"open"}}}]}
 EOF
 ✔ append · 1 record
-- <record-id> · seq 3
+- <record-id> · seq 22
 ```
 
 Refusal by the schema: the same work item without `title`:
@@ -175,12 +180,12 @@ $ omhl append <<'EOF'
 {"key":"gap-limit-1","items":[{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}}]}
 EOF
 ✔ append · 1 record
-- <record-id> · seq 3
+- <record-id> · seq 22
 $ omhl append <<'EOF'
 {"key":"gap-limit-1","items":[{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}}]}
 EOF
 ✔ append · 1 record · replayed
-- <record-id> · seq 3
+- <record-id> · seq 22
 ```
 
 The same `key` with other content is refused with `IDEMPOTENCY_CONFLICT`:
@@ -190,7 +195,7 @@ $ omhl append <<'EOF'
 {"key":"gap-limit-1","items":[{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"CSV export.","work_item":"work-items.w1"}}}]}
 EOF
 ✔ append · 1 record
-- <record-id> · seq 3
+- <record-id> · seq 22
 $ omhl append <<'EOF'
 {"key":"gap-limit-1","items":[{"body":{"kind":"node","id":"gaps.limit","type":"gap","data":{"question":"What is the row limit?","context":"Excel export.","work_item":"work-items.w1"}}}]}
 EOF

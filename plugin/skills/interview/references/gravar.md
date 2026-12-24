@@ -18,10 +18,10 @@ $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"work-items.i1","type":"work-item","data":{"title":"Export CSV","status":"open"}}}]}
 EOF
 ✔ append · 1 record
-- <record-id> · seq 3
+- <record-id> · seq 22
 $ omhl append <<'EOF'
 {"items":[{"body":{"kind":"node","id":"premises.i1","type":"premise","data":{"text":"For the CSV export: every visible column is included (columns the user sees on the grid). For the PDF export: only the columns selected in the print dialog are included.","status":"confirmed","kind":"business","work_item":"work-items.i1","confirmed_by":{"by":"person:ana","question":"CSV export: all columns on the grid. PDF export: only the columns picked in the print dialog.","answer":"Yes, that is what I want."}}}}]}
 EOF
 ✔ append · 1 record
-- <record-id> · seq 4
+- <record-id> · seq 23
 ```

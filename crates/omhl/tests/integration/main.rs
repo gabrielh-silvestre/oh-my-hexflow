@@ -111,6 +111,7 @@ mod test_rules_config;
 mod test_rules_hook;
 mod tree_command;
 mod type_matrix;
+mod versioned_types;
 mod workflow_blob;
 mod workflow_file_read;
 mod workflow_git_read;

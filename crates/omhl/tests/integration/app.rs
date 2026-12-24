@@ -31,7 +31,9 @@ use support::omhl::{
 };
 use support::project::Project;
 use support::raw::RawHarness;
-use support::{DEFAULT_INSTANT, FakeNative, FakeProbe, rty, sid, snap};
+use support::{
+    DEFAULT_INSTANT, DEFINITIONS, FakeNative, FakeProbe, rty, sid, snap, without_definitions,
+};
 use tempfile::TempDir;
 
 const W1: &str = "work-items.w1";
@@ -811,6 +813,7 @@ fn it_should_get_a_node_by_semantic_id() {
         "data": data,
         "author": { "agent": "user", "client": "cli" },
         "shadowed": false,
+        "version": "1.0",
     });
     assert_eq!(stored["node"], expected);
 }
@@ -1706,7 +1709,7 @@ fn it_should_paginate_list_at_fifty_nodes_per_page_by_default() {
     let page = run(&mut app, &list_action(None, None, None));
 
     assert_eq!(item_ids(&page), expected);
-    assert_eq!(page["next_after_seq"], json!(50));
+    assert_eq!(page["next_after_seq"], json!(DEFINITIONS + 50));
 }
 
 #[test]
@@ -2204,9 +2207,22 @@ fn it_should_refuse_listing_a_record_with_an_unreadable_body_as_internal() {
     let fixture = Fixture::clean();
     {
         let mut app = fixture.open();
-        run(&mut app, &append_action(vec![decision_wire(USE_WAL)]));
+        let decision = json!({
+            "body": {
+                "kind": "node",
+                "id": USE_WAL,
+                "type": "decision",
+                "data": decision_data("TAMPERTARGET1234", None),
+            }
+        });
+        run(&mut app, &append_action(vec![decision]));
     }
-    replace_db_bytes(&fixture.raw.db_path(), b"\"author\"", b"\"xxxxxx\"");
+    // Só o registro do chamador: as definições não entram na listagem.
+    replace_db_bytes(
+        &fixture.raw.db_path(),
+        b"TAMPERTARGET1234",
+        b"TAMPERTARGET\"\"\"4",
+    );
     let mut app = fixture.open();
 
     let error = refuse(&mut app, &list_action(None, None, None));
@@ -2680,8 +2696,8 @@ fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_agent_verify() {
     assert_eq!(code, ExitCode::from(1));
     assert_eq!(err, "");
     assert_eq!(
-        out,
-        "✘ verify · chain broken · 1 record · 1 break
+        without_definitions(&out),
+        "✘ verify · chain broken · 20 records (19 type definitions) · 1 break
   - hash-mismatch · seq 1
 Next: write nothing to the database and trust no attestation; tell the owner the reason and seq of the first break.
 "
@@ -2695,8 +2711,8 @@ fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_human_verify() {
     assert_eq!(code, ExitCode::from(1));
     assert_eq!(err, "");
     assert_eq!(
-        out,
-        "✘ verify · chain broken · 1 record · 1 break
+        without_definitions(&out),
+        "✘ verify · chain broken · 20 records (19 type definitions) · 1 break
 
   - hash-mismatch · seq 1
 
@@ -2718,9 +2734,10 @@ fn it_should_report_a_broken_chain_on_stdout_and_exit_one_in_json_verify() {
         parsed,
         json!({
             "ok": false,
-            "total_records": 1,
+            "total_records": DEFINITIONS + 1,
+            "type_definitions": DEFINITIONS,
             "chain_head": parsed["chain_head"],
-            "breaks": [{ "reason": "hash-mismatch", "seq": 1 }],
+            "breaks": [{ "reason": "hash-mismatch", "seq": DEFINITIONS + 1 }],
             "total_breaks": 1,
         })
     );

@@ -2,7 +2,10 @@ use serde_json::Value;
 
 use crate::engine::chain::canonical;
 use crate::engine::limits::{JSON_NESTING_MAX, Limits, json_nesting_exceeds};
-use crate::engine::model::{AppendItem, AppendRequest, Author, ItemBody};
+use crate::engine::model::{
+    AppendItem, AppendRequest, Author, DEFINITION_TYPE, ItemBody, Lineage, NODE_DEFINITIONS,
+    RELATION_DEFINITIONS,
+};
 use crate::engine::ports::{Definitions, NativeNodes, RelationTypeInfo};
 use crate::error::{Detail, ErrorCode, HexcoreError, TOO_MANY_ERRORS};
 use crate::ids::{RelationTypeName, SemanticId, TypeName};
@@ -24,14 +27,18 @@ pub fn instant_is_well_formed(text: &str) -> bool {
         })
 }
 
+pub fn batch_size() -> HexcoreError {
+    HexcoreError::refused(
+        ErrorCode::InvalidInput,
+        "batch-size",
+        "batch must hold between 1 and the maximum number of items",
+    )
+    .at("/items")
+}
+
 pub fn validate_shape(req: &AppendRequest, limits: &Limits) -> Result<(), HexcoreError> {
     if !(1..=limits.batch_items).contains(&req.items.len()) {
-        return Err(HexcoreError::refused(
-            ErrorCode::InvalidInput,
-            "batch-size",
-            "batch must hold between 1 and the maximum number of items",
-        )
-        .at("/items"));
+        return Err(batch_size());
     }
     validate_author(&req.author, limits.author_field_max)?;
     req.items
@@ -81,6 +88,9 @@ pub fn static_rules(
     limits: &Limits,
 ) -> Result<(), HexcoreError> {
     for (index, item) in req.items.iter().enumerate() {
+        refuse_definition_item(index, &item.body)?;
+    }
+    for (index, item) in req.items.iter().enumerate() {
         validate_identity(index, &item.body, defs, native)?;
     }
     let mut details = Vec::new();
@@ -104,6 +114,34 @@ pub fn static_rules(
         message: "record content is invalid".to_owned(),
         details,
     })
+}
+
+/// Definition records and their ids are written by the engine alone.
+fn refuse_definition_item(index: usize, body: &ItemBody) -> Result<(), HexcoreError> {
+    let reserved = |id: &SemanticId| {
+        [NODE_DEFINITIONS, RELATION_DEFINITIONS]
+            .iter()
+            .any(|namespace| id.as_str().starts_with(namespace))
+    };
+    let field = match body {
+        ItemBody::Node { type_name, .. } if type_name.as_str() == DEFINITION_TYPE => "body/type",
+        ItemBody::Node { id, .. } if reserved(id) => "body/id",
+        ItemBody::Relation { from, .. } if reserved(from) => "body/from",
+        ItemBody::Relation { to, .. } if reserved(to) => "body/to",
+        ItemBody::Retirement {
+            lineage: Lineage::Node(id),
+        } if reserved(id) => "body/lineage",
+        ItemBody::Retirement {
+            lineage: Lineage::Relation { from, to, .. },
+        } if reserved(from) || reserved(to) => "body/lineage",
+        _ => return Ok(()),
+    };
+    Err(HexcoreError::refused(
+        ErrorCode::ReservedId,
+        "reserved-definition-id",
+        "type definitions are written by the program alone",
+    )
+    .at_item(index, field))
 }
 
 fn validate_identity(

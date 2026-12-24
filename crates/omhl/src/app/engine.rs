@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hexcore::{
-    AppendItem, AppendRequest, FieldName, HexcoreError, ItemBody, Limits, Lineage, ListFilter,
-    NodeView, Page, PageRequest, RelationQuery, RelationTypeName, Scalar, SemanticId, Snapshot,
-    TenantId,
+    AppendItem, AppendRequest, DEFINITION_TYPE, FieldName, HexcoreError, ItemBody, Limits, Lineage,
+    ListFilter, NodeView, Page, PageRequest, RelationQuery, RelationTypeName, Scalar, SemanticId,
+    Snapshot, TenantId,
 };
 use serde_json::{Value, json};
 
@@ -290,10 +290,12 @@ impl Engine<'_> {
             {
                 value["ancestor_chain"] = json!(nesting.ancestor_chain(id.as_str()));
             }
+            state_version(&mut value, node.as_ref());
             return Ok(value);
         }
 
         let mut value = json!({ "node": node.as_ref().map(output::node) });
+        state_version(&mut value, node.as_ref());
         if node.is_some() {
             let query = RelationQuery {
                 relation_type: Some(RelationTypeName::parse(graphs::RESTS_ON_RELATION)?),
@@ -1740,4 +1742,14 @@ fn validate_abandon_confirmation(
         return Err(OmhlError::rule(RuleCode::ConfirmationInvalid, "/answer").into());
     }
     Ok(())
+}
+
+/// Only `get` states the version, and a definition record has none of its own.
+fn state_version(value: &mut Value, view: Option<&NodeView>) {
+    let Some(view) = view.filter(|view| view.type_name.as_str() != DEFINITION_TYPE) else {
+        return;
+    };
+    if !value["node"].is_null() {
+        value["node"]["version"] = json!(view.version);
+    }
 }

@@ -2,7 +2,7 @@
 use omhl::{adapters::cli, guard::ROLE_VARIABLE};
 use std::process::ExitCode;
 
-fn main() -> ExitCode {
+pub(crate) fn main() -> ExitCode {
     let parent_pid = std::os::unix::process::parent_id();
     let xdg_data_home = std::env::var_os("XDG_DATA_HOME");
     let home = std::env::var_os("HOME");

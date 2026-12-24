@@ -1,7 +1,9 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::catalog::Catalog;
@@ -9,15 +11,18 @@ use crate::engine::chain::{anchor, anchor_doc};
 use crate::engine::limits::Limits;
 use crate::engine::model::{
     AppendOutcome, AppendRequest, Author, BodyAuthor, BodyLineage, BodySnapshot, ChainHead,
-    ChainReport, Lineage, LineageRef, ListFilter, Origin, PageRequest, RecordBody, RelationQuery,
-    invalid_body, read_body,
+    ChainReport, DefinitionData, Lineage, LineageRef, ListFilter, Origin, PageRequest, PendingMove,
+    RecordBody, RelationQuery, Version, invalid_body, read_body,
 };
 use crate::engine::ports::{
-    Clock, IdGenerator, NativeNodes, RecordRow, Store, StoreReader, StoreTimings, WriteReads,
+    Clock, IdGenerator, LineageKind, NativeNodes, RecordRow, Store, StoreReader, StoreTimings,
+    WriteReads,
 };
 use crate::engine::scan::{ScannedRecord, scan_records};
 use crate::engine::snapshot::Snapshot;
-use crate::engine::{DecideCtx, decide, instant_is_well_formed, verify_chain};
+use crate::engine::{
+    DecideCtx, Rules, decide, instant_is_well_formed, refuse_by_version, verify_chain,
+};
 use crate::error::{ErrorCode, HexcoreError};
 use crate::ids::{
     ExternalId, Hash, RecordId, RelationTypeName, SemanticId, SessionLabel, TenantId, TypeName,
@@ -93,6 +98,8 @@ pub struct NodeView {
     pub external_id: Option<ExternalId>,
     pub author: Author,
     pub shadowed: bool,
+    /// Filled only by `get`; `None` when the record is earlier than versioning.
+    pub version: Option<Version>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -238,7 +245,9 @@ impl<'d> Hexcore<'d> {
             let row = reader
                 .record_by_id(tenant, &latest.record_id)?
                 .ok_or_else(|| HexcoreError::internal("latest record is missing"))?;
-            node_view(row, native).map(Some)
+            let mut view = node_view(row, native)?;
+            view.version = version_of(reader, tenant, &view, &latest.def_hash)?;
+            Ok(Some(view))
         })
     }
 
@@ -329,6 +338,36 @@ impl<'d> Hexcore<'d> {
         self.read(tenant, |reader| scan_records(reader, tenant, &mut visit))
     }
 
+    /// An unusable stored rule gives way to the program's; a pending move keeps the stored one.
+    pub fn rules_in_force(&mut self, tenant: &TenantId) -> Result<Catalog, HexcoreError> {
+        let catalog = &self.deps.catalog;
+        read(&mut self.store, self.verify_policy, tenant, |reader| {
+            let rules = Rules::read(catalog, tenant, reader)?;
+            let plan = rules.plan(catalog, tenant, reader, &HashSet::new())?;
+            let replaced = rules.replacements(catalog, &plan.missing);
+            Ok(catalog.with_stored(&replaced).0)
+        })
+    }
+
+    /// The breaking versions of the program that wait for the records of their type.
+    pub fn pending_moves(&mut self, tenant: &TenantId) -> Result<Vec<PendingMove>, HexcoreError> {
+        let catalog = &self.deps.catalog;
+        read(&mut self.store, self.verify_policy, tenant, |reader| {
+            Rules::read(catalog, tenant, reader)?.pending_moves(catalog, tenant, reader)
+        })
+    }
+
+    /// What `append` would refuse these items for because of type versions; writes nothing.
+    pub fn refuse_by_version(&mut self, req: &AppendRequest) -> Result<(), HexcoreError> {
+        if req.items.is_empty() {
+            return Ok(());
+        }
+        let catalog = &self.deps.catalog;
+        read(&mut self.store, self.verify_policy, &req.tenant, |reader| {
+            refuse_by_version(catalog, req, reader)
+        })
+    }
+
     /// Time this instance has spent waiting for the write lock and committing.
     pub fn timings(&self) -> StoreTimings {
         self.store.timings()
@@ -336,6 +375,11 @@ impl<'d> Hexcore<'d> {
 
     pub fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, HexcoreError> {
         self.read(tenant, |reader| WriteReads::chain_head(reader, tenant))
+    }
+
+    /// How many records of the tenant hold type definitions rather than what a caller wrote.
+    pub fn type_definition_count(&mut self, tenant: &TenantId) -> Result<u64, HexcoreError> {
+        self.read(tenant, |reader| reader.count_definition_records(tenant))
     }
 
     /// `expected_chain_head` revela uma cauda apagada ou reescrita.
@@ -359,22 +403,48 @@ impl<'d> Hexcore<'d> {
     fn read<T>(
         &mut self,
         tenant: &TenantId,
-        mut query: impl FnMut(&mut dyn StoreReader) -> Result<T, HexcoreError>,
+        query: impl FnMut(&mut dyn StoreReader) -> Result<T, HexcoreError>,
     ) -> Result<T, HexcoreError> {
-        let policy = self.verify_policy;
-        let mut found = None;
-        self.store.read(&mut |reader| {
-            if policy == VerifyPolicy::Full {
-                refuse_when_broken(reader, tenant)?;
-            }
-            if WriteReads::tenant(reader, tenant)?.is_none() {
-                return Err(HexcoreError::tenant_not_found());
-            }
-            found = Some(query(reader)?);
-            Ok(())
-        })?;
-        found.ok_or_else(|| HexcoreError::internal("read produced no result"))
+        read(&mut self.store, self.verify_policy, tenant, query)
     }
+}
+
+/// Takes the store alone, so a query can borrow the catalog meanwhile.
+fn read<T>(
+    store: &mut SqliteStore,
+    policy: VerifyPolicy,
+    tenant: &TenantId,
+    mut query: impl FnMut(&mut dyn StoreReader) -> Result<T, HexcoreError>,
+) -> Result<T, HexcoreError> {
+    let mut found = None;
+    store.read(&mut |reader| {
+        if policy == VerifyPolicy::Full {
+            refuse_when_broken(reader, tenant)?;
+        }
+        if WriteReads::tenant(reader, tenant)?.is_none() {
+            return Err(HexcoreError::tenant_not_found());
+        }
+        found = Some(query(reader)?);
+        Ok(())
+    })?;
+    found.ok_or_else(|| HexcoreError::internal("read produced no result"))
+}
+
+/// The version of the latest definition of the type that comes before the record and matches it.
+fn version_of(
+    reader: &mut dyn StoreReader,
+    tenant: &TenantId,
+    view: &NodeView,
+    def_hash: &Hash,
+) -> Result<Option<Version>, HexcoreError> {
+    let definition_id = LineageKind::Node.definition_id(view.type_name.as_str());
+    let Some(row) = reader.definition_before(tenant, &definition_id, def_hash, view.seq)? else {
+        return Ok(None);
+    };
+    let body = read_body(&row.body)?;
+    let data = body.data.ok_or_else(invalid_body)?;
+    let definition = DefinitionData::deserialize(data.as_ref()).map_err(|_| invalid_body())?;
+    Ok(Some(definition.version))
 }
 
 fn refuse_when_broken(reader: &mut dyn StoreReader, tenant: &TenantId) -> Result<(), HexcoreError> {
@@ -505,6 +575,7 @@ fn node_view(row: RecordRow, native: &dyn NativeNodes) -> Result<NodeView, Hexco
         external_id: external_id_from(body.external_id.as_deref())?,
         author: author_from(body.author),
         shadowed,
+        version: None,
     })
 }
 

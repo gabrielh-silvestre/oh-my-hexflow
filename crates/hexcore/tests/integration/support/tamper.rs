@@ -4,15 +4,6 @@ use futures_executor::block_on;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{AssertSqlSafe, Connection, Row};
 
-// Os sete triggers da seção 4.3 do plano, por literal fixo: `raw_sql` só aceita `&'static str`.
-const DROP_TRIGGERS: &str = "DROP TRIGGER tenants_no_update; \
-    DROP TRIGGER tenants_no_delete; \
-    DROP TRIGGER records_no_update; \
-    DROP TRIGGER records_no_delete; \
-    DROP TRIGGER batches_no_update; \
-    DROP TRIGGER batches_no_delete; \
-    DROP TRIGGER records_chain_guard;";
-
 /// Conexão crua ao arquivo do banco, sem triggers, sem chaves estrangeiras e sem restrições
 /// de domínio, para adulterar o que o store grava. Uso só em teste.
 pub struct Tamper {
@@ -28,7 +19,7 @@ impl Tamper {
             .pragma("ignore_check_constraints", "ON");
         let mut conn =
             block_on(SqliteConnection::connect_with(&options)).expect("tamper connection opens");
-        block_on(sqlx::raw_sql(DROP_TRIGGERS).execute(&mut conn)).expect("triggers are dropped");
+        drop_triggers(&mut conn);
         Tamper { conn }
     }
 
@@ -69,6 +60,19 @@ impl Tamper {
     }
 }
 
+fn drop_triggers(conn: &mut SqliteConnection) {
+    let names = block_on(
+        sqlx::query_scalar::<_, String>("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+            .fetch_all(&mut *conn),
+    )
+    .expect("triggers are listed");
+    for name in names {
+        let drop = format!("DROP TRIGGER {name}");
+        block_on(sqlx::raw_sql(AssertSqlSafe(drop)).execute(&mut *conn))
+            .expect("the trigger is dropped");
+    }
+}
+
 /// Conexão crua somente leitura ao arquivo do banco. Ao contrário do `Tamper`, não remove os
 /// triggers: serve para conferir o esquema que o store deixou. Uso só em teste.
 pub struct Inspect {
@@ -101,6 +105,15 @@ impl Inspect {
 const INSERT_RECORD: &str = "INSERT INTO records \
     (tenant, seq, id, prev_hash, hash, body, at, type, lineage_kind, lineage_key, retired, revises, def_hash) \
     VALUES (?, ?, ?, ?, ?, '{}', '2026-11-07T12:00:00.000Z', 'note', 'node', ?, 0, ?, ?)";
+
+pub struct InsertRow<'a> {
+    pub type_name: &'a str,
+    pub lineage_kind: &'a str,
+    pub lineage_key: &'a str,
+    pub retired: i64,
+    pub revises: Option<&'a str>,
+    pub def_hash: &'a str,
+}
 
 /// Conexão crua de leitura e escrita que mantém triggers e chaves estrangeiras intactos.
 pub struct Raw {
@@ -138,6 +151,51 @@ impl Raw {
     pub fn journal_mode(&mut self) -> String {
         block_on(sqlx::query_scalar::<_, String>("PRAGMA journal_mode").fetch_one(&mut self.conn))
             .expect("journal_mode reads")
+    }
+
+    /// Insere, depois do último record do tenant, uma linha com o `def_hash` dado, mantendo os
+    /// triggers. `lineage_key` é o id do node, ou `tipo|from|to` da relation.
+    pub fn append_row(&mut self, tenant: &str, row: &InsertRow<'_>) -> Result<(), sqlx::Error> {
+        let head = block_on(
+            sqlx::query("SELECT seq, hash FROM records WHERE tenant = ? ORDER BY seq DESC LIMIT 1")
+                .bind(tenant)
+                .fetch_one(&mut self.conn),
+        )?;
+        let seq = head.try_get::<i64, _>(0)? + 1;
+        block_on(
+            sqlx::query(
+                "INSERT INTO records (tenant, seq, id, prev_hash, hash, body, at, type, \
+                 lineage_kind, lineage_key, retired, revises, def_hash) \
+                 VALUES (?, ?, ?, ?, ?, '{}', '2026-11-07T12:00:00.000Z', ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(tenant)
+            .bind(seq)
+            .bind(format!(
+                "{tenant}:0192a000-0000-7000-8000-{:012x}",
+                0xf000 + seq
+            ))
+            .bind(head.try_get::<String, _>(1)?)
+            .bind(format!("{seq:064x}"))
+            .bind(row.type_name)
+            .bind(row.lineage_kind)
+            .bind(row.lineage_key)
+            .bind(row.retired)
+            .bind(row.revises)
+            .bind(row.def_hash)
+            .execute(&mut self.conn),
+        )
+        .map(|_| ())
+    }
+
+    /// Nomes dos triggers do banco, em ordem.
+    pub fn trigger_names(&mut self) -> Vec<String> {
+        block_on(
+            sqlx::query_scalar::<_, String>(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
+            )
+            .fetch_all(&mut self.conn),
+        )
+        .expect("triggers are listed")
     }
 
     pub fn record_row(&mut self, tenant: &str, seq: i64) -> (String, String) {

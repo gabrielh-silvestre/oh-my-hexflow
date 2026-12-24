@@ -117,6 +117,10 @@ pub(crate) fn check_append(
         batch_decision_work_items: HashSet::new(),
     };
     for (index, item) in req.items.iter().enumerate() {
+        // O motor recusa o item com o motivo próprio; nenhuma regra daqui pode responder antes.
+        if uses_definition_id(&item.body) {
+            continue;
+        }
         guard.check_role(index, item)?;
         if let Some(node) = NodeItem::from_item(index, item) {
             guard.check_node(&node)?;
@@ -140,6 +144,24 @@ pub(crate) fn check_append(
     }
 
     Ok(())
+}
+
+fn uses_definition_id(body: &ItemBody) -> bool {
+    let reserved = |id: &SemanticId| {
+        ["type-definitions.", "relation-definitions."]
+            .iter()
+            .any(|namespace| id.as_str().starts_with(namespace))
+    };
+    match body {
+        ItemBody::Node { id, .. }
+        | ItemBody::Retirement {
+            lineage: Lineage::Node(id),
+        } => reserved(id),
+        ItemBody::Relation { from, to, .. }
+        | ItemBody::Retirement {
+            lineage: Lineage::Relation { from, to, .. },
+        } => reserved(from) || reserved(to),
+    }
 }
 
 pub(crate) fn status_of(data: &Value) -> Option<&str> {

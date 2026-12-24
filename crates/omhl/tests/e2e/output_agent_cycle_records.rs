@@ -2,6 +2,7 @@ use crate::support;
 
 use regex::Regex;
 use serde_json::Value;
+use support::DEFINITIONS;
 use support::child::Output;
 use support::cycle::{
     self, APPEND_KEYED, APPEND_ONE, APPEND_TWO, MANUAL_CHECK, State, WORK_ITEM, default_formats,
@@ -61,7 +62,7 @@ fn refused(state: &State, format: Option<&str>, args: &[&str], stdin: &str) -> S
     output.stderr
 }
 
-fn record_line(seq: u32) -> Regex {
+fn record_line(seq: u64) -> Regex {
     Regex::new(&format!("^- {RECORD_ID} · seq {seq}$")).expect("the record line pattern compiles")
 }
 
@@ -143,8 +144,8 @@ fn it_should_print_one_line_per_record_with_its_seq_and_whole_id() {
 
     let lines = lines_of(&text);
     assert_eq!(lines.len(), 3, "{text}");
-    assert!(record_line(1).is_match(lines[1]), "{text}");
-    assert!(record_line(2).is_match(lines[2]), "{text}");
+    assert!(record_line(DEFINITIONS + 1).is_match(lines[1]), "{text}");
+    assert!(record_line(DEFINITIONS + 2).is_match(lines[2]), "{text}");
 }
 
 #[test]
@@ -154,7 +155,10 @@ fn it_should_print_the_same_ids_as_the_json_value_in_full() {
 
     let text = printed(&state, None, &["append"], APPEND_KEYED);
 
-    assert_eq!(lines_of(&text)[1], format!("- {} · seq 1", ids[0]));
+    assert_eq!(
+        lines_of(&text)[1],
+        format!("- {} · seq {}", ids[0], DEFINITIONS + 1)
+    );
 }
 
 #[test]
@@ -197,8 +201,8 @@ fn it_should_separate_the_append_header_from_the_records_with_a_blank_line_in_hu
 
     let lines = lines_of(&text);
     assert_eq!(&lines[..2], ["✔ append · 2 records", ""], "{text}");
-    assert!(record_line(1).is_match(lines[2]), "{text}");
-    assert!(record_line(2).is_match(lines[3]), "{text}");
+    assert!(record_line(DEFINITIONS + 1).is_match(lines[2]), "{text}");
+    assert!(record_line(DEFINITIONS + 2).is_match(lines[3]), "{text}");
 }
 
 #[test]

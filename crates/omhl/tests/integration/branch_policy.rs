@@ -1,4 +1,5 @@
 use crate::support;
+use crate::support::DEFINITIONS;
 
 use std::fs;
 use std::process::ExitCode;
@@ -372,7 +373,7 @@ fn it_should_extract_the_work_item_from_a_custom_branch_format_in_close() {
                         "omitted": 0,
                     },
                 ],
-                "chain_head": { "seq": 1, "hash": "<hash>" },
+                "chain_head": { "seq": DEFINITIONS + 1, "hash": "<hash>" },
             },
             "retro": null,
         })
@@ -810,7 +811,7 @@ fn it_should_accept_close_from_worktree_when_main_dir_integration_branch_contain
                         "omitted": 0,
                     },
                 ],
-                "chain_head": { "seq": 1, "hash": "<hash>" },
+                "chain_head": { "seq": DEFINITIONS + 1, "hash": "<hash>" },
             },
             "retro": null,
         })

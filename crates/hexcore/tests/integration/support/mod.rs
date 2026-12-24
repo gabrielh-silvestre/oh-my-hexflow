@@ -22,6 +22,9 @@ use uuid::Uuid;
 use self::catalog::reference_catalog;
 
 pub const DEFAULT_INSTANT: &str = "2026-11-07T12:00:00.000Z";
+/// Registros de definição que a primeira escrita do catálogo de referência grava: três node types e dois relation types.
+pub const DEFINITIONS: u64 = 5;
+
 const SMALL_STACK: usize = 2 * 1024 * 1024;
 const UUID_V7_BASE: u128 = 0x0192_a000_0000_7000_8000_0000_0000_0000;
 

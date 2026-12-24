@@ -3,10 +3,10 @@ use crate::support;
 use hexcore::chain::{anchor, anchor_doc};
 use hexcore::{ChainHead, ErrorCode};
 use serde_json::json;
-use support::catalog::{catalog_of, reference_catalog};
+use support::catalog::{catalog_of, note_history, reference_catalog};
 use support::tamper::Tamper;
 use support::{
-    DEFAULT_INSTANT, FixedClock, Harness, Raw, all, append_one, assert_fork_rejected,
+    DEFAULT_INSTANT, DEFINITIONS, FixedClock, Harness, Raw, all, append_one, assert_fork_rejected,
     assert_refusal, detail_pairs, nested_data, node, node_lineage, on_small_stack, page, request,
     retire, revise, sid, tenant, ty, unused_record_id,
 };
@@ -35,7 +35,7 @@ fn it_should_return_the_current_revision_when_getting_by_semantic_id() {
     assert_eq!(view.record_id, second);
     assert_eq!(view.type_name, ty("note"));
     assert_eq!(view.data, json!({"text": "two"}));
-    assert_eq!(view.seq, 2);
+    assert_eq!(view.seq, DEFINITIONS + 2);
 }
 
 #[test]
@@ -62,7 +62,10 @@ fn it_should_list_the_records_of_a_lineage_in_order_when_reading_lineage_records
         .into_iter()
         .map(|record| (record.seq, record.revises))
         .collect();
-    assert_eq!(summary, [(1, None), (2, Some(first))]);
+    assert_eq!(
+        summary,
+        [(DEFINITIONS + 1, None), (DEFINITIONS + 2, Some(first))]
+    );
 }
 
 #[test]
@@ -107,18 +110,15 @@ fn it_should_copy_type_and_def_hash_from_the_latest_record_when_retiring() {
     let mut hexcore = harness.open_acme();
     let first = append_one(&mut hexcore, node("a.one", "note", json!({"text": "one"})));
     drop(hexcore);
-    let changed = catalog_of(vec![(
-        "note",
-        json!({"type": "object", "description": "changed after the first write"}),
-    )]);
-    let mut hexcore = harness.open_with(&harness.config(), changed);
+    let mut hexcore = harness.open_with(&harness.config(), catalog_of(Vec::new()));
 
     append_one(&mut hexcore, retire("a.one", &first));
 
+    let retirement_seq = hexcore.chain_head(&tenant("acme")).unwrap().seq;
     drop(hexcore);
     let stored = Tamper::open(&harness.db_path()).read_text(
         "SELECT type || ' ' || def_hash FROM records WHERE tenant = ? AND seq = ?",
-        &["acme", "2"],
+        &["acme", &retirement_seq.to_string()],
     );
     assert_eq!(stored, [format!("note {original_hash}")]);
 }
@@ -126,41 +126,37 @@ fn it_should_copy_type_and_def_hash_from_the_latest_record_when_retiring() {
 #[test]
 fn it_should_copy_def_hash_from_the_latest_revision_when_retiring() {
     let harness = Harness::new();
-    let original_hash = reference_catalog()
+    let first_rule = note_history(&["text"]);
+    let grown_rule = note_history(&["text", "extra"]);
+    let original_hash = first_rule
         .type_hash(&ty("note"))
         .unwrap()
         .as_str()
         .to_owned();
-    let mut hexcore = harness.open_acme();
+    let grown_hash = grown_rule
+        .type_hash(&ty("note"))
+        .unwrap()
+        .as_str()
+        .to_owned();
+    let mut hexcore = harness.open_acme_with(&harness.config(), first_rule);
     let first = append_one(&mut hexcore, node("a.one", "note", json!({"text": "one"})));
     drop(hexcore);
-    let revised_catalog = catalog_of(vec![(
-        "note",
-        json!({"type": "object", "description": "changed before revision"}),
-    )]);
-    let revised_hash = revised_catalog
-        .type_hash(&ty("note"))
-        .unwrap()
-        .as_str()
-        .to_owned();
-    let mut hexcore = harness.open_with(&harness.config(), revised_catalog);
+    let mut hexcore = harness.open_with(&harness.config(), grown_rule);
     let second = append_one(
         &mut hexcore,
         revise(node("a.one", "note", json!({"text": "two"})), &first),
     );
     drop(hexcore);
-    let retired_catalog = catalog_of(vec![(
-        "note",
-        json!({"type": "object", "description": "changed before retirement"}),
-    )]);
-    let mut hexcore = harness.open_with(&harness.config(), retired_catalog);
+    let mut hexcore = harness.open_with(&harness.config(), catalog_of(Vec::new()));
 
     append_one(&mut hexcore, retire("a.one", &second));
 
+    let retirement_seq = hexcore.chain_head(&tenant("acme")).unwrap().seq;
     drop(hexcore);
-    let (_, def_hash) = Raw::open(&harness.db_path()).record_row("acme", 3);
-    assert_ne!(revised_hash, original_hash);
-    assert_eq!(def_hash, revised_hash);
+    let (_, def_hash) =
+        Raw::open(&harness.db_path()).record_row("acme", i64::try_from(retirement_seq).unwrap());
+    assert_ne!(grown_hash, original_hash);
+    assert_eq!(def_hash, grown_hash);
 }
 
 #[test]
@@ -573,7 +569,7 @@ fn it_should_stamp_every_record_of_a_batch_with_the_same_instant_and_contiguous_
         .collect();
     let seqs: Vec<_> = outcome.records.iter().map(|record| record.seq).collect();
     assert_eq!(stamps, [DEFAULT_INSTANT; 3]);
-    assert_eq!(seqs, [1, 2, 3]);
+    assert_eq!(seqs, [DEFINITIONS + 1, DEFINITIONS + 2, DEFINITIONS + 3]);
 }
 
 #[test]

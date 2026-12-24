@@ -4,7 +4,7 @@ use std::path::Path;
 use ::omhl::facade::SessionSource;
 use ::omhl::graphs;
 use ::omhl::native::NativeBase;
-use hexcore::{Config, Deps, Hexcore, Lineage};
+use hexcore::{Config, DEFINITION_TYPE, Deps, Hexcore, Lineage};
 
 use super::{FixedClock, SeqIds, tenant};
 
@@ -55,6 +55,9 @@ pub fn stamps(db_path: &Path) -> Vec<Stamp> {
         let mut found = Vec::new();
         hexcore
             .scan_records(&tenant("acme"), |record| {
+                if record.type_name.as_str() == DEFINITION_TYPE {
+                    return;
+                }
                 let lineage = match record.lineage {
                     Lineage::Node(id) => id.as_str().to_owned(),
                     Lineage::Relation { from, to, .. } => {

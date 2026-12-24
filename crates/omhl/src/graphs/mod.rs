@@ -1,7 +1,14 @@
-use hexcore::{Catalog, Detail, ErrorCode, HexcoreError, RelationTypeDef, TypeDef};
+use hexcore::{
+    Catalog, Detail, ErrorCode, HexcoreError, NodeHistory, Policy, RelationHistory, Version,
+};
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+#[cfg(feature = "test-catalog")]
+mod test_catalog;
 
 pub const WORK_ITEM_TYPE: &str = "work-item";
 pub const WORK_ITEM_TYPES: [&str; 2] = [WORK_ITEM_TYPE, "pull-request"];
@@ -38,20 +45,52 @@ const SOURCES: [&str; 3] = [
     include_str!("work_items/catalog.json"),
 ];
 
-fn definitions() -> Result<(Vec<TypeDef>, Vec<RelationTypeDef>), HexcoreError> {
+/// One catalog entry: how the rule of a type may change, its version and the rule itself.
+#[derive(Deserialize)]
+struct Declared {
+    policy: Policy,
+    version: Version,
+    #[serde(flatten)]
+    definition: Map<String, Value>,
+}
+
+fn histories() -> Result<(Vec<NodeHistory>, Vec<RelationHistory>), HexcoreError> {
     let mut types = Vec::new();
     let mut relations = Vec::new();
     for source in SOURCES {
         let mut file: Value =
             serde_json::from_str(source).map_err(|error| invalid_schema(&error))?;
-        let listed_types = serde_json::from_value::<Vec<TypeDef>>(take_section(&mut file, "types"));
-        types.extend(listed_types.map_err(|error| invalid_schema(&error))?);
-        let listed_relations =
-            serde_json::from_value::<Vec<RelationTypeDef>>(take_section(&mut file, "relations"));
-        relations.extend(listed_relations.map_err(|error| invalid_schema(&error))?);
+        for (policy, version, definition) in section(&mut file, "types")? {
+            types.push(NodeHistory {
+                policy,
+                versions: vec![(version, definition)],
+            });
+        }
+        for (policy, version, definition) in section(&mut file, "relations")? {
+            relations.push(RelationHistory {
+                policy,
+                versions: vec![(version, definition)],
+            });
+        }
     }
 
     Ok((types, relations))
+}
+
+fn section<D: DeserializeOwned>(
+    file: &mut Value,
+    key: &str,
+) -> Result<Vec<(Policy, Version, D)>, HexcoreError> {
+    let entries = serde_json::from_value::<Vec<Declared>>(take_section(file, key))
+        .map_err(|error| invalid_schema(&error))?;
+    entries
+        .into_iter()
+        .map(|entry| {
+            let definition = serde_json::from_value(Value::Object(entry.definition))
+                .map_err(|error| invalid_schema(&error))?;
+            Ok((entry.policy, entry.version, definition))
+        })
+        .collect()
 }
 
 /// Every property the built-in schemas declare, at any depth.
@@ -79,9 +118,11 @@ pub(crate) fn property_names() -> BTreeSet<String> {
 }
 
 pub fn catalog() -> Result<Catalog, HexcoreError> {
-    let (types, relations) = definitions()?;
+    let (types, relations) = histories()?;
+    #[cfg(feature = "test-catalog")]
+    let types = test_catalog::with_next_version(types)?;
 
-    Catalog::new(types, relations)
+    Catalog::with_history(types, relations)
 }
 
 fn take_section(file: &mut Value, key: &str) -> Value {

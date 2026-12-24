@@ -37,6 +37,8 @@ A guideline file may list `rests_on` (up to 16 guideline ids, not itself, no rep
 
 A `.omhl/workflow.toml` that cannot be read or parsed is not an error of this command: the load goes on with the default configuration, exits 0 and reports a warning with the code `invalid-workflow-config`, the path `.omhl/workflow.toml` and the reason in the message. Fix the file.
 
+A release of `omhl` may bring a breaking version of the check. While it has not entered the database, `load` revises every check in force that has a file, even one that did not change, and sends checks, guidelines and relations in one request: either everything moves in one write, or nothing is written. Files of the check are validated against the new version. A missing, invalid or older check file moves nothing (`move-incomplete` lists the records left out), a guideline or relation with a problem of its own also stops the whole load. `--dry-run` reports the refusals of the check files and those of the type versions; a refusal that only the write gives (for example `rests-on-architecture` of a guideline) appears only in the real load. A check that must not move is retired with `omhl check retire`. The refusals are in [errors.md](../../directives-flow/references/errors.md#refusals-about-type-versions). With no breaking version pending, `load` writes in batches as usual.
+
 ## Examples
 
 Loads the project files. With no change at all, the checks come out in `unchanged`; `--dry-run` only reports:

@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use support::catalog::{catalog_of, reference_catalog};
 use support::tamper::Tamper;
 use support::{
-    FakeNative, Harness, append_one, assert_fork_rejected, assert_refusal, commit, node, relation,
-    relation_lineage, relation_query, request, retire, retire_relation, revise, revise_relation,
-    rty, sid, tenant, ty, unused_record_id, with_external, with_snapshot,
+    DEFINITIONS, FakeNative, Harness, append_one, assert_fork_rejected, assert_refusal, commit,
+    node, relation, relation_lineage, relation_query, request, retire, retire_relation, revise,
+    revise_relation, rty, sid, tenant, ty, unused_record_id, with_external, with_snapshot,
 };
 
 /// Grava um node `note` por id, em `append`s separados, e devolve os ids técnicos na mesma ordem.
@@ -444,7 +444,7 @@ fn it_should_copy_origins_and_native_catalog_from_the_latest_record_when_retirin
     );
 
     drop(hexcore);
-    let raw = Tamper::open(&harness.db_path()).read_body("acme", 3);
+    let raw = Tamper::open(&harness.db_path()).read_body("acme", DEFINITIONS + 3);
     let body: Value = serde_json::from_str(&raw).unwrap();
     let copied = json!({
         "from_origin": body["lineage"]["from_origin"],
@@ -703,7 +703,7 @@ fn it_should_retire_a_relation_whose_relation_type_left_the_catalog() {
     drop(hexcore);
     let stored = Tamper::open(&harness.db_path()).read_text(
         "SELECT def_hash FROM records WHERE tenant = ? AND seq = ?",
-        &["acme", "4"],
+        &["acme", &(DEFINITIONS + 4).to_string()],
     );
     let expected = reference_catalog()
         .relation_type_hash(&rty("after"))

@@ -32,6 +32,20 @@ impl Project {
         project
     }
 
+    /// Projeto `acme` cujo banco é uma cópia de `tests/fixtures/<name>`.
+    pub fn from_fixture(name: &str) -> Project {
+        let project = Project::new("acme");
+        let database = project.db_path();
+        fs::create_dir_all(database.parent().expect("the database has a directory"))
+            .expect("the data directory is created");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        fs::copy(fixture, database).expect("the fixture is copied");
+
+        project
+    }
+
     /// O diretório principal resolve e o `render` não traz o aviso `main-dir-unknown`.
     pub fn with_git(tenant: &str) -> Project {
         let project = Project::new(tenant);

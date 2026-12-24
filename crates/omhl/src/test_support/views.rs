@@ -38,6 +38,7 @@ pub fn node_view(id: &str, type_name: &str, data: Value) -> NodeView {
         seq: 1,
         at: DEFAULT_INSTANT.to_owned(),
         data,
+        version: None,
         snapshot: None,
         external_id: None,
         author: view_author("tests"),

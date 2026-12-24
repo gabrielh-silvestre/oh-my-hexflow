@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use hexcore::{
     AppendOutcome, AppendRequest, Author, Catalog, ChainHead, ChainReport, Clock, Config, Deps,
     ErrorCode, FieldName, Hash, Hexcore, IdGenerator, Lineage, ListFilter, NodeView, Page,
-    PageRequest, RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar,
+    PageRequest, PendingMove, RelationQuery, RelationTypeName, RelationView, RevisionView, Scalar,
     ScannedRecord, SemanticId, SessionLabel, Snapshot, TenantId, TenantInfo, TypeName,
 };
 use serde_json::Value;
@@ -195,6 +195,18 @@ impl<'d> Omhl<'d> {
         self.hexcore.catalog()
     }
 
+    pub fn rules_in_force(&mut self, tenant: &TenantId) -> Result<Catalog, OmhlError> {
+        Ok(self.hexcore.rules_in_force(tenant)?)
+    }
+
+    pub fn pending_moves(&mut self, tenant: &TenantId) -> Result<Vec<PendingMove>, OmhlError> {
+        Ok(self.hexcore.pending_moves(tenant)?)
+    }
+
+    pub fn refuse_by_version(&mut self, req: &AppendRequest) -> Result<(), OmhlError> {
+        Ok(self.hexcore.refuse_by_version(req)?)
+    }
+
     pub fn append(&mut self, req: &AppendRequest) -> Result<AppendOutcome, OmhlError> {
         self.append_checked(req, guard::WriteOrigin::Default)
     }
@@ -309,6 +321,10 @@ impl<'d> Omhl<'d> {
 
     pub fn chain_head(&mut self, tenant: &TenantId) -> Result<ChainHead, OmhlError> {
         Ok(self.hexcore.chain_head(tenant)?)
+    }
+
+    pub fn type_definition_count(&mut self, tenant: &TenantId) -> Result<u64, OmhlError> {
+        Ok(self.hexcore.type_definition_count(tenant)?)
     }
 
     pub fn verify_chain(

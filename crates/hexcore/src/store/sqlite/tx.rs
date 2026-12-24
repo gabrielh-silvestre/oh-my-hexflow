@@ -7,8 +7,8 @@ use sqlx::sqlite::{Sqlite, SqliteArguments, SqliteConnection, SqliteRow};
 use sqlx::{Connection, Decode, Row, Transaction, Type};
 
 use crate::engine::model::{
-    ChainHead, FieldName, LineageRef, ListFilter, Origin, PageRequest, RelationQuery, Scalar,
-    lineage_columns,
+    ChainHead, DEFINITION_TYPE, FieldName, LineageRef, ListFilter, Origin, PageRequest,
+    RelationQuery, Scalar, lineage_columns,
 };
 use crate::engine::ports::{
     AppendPlan, BatchRow, LatestRow, LineageKind, NewRecord, QueryReads, RecordColumns, RecordRow,
@@ -103,7 +103,7 @@ const SELECT_CURRENT_NODES: &str = select_records!(
      AND (?3 IS NULL OR (r.snapshot_kind = ?3 AND r.snapshot_id = ?4)) \
      AND (?5 IS NULL OR r.lineage_key = ?5 \
           OR substr(r.lineage_key, 1, length(?5) + 1) = ?5 || '.') \
-     AND r.seq > ?6 \
+     AND r.seq > ?6 AND r.type <> 'type-definition' \
      AND NOT EXISTS (SELECT 1 FROM json_each(?7) AS cond \
           WHERE json_type(r.body, json_extract(cond.value, '$[0]')) \
                 IS NOT json_extract(cond.value, '$[1]') \
@@ -111,6 +111,21 @@ const SELECT_CURRENT_NODES: &str = select_records!(
                 IS NOT json_extract(cond.value, '$[2]')) \
      ORDER BY r.seq LIMIT ?8"
 );
+const SELECT_DEFINITION_RECORDS: &str =
+    select_records!("WHERE r.tenant = ?1 AND r.type = ?2 ORDER BY +r.seq");
+const COUNT_OF_TYPE: &str = "SELECT COUNT(*) AS total FROM records WHERE tenant = ?1 AND type = ?2";
+const SELECT_LIVE_OF_TYPE: &str = concat!(
+    "SELECT r.lineage_key FROM records AS r WHERE r.tenant = ?1 AND r.type = ?2 \
+     AND r.lineage_kind = ?3 AND r.retired = 0 AND ",
+    no_successor!("r"),
+    " ORDER BY r.lineage_key"
+);
+const SELECT_DEFINITION_BEFORE: &str = select_records!(
+    "WHERE r.tenant = ?1 AND r.lineage_kind = 'node' AND r.lineage_key = ?2 AND r.seq < ?3 \
+     AND json_extract(r.body, '$.data.def_hash') = ?4 ORDER BY r.seq DESC LIMIT 1"
+);
+/// Stops programs that do not know the rules stored in the database from writing under an old one.
+const DEFINITION_TRIGGERS: &str = include_str!("definition_triggers.sql");
 const SELECT_REVISIONS: &str = select_records!(
     "WHERE r.tenant = ?1 AND r.lineage_kind = ?2 AND r.lineage_key = ?3 ORDER BY r.seq"
 );
@@ -472,6 +487,10 @@ impl<'c> Tx<'c> {
         tenant: &TenantId,
         plan: &AppendPlan,
     ) -> Result<(), HexcoreError> {
+        if !plan.records.is_empty() {
+            let result = block_on(sqlx::raw_sql(DEFINITION_TRIGGERS).execute(&mut *self.tx));
+            self.guard(result.map(drop))?;
+        }
         for record in &plan.records {
             self.insert_record(tenant, record)?;
         }
@@ -549,6 +568,30 @@ pub(super) fn run_in<T>(
 }
 
 impl WriteReads for Tx<'_> {
+    fn definition_records(&mut self, tenant: &TenantId) -> Result<Vec<RecordRow>, HexcoreError> {
+        let query = sqlx::query(SELECT_DEFINITION_RECORDS)
+            .bind(tenant.as_str())
+            .bind(DEFINITION_TYPE);
+        self.records(query)
+    }
+
+    fn live_lineages(
+        &mut self,
+        tenant: &TenantId,
+        kind: LineageKind,
+        type_name: &str,
+    ) -> Result<Vec<String>, HexcoreError> {
+        // `bind` pede texto `'static`, e o nome do tipo é emprestado.
+        let query = sqlx::query(SELECT_LIVE_OF_TYPE)
+            .bind(tenant.as_str().to_owned())
+            .bind(type_name.to_owned())
+            .bind(kind.as_str());
+        self.fetch_all(query)?
+            .iter()
+            .map(|row| text(row, "lineage_key").map(str::to_owned))
+            .collect()
+    }
+
     fn tenant(&mut self, tenant: &TenantId) -> Result<Option<TenantRow>, HexcoreError> {
         self.tenant_row(tenant)
     }
@@ -670,6 +713,31 @@ impl QueryReads for Tx<'_> {
             .bind(kind)
             .bind(key.as_ref());
         self.records(query)
+    }
+
+    fn count_definition_records(&mut self, tenant: &TenantId) -> Result<u64, HexcoreError> {
+        let query = sqlx::query(COUNT_OF_TYPE)
+            .bind(tenant.as_str().to_owned())
+            .bind(DEFINITION_TYPE);
+        let row = self
+            .fetch_optional(query)?
+            .ok_or_else(|| HexcoreError::internal("count returned no row"))?;
+        unsigned(&row, "total")
+    }
+
+    fn definition_before(
+        &mut self,
+        tenant: &TenantId,
+        definition_id: &str,
+        def_hash: &Hash,
+        seq: u64,
+    ) -> Result<Option<RecordRow>, HexcoreError> {
+        let query = sqlx::query(SELECT_DEFINITION_BEFORE)
+            .bind(tenant.as_str().to_owned())
+            .bind(definition_id.to_owned())
+            .bind(signed(seq)?)
+            .bind(def_hash.as_str().to_owned());
+        self.fetch_mapped_optional(query, record_from)
     }
 
     fn latest_relations(

@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::fmt;
 
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -15,13 +16,102 @@ use crate::ids::{
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy)]
+pub(crate) const NODE_DEFINITIONS: &str = "type-definitions.";
+pub(crate) const RELATION_DEFINITIONS: &str = "relation-definitions.";
+
+/// Type of the node records that hold the rule of each node type and relation type.
+pub const DEFINITION_TYPE: &str = "type-definition";
+
+/// What a catalog says about how the rule of a type may change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Policy {
+    GrowsForever,
+    Grows,
+    MovesTogether,
+}
+
+/// Version of the rule of a type, written `major.minor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl Serialize for Version {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Version {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let parsed = text.split_once('.').and_then(|(major, minor)| {
+            Some(Version {
+                major: major.parse().ok()?,
+                minor: minor.parse().ok()?,
+            })
+        });
+        parsed.ok_or_else(|| serde::de::Error::custom("version must be written major.minor"))
+    }
+}
+
+/// A type whose next major version waits for every record in force to be revised or retired.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingMove {
+    pub type_name: TypeName,
+    pub version: Version,
+    pub records: Vec<SemanticId>,
+}
+
+impl PendingMove {
+    /// The refusal of a write that leaves some of those records out.
+    pub fn incomplete(&self, left: &[&str]) -> HexcoreError {
+        let message = format!(
+            "type {} moves to version {} and these records are left out: {}; revise or retire \
+             every record of the type in one request",
+            self.type_name.as_str(),
+            self.version,
+            left.join(", ")
+        );
+        HexcoreError::refused(ErrorCode::InvalidRecord, "move-incomplete", &message)
+    }
+}
+
+/// `data` of a definition record. Every program reads this envelope, whatever `definition` holds.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct DefinitionData {
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) version: Version,
+    pub(crate) policy: Policy,
+    pub(crate) definition: Value,
+    pub(crate) def_hash: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineageKind {
     Node,
     Relation,
 }
 
 impl LineageKind {
+    /// Semantic id of the lineage that holds the rule of a type.
+    pub(crate) fn definition_id(self, type_name: &str) -> String {
+        let namespace = match self {
+            LineageKind::Node => NODE_DEFINITIONS,
+            LineageKind::Relation => RELATION_DEFINITIONS,
+        };
+        format!("{namespace}{type_name}")
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             LineageKind::Node => "node",
@@ -223,6 +313,8 @@ pub enum BreakReason {
     BatchIndexMismatch,
     AnchorMismatch,
     ChainHeadNotFound,
+    DefinitionMismatch,
+    SupersededVersion,
 }
 
 impl BreakReason {
@@ -235,6 +327,8 @@ impl BreakReason {
             BreakReason::BatchIndexMismatch => "batch-index-mismatch",
             BreakReason::AnchorMismatch => "anchor-mismatch",
             BreakReason::ChainHeadNotFound => "chain-head-not-found",
+            BreakReason::DefinitionMismatch => "definition-mismatch",
+            BreakReason::SupersededVersion => "superseded-version",
         }
     }
 }
@@ -250,6 +344,8 @@ pub struct ChainBreak {
 pub struct ChainReport {
     pub ok: bool,
     pub total_records: u64,
+    /// How many of the records are type definitions.
+    pub type_definitions: u64,
     /// Hash recalculado do último record (a âncora recalculada, num tenant vazio).
     pub chain_head: Hash,
     pub breaks: Vec<ChainBreak>,

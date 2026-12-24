@@ -1,12 +1,12 @@
 use crate::support;
 
-use hexcore::{ErrorCode, ScannedRecord};
+use hexcore::{DEFINITION_TYPE, ErrorCode, ScannedRecord};
 use serde_json::{Value, json};
 use support::mutations::rewrite_body_at;
 use support::tamper::{Inspect, Tamper};
 use support::{
-    DEFAULT_INSTANT, Harness, assert_refusal, node, node_lineage, relation, relation_lineage,
-    request, retire, revise, session, tenant,
+    DEFAULT_INSTANT, DEFINITIONS, Harness, assert_refusal, node, node_lineage, relation,
+    relation_lineage, request, retire, revise, session, tenant,
 };
 
 const SESSION_A: &str = "0f6c1d2e-aaaa-4bbb-8ccc-000000000001";
@@ -51,7 +51,7 @@ fn it_should_keep_old_records_unchanged_and_verify_a_database_mixing_old_and_new
             .expect("the old record is appended");
         outcome.records[0].id.clone()
     };
-    let old_before = stored(&harness, 1);
+    let old_before = stored(&harness, DEFINITIONS + 1);
     let label = session(SESSION_A);
 
     {
@@ -81,10 +81,11 @@ fn it_should_keep_old_records_unchanged_and_verify_a_database_mixing_old_and_new
         .verify_chain(&tenant("acme"), None)
         .expect("verification runs");
 
-    let (old_body, old_hash) = stored(&harness, 1);
-    let new_body: Value = serde_json::from_str(&stored(&harness, 2).0).expect("JSON body");
+    let (old_body, old_hash) = stored(&harness, DEFINITIONS + 1);
+    let new_body: Value =
+        serde_json::from_str(&stored(&harness, DEFINITIONS + 2).0).expect("JSON body");
     assert!(report.ok, "breaks: {:?}", report.breaks);
-    assert_eq!(report.total_records, 3);
+    assert_eq!(report.total_records, DEFINITIONS + 3);
     assert_eq!((old_body.clone(), old_hash), old_before);
     assert!(!old_body.contains("session"));
     assert_eq!(new_body["session"], SESSION_A);
@@ -151,7 +152,8 @@ fn it_should_scan_every_record_in_seq_order_with_lineage_retirement_data_and_ses
         .expect("the retirement is appended");
     drop(hexcore);
 
-    let records = scanned(&harness);
+    let mut records = scanned(&harness);
+    records.retain(|record| record.type_name.as_str() != DEFINITION_TYPE);
 
     let seqs: Vec<u64> = records.iter().map(|record| record.seq).collect();
     let sessions: Vec<Option<&str>> = records
@@ -163,7 +165,7 @@ fn it_should_scan_every_record_in_seq_order_with_lineage_retirement_data_and_ses
         .iter()
         .map(|record| record.type_name.as_str())
         .collect();
-    assert_eq!(seqs, [1, 2, 3, 4]);
+    assert_eq!(seqs, [1, 2, 3, 4].map(|position| DEFINITIONS + position));
     assert_eq!(
         sessions,
         [None, Some(SESSION_A), Some(SESSION_A), Some(SESSION_B)]
@@ -199,7 +201,7 @@ fn it_should_scan_across_page_boundaries_without_skipping_or_repeating_a_record(
     let records = scanned(&harness);
 
     let seqs: Vec<u64> = records.iter().map(|record| record.seq).collect();
-    assert_eq!(seqs, (1..=550).collect::<Vec<u64>>());
+    assert_eq!(seqs, (1..=DEFINITIONS + 550).collect::<Vec<u64>>());
 }
 
 #[test]

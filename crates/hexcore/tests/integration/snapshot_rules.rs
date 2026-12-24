@@ -4,8 +4,8 @@ use hexcore::{ErrorCode, ExternalId};
 use serde_json::json;
 use support::tamper::Inspect;
 use support::{
-    Harness, append_one, assert_refusal, commit, node, request, retire, revise, sid, tenant, tree,
-    with_external, with_snapshot,
+    DEFINITIONS, Harness, append_one, assert_refusal, commit, node, request, retire, revise, sid,
+    tenant, tree, with_external, with_snapshot,
 };
 
 #[test]
@@ -240,7 +240,7 @@ fn it_should_keep_the_chain_verifying_with_a_git_tree_snapshot() {
 
     let head = hexcore.chain_head(&tenant("acme")).unwrap();
     assert!(report.ok);
-    assert_eq!(report.total_records, 2);
+    assert_eq!(report.total_records, DEFINITIONS + 2);
     assert_eq!(report.total_breaks, 0);
     assert!(report.breaks.is_empty());
     assert_eq!(report.chain_head, head.hash);
@@ -262,12 +262,12 @@ fn it_should_still_verify_a_database_written_before_the_git_tree_kind_existed() 
     }
     let mut inspect = Inspect::open(&harness.db_path());
     let columns = inspect.read_text(
-        "SELECT snapshot_kind || ' ' || snapshot_id FROM records WHERE tenant = ? ORDER BY seq",
+        "SELECT snapshot_kind || ' ' || snapshot_id FROM records WHERE tenant = ? AND type != 'type-definition' ORDER BY seq",
         &["acme"],
     );
     let first_body = inspect.read_text(
-        "SELECT CAST(body AS TEXT) FROM records WHERE tenant = ? AND seq = 1",
-        &["acme"],
+        "SELECT CAST(body AS TEXT) FROM records WHERE tenant = ? AND seq = ?",
+        &["acme", &(DEFINITIONS + 1).to_string()],
     );
     drop(inspect);
 
@@ -294,12 +294,12 @@ fn it_should_still_verify_a_database_written_before_the_git_tree_kind_existed() 
         r#""snapshot":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"git-commit"}"#
     ));
     assert!(before.ok);
-    assert_eq!(before.total_records, 2);
+    assert_eq!(before.total_records, DEFINITIONS + 2);
     assert_eq!(before.total_breaks, 0);
     assert_eq!(old_view.snapshot, Some(commit('a')));
     assert_eq!(old_view.snapshot.unwrap().kind(), "git-commit");
     assert!(after.ok);
-    assert_eq!(after.total_records, 3);
+    assert_eq!(after.total_records, DEFINITIONS + 3);
     assert!(after.breaks.is_empty());
 }
 

@@ -1,13 +1,13 @@
 use crate::support;
 
 use hexcore::chain::{canonical, fingerprint, hash_record};
-use hexcore::{AppendItem, AppendRequest, Author, ChainHead, RecordId};
+use hexcore::{AppendItem, AppendRequest, Author, RecordId};
 use serde_json::{Value, json};
 use support::catalog::reference_catalog;
 use support::tamper::Tamper;
 use support::{
-    DEFAULT_INSTANT, FixedClock, Harness, commit, node, relation, request, retire, retire_relation,
-    revise, rty, tenant, ty, with_external, with_snapshot,
+    DEFAULT_INSTANT, DEFINITIONS, FixedClock, Harness, commit, node, relation, request, retire,
+    retire_relation, revise, rty, tenant, ty, with_external, with_snapshot,
 };
 
 const TEXT_WITH_ESCAPES: &str = "é\u{1}\"\\";
@@ -66,6 +66,7 @@ fn relation_lineage_body() -> Value {
 
 #[test]
 fn it_should_store_the_golden_body_for_each_record_shape() {
+    const D: u64 = DEFINITIONS;
     let harness = Harness::with_native_other();
     let catalog = reference_catalog();
     let note_hash = catalog.type_hash(&ty("note")).unwrap().as_str().to_owned();
@@ -81,7 +82,6 @@ fn it_should_store_the_golden_body_for_each_record_shape() {
         .to_owned();
     let snapshot = json!({"kind": "git-commit", "id": "c".repeat(40)});
     let mut hexcore = harness.open_acme();
-    let empty_head = hexcore.chain_head(&tenant("acme")).unwrap();
 
     let batch1 = vec![node("a.one", "note", json!({"text": "one"}))];
     hexcore
@@ -104,19 +104,19 @@ fn it_should_store_the_golden_body_for_each_record_shape() {
             ),
             "x",
         ),
-        &rid(2),
+        &rid(D + 2),
     );
     let batch3 = vec![revision, relation("after", "a.one", "n.other")];
     hexcore
         .append(&request_by_author(Some("K1"), batch3.clone()))
         .unwrap();
 
-    let batch4 = vec![retire("a.two", &rid(3))];
+    let batch4 = vec![retire("a.two", &rid(D + 3))];
     hexcore
         .append(&request_by_author(None, batch4.clone()))
         .unwrap();
 
-    let batch5 = vec![retire_relation("after", "a.one", "n.other", &rid(4))];
+    let batch5 = vec![retire_relation("after", "a.one", "n.other", &rid(D + 4))];
     hexcore
         .append(&request_by_author(None, batch5.clone()))
         .unwrap();
@@ -124,60 +124,66 @@ fn it_should_store_the_golden_body_for_each_record_shape() {
 
     let expected = [
         json!({
-            "v": 1, "tenant": "acme", "seq": 1, "id": record_id(1), "at": DEFAULT_INSTANT,
+            "v": 1, "tenant": "acme", "seq": D + 1, "id": record_id(D + 1), "at": DEFAULT_INSTANT,
             "type": "note", "lineage": node_lineage_body("a.one"), "retirement": false,
             "data": {"text": "one"}, "author": written_author(), "def_hash": note_hash,
             "batch": batch_of(&batch1, None),
         }),
         json!({
-            "v": 1, "tenant": "acme", "seq": 2, "id": record_id(2), "at": DEFAULT_INSTANT,
+            "v": 1, "tenant": "acme", "seq": D + 2, "id": record_id(D + 2), "at": DEFAULT_INSTANT,
             "type": "strict-note", "lineage": node_lineage_body("a.two"), "retirement": false,
             "data": {}, "author": written_author(), "snapshot": snapshot, "external_id": "x",
             "def_hash": strict_hash, "batch": batch_of(&batch2, None),
         }),
         json!({
-            "v": 1, "tenant": "acme", "seq": 3, "id": record_id(3), "at": DEFAULT_INSTANT,
+            "v": 1, "tenant": "acme", "seq": D + 3, "id": record_id(D + 3), "at": DEFAULT_INSTANT,
             "type": "strict-note", "lineage": node_lineage_body("a.two"),
-            "revises": record_id(2), "retirement": false, "data": {"text": TEXT_WITH_ESCAPES},
+            "revises": record_id(D + 2), "retirement": false, "data": {"text": TEXT_WITH_ESCAPES},
             "author": written_author(), "snapshot": snapshot, "external_id": "x",
             "def_hash": strict_hash, "batch": batch_of(&batch3, Some("K1")),
         }),
         json!({
-            "v": 1, "tenant": "acme", "seq": 4, "id": record_id(4), "at": DEFAULT_INSTANT,
+            "v": 1, "tenant": "acme", "seq": D + 4, "id": record_id(D + 4), "at": DEFAULT_INSTANT,
             "type": "after", "lineage": relation_lineage_body(), "retirement": false,
             "author": written_author(), "native_catalog": "v1", "def_hash": after_hash,
         }),
         json!({
-            "v": 1, "tenant": "acme", "seq": 5, "id": record_id(5), "at": DEFAULT_INSTANT,
+            "v": 1, "tenant": "acme", "seq": D + 5, "id": record_id(D + 5), "at": DEFAULT_INSTANT,
             "type": "strict-note", "lineage": node_lineage_body("a.two"),
-            "revises": record_id(3), "retirement": true, "author": written_author(),
+            "revises": record_id(D + 3), "retirement": true, "author": written_author(),
             "def_hash": strict_hash, "batch": batch_of(&batch4, None),
         }),
         json!({
-            "v": 1, "tenant": "acme", "seq": 6, "id": record_id(6), "at": DEFAULT_INSTANT,
+            "v": 1, "tenant": "acme", "seq": D + 6, "id": record_id(D + 6), "at": DEFAULT_INSTANT,
             "type": "after", "lineage": relation_lineage_body(),
-            "revises": record_id(4), "retirement": true, "author": written_author(),
+            "revises": record_id(D + 4), "retirement": true, "author": written_author(),
             "native_catalog": "v1", "def_hash": after_hash, "batch": batch_of(&batch5, None),
         }),
     ];
     let mut tamper = Tamper::open(&harness.db_path());
-    let stored_bodies: Vec<String> = (1..=6).map(|seq| tamper.read_body("acme", seq)).collect();
-    let stored_hashes = tamper.read_text(
+    let stored_bodies: Vec<String> = (D + 1..=D + 6)
+        .map(|seq| tamper.read_body("acme", seq))
+        .collect();
+    let mut stored_hashes = tamper.read_text(
         "SELECT CAST(hash AS TEXT) FROM records WHERE tenant = ? ORDER BY seq",
         &["acme"],
     );
+    let caller_hashes = stored_hashes.split_off(D as usize);
+    let last_definition_hash = stored_hashes
+        .pop()
+        .expect("a definition precedes the records");
     let expected_bodies: Vec<String> = expected
         .iter()
         .map(|body| canonical(body).unwrap())
         .collect();
-    let expected_hashes = chained_hashes(&empty_head, &expected_bodies);
+    let expected_hashes = chained_hashes(&last_definition_hash, &expected_bodies);
     assert_eq!(stored_bodies, expected_bodies);
-    assert_eq!(stored_hashes, expected_hashes);
+    assert_eq!(caller_hashes, expected_hashes);
 }
 
-/// Hash de cada record: `hash_record(prev, body)`, com `prev` o chain head vazio e depois o hash anterior.
-fn chained_hashes(empty_head: &ChainHead, bodies: &[String]) -> Vec<String> {
-    let mut previous = empty_head.hash.as_str().to_owned();
+/// Hash de cada record: `hash_record(prev, body)`, com `prev` o hash do record anterior.
+fn chained_hashes(before: &str, bodies: &[String]) -> Vec<String> {
+    let mut previous = before.to_owned();
     bodies
         .iter()
         .map(|body| {

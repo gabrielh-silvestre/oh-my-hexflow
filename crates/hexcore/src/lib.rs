@@ -9,15 +9,15 @@ mod store;
 #[cfg(test)]
 mod test_support;
 
-pub use crate::catalog::{Catalog, RelationTypeDef, TypeDef};
+pub use crate::catalog::{Catalog, NodeHistory, RelationHistory, RelationTypeDef, TypeDef};
 #[doc(hidden)]
 pub use crate::catalog::{CompiledSchema, compile_schema};
 pub use crate::engine::CHECKED_FIELDS;
 pub use crate::engine::limits::Limits;
 pub use crate::engine::model::{
     AppendItem, AppendOutcome, AppendRequest, AppendedRecord, Author, BreakReason, ChainBreak,
-    ChainHead, ChainReport, FieldName, ItemBody, Lineage, ListFilter, Origin, PageRequest,
-    RelationQuery, Scalar,
+    ChainHead, ChainReport, DEFINITION_TYPE, FieldName, ItemBody, Lineage, ListFilter, Origin,
+    PageRequest, PendingMove, Policy, RelationQuery, Scalar, Version,
 };
 pub use crate::engine::ports::{
     Clock, DataViolation, IdGenerator, NativeNode, NativeNodes, StoreTimings,

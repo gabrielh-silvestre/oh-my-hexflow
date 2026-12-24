@@ -3,8 +3,8 @@ use crate::support;
 use hexcore::{ErrorCode, Hexcore, ListFilter, NodeView, Page, PageRequest, Scalar};
 use serde_json::json;
 use support::{
-    Harness, all, append_one, assert_refusal, commit, field, node, page, relation, request, retire,
-    revise, tenant, ty, with_snapshot,
+    DEFINITIONS, Harness, all, append_one, assert_refusal, commit, field, node, page, relation,
+    request, retire, revise, tenant, ty, with_snapshot,
 };
 
 fn listed_ids(hexcore: &mut Hexcore<'_>, filter: &ListFilter) -> Vec<String> {
@@ -149,12 +149,29 @@ fn it_should_page_by_seq_with_a_keyset_cursor() {
     let third = hexcore
         .list(&acme, &all(), &by(second.next_after_seq))
         .unwrap();
-    let exact_fit = hexcore.list(&acme, &all(), &by(Some(3))).unwrap();
+    let exact_fit = hexcore
+        .list(&acme, &all(), &by(Some(DEFINITIONS + 3)))
+        .unwrap();
 
-    assert_eq!(summary(&first), (vec![1, 2], Some(2)));
-    assert_eq!(summary(&second), (vec![3, 4], Some(4)));
-    assert_eq!(summary(&third), (vec![5], None));
-    assert_eq!(summary(&exact_fit), (vec![4, 5], None));
+    assert_eq!(
+        summary(&first),
+        (
+            vec![DEFINITIONS + 1, DEFINITIONS + 2],
+            Some(DEFINITIONS + 2)
+        )
+    );
+    assert_eq!(
+        summary(&second),
+        (
+            vec![DEFINITIONS + 3, DEFINITIONS + 4],
+            Some(DEFINITIONS + 4)
+        )
+    );
+    assert_eq!(summary(&third), (vec![DEFINITIONS + 5], None));
+    assert_eq!(
+        summary(&exact_fit),
+        (vec![DEFINITIONS + 4, DEFINITIONS + 5], None)
+    );
 }
 
 #[test]
@@ -310,7 +327,7 @@ fn it_should_return_an_empty_page_with_no_cursor_after_the_last_seq() {
     seed_filter_fixture(&mut hexcore);
     let cursor = PageRequest {
         limit: 10,
-        after_seq: Some(6),
+        after_seq: Some(DEFINITIONS + 6),
     };
 
     let listed = hexcore.list(&tenant("acme"), &all(), &cursor).unwrap();

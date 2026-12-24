@@ -4,7 +4,7 @@ use hexcore::{Hexcore, RecordId};
 use proptest::prelude::*;
 use serde_json::json;
 use support::mutations::{mutations, reference_chain};
-use support::{Harness, node, relation, request, retire, revise, tenant};
+use support::{DEFINITIONS, Harness, node, relation, request, retire, revise, tenant};
 
 /// Um node do modelo: o id semântico, o id técnico do último record e se está retirado.
 struct ModelNode {
@@ -102,7 +102,9 @@ proptest! {
             .expect("verification runs");
 
         prop_assert!(report.ok);
-        prop_assert_eq!(report.total_records, model.written);
+        // A recusa e a sequência vazia não gravam definição nenhuma.
+        let definitions = if model.written == 0 { 0 } else { DEFINITIONS };
+        prop_assert_eq!(report.total_records, definitions + model.written);
     }
 
     #[test]

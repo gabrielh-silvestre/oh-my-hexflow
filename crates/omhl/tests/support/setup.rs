@@ -22,6 +22,9 @@ pub const COMMIT_SUBJECT: &str = "chore: set up the project";
 pub const WORKFLOW: &str =
     "version = 1\n\n[git]\nhooks = true\n\n[creation_gate]\nenabled = true\n";
 
+/// Os tipos padrão que o primeiro write grava antes dos registros do projeto.
+const TYPE_DEFINITIONS: u64 = 19;
+
 pub const COMMITTED: [&str; 4] = [".gitignore", ".omhl.toml", PLAN_PATH, ".omhl/workflow.toml"];
 
 /// A machine of its own: HOME with the git configuration, data folder, temporary folder and the
@@ -350,11 +353,22 @@ pub fn assert_records(machine: &Machine, folder: &Path, request: &Value) {
     assert_eq!(
         found,
         [
-            (WORK_ITEM, "work-item", 1),
-            (GUIDELINE, "guideline", 2),
-            (PRODUCT, "premise", 3),
-            (STACK, "premise", 4),
+            (WORK_ITEM, "work-item", TYPE_DEFINITIONS + 1),
+            (GUIDELINE, "guideline", TYPE_DEFINITIONS + 2),
+            (PRODUCT, "premise", TYPE_DEFINITIONS + 3),
+            (STACK, "premise", TYPE_DEFINITIONS + 4),
         ]
+    );
+
+    let report = done(
+        &machine
+            .omhl(&["--format", "json", "verify"])
+            .cwd(folder)
+            .run(),
+    );
+    assert_eq!(
+        (&report["total_records"], &report["type_definitions"]),
+        (&json!(TYPE_DEFINITIONS + 4), &json!(TYPE_DEFINITIONS))
     );
 
     assert_eq!(

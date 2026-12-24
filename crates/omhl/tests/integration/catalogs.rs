@@ -1,6 +1,8 @@
 use crate::support;
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 
 use hexcore::{Catalog, RelationTypeDef, TypeDef};
 use omhl::app::list_filter::is_text_field;
@@ -78,7 +80,11 @@ fn it_should_still_verify_a_chain_written_with_the_previous_catalog() {
         .expect("the node exists");
 
     assert_eq!(
-        (report.ok, report.total_records, report.total_breaks),
+        (
+            report.ok,
+            report.total_records - report.type_definitions,
+            report.total_breaks
+        ),
         (true, 2, 0)
     );
     assert_eq!(stored.data, old_data);
@@ -128,21 +134,24 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog() 
         .expect("the chain verifies");
 
     assert_eq!(
-        (report.ok, report.total_records, report.total_breaks),
+        (
+            report.ok,
+            report.total_records - report.type_definitions,
+            report.total_breaks
+        ),
         (true, 2, 0)
     );
 }
 
 #[test]
 fn it_should_append_a_confirmed_premise_to_a_chain_written_with_the_previous_catalog() {
+    // Uma cadeia de regra anterior é sempre de antes das definições.
     let raw = RawHarness::new();
-    let acme = acme();
-    {
-        let mut old = raw.hexcore(old_decisions_catalog(), &EmptyNative);
-        old.ensure_tenant(&acme).expect("the tenant is created");
-        old.append(&request(old_decisions_records()))
-            .expect("the old catalog accepts the records");
-    }
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/before_versioning.dbfix"),
+        raw.db_path(),
+    )
+    .expect("the fixture is copied");
     let mut reopened = raw.hexcore(catalog(), &EmptyNative);
     let premise = with(
         confirmed("premise", confirmation()),
@@ -190,7 +199,11 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v2
         .expect("the chain verifies");
 
     assert_eq!(
-        (report.ok, report.total_records, report.total_breaks),
+        (
+            report.ok,
+            report.total_records - report.type_definitions,
+            report.total_breaks
+        ),
         (true, 2, 0)
     );
 }
@@ -222,7 +235,11 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v3
         .expect("the chain verifies");
 
     assert_eq!(
-        (report.ok, report.total_records, report.total_breaks),
+        (
+            report.ok,
+            report.total_records - report.type_definitions,
+            report.total_breaks
+        ),
         (true, 2, 0)
     );
 }
@@ -258,7 +275,11 @@ fn it_should_still_verify_a_decisions_chain_written_with_the_previous_catalog_v4
         .expect("the chain verifies");
 
     assert_eq!(
-        (report.ok, report.total_records, report.total_breaks),
+        (
+            report.ok,
+            report.total_records - report.type_definitions,
+            report.total_breaks
+        ),
         (true, 2, 0)
     );
 }
@@ -458,7 +479,11 @@ fn it_should_still_verify_a_pull_request_chain_written_before_the_new_fields() {
         .expect("the chain verifies");
 
     assert_eq!(
-        (report.ok, report.total_records, report.total_breaks),
+        (
+            report.ok,
+            report.total_records - report.type_definitions,
+            report.total_breaks
+        ),
         (true, 1, 0)
     );
 }

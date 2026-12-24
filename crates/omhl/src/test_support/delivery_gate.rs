@@ -53,6 +53,7 @@ pub fn project_check(id: &str, event: &str, blocking: bool, shadowed: bool) -> N
         seq: 1,
         at: DEFAULT_INSTANT.to_owned(),
         data: check_data(event, "run it", blocking),
+        version: None,
         snapshot: None,
         external_id: None,
         author: author(),
@@ -68,6 +69,7 @@ pub fn mechanical_project_check(id: &str, event: &str, blocking: bool, shadowed:
 
     NodeView {
         data,
+        version: None,
         author: loader_author(),
         ..project_check(id, event, blocking, shadowed)
     }

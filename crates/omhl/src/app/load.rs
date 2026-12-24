@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use hexcore::chain::fingerprint;
 use hexcore::{
     AppendItem, AppendRequest, Detail, ErrorCode, HexcoreError, IdempotencyKey, ItemBody, Lineage,
-    NodeView, RecordId, RelationQuery, RelationTypeName, SemanticId, TenantId, TypeName,
+    NodeView, PendingMove, RecordId, RelationQuery, RelationTypeName, SemanticId, TenantId,
+    TypeName,
 };
 use serde_json::{Value, json};
 
@@ -18,9 +19,11 @@ use crate::extensions::model::{Extension, ExtensionIssue, ExtensionKind};
 use crate::extensions::plan::{
     ExistingNode, ExistingRelation, Plan, PlanInput, PlannedChange, plan_with_loader_guideline_ids,
 };
+use crate::extensions::scan::KINDS;
 use crate::facade::Omhl;
 use crate::graphs;
 use crate::native::NativeBase;
+use crate::project::layout::OMHL_DIR;
 
 const BATCH_SIZE: usize = 50;
 const KEY_PREFIX: &str = "omhl-load-";
@@ -41,12 +44,17 @@ impl Engine<'_> {
                 collected.omitted_errors,
             ));
         }
-        let reconciled = reconcile(omhl, tenant, &collected.extensions, owner_override)?;
+        let moves = omhl.pending_moves(tenant)?;
+        let reconciled = reconcile(omhl, tenant, &collected.extensions, &moves, owner_override)?;
         let report = report(tenant, dry_run, &reconciled, &collected.warnings);
+        refuse_left_out(&moves, &reconciled.changes)?;
         if dry_run {
-            check_schema(omhl, &reconciled.changes)?;
-        } else {
+            refuse_by_version(omhl, tenant, &reconciled.changes)?;
+            check_schema(omhl, tenant, &moves, &reconciled.changes)?;
+        } else if moves.is_empty() {
             write_changes(omhl, tenant, reconciled.changes)?;
+        } else {
+            write_move(omhl, tenant, reconciled.changes)?;
         }
 
         Ok(report)
@@ -57,6 +65,7 @@ fn reconcile(
     omhl: &mut Omhl<'_>,
     tenant: &TenantId,
     extensions: &[Extension],
+    moves: &[PendingMove],
     owner_override: bool,
 ) -> Result<Plan, AppError> {
     let natives: Vec<String> = NativeBase
@@ -76,13 +85,89 @@ fn reconcile(
         native_check_ids: &natives,
     };
 
-    let plan = plan_with_loader_guideline_ids(&input, Some(&loader_guideline_ids))
+    let mut plan = plan_with_loader_guideline_ids(&input, Some(&loader_guideline_ids))
         .map_err(|issues| AppError::extensions_invalid(&issues, 0))?;
+    revise_moving(&mut plan, moves, extensions, &existing_nodes);
     if !owner_override {
         refuse_loosening(&plan, &existing_nodes)?;
     }
 
     Ok(plan)
+}
+
+/// A move takes every record of its type, so a file with no change of its own is revised too.
+fn revise_moving(
+    plan: &mut Plan,
+    moves: &[PendingMove],
+    extensions: &[Extension],
+    existing: &[ExistingNode],
+) {
+    let Plan {
+        changes, unchanged, ..
+    } = plan;
+    unchanged.retain(|id| {
+        let Some(extension) = extensions
+            .iter()
+            .find(|extension| extension.id == *id && is_moving(moves, extension.kind.type_name()))
+        else {
+            return true;
+        };
+        let Some(node) = existing.iter().find(|node| node.id == *id) else {
+            return true;
+        };
+        changes.push(PlannedChange::ReviseNode {
+            id: id.clone(),
+            type_name: node.type_name.clone(),
+            data: extension.data.clone(),
+            base: node.record_id.clone(),
+            path: extension.path.clone(),
+        });
+        false
+    });
+}
+
+fn is_moving(moves: &[PendingMove], type_name: &str) -> bool {
+    moves
+        .iter()
+        .any(|pending| pending.type_name.as_str() == type_name)
+}
+
+/// Refused before the engine, so the dry run and a load with no such file say the same.
+fn refuse_left_out(moves: &[PendingMove], changes: &[PlannedChange]) -> Result<(), AppError> {
+    for pending in moves {
+        let written: HashSet<&str> = changes
+            .iter()
+            .filter_map(|change| match change {
+                PlannedChange::CreateNode { id, type_name, .. }
+                | PlannedChange::ReviseNode { id, type_name, .. }
+                    if type_name == pending.type_name.as_str() =>
+                {
+                    Some(id.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        let left: Vec<&str> = pending
+            .records
+            .iter()
+            .map(SemanticId::as_str)
+            .filter(|record| !written.contains(record))
+            .collect();
+        if left.is_empty() {
+            continue;
+        }
+        let mut error = pending.incomplete(&left);
+        let kind = KINDS
+            .into_iter()
+            .find(|kind| kind.type_name() == pending.type_name.as_str());
+        if let (Some(detail), Some(kind)) = (error.details.first_mut(), kind) {
+            detail.path = format!("{OMHL_DIR}/{}/", kind.dir());
+        }
+
+        return Err(AppError::from(error));
+    }
+
+    Ok(())
 }
 
 fn refuse_loosening(plan: &Plan, existing: &[ExistingNode]) -> Result<(), AppError> {
@@ -262,8 +347,37 @@ fn split_changes(changes: &[PlannedChange]) -> [Vec<Value>; 3] {
     split
 }
 
+fn refuse_by_version(
+    omhl: &mut Omhl<'_>,
+    tenant: &TenantId,
+    changes: &[PlannedChange],
+) -> Result<(), AppError> {
+    let (items, files): (Vec<AppendItem>, Vec<String>) = changes
+        .iter()
+        .cloned()
+        .map(into_item)
+        .collect::<Result<Vec<_>, AppError>>()?
+        .into_iter()
+        .unzip();
+    let request = AppendRequest {
+        tenant: tenant.clone(),
+        author: Caller::loader().author(),
+        key: None,
+        items,
+    };
+
+    omhl.refuse_by_version(&request)
+        .map_err(|error| AppError::from(error).remap_item_paths(&files))
+}
+
 /// O dry run recusa pelo mesmo schema do `append`, com o mesmo código INVALID_RECORD.
-fn check_schema(omhl: &Omhl<'_>, changes: &[PlannedChange]) -> Result<(), AppError> {
+fn check_schema(
+    omhl: &mut Omhl<'_>,
+    tenant: &TenantId,
+    moves: &[PendingMove],
+    changes: &[PlannedChange],
+) -> Result<(), AppError> {
+    let in_force = omhl.rules_in_force(tenant)?;
     let mut details = Vec::new();
     let mut files = Vec::new();
     for (index, change) in changes.iter().enumerate() {
@@ -287,10 +401,11 @@ fn check_schema(omhl: &Omhl<'_>, changes: &[PlannedChange]) -> Result<(), AppErr
             }
         };
         files.push(path.clone());
-        let Err(violations) = omhl
-            .catalog()
-            .validate_data(&TypeName::parse(type_name)?, data)
-        else {
+        let catalog = match is_moving(moves, type_name) {
+            true => omhl.catalog(),
+            false => &in_force,
+        };
+        let Err(violations) = catalog.validate_data(&TypeName::parse(type_name)?, data) else {
             continue;
         };
         details.extend(
@@ -333,7 +448,9 @@ fn write_changes(
         let batch = pending.len().min(BATCH_SIZE);
         let (items, files): (Vec<AppendItem>, Vec<String>) = pending.drain(..batch).unzip();
         let size = items.len();
-        append_batch(omhl, tenant, items, &files).map_err(|error| match written {
+        let key = format!("{KEY_PREFIX}{}", fingerprint(&items)?.as_str());
+        let key = Some(IdempotencyKey::parse(&key)?);
+        append_batch(omhl, tenant, key, items, &files).map_err(|error| match written {
             0 => error,
             _ => error.with_detail(
                 "",
@@ -349,17 +466,33 @@ fn write_changes(
     Ok(())
 }
 
+/// The whole load in one request: a key would refuse a move above the batch limit.
+fn write_move(
+    omhl: &mut Omhl<'_>,
+    tenant: &TenantId,
+    changes: Vec<PlannedChange>,
+) -> Result<(), AppError> {
+    let (items, files): (Vec<AppendItem>, Vec<String>) = changes
+        .into_iter()
+        .map(into_item)
+        .collect::<Result<Vec<_>, AppError>>()?
+        .into_iter()
+        .unzip();
+
+    append_batch(omhl, tenant, None, items, &files)
+}
+
 fn append_batch(
     omhl: &mut Omhl<'_>,
     tenant: &TenantId,
+    key: Option<IdempotencyKey>,
     items: Vec<AppendItem>,
     files: &[String],
 ) -> Result<(), AppError> {
-    let key = format!("{KEY_PREFIX}{}", fingerprint(&items)?.as_str());
     let request = AppendRequest {
         tenant: tenant.clone(),
         author: Caller::loader().author(),
-        key: Some(IdempotencyKey::parse(&key)?),
+        key,
         items,
     };
     omhl.append(&request)
