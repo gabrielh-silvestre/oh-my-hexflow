@@ -3,7 +3,7 @@ use crate::support;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use hexlog::Limits;
+use hexcore::Limits;
 use serde_json::{Value, json};
 use support::child::{Cmd, Output as Child, omhl, omhl_json, private_data};
 use support::ext::ExtTree;

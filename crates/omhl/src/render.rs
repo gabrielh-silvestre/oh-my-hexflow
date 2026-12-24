@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::Path;
 
-use hexlog::NodeView;
+use hexcore::NodeView;
 use serde_json::Value;
 
 use crate::guideline_axes::visible_in_session;
@@ -232,7 +232,7 @@ fn push_line(text: &mut String, label: &str, value: &str) {
     text.push('\n');
 }
 
-// Nodes are validated by their hexlog type on write; a missing field renders empty.
+// Nodes are validated by their hexcore type on write; a missing field renders empty.
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }

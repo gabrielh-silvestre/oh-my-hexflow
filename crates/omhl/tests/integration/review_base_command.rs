@@ -93,8 +93,9 @@ impl ReviewRepo {
 
     fn attest_review(&self) {
         let head = self.head();
-        let snapshot =
-            hexlog::Snapshot::new(hexlog::SnapshotKind::GitCommit, &head).expect("valid snapshot");
+        let snapshot = omhl::git_snapshot::SnapshotKind::GitCommit
+            .snapshot(&head)
+            .expect("valid snapshot");
         let id = attestation_id_for(&snapshot, REVIEW_CHECK, W1);
         let dir = self.cwd();
         let native = omhl::ports::git::GitProbe::new(dir);

@@ -1,4 +1,4 @@
-use hexlog::{NativeNode, NativeNodes, RelationTypeName, SemanticId, TypeName};
+use hexcore::{NativeNode, NativeNodes, RelationTypeName, SemanticId, TypeName};
 
 pub const NATIVE_CATALOG_VERSION: &str = "2.1.0";
 

@@ -8,7 +8,7 @@ fi
 
 src_exe="$1"
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-schema_sql="${repo_root}/crates/hexlog/src/store/sqlite/schema.sql"
+schema_sql="${repo_root}/crates/hexcore/src/store/sqlite/schema.sql"
 if [ ! -f "$schema_sql" ]; then
   echo "missing schema file: ${schema_sql}" >&2
   exit 1

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use hexlog::{AppendItem, ErrorCode, HexlogError, ItemBody};
+use hexcore::{AppendItem, ErrorCode, HexcoreError, ItemBody};
 use serde_json::{Value, json};
 
 use crate::delivery_gate::CloseRefusal;
@@ -1142,8 +1142,8 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
-impl From<HexlogError> for AppError {
-    fn from(error: HexlogError) -> AppError {
+impl From<HexcoreError> for AppError {
+    fn from(error: HexcoreError) -> AppError {
         let message = match error.code {
             ErrorCode::Busy => BUSY_MESSAGE.to_owned(),
             ErrorCode::StoreError => STORE_ERROR_MESSAGE.to_owned(),
@@ -1175,7 +1175,7 @@ impl From<HexlogError> for AppError {
 impl From<OmhlError> for AppError {
     fn from(error: OmhlError) -> AppError {
         match error {
-            OmhlError::Hexlog(error) => AppError::from(error),
+            OmhlError::Hexcore(error) => AppError::from(error),
             OmhlError::Rule { code, pointer } => match code.guidance() {
                 Some(guidance) => AppError::refusal(code.as_str(), &pointer, guidance),
                 None => AppError::unguided_rule(code.as_str(), &pointer),

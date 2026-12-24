@@ -1,9 +1,9 @@
-//! Dado de antes do PR: grava direto no `hexlog`, sem a guarda do `omhl`, que hoje recusa uma
+//! Dado de antes do PR: grava direto no `hexcore`, sem a guarda do `omhl`, que hoje recusa uma
 //! premissa `confirmed` sem `confirmed_by`.
 
 use std::path::Path;
 
-use hexlog::{Config, Deps, Hexlog};
+use hexcore::{Config, Deps, Hexcore};
 use serde_json::json;
 
 use super::omhl::{acme, node_item, request};
@@ -20,11 +20,11 @@ pub fn seed_legacy_confirmed_premise(db_path: &Path, id: &str, work_item: &str, 
         catalog: ::omhl::graphs::catalog().expect("the embedded catalogs build"),
         native: &EmptyNative,
     };
-    let mut hexlog = Hexlog::open(&Config::new(db_path.to_path_buf()), deps)
+    let mut hexcore = Hexcore::open(&Config::new(db_path.to_path_buf()), deps)
         .expect("the legacy writer opens the database");
     let data = json!({ "text": "t", "status": "confirmed", "kind": kind, "work_item": work_item });
 
-    hexlog
+    hexcore
         .append(&request(vec![node_item(id, "premise", data)]))
         .expect("the legacy premise is written");
 }
@@ -34,13 +34,13 @@ pub fn seed_legacy_confirmed_premise(db_path: &Path, id: &str, work_item: &str, 
 /// para o `Omhl` aberto depois não repetir um id de record.
 pub fn seed_unconfirmed_guideline(raw: &RawHarness, id: &str, kind: &str) {
     let catalog = ::omhl::graphs::catalog().expect("the embedded catalogs build");
-    let mut hexlog = raw.hexlog(catalog, &EmptyNative);
-    hexlog
+    let mut hexcore = raw.hexcore(catalog, &EmptyNative);
+    hexcore
         .ensure_tenant(&acme())
         .expect("the tenant is created");
     let data = json!({ "text": "keep it simple", "kind": kind });
 
-    hexlog
+    hexcore
         .append(&request(vec![node_item(id, "guideline", data)]))
         .expect("the unconfirmed guideline is written");
 }

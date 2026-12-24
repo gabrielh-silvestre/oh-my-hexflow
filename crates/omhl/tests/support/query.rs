@@ -1,4 +1,5 @@
-use hexlog::{AppendItem, Snapshot, SnapshotKind};
+use hexcore::AppendItem;
+use omhl::git_snapshot::SnapshotKind;
 use serde_json::{Value, json};
 
 use super::agent_author;
@@ -47,7 +48,9 @@ fn project_check() -> Value {
 }
 
 fn attestation() -> AppendItem {
-    let snapshot = Snapshot::new(SnapshotKind::GitCommit, ATTESTATION_SHA).expect("valid snapshot");
+    let snapshot = SnapshotKind::GitCommit
+        .snapshot(ATTESTATION_SHA)
+        .expect("valid snapshot");
     let data = json!({
         "check": CHECK,
         "work_item": WORK_ITEM,

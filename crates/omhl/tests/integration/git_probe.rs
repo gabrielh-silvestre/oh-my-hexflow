@@ -1,4 +1,5 @@
 use crate::{proc_roles, support};
+use omhl::git_snapshot::SnapshotKind;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use ::omhl::mechanical::branch::{BranchKind, classify};
 use ::omhl::ports::git::GitProbe;
 use ::omhl::probe::{CommitMark, HeadFacts, ProbeError, ProbeOutcome, SnapshotProbe, TreeSource};
 use ::omhl::workflow::branch_policy::ExceptionMode;
-use hexlog::{Snapshot, SnapshotKind};
+
 use proc_roles::spawn_role;
 use support::git::{GitRepo, fake_program, git_command_with_env, git_in, write_executable};
 use tempfile::TempDir;
@@ -29,7 +30,9 @@ fn probe_dir(dir: &std::path::Path) -> Result<ProbeOutcome, ProbeError> {
 
 fn reproducible(sha: &str) -> Result<ProbeOutcome, ProbeError> {
     Ok(ProbeOutcome::Reproducible(
-        Snapshot::new(SnapshotKind::GitCommit, sha).expect("a valid commit id"),
+        SnapshotKind::GitCommit
+            .snapshot(sha)
+            .expect("a valid commit id"),
     ))
 }
 
@@ -46,7 +49,9 @@ fn clean_repo() -> (GitRepo, String) {
 
 fn tree(hex: &str) -> Result<ProbeOutcome, ProbeError> {
     Ok(ProbeOutcome::Reproducible(
-        Snapshot::new(SnapshotKind::GitTree, hex).expect("a valid tree id"),
+        SnapshotKind::GitTree
+            .snapshot(hex)
+            .expect("a valid tree id"),
     ))
 }
 

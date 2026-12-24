@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use hexlog::{NodeView, TenantId};
+use hexcore::{NodeView, TenantId};
 use serde_json::{Value, json};
 
 use super::error::AppError;

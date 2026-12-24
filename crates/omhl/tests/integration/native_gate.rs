@@ -1,6 +1,7 @@
 use crate::support;
+use omhl::git_snapshot::SnapshotKind;
 
-use hexlog::{Snapshot, SnapshotKind};
+use hexcore::Snapshot;
 use omhl::delivery_gate::{CloseRefusal, GateSnapshots};
 use omhl::facade::{CloseError, Omhl};
 use omhl::probe::{ProbeOutcome, TreeSource};
@@ -18,7 +19,9 @@ const LINT: &str = "checks.lint-docs";
 const NOTES: &str = "checks.notes";
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn at_head() -> GateSnapshots {

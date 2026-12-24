@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use hexlog::{EndpointStatus, NodeView, RelationView};
+use hexcore::{EndpointStatus, NodeView, RelationView};
 use serde_json::Value;
 
 use super::{ProjectedFile, ProjectionError, ProjectionState};

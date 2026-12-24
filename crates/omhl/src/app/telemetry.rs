@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use hexlog::{SemanticId, SessionLabel};
+use hexcore::{SemanticId, SessionLabel};
 
 use super::outcome::{RunOutcome, Target};
 use super::report_codes::USAGE_ERROR;

@@ -1,15 +1,15 @@
 //! Fio JSON do `append`: conversão à mão sobre `serde_json::Value`, sem `deny_unknown_fields`,
 //! para que cada recusa leve o ponteiro exato da chave.
 
-use hexlog::{
-    AppendItem, AppendRequest, ExternalId, HexlogError, IdempotencyKey, ItemBody, Lineage,
-    RecordId, RelationTypeName, SemanticId, Snapshot, SnapshotKind, TenantId, TypeName,
-    pointer_segment,
+use hexcore::{
+    AppendItem, AppendRequest, ExternalId, HexcoreError, IdempotencyKey, ItemBody, Lineage,
+    RecordId, RelationTypeName, SemanticId, Snapshot, TenantId, TypeName, pointer_segment,
 };
 use serde_json::{Map, Value};
 
 use super::action::Caller;
 use super::error::AppError;
+use crate::git_snapshot::SnapshotKind;
 
 const REQUEST_KEYS: [&str; 2] = ["key", "items"];
 const ITEM_KEYS: [&str; 4] = ["body", "base", "snapshot", "external_id"];
@@ -77,19 +77,15 @@ fn snapshot(item: &Fields<'_>) -> Result<Option<Snapshot>, AppError> {
         return Ok(None);
     };
     let fields = Fields::object(value, item.child("snapshot"))?.only(&SNAPSHOT_KEYS)?;
-    let kind = match fields.text("kind")? {
-        "git-commit" => SnapshotKind::GitCommit,
-        "git-tree" => SnapshotKind::GitTree,
-        _ => {
-            return Err(AppError::append_invalid(
-                &fields.child("kind"),
-                "unknown kind",
-            ));
-        }
+    let Some(kind) = SnapshotKind::parse(fields.text("kind")?) else {
+        return Err(AppError::append_invalid(
+            &fields.child("kind"),
+            "unknown kind",
+        ));
     };
     let id = fields.text("id")?;
 
-    Snapshot::new(kind, id)
+    kind.snapshot(id)
         .map(Some)
         .map_err(|error| fields.refused(error))
 }
@@ -239,7 +235,7 @@ impl<'a> Fields<'a> {
         &self,
         key: &str,
         text: &str,
-        parse: fn(&str) -> Result<T, HexlogError>,
+        parse: fn(&str) -> Result<T, HexcoreError>,
     ) -> Result<T, AppError> {
         parse(text).map_err(|error| AppError::from(error.at(&self.child(key))))
     }
@@ -247,14 +243,14 @@ impl<'a> Fields<'a> {
     fn optional_parsed<T>(
         &self,
         key: &str,
-        parse: fn(&str) -> Result<T, HexlogError>,
+        parse: fn(&str) -> Result<T, HexcoreError>,
     ) -> Result<Option<T>, AppError> {
         self.optional_text(key)?
             .map(|text| self.parsed(key, text, parse))
             .transpose()
     }
 
-    fn refused(&self, error: HexlogError) -> AppError {
+    fn refused(&self, error: HexcoreError) -> AppError {
         AppError::from(error.at(&self.pointer))
     }
 }

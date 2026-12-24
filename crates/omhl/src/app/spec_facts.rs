@@ -1,5 +1,5 @@
-use hexlog::NodeView;
-use hexlog::SemanticId;
+use hexcore::NodeView;
+use hexcore::SemanticId;
 use serde_json::Value;
 
 use super::engine::Engine;

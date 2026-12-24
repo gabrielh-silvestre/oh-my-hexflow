@@ -153,7 +153,7 @@ Para reajustar:
 3. Aplique o piso de 10 segundos.
 4. O prazo só sobe: se o resultado passa do `timeout_secs` atual, grave o número no TOML do check, passe pela revisão de afrouxamento com a attestation do dono e rode `omhl load`; se fica abaixo, o valor atual fica e a medição entra na tabela abaixo como folga.
 
-Medição incremental de 2026-12-03: `target/` compartilhado e aquecido, perfil `checks`, depois de `touch crates/hexlog/src/lib.rs` (recompila `hexlog` e `omhl`), duas rodadas, load average perto de 4. Todos os valores ficaram abaixo do `timeout_secs` vigente, então os TOMLs mantêm o prazo e a diferença é folga.
+Medição incremental de 2026-12-03: `target/` compartilhado e aquecido, perfil `checks`, depois de `touch crates/hexcore/src/lib.rs` (recompila `hexcore` e `omhl`), duas rodadas, load average perto de 4. Todos os valores ficaram abaixo do `timeout_secs` vigente, então os TOMLs mantêm o prazo e a diferença é folga.
 
 | Check | Rodadas (s) | Pior × 1,3 (s) | `timeout_secs` |
 | --- | --- | --- | --- |

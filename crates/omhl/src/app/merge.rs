@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use hexlog::{PageRequest, SemanticId, Snapshot};
+use hexcore::{PageRequest, SemanticId, Snapshot};
 use serde_json::{Value, json};
 
 use super::action::{Caller, CheckTarget};

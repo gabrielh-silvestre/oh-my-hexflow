@@ -1,5 +1,5 @@
 use super::outcome::Target;
-use hexlog::{Author, SemanticId};
+use hexcore::{Author, SemanticId};
 use serde_json::Value;
 
 use crate::error::{OmhlError, RuleCode};

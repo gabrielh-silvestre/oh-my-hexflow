@@ -4,11 +4,11 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 ## 3. Caixas cinzas
 
-### 3.1 Núcleo: `hexlog` (facade `Hexlog`)
+### 3.1 Núcleo: `hexcore` (facade `Hexcore`)
 
 **Profundidade.** Funda.
 
-### 3.2 Aninhada: `hexlog::engine`
+### 3.2 Aninhada: `hexcore::engine`
 
 **Profundidade.** O seam se paga porque mantém o engine sem SQL.
 
@@ -36,6 +36,7 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 - `native`: Não é módulo profundo: é dado versionado com o plugin (decisão 16).
 - `probe`: Seam real.
+- `git_snapshot`: folha com os tipos de referência que o `omhl` aceita e a conferência do hash. O motor guarda qualquer par de tipo e identificador; o que é git fica aqui.
 
 ### 3.11 Gateway de consumo: `omhl::app`
 
@@ -111,7 +112,7 @@ As regras exatas, com id, alcance e limite, estão em [architecture-rules.md](ar
 
 2. **`app` entra no domínio por mais de uma porta (corte barato, decisão sua no segundo passo).** Corte barato: fixar o conjunto permitido de `app` como regra em [architecture-rules.md](architecture-rules.md). Corte maior, só se valer: mover a montagem do atestado para dentro de `Omhl`, o que acrescenta uma operação à facade e tira o conhecimento de `guard` de `app`.
 
-3. **Paginação e constantes duplicadas (corte).** Corte: `Omhl` expõe uma leitura de todos os nodes de um tipo reaproveitando `HexlogSource`. Trade-off: uma operação a mais na facade, em troca de um só laço.
+3. **Paginação e constantes duplicadas (corte).** Corte: `Omhl` expõe uma leitura de todos os nodes de um tipo reaproveitando `HexcoreSource`. Trade-off: uma operação a mais na facade, em troca de um só laço.
 
 4. **A sonda do git vive em mais de uma camada (dívida).** Aceitável porque `evaluate_delivery_gate(tenant, work_item, &snapshot)` recebe o snapshot explícito. Vira corte se aparecer um caso em que as duas leituras discordem.
 
@@ -121,7 +122,7 @@ As regras exatas, com id, alcance e limite, estão em [architecture-rules.md](ar
 
 7. **Helpers no lugar errado (corte pequeno, em parte feito).** Corte: `render::sort_by_id` vai para `project` (que já hospeda `text.rs`).
 
-8. **Superfície pública do `hexlog` maior que o consumo (dívida consciente).** A causa é a regra de que os testes de integração usem só a API pública: o que os testes de adulteração precisam vira público. Cortar exige uma feature de cargo para test support.
+8. **Superfície pública do `hexcore` maior que o consumo (dívida consciente).** A causa é a regra de que os testes de integração usem só a API pública: o que os testes de adulteração precisam vira público. Cortar exige uma feature de cargo para test support.
 
 9. **Helpers de teste copiados entre `src/test_support` e `tests/support` (dívida aceita).** O teste unitário de `src/**/tests.rs` não alcança `tests/support`, então os helpers existem nas duas pastas. Feature de cargo e `#[path]` foram descartados no plano da `perf3` (D4; decisão `perf3-test-support-copiado`). Custo: mudar um helper vale em dois arquivos, e nenhum teste confere que as cópias não derivam. Gatilho do corte: a primeira deriva de corpo achada, ou o fluxo de entrevista de fluxos que o plano reserva para deduplicar. Corte: um arquivo único de helper, junto com o corte do item 8.
 

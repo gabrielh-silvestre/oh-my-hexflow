@@ -2,10 +2,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hexlog::{
-    AppendItem, AppendRequest, FieldName, HexlogError, ItemBody, Limits, Lineage, ListFilter,
+use hexcore::{
+    AppendItem, AppendRequest, FieldName, HexcoreError, ItemBody, Limits, Lineage, ListFilter,
     NodeView, Page, PageRequest, RelationQuery, RelationTypeName, Scalar, SemanticId, Snapshot,
-    SnapshotKind, TenantId,
+    TenantId,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +24,7 @@ use crate::delivery_gate::{
 use crate::error::{OmhlError, RuleCode};
 use crate::facade::{Closing, Delivery, Omhl, WorkRequirements};
 use crate::gate::{GateQuestion, Question, QuestionClass};
+use crate::git_snapshot::SnapshotKind;
 use crate::graphs::{self, WORK_ITEM_TYPES};
 use crate::guideline_axes::{FORCE_RETIRED, axis_where_fields, force_of, matches_axis_where};
 use crate::mechanical::branch::{BranchKind, classify, integration};
@@ -78,7 +79,7 @@ pub(super) struct Engine<'d> {
 }
 
 pub(super) fn parse_at<T>(
-    parse: fn(&str) -> Result<T, HexlogError>,
+    parse: fn(&str) -> Result<T, HexcoreError>,
     text: &str,
     pointer: &str,
 ) -> Result<T, AppError> {
@@ -641,7 +642,7 @@ impl Engine<'_> {
             .head_facts()
             .map_err(|error| AppError::probe_failed(&error.message))?
             .head
-            .and_then(|head| Snapshot::new(SnapshotKind::GitCommit, &head).ok())
+            .and_then(|head| SnapshotKind::GitCommit.snapshot(&head).ok())
             .ok_or_else(|| AppError::probe_failed("HEAD has no commit"))?;
 
         let parent_branch = self.kept_branch(nesting.division(work_item.as_str()))?;

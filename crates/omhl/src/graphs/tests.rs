@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use crate::graphs;
 use crate::test_support::omhl::check_data;
 use crate::test_support::{rty, tname};
-use hexlog::{Catalog, DataViolation, RelationTypeDef, TypeDef};
+use hexcore::{Catalog, DataViolation, RelationTypeDef, TypeDef};
 use serde_json::{Value, json};
 
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -153,7 +153,7 @@ fn endpoints(catalog: &Catalog, name: &str) -> (Vec<String>, Vec<String>, bool) 
     let def = catalog
         .relation_type_def(&rty(name))
         .expect("relation type exists");
-    let sorted = |names: &Option<Vec<hexlog::TypeName>>| {
+    let sorted = |names: &Option<Vec<hexcore::TypeName>>| {
         let mut listed: Vec<String> = names
             .as_ref()
             .expect("endpoints are declared")

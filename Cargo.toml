@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hexlog", "crates/omhl"]
+members = ["crates/hexcore", "crates/omhl"]
 
 [workspace.package]
 edition = "2024"

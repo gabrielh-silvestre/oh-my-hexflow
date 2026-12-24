@@ -2,7 +2,7 @@ use crate::error::OmhlError;
 use crate::gate::{
     GateQuestion, GateSource, Question, QuestionClass, QuestionKind, QuestionReport, evaluate,
 };
-use hexlog::{
+use hexcore::{
     ChainHead, EndpointStatus, Hash, ListFilter, NodeView, Origin, RecordId, RelationTypeName,
     RelationView, TenantId,
 };

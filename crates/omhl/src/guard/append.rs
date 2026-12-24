@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use hexlog::{
-    AppendItem, AppendRequest, Author, Hexlog, ItemBody, Lineage, NodeView, RecordId, SemanticId,
+use hexcore::{
+    AppendItem, AppendRequest, Author, Hexcore, ItemBody, Lineage, NodeView, RecordId, SemanticId,
     Snapshot, TenantId,
 };
 use serde_json::Value;
@@ -87,7 +87,7 @@ pub(super) struct Endpoint {
 }
 
 pub(super) struct Guard<'a, 'd> {
-    pub(super) hexlog: &'a mut Hexlog<'d>,
+    pub(super) hexcore: &'a mut Hexcore<'d>,
     pub(super) tenant: &'a TenantId,
     pub(super) author: &'a Author,
     probe: &'a dyn SnapshotProbe,
@@ -99,14 +99,14 @@ pub(super) struct Guard<'a, 'd> {
 }
 
 pub(crate) fn check_append(
-    hexlog: &mut Hexlog<'_>,
+    hexcore: &mut Hexcore<'_>,
     probe: &dyn SnapshotProbe,
     req: &AppendRequest,
     origin: WriteOrigin,
 ) -> Result<(), OmhlError> {
     super::division::check_batch_collisions(req)?;
     let mut guard = Guard {
-        hexlog,
+        hexcore,
         tenant: &req.tenant,
         author: &req.author,
         probe,
@@ -265,7 +265,7 @@ impl Guard<'_, '_> {
         if self.author.client != GUIDELINE_RETIRE_CLIENT || node.base.is_none() {
             return false;
         }
-        let Ok(Some(current)) = self.hexlog.get(self.tenant, node.id) else {
+        let Ok(Some(current)) = self.hexcore.get(self.tenant, node.id) else {
             return false;
         };
         force_of(node.data) == FORCE_RETIRED && only_axis_fields_changed(node.data, &current.data)
@@ -290,7 +290,7 @@ impl Guard<'_, '_> {
         if node.base.is_none() {
             return Ok(());
         }
-        let Some(current) = self.hexlog.get(self.tenant, node.id)? else {
+        let Some(current) = self.hexcore.get(self.tenant, node.id)? else {
             return Ok(());
         };
         if current.data.get("work_item") != node.data.get("work_item") {
@@ -328,7 +328,7 @@ impl Guard<'_, '_> {
         if node.base.is_none() {
             return Ok(());
         }
-        let current = self.hexlog.get(self.tenant, node.id)?;
+        let current = self.hexcore.get(self.tenant, node.id)?;
         match current {
             Some(view) if status_of(&view.data) == Some("closed") => {
                 Err(node.error(RuleCode::InvalidTransition, "body/data/status"))
@@ -345,7 +345,7 @@ impl Guard<'_, '_> {
             return Ok(None);
         };
         let found = match SemanticId::parse(raw) {
-            Ok(id) => self.hexlog.get(self.tenant, &id)?,
+            Ok(id) => self.hexcore.get(self.tenant, &id)?,
             Err(_) => None,
         };
 
@@ -418,7 +418,7 @@ impl Guard<'_, '_> {
         if let Some(node) = self.batch.get(id) {
             return Ok(Some(node.clone()));
         }
-        let Some(view) = self.hexlog.get(self.tenant, id)? else {
+        let Some(view) = self.hexcore.get(self.tenant, id)? else {
             return Ok(None);
         };
 
@@ -441,7 +441,7 @@ impl Guard<'_, '_> {
     }
 
     fn check_retirement(&mut self, index: usize, id: &SemanticId) -> Result<(), OmhlError> {
-        let Some(current) = self.hexlog.get(self.tenant, id)? else {
+        let Some(current) = self.hexcore.get(self.tenant, id)? else {
             return Ok(());
         };
         let pointer = format!("/items/{index}/base");
@@ -464,18 +464,18 @@ impl Guard<'_, '_> {
     }
 
     fn current_check(&mut self, id: &SemanticId) -> Result<Option<NodeView>, OmhlError> {
-        let current = self.hexlog.get(self.tenant, id)?;
+        let current = self.hexcore.get(self.tenant, id)?;
 
         Ok(current.filter(|view| view.type_name.as_str() == "check"))
     }
 
-    /// Revision de um node retirado seria reativação, que o `hexlog` ainda não suporta.
+    /// Revision de um node retirado seria reativação, que o `hexcore` ainda não suporta.
     fn check_reactivation(&mut self, node: &NodeItem<'_>) -> Result<(), OmhlError> {
-        if node.base.is_none() || self.hexlog.get(self.tenant, node.id)?.is_some() {
+        if node.base.is_none() || self.hexcore.get(self.tenant, node.id)?.is_some() {
             return Ok(());
         }
         let lineage = Lineage::Node(node.id.clone());
-        let revisions = self.hexlog.lineage_records(self.tenant, &lineage)?;
+        let revisions = self.hexcore.lineage_records(self.tenant, &lineage)?;
 
         match revisions.last() {
             Some(last) if last.retired => {

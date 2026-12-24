@@ -1,4 +1,4 @@
-use hexlog::ErrorCode;
+use hexcore::ErrorCode;
 use serde_json::{Value, json};
 
 use self::CodeGroup::{Friction, OmhlFailure, Protection};

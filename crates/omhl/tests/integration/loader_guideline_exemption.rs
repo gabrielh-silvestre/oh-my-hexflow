@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use crate::support;
 
-use hexlog::{Config, RecordId};
+use hexcore::{Config, RecordId};
 use omhl::error::{OmhlError, RuleCode};
 use omhl::facade::{Omhl, OmhlDeps};
 use serde_json::{Value, json};
@@ -166,7 +166,7 @@ fn run_revision_all_paths_with(
     let clock = FixedClock::default();
     let ids = SeqIds::new();
     // Skip id 1, which `forge` already used for the initial record in `prepare()`.
-    let _ = hexlog::IdGenerator::next(&ids);
+    let _ = hexcore::IdGenerator::next(&ids);
     let probe = FakeProbe::failing();
     let mut omhl = Omhl::open(
         &Config::new(api_project.db_path()),

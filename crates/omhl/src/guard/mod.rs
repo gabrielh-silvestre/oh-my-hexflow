@@ -9,7 +9,7 @@ mod role;
 mod role_guard;
 mod transposition;
 
-use hexlog::{SemanticId, Snapshot};
+use hexcore::{SemanticId, Snapshot};
 
 pub(crate) use self::append::{GUIDELINE_RETIRE_CLIENT, WriteOrigin, check_append, status_of};
 pub(crate) use self::attestation::probe_refusal;

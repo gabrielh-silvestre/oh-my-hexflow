@@ -1,4 +1,4 @@
-use hexlog::{ListFilter, Scalar};
+use hexcore::{ListFilter, Scalar};
 
 use super::{WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX};
 use crate::error::{OmhlError, RuleCode};

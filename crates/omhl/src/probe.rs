@@ -1,4 +1,4 @@
-use hexlog::Snapshot;
+use hexcore::Snapshot;
 
 pub use crate::mechanical::branch::HeadFacts;
 use crate::project::ProjectError;

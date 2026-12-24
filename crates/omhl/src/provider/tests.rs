@@ -1,4 +1,4 @@
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 
 use crate::provider::{
     AttestResult, CI_NOT_GREEN, CheckContext, CheckRead, CheckState, CiDecision, CiVerdict,

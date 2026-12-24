@@ -3,7 +3,7 @@ use crate::support;
 use ::omhl::facade::{Omhl, OmhlDeps};
 use ::omhl::ports::clock::SystemClock;
 use ::omhl::ports::ids::V7Ids;
-use hexlog::Clock;
+use hexcore::Clock;
 use serde_json::json;
 use support::omhl::{acme, node_item, request};
 use support::raw::RawHarness;

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use hexlog::{NodeView, Scalar, SemanticId};
+use hexcore::{NodeView, Scalar, SemanticId};
 use serde_json::{Value, json};
 
 use super::engine::{Engine, parse_at};

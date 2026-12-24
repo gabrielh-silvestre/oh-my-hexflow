@@ -3,7 +3,7 @@
 
 use crate::support;
 
-use hexlog::RecordId;
+use hexcore::RecordId;
 use serde_json::{Value, json};
 use support::agent_author;
 use support::forge::forge;

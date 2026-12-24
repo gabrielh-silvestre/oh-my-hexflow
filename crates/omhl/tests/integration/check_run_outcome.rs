@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::support;
-use hexlog::Snapshot;
+use hexcore::Snapshot;
 use omhl::app::App;
 use omhl::app::action::{Action, Caller, CheckTarget};
 use omhl::app::retry::RetryPolicy;
@@ -85,15 +85,15 @@ impl CommandRunner for ClosingRunner<'_> {
     fn run(&self, _spec: &RunSpec) -> Result<RunReport, RunError> {
         let native = omhl::native::NativeBase;
         let catalog = omhl::graphs::catalog().expect("catalog builds");
-        let mut hexlog = self.raw.hexlog(catalog, &native);
-        let existing = hexlog
+        let mut hexcore = self.raw.hexcore(catalog, &native);
+        let existing = hexcore
             .get(&acme(), &support::sid(WORK_ITEM))
             .expect("get succeeds")
             .expect("work item exists");
         let mut closed = closed_with_gate(work_item_data("Payroll"));
         closed["gate"]["snapshot"] = json!({ "kind": "git-commit", "id": self.snapshot.id() });
-        let item = hexlog::AppendItem {
-            body: hexlog::ItemBody::Node {
+        let item = hexcore::AppendItem {
+            body: hexcore::ItemBody::Node {
                 id: support::sid(WORK_ITEM),
                 type_name: support::tname("work-item"),
                 data: closed,
@@ -102,8 +102,8 @@ impl CommandRunner for ClosingRunner<'_> {
             snapshot: None,
             external_id: None,
         };
-        hexlog
-            .append(&hexlog::AppendRequest {
+        hexcore
+            .append(&hexcore::AppendRequest {
                 tenant: acme(),
                 author: agent_author(),
                 key: None,
@@ -167,14 +167,14 @@ fn seed_lint_check(raw: &RawHarness, root: &Path, mut check: Value) {
     };
     let mut omhl = Omhl::open(&raw.config(), deps).expect("omhl opens");
     omhl.ensure_tenant(&acme()).expect("tenant exists");
-    omhl.append(&hexlog::AppendRequest {
+    omhl.append(&hexcore::AppendRequest {
         tenant: acme(),
         author: agent_author(),
         key: None,
         items: vec![node_item(WORK_ITEM, "work-item", work_item_data("Payroll"))],
     })
     .expect("work item opens");
-    omhl.append(&hexlog::AppendRequest {
+    omhl.append(&hexcore::AppendRequest {
         tenant: acme(),
         author: loader_author(),
         key: None,
@@ -421,16 +421,16 @@ fn it_should_refuse_to_revise_a_hand_made_failed_attestation_with_outcome_immuta
     seed_lint_check(&raw, root.path(), check);
     let probe = FakeProbe::clean(snap('a')).with_head_facts(wi_head_facts());
     let native = omhl::native::NativeBase;
-    let mut hexlog = raw.hexlog(omhl::graphs::catalog().expect("catalog builds"), &native);
+    let mut hexcore = raw.hexcore(omhl::graphs::catalog().expect("catalog builds"), &native);
     let head = snap('a');
     let att_id = attestation_id_for(&head, "checks.lint", WORK_ITEM);
-    hexlog
-        .append(&hexlog::AppendRequest {
+    hexcore
+        .append(&hexcore::AppendRequest {
             tenant: acme(),
             author: agent_author(),
             key: None,
-            items: vec![hexlog::AppendItem {
-                body: hexlog::ItemBody::Node {
+            items: vec![hexcore::AppendItem {
+                body: hexcore::ItemBody::Node {
                     id: support::sid(&att_id),
                     type_name: support::tname("attestation"),
                     data: attestation_data("checks.lint", WORK_ITEM, "failed", false),

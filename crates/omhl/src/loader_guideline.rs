@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use hexlog::{Hexlog, RevisionView, SemanticId, TenantId};
+use hexcore::{Hexcore, RevisionView, SemanticId, TenantId};
 use serde_json::Value;
 
 use crate::error::OmhlError;
@@ -36,7 +36,7 @@ pub fn decisive_revision_index(revisions: &[RevisionView]) -> Option<usize> {
 }
 
 pub fn is_loader_guideline(
-    hexlog: &mut Hexlog<'_>,
+    hexcore: &mut Hexcore<'_>,
     tenant: &TenantId,
     id: &SemanticId,
     current_data: &Value,
@@ -44,7 +44,7 @@ pub fn is_loader_guideline(
     if current_data.get("confirmed_by").is_some() {
         return Ok(false);
     }
-    let revisions = hexlog.lineage_records(tenant, &hexlog::Lineage::Node(id.clone()))?;
+    let revisions = hexcore.lineage_records(tenant, &hexcore::Lineage::Node(id.clone()))?;
     let Some(idx) = decisive_revision_index(&revisions) else {
         return Ok(false);
     };

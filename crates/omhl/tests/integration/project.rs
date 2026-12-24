@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use hexlog::Config;
+use hexcore::Config;
 use omhl::app::runtime::Runtime;
 use omhl::facade::{Omhl, OmhlDeps};
 use omhl::project::Env;

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 use serde_json::{Map, Value};
 
 use crate::workflow::gap::{

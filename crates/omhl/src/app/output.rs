@@ -1,4 +1,4 @@
-use hexlog::{AppendOutcome, Author, BreakReason, ChainReport, NodeView, Page};
+use hexcore::{AppendOutcome, Author, BreakReason, ChainReport, NodeView, Page};
 use serde_json::{Value, json};
 
 use super::report::state_name;

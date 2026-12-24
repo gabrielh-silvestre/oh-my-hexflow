@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::process::ExitCode;
 
-use hexlog::ErrorCode;
+use hexcore::ErrorCode;
 use omhl::app::USAGE_ERROR;
 use omhl::error::RuleCode;
 use serde_json::Value;

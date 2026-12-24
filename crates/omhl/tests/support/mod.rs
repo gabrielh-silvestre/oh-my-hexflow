@@ -43,15 +43,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 
 use ::omhl::facade::SessionSource;
+use ::omhl::git_snapshot::SnapshotKind;
 use ::omhl::probe::{
     CommitMark, HeadFacts, NativeRefusal, NativeResolver, ProbeError, ProbeOutcome, SnapshotProbe,
     TreeSource,
 };
 use ::omhl::workflow::branch_policy::{BranchConfig, ExceptionMode, ExceptionRule};
 use ::omhl::workflow::config::NativeConfig;
-use hexlog::{
+use hexcore::{
     Author, Clock, IdGenerator, NativeNode, NativeNodes, RelationTypeName, SemanticId, Snapshot,
-    SnapshotKind, TenantId, TypeName,
+    TenantId, TypeName,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -401,12 +402,16 @@ pub fn executor_attestation_data(
 
 /// Commit de 40 caracteres iguais a `fill`.
 pub fn snap(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitCommit, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitCommit
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 /// Commit de 64 caracteres iguais a `fill`.
 pub fn snap64(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitCommit, &fill.to_string().repeat(64)).expect("valid snapshot")
+    SnapshotKind::GitCommit
+        .snapshot(&fill.to_string().repeat(64))
+        .expect("valid snapshot")
 }
 
 /// O `command` de uma attestation de `check run` real: `argv[0]` vira o arquivo que rodou.

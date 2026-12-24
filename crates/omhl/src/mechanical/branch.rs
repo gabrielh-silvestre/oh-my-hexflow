@@ -1,4 +1,4 @@
-use hexlog::SemanticId;
+use hexcore::SemanticId;
 
 use crate::workflow::branch_policy::{BranchConfig, ExceptionMode};
 

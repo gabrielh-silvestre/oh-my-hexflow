@@ -1,5 +1,5 @@
 use crate::ports::ids::V7Ids;
-use hexlog::IdGenerator;
+use hexcore::IdGenerator;
 use uuid::Variant;
 
 #[test]

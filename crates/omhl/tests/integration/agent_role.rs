@@ -2,7 +2,7 @@ use crate::support;
 
 use std::fs;
 
-use hexlog::{AppendItem, AppendRequest, Author, RecordId};
+use hexcore::{AppendItem, AppendRequest, Author, RecordId};
 use omhl::error::{OmhlError, RuleCode};
 use omhl::facade::Omhl;
 use serde_json::{Value, json};
@@ -891,7 +891,7 @@ fn it_should_refuse_the_retirement_of_a_contradicts_by_the_role_that_appended_it
             ),
         ],
     );
-    // O verifier não grava `contradicts`; a relação é forjada direto no `hexlog`, sem a guarda.
+    // O verifier não grava `contradicts`; a relação é forjada direto no `hexcore`, sem a guarda.
     let forged = harness.forge(&AppendRequest {
         author: role_author(VERIFIER),
         ..request(vec![relation_item(

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use hexlog::{Config, Deps, Hexlog, Lineage};
+use hexcore::{Config, Deps, Hexcore, Lineage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::child::{Output as Child, omhl_json};
@@ -335,10 +335,10 @@ impl Fixture {
             catalog: omhl::graphs::catalog().expect("the embedded catalogs build"),
             native: &EmptyNative,
         };
-        let mut hexlog = Hexlog::open(&Config::new(self.project.db_path()), deps)
+        let mut hexcore = Hexcore::open(&Config::new(self.project.db_path()), deps)
             .expect("the reader opens the database");
 
-        hexlog
+        hexcore
             .lineage_records(&acme(), &Lineage::Node(sid(DIVERGENCE)))
             .expect("the lineage is read")
             .into_iter()

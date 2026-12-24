@@ -4,6 +4,8 @@ use crate::delivery_gate::{
     required_checks, spec_digests,
 };
 use crate::gate::{GateQuestion, Question, QuestionClass};
+use crate::git_snapshot::SnapshotKind;
+use crate::git_snapshot::SnapshotKind::{GitCommit, GitTree};
 use crate::guard::Origin;
 use crate::native::NativeBase;
 use crate::test_support::delivery_gate::{
@@ -14,15 +16,17 @@ use crate::test_support::delivery_gate::{
 use crate::test_support::omhl::{PR_7, RUN_TESTS};
 use crate::test_support::{rty, sid, snap, tname};
 use crate::workflow::config::{NativeConfig, RequireAtom, native_run_digest};
-use hexlog::SnapshotKind::{GitCommit, GitTree};
-use hexlog::{FieldName, ListFilter, NodeView, Scalar, Snapshot, SnapshotKind};
+
+use hexcore::{FieldName, ListFilter, NodeView, Scalar, Snapshot};
 
 fn field(name: &str) -> FieldName {
     FieldName::parse(name).expect("valid field name")
 }
 
 fn tree(fill: char) -> Snapshot {
-    Snapshot::new(SnapshotKind::GitTree, &fill.to_string().repeat(40)).expect("valid snapshot")
+    SnapshotKind::GitTree
+        .snapshot(&fill.to_string().repeat(40))
+        .expect("valid snapshot")
 }
 
 fn at_head() -> GateSnapshots {

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use crate::support;
 use serde_json::{Value, json};
 use support::checks::{EVENT_COMMIT, write_check};
-use support::forge::{forge, with_forged_hexlog};
+use support::forge::{forge, with_forged_hexcore};
 use support::gate::{append_acme, relation_item, retirement_item};
 use support::git::commit_marker;
 use support::hook::json_line;
@@ -78,9 +78,9 @@ fn it_should_warn_relation_retired_and_load_the_rest_when_after_relation_is_reti
         "c",
         &format!("{EVENT_COMMIT}how = \"Run C.\"\nblocking = true\n"),
     );
-    with_forged_hexlog(&project, |hexlog| {
+    with_forged_hexcore(&project, |hexcore| {
         let stored = append_acme(
-            hexlog,
+            hexcore,
             vec![
                 node_item(
                     "checks.b",
@@ -97,7 +97,7 @@ fn it_should_warn_relation_retired_and_load_the_rest_when_after_relation_is_reti
         );
         // the retirement names the record of the relation, so it takes a second append
         append_acme(
-            hexlog,
+            hexcore,
             vec![retirement_item("after", "checks.a", "checks.b", &stored[2])],
         );
     });
@@ -292,9 +292,9 @@ fn child_resting_on(target: &str) -> String {
 fn project_with_a_retired_rests_on_target() -> Project {
     let project = Project::new("acme");
     write_guideline(&project, "child", &child_resting_on(OLD_GUIDELINE));
-    with_forged_hexlog(&project, |hexlog| {
+    with_forged_hexcore(&project, |hexcore| {
         let stored = append_acme(
-            hexlog,
+            hexcore,
             vec![node_item(
                 OLD_GUIDELINE,
                 "guideline",
@@ -307,7 +307,7 @@ fn project_with_a_retired_rests_on_target() -> Project {
             )],
         );
         append_acme(
-            hexlog,
+            hexcore,
             vec![node_retirement_item(OLD_GUIDELINE, &stored[0])],
         );
     });

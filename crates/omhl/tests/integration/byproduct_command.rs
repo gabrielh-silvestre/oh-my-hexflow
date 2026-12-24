@@ -3,7 +3,7 @@ use crate::support;
 use std::fs;
 use std::process::ExitCode;
 
-use hexlog::AppendItem;
+use hexcore::AppendItem;
 use omhl::byproduct::{ByproductHash, ByproductStore};
 use omhl::ports::blob::BlobStore;
 use serde_json::json;

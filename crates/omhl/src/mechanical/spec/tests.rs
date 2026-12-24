@@ -1,8 +1,9 @@
+use crate::git_snapshot::SnapshotKind;
 use crate::mechanical::spec::{
     CheckSpec, Outcome, SpecError, StreamPattern, is_mechanical, snapshot_for, spec_digest,
 };
 use crate::test_support::omhl::check_data;
-use hexlog::SnapshotKind;
+
 use serde_json::{Value, json};
 
 fn passed_on_zero() -> Value {
@@ -39,7 +40,7 @@ fn lint_data() -> Value {
 }
 
 fn units(data: &Value) -> usize {
-    hexlog::chain::canonical(data)
+    hexcore::chain::canonical(data)
         .expect("canonical json")
         .encode_utf16()
         .count()
