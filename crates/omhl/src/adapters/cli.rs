@@ -16,7 +16,7 @@ use super::hook;
 use super::text::{CommandKey, Layout, one_line, render_failure, render_success, renderer_for};
 use crate::app::action::{Action, Caller, CheckTarget};
 use crate::app::error::AppError;
-use crate::app::input::{INPUT_MAX_BYTES, read_json_input};
+use crate::app::input::{INPUT_MAX_BYTES, read_input_bytes, read_json_input};
 use crate::app::runtime::run_action;
 use crate::app::{
     ATTEST_OUTCOMES, DEFAULT_PAGE_LIMIT, Group, ID_PREFIX_MAX, Invocation, NOTE_TEXT_MAX,
@@ -24,6 +24,7 @@ use crate::app::{
     WHERE_EQ_PAIRS_MAX, WHERE_EQ_TEXT_MAX, code_has_group, page_max, record_run,
 };
 use crate::app::{SemanticId, Strategy};
+use crate::app::{forget_role_claims, refuse_lost_role};
 use crate::project::Env;
 
 #[derive(Debug, Parser)]
@@ -1133,7 +1134,15 @@ fn execute(
     if owner_override && env.claude_code {
         return Err(AppError::owner_override_refused());
     }
-    let action = to_action(command, stdin, env)?;
+    // O texto cru do pedido é o que se compara com o que o hook anotou.
+    let request = match command {
+        ActionCommand::Append { .. } => Some(read_input_bytes(stdin)?),
+        _ => None,
+    };
+    let action = match &request {
+        Some(bytes) => to_action(command, &mut bytes.as_slice(), env)?,
+        None => to_action(command, stdin, env)?,
+    };
     *target = action.targets();
 
     let caller = Caller {
@@ -1141,7 +1150,15 @@ fn execute(
         ..Caller::cli_with_role(env.claude_code, env.role.as_deref())?
     };
 
-    run_action(start, db, env, &caller, &action)
+    if let Some(request) = &request {
+        refuse_lost_role(env, request)?;
+    }
+    let outcome = run_action(start, db, env, &caller, &action);
+    if let Some(request) = &request {
+        forget_role_claims(env, request);
+    }
+
+    outcome
 }
 
 /// Divide no primeiro `=`: o valor pode conter `=`.

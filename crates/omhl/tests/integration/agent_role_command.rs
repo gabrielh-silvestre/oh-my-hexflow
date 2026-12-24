@@ -12,8 +12,6 @@ const ROLE_ASSIGNMENT_REASON: &str =
     "OMHL_ROLE is set by the plugin hook only; do not assign it in a command";
 const OWNER_OVERRIDE_REASON: &str =
     "--owner-override is for the owner, outside Claude Code; do not pass it in a command";
-const ROLE_PREFIX_UNREACHABLE_REASON: &str = "start the command with omhl (after spaces or env/timeout/time only): no comment, blank line, redirection, `!` or control keyword before it";
-const COMMAND_UNREADABLE_REASON: &str = "the command has an unclosed quote or heredoc, is too long or nests too deeply, and mentions omhl; fix the command";
 
 fn run_agent_role(plugin_root: Option<&Path>, stdin: &str) -> (ExitCode, String, String) {
     let mut env = hook_env();
@@ -301,61 +299,6 @@ fn it_should_deny_heredoc_backtick_substitution_mentioning_omhl_for_a_ported_age
 }
 
 #[test]
-fn it_should_deny_an_unreadable_command_mentioning_omhl_for_a_ported_agent() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("omhl list 'unclosed", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "command-unreadable",
-        COMMAND_UNREADABLE_REASON,
-    );
-}
-
-#[test]
-fn it_should_deny_a_command_larger_than_256_kib_mentioning_omhl_for_a_ported_agent() {
-    let plugin = critic_plugin();
-    let padding = "x".repeat(256 * 1024);
-    let command = format!("omhl list {padding}");
-    let stdin = bash_call(&command, Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "command-unreadable",
-        COMMAND_UNREADABLE_REASON,
-    );
-}
-
-#[test]
-fn it_should_deny_a_command_nested_too_deep_mentioning_omhl_for_a_ported_agent() {
-    let plugin = critic_plugin();
-    let command = format!("{}omhl list{}", "$(".repeat(65), ")".repeat(65));
-    let stdin = bash_call(&command, Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "command-unreadable",
-        COMMAND_UNREADABLE_REASON,
-    );
-}
-
-#[test]
-fn it_should_deny_an_unclosed_heredoc_mentioning_omhl_for_a_ported_agent() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("omhl list <<EOF\nbody", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "command-unreadable",
-        COMMAND_UNREADABLE_REASON,
-    );
-}
-
-#[test]
 fn it_should_deny_an_unknown_plugin_role_before_opening_any_file() {
     let stdin = bash_call("omhl list", Some("oh-my-hexflow:unknown-role"));
 
@@ -388,32 +331,6 @@ fn it_should_deny_a_plugin_role_with_a_path_separator_as_unknown() {
         &stdin,
         "role-unknown",
         "this plugin agent has no omhl role matrix; it cannot run omhl",
-    );
-}
-
-#[test]
-fn it_should_deny_omhl_behind_a_wrapper_with_an_opaque_option() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("env -S 'omhl list'", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "wrapper-unreadable",
-        "the omhl call sits behind a wrapper option the hook cannot read; run omhl directly",
-    );
-}
-
-#[test]
-fn it_should_deny_omhl_in_a_compound_command() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("omhl list && echo ok", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "compound-command",
-        "omhl must be the only command of the call: no pipe, chain, substitution or second line",
     );
 }
 
@@ -483,71 +400,6 @@ fn it_should_deny_an_omhl_leaf_outside_the_role_matrix() {
 }
 
 #[test]
-fn it_should_deny_an_allowed_leaf_after_a_comment() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("# comment\nomhl list", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "role-prefix-unreachable",
-        ROLE_PREFIX_UNREACHABLE_REASON,
-    );
-}
-
-#[test]
-fn it_should_deny_an_allowed_leaf_after_a_blank_line() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("\nomhl list", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "role-prefix-unreachable",
-        ROLE_PREFIX_UNREACHABLE_REASON,
-    );
-}
-
-#[test]
-fn it_should_deny_an_allowed_leaf_after_a_redirection() {
-    let plugin = critic_plugin();
-    let stdin = bash_call(">out.txt omhl list", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "role-prefix-unreachable",
-        ROLE_PREFIX_UNREACHABLE_REASON,
-    );
-}
-
-#[test]
-fn it_should_deny_an_allowed_leaf_after_a_negation() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("! omhl list", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "role-prefix-unreachable",
-        ROLE_PREFIX_UNREACHABLE_REASON,
-    );
-}
-
-#[test]
-fn it_should_deny_an_allowed_leaf_after_a_control_keyword() {
-    let plugin = critic_plugin();
-    let stdin = bash_call("then omhl list", Some("oh-my-hexflow:critic"));
-
-    assert_denied(
-        Some(plugin.path()),
-        &stdin,
-        "role-prefix-unreachable",
-        ROLE_PREFIX_UNREACHABLE_REASON,
-    );
-}
-
-#[test]
 fn it_should_allow_an_in_matrix_leaf_with_role_prefix_and_keep_other_tool_input_fields() {
     let plugin = critic_plugin();
     let stdin = bash_call_with(
@@ -568,7 +420,7 @@ fn it_should_allow_an_in_matrix_leaf_with_role_prefix_and_keep_other_tool_input_
         allow_output(
             "the command is inside the omhl:critic matrix",
             &json!({
-                "command": "OMHL_ROLE=omhl:critic omhl list",
+                "command": "export OMHL_ROLE=omhl:critic; omhl list",
                 "description": "list nodes",
                 "timeout": 5000,
             }),
@@ -589,7 +441,7 @@ fn it_should_allow_an_in_matrix_leaf_behind_a_known_wrapper() {
         json_line(&stdout),
         allow_output(
             "the command is inside the omhl:critic matrix",
-            &json!({ "command": "OMHL_ROLE=omhl:critic env FOO=1 omhl list" }),
+            &json!({ "command": "export OMHL_ROLE=omhl:critic; env FOO=1 omhl list" }),
         )
     );
 }
@@ -621,7 +473,7 @@ fn it_should_allow_a_monitor_omhl_list_with_role_prefix_in_updated_input() {
         json_line(&stdout),
         allow_output(
             "the command is inside the omhl:critic matrix",
-            &json!({ "command": "OMHL_ROLE=omhl:critic omhl list" }),
+            &json!({ "command": "export OMHL_ROLE=omhl:critic; omhl list" }),
         )
     );
 }
@@ -718,14 +570,14 @@ fn it_should_not_deny_the_documented_limit_of_a_role_assignment_through_an_arith
 
 #[test]
 fn it_should_not_deny_the_documented_limit_of_a_role_assignment_through_nested_substitutions() {
-    let stdin = bash_call("echo $(echo $(printf -v OMHL_ROLE x))", None);
+    let stdin = bash_call("echo $(echo $(export OMHL_ROLE=x))", None);
 
     assert_allowed(None, &stdin);
 }
 
 #[test]
 fn it_should_deny_a_role_assignment_one_substitution_deep() {
-    let stdin = bash_call("echo $(printf -v OMHL_ROLE x)", None);
+    let stdin = bash_call("echo $(export OMHL_ROLE=x)", None);
 
     assert_denied(None, &stdin, "role-assignment", ROLE_ASSIGNMENT_REASON);
 }

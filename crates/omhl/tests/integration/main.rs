@@ -4,6 +4,7 @@ mod support;
 mod abandon_probe;
 mod acceptance;
 mod agent_role;
+mod agent_role_chain;
 mod agent_role_command;
 mod agent_role_hook;
 mod app;
