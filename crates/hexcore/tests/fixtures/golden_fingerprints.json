@@ -18,14 +18,14 @@
      },
      "base": "acme:0192a000-0000-7000-8000-000000000001",
      "snapshot": {
-      "kind": "git-commit",
+      "kind": "content-sha",
       "id": "cccccccccccccccccccccccccccccccccccccccc"
      },
      "external_id": "x"
     }
    ],
-   "jcs": "[{\"base\":\"acme:0192a000-0000-7000-8000-000000000001\",\"body\":{\"data\":{\"k\":\"v\"},\"id\":\"a.b\",\"kind\":\"node\",\"type\":\"note\"},\"external_id\":\"x\",\"snapshot\":{\"id\":\"cccccccccccccccccccccccccccccccccccccccc\",\"kind\":\"git-commit\"}}]",
-   "fingerprint": "1861ef8282ee3dd97d41d90654e175cc74cedd5dde014c4a75081a0cb3199d6e"
+   "jcs": "[{\"base\":\"acme:0192a000-0000-7000-8000-000000000001\",\"body\":{\"data\":{\"k\":\"v\"},\"id\":\"a.b\",\"kind\":\"node\",\"type\":\"note\"},\"external_id\":\"x\",\"snapshot\":{\"id\":\"cccccccccccccccccccccccccccccccccccccccc\",\"kind\":\"content-sha\"}}]",
+   "fingerprint": "aa52a5de6f15ef795368315857e1f409be2df875717ec8c736df806adc9cdc9f"
   },
   "node_minimal": {
    "items": [
@@ -102,7 +102,7 @@
      },
      "base": "acme:0192a000-0000-7000-8000-000000000001",
      "snapshot": {
-      "kind": "git-commit",
+      "kind": "content-sha",
       "id": "cccccccccccccccccccccccccccccccccccccccc"
      },
      "external_id": "x"
@@ -116,8 +116,8 @@
      }
     }
    ],
-   "jcs": "[{\"base\":\"acme:0192a000-0000-7000-8000-000000000001\",\"body\":{\"data\":{\"k\":\"v\"},\"id\":\"a.b\",\"kind\":\"node\",\"type\":\"note\"},\"external_id\":\"x\",\"snapshot\":{\"id\":\"cccccccccccccccccccccccccccccccccccccccc\",\"kind\":\"git-commit\"}},{\"body\":{\"from\":\"a.b\",\"kind\":\"relation\",\"relation_type\":\"after\",\"to\":\"c.d\"}}]",
-   "fingerprint": "6ab902b1f24d6ecf3319451858a993c3d8b08b0aa7caaec67a0f1e2d730ed4f4"
+   "jcs": "[{\"base\":\"acme:0192a000-0000-7000-8000-000000000001\",\"body\":{\"data\":{\"k\":\"v\"},\"id\":\"a.b\",\"kind\":\"node\",\"type\":\"note\"},\"external_id\":\"x\",\"snapshot\":{\"id\":\"cccccccccccccccccccccccccccccccccccccccc\",\"kind\":\"content-sha\"}},{\"body\":{\"from\":\"a.b\",\"kind\":\"relation\",\"relation_type\":\"after\",\"to\":\"c.d\"}}]",
+   "fingerprint": "8d3a4c69bd1e3e4782d40ce47b3489a66979fe4c065ff55f5b7e51882bd54a1b"
   },
   "list_relation_then_node": {
    "items": [
@@ -140,14 +140,14 @@
      },
      "base": "acme:0192a000-0000-7000-8000-000000000001",
      "snapshot": {
-      "kind": "git-commit",
+      "kind": "content-sha",
       "id": "cccccccccccccccccccccccccccccccccccccccc"
      },
      "external_id": "x"
     }
    ],
-   "jcs": "[{\"body\":{\"from\":\"a.b\",\"kind\":\"relation\",\"relation_type\":\"after\",\"to\":\"c.d\"}},{\"base\":\"acme:0192a000-0000-7000-8000-000000000001\",\"body\":{\"data\":{\"k\":\"v\"},\"id\":\"a.b\",\"kind\":\"node\",\"type\":\"note\"},\"external_id\":\"x\",\"snapshot\":{\"id\":\"cccccccccccccccccccccccccccccccccccccccc\",\"kind\":\"git-commit\"}}]",
-   "fingerprint": "714b3b12bfef88054c5d82cf97f8ac6b244305c1fd16569f5a6db55ea9b6468f"
+   "jcs": "[{\"body\":{\"from\":\"a.b\",\"kind\":\"relation\",\"relation_type\":\"after\",\"to\":\"c.d\"}},{\"base\":\"acme:0192a000-0000-7000-8000-000000000001\",\"body\":{\"data\":{\"k\":\"v\"},\"id\":\"a.b\",\"kind\":\"node\",\"type\":\"note\"},\"external_id\":\"x\",\"snapshot\":{\"id\":\"cccccccccccccccccccccccccccccccccccccccc\",\"kind\":\"content-sha\"}}]",
+   "fingerprint": "c5e585f6a8574c3006c505245f12d94bf69523f49c4f45a8599e4dc9c6c83809"
   }
  }
 }

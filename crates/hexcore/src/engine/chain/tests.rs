@@ -41,7 +41,7 @@ fn node_full() -> AppendItem {
             data: json!({"k": "v"}),
         },
         base: Some(base()),
-        snapshot: Some(Snapshot::new("git-commit", &"c".repeat(40)).unwrap()),
+        snapshot: Some(Snapshot::new("content-sha", &"c".repeat(40)).unwrap()),
         external_id: Some(ExternalId::parse("x").unwrap()),
     }
 }

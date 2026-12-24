@@ -38,7 +38,7 @@ Segue a decisão de projeto sobre caixas cinzas: caixa cinza é um módulo profu
 
 - `native`: Não é módulo profundo: é dado versionado com o plugin (decisão 16).
 - `probe`: Seam real.
-- `git_snapshot`: folha com os tipos de referência que o `omhl` aceita e a conferência do hash. O motor guarda qualquer par de tipo e identificador; o que é git fica aqui.
+- `git_snapshot`: folha com os tipos de referência que o `omhl` aceita e a conferência do hash. O motor confere só o formato do par de tipo e identificador; o que é git fica aqui.
 
 ### 3.11 Gateway de consumo: `omhl::app`
 
