@@ -161,8 +161,7 @@ fn places(data: &Value, path: &[Step<'_>], pointer: &mut String, found: &mut Vec
     }
 }
 
-/// The pointer of a property that only the stored schema declares and that `next` holds in fewer
-/// places than `current`.
+/// The pointer of a property only `stored` declares that `next` holds in fewer places.
 pub(super) fn erased_property(
     stored: &Value,
     program: &Value,

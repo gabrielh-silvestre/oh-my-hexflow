@@ -66,8 +66,7 @@ pub(crate) trait Definitions: Send + Sync {
     fn declared(&self) -> &[DeclaredDefinition];
     /// Whether this program understands a stored definition document.
     fn is_readable(&self, kind: LineageKind, definition: &Value) -> bool;
-    /// These definitions with the given rules in place of the program's, and the lineage ids of the
-    /// rules that could not be compiled, which keep the program's.
+    /// The given rules replace the program's; one that cannot compile returns its lineage id.
     fn replacing(&self, rules: &[StoredRule<'_>]) -> (Box<dyn Definitions>, Vec<String>);
 }
 

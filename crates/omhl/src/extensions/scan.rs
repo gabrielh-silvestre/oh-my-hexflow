@@ -8,7 +8,7 @@ use crate::project::layout::{
     WORKFLOW_FILE,
 };
 
-const KINDS: [ExtensionKind; 2] = [ExtensionKind::Check, ExtensionKind::Guideline];
+pub(crate) const KINDS: [ExtensionKind; 2] = [ExtensionKind::Check, ExtensionKind::Guideline];
 const SLUG_MAX_LEN: usize = 63;
 
 #[derive(Debug, Default)]

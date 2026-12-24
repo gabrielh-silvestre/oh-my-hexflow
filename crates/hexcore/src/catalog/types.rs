@@ -384,8 +384,7 @@ impl Catalog {
         })
     }
 
-    /// This catalog with the rules a database holds in place of its own, and the lineage ids of
-    /// the rules it cannot compile, which keep its own.
+    /// The stored rules replace the catalog's own; one that cannot compile returns its lineage id.
     pub(crate) fn with_stored(&self, rules: &[StoredRule<'_>]) -> (Catalog, Vec<String>) {
         let mut catalog = self.clone();
         let mut unreadable = Vec::new();
