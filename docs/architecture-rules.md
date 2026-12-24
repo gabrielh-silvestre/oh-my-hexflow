@@ -109,7 +109,7 @@ Quem muda o lado do código atualiza o outro lado na mesma entrega.
 
 O `hexlog` guarda o porquê de uma escolha: diretiva, premissa, decisão e lacuna, com as relações entre elas. O que diz em que pé está uma entrega fica no `omhl`.
 
-- **HEXLOG-01. O hexlog não conhece o andamento.** Nenhum identificador ou string de `src/`, inclusive `catalog.json`, contém, como palavra inteira, `work`, `pull`, `check`, `attestation`, `divergence`, `harness`, `interview`, `omhl`, `hexflow` ou `claude`. As palavras são separadas como na HEXCORE-01. O nome do campo de contexto e os tipos de fora que substituem uma diretiva chegam por `CallerTerms`.
+- **HEXLOG-01. O hexlog não conhece o andamento.** Nenhum identificador ou string da fonte de produção, inclusive `catalog.json`, contém, como palavra inteira, `work`, `pull`, `check`, `attestation`, `divergence`, `harness`, `interview`, `omhl`, `hexflow` ou `claude`. As palavras são separadas como na HEXCORE-01. O nome do campo de contexto e os tipos de fora que substituem uma diretiva chegam por `CallerTerms`.
 - **HEXLOG-02. Dependências: lista fechada.** `[dependencies]` de `crates/hexlog/Cargo.toml` tem só `hexcore` e `serde_json`.
 - **HEXLOG-03. Regra sem efeito.** O hexlog decide com os dados que recebe: não referencia `Hexcore`, `std::fs`, `std::env` nem `std::process`. Quem lê o banco e quem escolhe o código e o texto da recusa é o `omhl`.
 - **HEXLOG-04. Relação que cruza a linha é de quem está acima.** Relação que sai de um tipo do `omhl` e chega a um do hexlog é declarada no `omhl`. A exceção é `supersedes`, que também liga diretiva a diretiva: ela é do hexlog, e o `omhl` só acrescenta os seus tipos à origem.
